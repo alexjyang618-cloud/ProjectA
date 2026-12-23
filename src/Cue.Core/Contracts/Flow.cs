@@ -30,7 +30,11 @@ public interface IStepReader
 }
 
 /// <summary>One earlier request, for follow-ups such as "no, the other one".</summary>
-public sealed record Exchange(int Id, DateTime At, string Request, string Outcome, string App, string Title);
+public sealed record Exchange(int Id, DateTime At, string Request, string Outcome, string App, string Title)
+{
+    /// <summary>The whole answer, while this is the newest request.</summary>
+    public string Answer { get; init; } = "";
+}
 
 /// <summary>Everything one turn tells Claude. The first turn of a request has Request; later turns have what changed since.</summary>
 public sealed record TurnInput
@@ -38,6 +42,8 @@ public sealed record TurnInput
     public required string Request { get; init; }
     public bool First { get; init; } = true;
     public required ScreenState Screen { get; init; }
+    /// <summary>The controls and windows are those of the turn before, so they need not be told again.</summary>
+    public bool SameScreen { get; init; }
     /// <summary>Steps already done for this request, in plain words, with notes.</summary>
     public IReadOnlyList<string> Done { get; init; } = [];
     /// <summary>Results the last steps asked for: files found, command output, clipboard, forecast, the owner's answer. Untrusted except the owner's answer.</summary>
@@ -48,6 +54,8 @@ public sealed record TurnInput
     public string? CurrentScene { get; init; }
     public Picture? Picture { get; init; }
     public DateTime Now { get; init; }
+    /// <summary>The owner's time zone, as the difference from UTC.</summary>
+    public TimeSpan? FromUtc { get; init; }
 }
 
 public interface IPrompt

@@ -52,6 +52,12 @@ public interface IVoiceOut
     void Stop();
 }
 
+/// <summary>A voice that tells when it is heard: true at the first sound, false when it falls silent, also when it was stopped.</summary>
+public interface ISpeaks
+{
+    event Action<bool>? Speaking;
+}
+
 /// <summary>What the owner did to a question: the answer in words, or null when it was dismissed.</summary>
 public interface IAsker
 {

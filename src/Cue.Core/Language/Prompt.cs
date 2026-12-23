@@ -19,6 +19,7 @@ public sealed class Prompt : IPrompt
         sb.Append(PromptText.Intro).Append(PromptText.Steps);
         if (settings.Pictures) sb.Append(PromptText.StepsPicture);
         sb.Append(PromptText.StepsResult);
+        if (settings.WebSearch) sb.Append(PromptText.StepsSearch);
         if (settings.Pictures) sb.Append(PromptText.StepsSee);
         sb.Append(PromptText.StepsRest).Append(PromptText.Rules);
         sb.Append(settings.WebSearch ? PromptText.FreshSearch : PromptText.FreshBrowser);
@@ -66,25 +67,9 @@ public sealed class Prompt : IPrompt
                    .Append(data.Length == 0 ? "(nothing)" : Clean.Block(data, MostResult, 1_500)).Append("\n</result>\n");
         }
 
-        sb.Append("app: ").Append(Clean.Line(screen.App, 40)).Append('\n');
-        var title = Title(screen.Title, screen.App, 90);
-        if (title.Length > 0) sb.Append("window: ").Append(title).Append('\n');
-        if (screen.Url is { Length: > 0 } url) sb.Append("page: ").Append(Address(url)).Append('\n');
-        if (screen.Blocked) sb.Append("This app runs as administrator, so Windows hides its controls and blocks clicks and typing here. Other apps still work.\n");
-        else Controls(sb, screen);
-        if (screen.Windows.Count > 0)
-        {
-            sb.Append("windows:\n");
-            foreach (var w in screen.Windows.Take(MostWindows))
-            {
-                sb.Append(w.N).Append(' ').Append(Clean.Line(w.App, 30));
-                var name = w.Front ? "" : Title(w.Title, w.App, 60);
-                if (name.Length > 0) sb.Append(": ").Append(name);
-                sb.Append(w.Front ? " (front)" : w.Minimized ? " (minimized)" : "").Append('\n');
-            }
-        }
+        if (input.SameScreen) sb.Append("screen: as before, with the same numbers\n"); else Front(sb, screen);
         if (screen.Text is { Length: > 0 } text) sb.Append("<text>\n").Append(Clean.Block(text, MostText)).Append("\n</text>\n");
-        if (screen.Selection is { Length: > 0 } selection)
+        if (!input.SameScreen && screen.Selection is { Length: > 0 } selection)
         {
             sb.Append("<selected>\n").Append(Clean.Block(selection, MostSelection)).Append("\n</selected>\n");
             if (selection.Length > MostSelection) sb.Append("(The selection is longer than this. Do not replace it.)\n");
@@ -96,9 +81,30 @@ public sealed class Prompt : IPrompt
         return sb.ToString();
     }
 
+    private static void Front(StringBuilder sb, ScreenState screen)
+    {
+        sb.Append("app: ").Append(Clean.Line(screen.App, 40)).Append('\n');
+        var title = Title(screen.Title, screen.App, 90);
+        if (title.Length > 0) sb.Append("window: ").Append(title).Append('\n');
+        if (screen.Url is { Length: > 0 } url) sb.Append("page: ").Append(Address(url)).Append('\n');
+        if (screen.Blocked) sb.Append("This app runs as administrator, so Windows hides its controls and blocks clicks and typing here: only the owner can use it. Other apps still work.\n");
+        else Controls(sb, screen);
+        if (screen.Windows.Count == 0) return;
+        sb.Append("windows:\n");
+        foreach (var w in screen.Windows.Take(MostWindows))
+        {
+            sb.Append(w.N).Append(' ').Append(Clean.Line(w.App, 30));
+            var name = w.Front ? "" : Title(w.Title, w.App, 60);
+            if (name.Length > 0) sb.Append(": ").Append(name);
+            sb.Append(w.Front ? " (front)" : w.Minimized ? " (minimized)" : "").Append('\n');
+        }
+    }
+
     private static void Background(StringBuilder sb, TurnInput input)
     {
-        if (input.Now != default) sb.Append("now: ").Append(input.Now.ToString("dddd yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)).Append('\n');
+        // Claude Code puts a note about the owner's account, and the last clean-up, in front of the first message.
+        sb.Append("=== CUE ===\n");
+        if (input.Now != default) sb.Append("now: ").Append(input.Now.ToString("dddd yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)).Append(Zone(input.FromUtc)).Append('\n');
         if (input.Facts.Count > 0) sb.Append("about the owner: ").AppendJoin("; ", input.Facts.TakeLast(40).Select(f => Clean.Line(f, 160))).Append('\n');
         if (input.SceneNames.Count > 0) sb.Append("scenes: ").AppendJoin(", ", input.SceneNames.Take(30).Select(n => Clean.Line(n, 40))).Append('\n');
         if (input.CurrentScene is { Length: > 0 } scene) sb.Append("open scene: ").Append(Clean.Line(scene, 40)).Append('\n');
@@ -106,6 +112,9 @@ public sealed class Prompt : IPrompt
             sb.Append("earlier (").Append(Ago(input.Now - e.At)).Append(e.App.Length > 0 ? ", in " + Clean.Line(e.App, 30) : "").Append("): \"")
               .Append(Clean.Line(e.Request, 160).Replace('"', '\'')).Append("\" -> ").Append(Clean.Line(e.Outcome, 200)).Append('\n');
     }
+
+    /// <summary>" (UTC-5)": without it "what time is it in Tokyo" is a guess about where the owner is.</summary>
+    private static string Zone(TimeSpan? fromUtc) => fromUtc is not { } z ? "" : string.Create(CultureInfo.InvariantCulture, $" (UTC{(z < TimeSpan.Zero ? '-' : '+')}{Math.Abs(z.Hours)}{(z.Minutes == 0 ? "" : $":{Math.Abs(z.Minutes):00}")})");
 
     private static string Ago(TimeSpan t) => t.TotalMinutes < 1.5 ? "just now" : t.TotalMinutes < 90 ? $"{t.TotalMinutes:0} min ago" : t.TotalHours < 36 ? $"{t.TotalHours:0} h ago" : $"{t.TotalDays:0} days ago";
 

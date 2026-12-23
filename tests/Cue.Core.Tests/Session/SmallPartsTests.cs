@@ -198,6 +198,39 @@ public class SmallPartsTests
         Assert.True(late);
     }
 
+    [Theory]
+    [InlineData(Repeat.Daily, "2026-12-24 09:00", "2026-12-25 09:00")]
+    [InlineData(Repeat.Weekdays, "2026-12-24 09:00", "2026-12-25 09:00")]
+    [InlineData(Repeat.Weekdays, "2026-12-25 09:00", "2026-12-28 09:00")]
+    [InlineData(Repeat.Weekly, "2026-12-24 09:00", "2026-12-31 09:00")]
+    [InlineData(Repeat.Monthly, "2026-12-31 09:00", "2027-01-31 09:00")]
+    [InlineData(Repeat.Monthly, "2027-01-31 09:00", "2027-02-28 09:00")]
+    public void What_repeats_goes_on(Repeat every, string at, string next)
+    {
+        static DateTime D(string s) => DateTime.Parse(s, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(D(next), Timers.Next(D(at), every, D(at)));
+        Assert.Equal(D(at), Timers.Next(D(at), every, D(at).AddMinutes(-1)));
+    }
+
+    [Fact]
+    public void A_reminder_that_repeats_rings_once_after_a_long_sleep_and_survives_a_restart()
+    {
+        var time = new VirtualTime();
+        var folder = Folder();
+        var rang = new List<DateTime>();
+        using (var timers = new Timers(folder, time, time))
+        {
+            timers.Rang += (t, _) => rang.Add(t.At);
+            timers.Start(TimeSpan.Zero);
+            timers.Add(new(2026, 12, 24, 9, 0, 0), "Stretch", true, null, Repeat.Daily);
+            time.Now = new(2026, 12, 28, 12, 0, 0);
+            time.Advance(TimeSpan.FromSeconds(16));
+        }
+        Assert.Equal([new DateTime(2026, 12, 24, 9, 0, 0)], rang);
+        using var again = new Timers(folder, time, time);
+        Assert.Equal((new DateTime(2026, 12, 29, 9, 0, 0), Repeat.Daily, "reminder"), (again.All.Single().At, again.All.Single().Every, again.All.Single().Kind));
+    }
+
     [Fact]
     public void There_is_a_most_of_timers()
     {

@@ -127,6 +127,7 @@ public sealed partial class Safety : ISafety
             case Step.Open o: return OpenRules.Check(o.What, given, request);
             case Step.Go g: return AddressRules.Check(g.Url, given, request);
             case Step.Web w: return AddressRules.CheckSearch(w.Site, w.Query, given, request);
+            case Step.Search s: return AddressRules.CheckSearch("the web", s.Words, given, request);
             case Step.Put { Kind: PutKind.Url } p: return AddressRules.Check(p.What, given, request);
             case Step.Put { Kind: PutKind.Web } p: return AddressRules.CheckSearch(p.What, p.Query ?? "", given, request);
             case Step.Put { Kind: PutKind.App or PutKind.File } p: return OpenRules.Check(p.What, given, request);

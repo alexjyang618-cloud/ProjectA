@@ -1,7 +1,11 @@
 namespace Cue.Core.Session;
 
 /// <param name="Length">The time it was set for; null for a reminder at a clock time.</param>
-public sealed record TimerItem(int Id, DateTime At, string Label, bool Reminder, TimeSpan? Length);
+public sealed record TimerItem(int Id, DateTime At, string Label, bool Reminder, TimeSpan? Length, Repeat Every = Repeat.Once)
+{
+    /// <summary>"timer", "reminder" or "alarm", as the owner calls it.</summary>
+    public string Kind => !Reminder ? "timer" : Label == "Alarm" ? "alarm" : "reminder";
+}
 
 /// <summary>
 /// Timers and reminders. They are kept in timers.json, so they survive a restart; one that was due while Cue was closed or the
@@ -46,13 +50,13 @@ public sealed class Timers : IDisposable
     }
 
     /// <summary>Null when there are already too many.</summary>
-    public TimerItem? Add(DateTime at, string label, bool reminder, TimeSpan? length = null)
+    public TimerItem? Add(DateTime at, string label, bool reminder, TimeSpan? length = null, Repeat every = Repeat.Once)
     {
         TimerItem item;
         lock (gate)
         {
             if (all.Length >= Most) return null;
-            item = new TimerItem(all.Select(t => t.Id).DefaultIfEmpty(0).Max() + 1, at, Words.Cut(label.Trim(), 120), reminder, length);
+            item = new TimerItem(all.Select(t => t.Id).DefaultIfEmpty(0).Max() + 1, at, Words.Cut(label.Trim(), 120), reminder, length, every);
             all = [.. all.Append(item).OrderBy(t => t.At)];
             SmallFile.Write(path, all);
             Arm();
@@ -76,6 +80,15 @@ public sealed class Timers : IDisposable
 
     public void Dispose() { lock (gate) { closed = true; alarm.Dispose(); } }
 
+    /// <summary>The first time after 'now'. "Every month" on the 31st means the last day of a shorter month.</summary>
+    internal static DateTime Next(DateTime at, Repeat every, DateTime now)
+    {
+        var next = at;
+        for (var n = 1; next <= now || every == Repeat.Weekdays && next.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday; n++)
+            next = every switch { Repeat.Weekly => at.AddDays(7 * n), Repeat.Monthly => at.AddMonths(n), _ => at.AddDays(n) };
+        return next;
+    }
+
     private void Arm()
     {
         if (!started || closed) return;
@@ -94,7 +107,13 @@ public sealed class Timers : IDisposable
             {
                 if (closed) return;
                 due = [.. all.Where(t => t.At <= now)];
-                if (due.Length > 0) { all = [.. all.Where(t => t.At > now)]; SmallFile.Write(path, all); }
+                if (due.Length > 0)
+                {
+                    // One that comes back was perhaps missed more than once while the PC slept. It rings once and goes on from now.
+                    var again = due.Where(t => t.Every != Repeat.Once).Select(t => t with { At = Next(t.At, t.Every, now) });
+                    all = [.. all.Where(t => t.At > now).Concat(again).OrderBy(t => t.At)];
+                    SmallFile.Write(path, all);
+                }
                 Arm();
             }
             foreach (var t in due) Rang?.Invoke(t, now - t.At > LateAfter);

@@ -13,7 +13,7 @@ public static partial class StepParser
     private static readonly HashSet<string> Verbs = new(StringComparer.Ordinal)
     {
         "click", "double", "right", "type", "key", "scroll", "drag", "point", "look", "read", "see", "wait", "open", "focus", "close", "snap",
-        "minimize", "maximize", "web", "go", "volume", "media", "brightness", "system", "find", "run", "timer", "remind", "copy", "clipboard",
+        "minimize", "maximize", "web", "go", "volume", "media", "brightness", "system", "find", "search", "calc", "run", "timer", "remind", "cancel", "copy", "clipboard",
         "weather", "scene", "stage", "put", "curtain", "say", "card", "write", "ask", "note", "remember", "forget", "hard", "done",
     };
 
@@ -21,7 +21,7 @@ public static partial class StepParser
     {
         ["press"] = "key", ["keys"] = "key", ["hotkey"] = "key", ["doubleclick"] = "double", ["double-click"] = "double", ["dblclick"] = "double",
         ["rightclick"] = "right", ["right-click"] = "right", ["launch"] = "open", ["goto"] = "go", ["minimise"] = "minimize", ["maximise"] = "maximize",
-        ["reminder"] = "remind",
+        ["reminder"] = "remind", ["place"] = "put", ["calculate"] = "calc", ["websearch"] = "search",
     };
 
     /// <summary>Sites the browser can search directly. Another first word after "web" is part of the search words.</summary>
@@ -144,18 +144,22 @@ public static partial class StepParser
             case "volume": return Volume(Word(rest));
             case "media": return Media(Word(rest)) is { } key ? new Step.Media(key) : null;
             case "brightness": return Percent(Word(rest)) is { } level ? new Step.Brightness(level) : null;
-            case "system": return System(Word(rest)) is { } what ? new Step.System(what) : null;
+            case "system": return System(Word(rest)) is { } what ? new Step.System(what) : OwnVerb().IsMatch(rest) ? One(rest) : null; // system volume up
             case "find": return Words(rest) is { } query ? new Step.Find(query) : null;
+            case "search": return Search(rest);
+            case "calc": return Quoted.Last(rest)?.Trim() is { Length: > 0 } sum ? new Step.Calc(sum) : null;
             case "run": return Quoted.Last(rest, QuoteMode.Command)?.Trim() is { Length: > 0 } command ? new Step.Run(command) : null;
             case "timer": return Timer(rest);
             case "remind": return Remind(rest);
+            case "cancel": return new Step.Cancel(Cancelled(rest) ?? "");
             case "copy": return Quoted.Last(rest) is { Length: > 0 } copy ? new Step.Copy(copy) : null;
             case "clipboard" when bare || Word(rest) is "read": return new Step.Clipboard();
             case "weather": return new Step.Weather(bare ? "" : Place(rest));
 
             case "scene": return Scene(rest);
             case "stage": return Words(rest) is { } stage ? new Step.Stage(stage) : null;
-            case "put": return Put(rest);
+            // place 3 left: a window that is open.
+            case "put": return rest.Length > 0 && char.IsAsciiDigit(rest[0]) ? Snap(rest) : Put(rest);
             case "curtain": return new Step.Curtain(Quoted.Last(rest)?.Trim() ?? "");
 
             case "say": return Said(rest) is { } say ? new Step.Say(say) : null;
@@ -281,6 +285,14 @@ public static partial class StepParser
         return Quoted.Last(query)?.Trim() is { } text ? new Step.Web(name, text) : null;
     }
 
+    /// <summary>search "words", and search google "words" for the same. Another site's name means that site: search youtube "jazz".</summary>
+    private static Step? Search(string rest)
+    {
+        if (rest.Length > 0 && !Quoted.IsDouble(rest[0]) && Quoted.IsDouble(rest[^1]))
+            return Web(rest) switch { Step.Web { Site: "google" } w => new Step.Search(w.Query), var other => other };
+        return Words(rest) is { } words ? new Step.Search(words) : null;
+    }
+
     private static string? Site(string raw)
     {
         var s = raw.Trim().ToLowerInvariant().TrimEnd(':', '.');
@@ -342,10 +354,25 @@ public static partial class StepParser
     private static Step? Remind(string rest)
     {
         if (RemindArgs().Match(rest) is not { Success: true } m) return null;
-        var label = Quoted.Last(m.Groups[3].Value)?.Trim();
+        var tail = m.Groups[3].Value;
+        var every = Repeat.Once;
+        if (Every().Match(tail) is { Success: true } e)
+        {
+            tail = e.Groups[1].Value;
+            every = e.Groups[2].Value.ToLowerInvariant() switch { "weekday" or "weekdays" => Repeat.Weekdays, "week" or "weekly" => Repeat.Weekly, "month" or "monthly" => Repeat.Monthly, _ => Repeat.Daily };
+        }
+        var label = Quoted.Last(tail)?.Trim();
         if (string.IsNullOrEmpty(label)) return null;
         return DateTime.TryParseExact($"{m.Groups[1].Value} {m.Groups[2].Value}", ["yyyy-MM-dd H:mm", "yyyy-MM-dd H:mm:ss"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var at)
-            ? new Step.Remind(at, label) : null;
+            ? new Step.Remind(at, label, every) : null;
+    }
+
+    /// <summary>cancel "pasta" | cancel timer "pasta" | cancel all timers</summary>
+    private static string? Cancelled(string rest)
+    {
+        if (rest.Length > 0 && Quoted.IsDouble(rest[^1]) && rest.AsSpan().IndexOfAny("\"“") is > 0 and var open) rest = rest[open..];
+        var which = Quoted.Last(rest)?.Trim().TrimEnd('.');
+        return which is not null && AllTimers().IsMatch(which) ? "all" : which;
     }
 
     private static Step? Scene(string rest)
@@ -416,7 +443,8 @@ public static partial class StepParser
     private static bool Filler(string rest) => Word(rest) is "again" or "window" or "screen" or "page" or "the screen" or "the page";
     private static bool Remark(string rest) => rest[0] is '(' or '#' || Quoted.IsDouble(rest[0]);
 
-    [GeneratedRegex(@"^(?:[-*•>]\s+|\d{1,2}[.)]\s+)")] private static partial Regex Marker();
+    [GeneratedRegex(@"^(?:[-*•>:]\s+|\d{1,2}[.)]\s+)")] private static partial Regex Marker();
+    [GeneratedRegex(@"^(volume|media|brightness)\s", RegexOptions.IgnoreCase)] private static partial Regex OwnVerb();
     [GeneratedRegex(@"^#?(\d+)(?![\d.]*\.\d)[,:.]?(?:\s+|(?=[""“])|$)(.*)$")] private static partial Regex Numbered();
     [GeneratedRegex(@"^(?:(single|double|right)\s+)?(\d{1,5})\s*[,x ]\s*(\d{1,5})(?:\s+|(?=[""“]))(.+)$", RegexOptions.IgnoreCase)] private static partial Regex PointArgs();
     [GeneratedRegex(@"^([""“].*[""”])\s+(double|right)$", RegexOptions.IgnoreCase)] private static partial Regex PointKind();
@@ -428,6 +456,9 @@ public static partial class StepParser
     [GeneratedRegex(@"^[""“]?((?:\d+(?:\.\d+)?\s*(?:hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])\s*(?:and\s+)?)+)[""”]?\s*(.*)$", RegexOptions.IgnoreCase)] private static partial Regex TimerArgs();
     [GeneratedRegex(@"(\d+(?:\.\d+)?)\s*([hms])", RegexOptions.IgnoreCase)] private static partial Regex TimePart();
     [GeneratedRegex(@"^[""“]?(\d{4}-\d{2}-\d{2})(?:\s+|T)(\d{1,2}:\d{2}(?::\d{2})?)[""”]?\s+(.+)$")] private static partial Regex RemindArgs();
+    /// <summary>"stretch" every weekday: only after the closing quote, so that a name may end that way.</summary>
+    [GeneratedRegex(@"^([""“].*[""”])\s*,?\s*(?:every\s+)?(day|daily|weekdays?|week|weekly|month|monthly)\.?$", RegexOptions.IgnoreCase)] private static partial Regex Every();
+    [GeneratedRegex(@"^all(?: (?:the |my )?(?:timers|reminders|alarms|timers and reminders))?$", RegexOptions.IgnoreCase)] private static partial Regex AllTimers();
     [GeneratedRegex(@"^((?:top|bottom|upper|lower|left|right|middle|center|centre|full|wide|max)(?:[\s_-]?(?:left|right|top|bottom|half|third|wide|screen|two[\s_-]?thirds))?)\s+(?:(url|app|file|folder|web|site|page)\s+)?(.+)$", RegexOptions.IgnoreCase)] private static partial Regex PutArgs();
     [GeneratedRegex(@"^https?://\S+$", RegexOptions.IgnoreCase)] internal static partial Regex WebLink();
     /// <summary>Something with a scheme, or a host with a dot in it. No spaces. Safety decides which schemes are allowed.</summary>

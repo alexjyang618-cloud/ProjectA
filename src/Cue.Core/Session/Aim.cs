@@ -1,10 +1,12 @@
+using System.Text.RegularExpressions;
+
 namespace Cue.Core.Session;
 
 /// <summary>
 /// Control numbers belong to the screen Claude saw. This finds the same control on a newer screen, or says that it is not
 /// there. Never a guess: a wrong click is worse than another look.
 /// </summary>
-internal static class Aim
+internal static partial class Aim
 {
     /// <summary>Finds the control again by role and name. When several look the same, their neighbours in the list decide.</summary>
     public static Control? Again(Control was, ScreenState then, ScreenState now)
@@ -49,9 +51,28 @@ internal static class Aim
         if (at is null) return (null, $"control {n} is not on the list");
         var has = Spoken.Compact(at.Label);
         // Long names are cut short, and a control without a name can be called anything.
-        if (has.Length == 0 || has.StartsWith(wanted, StringComparison.Ordinal) || wanted == has + Spoken.Compact(at.Role) || (wanted.Length >= 4 && has.Contains(wanted, StringComparison.Ordinal))) return (at, null);
-        return (null, $"control {n} has another name than the one given, so it was not clicked");
+        if (has.Length == 0 || has.StartsWith(wanted, StringComparison.Ordinal) || wanted == has + Spoken.Compact(at.Role) || wanted == Spoken.Compact(at.Role) + has || (wanted.Length >= 4 && has.Contains(wanted, StringComparison.Ordinal))) return (at, null);
+        // A cell called by what it holds: 9 "1850" for the field B3 = "1850".
+        if (at.IsField && Spoken.Compact(at.Value ?? "") is { Length: > 0 } held && (held == wanted || wanted.Length >= 4 && held.StartsWith(wanted, StringComparison.Ordinal))) return (at, null);
+        return (null, $"control {n} is called \"{Words.Cut(at.Label, 60)}\", not \"{Words.Cut(label, 60)}\", so it was not clicked");
     }
+
+    /// <summary>
+    /// "Tell Mia ...", and the box on screen says "Message general": the name of the person the owner said, when the list shows them
+    /// as somebody else. Null: nothing speaks against writing there.
+    /// </summary>
+    public static string? SomebodyElse(Control box, ScreenState seen, string request)
+    {
+        if (!box.IsField || Writes().Match(box.Label) is not { Success: true } m) return null;
+        var said = Spoken.Tokens(request).ToHashSet();
+        int Said(string name) => Spoken.Tokens(name).TakeWhile(said.Contains).Count();
+        var best = seen.Controls.Where(c => c.Role is "treeitem" or "listitem" or "row" && c.Label.Length > 2 && char.IsUpper(c.Label[0])).MaxBy(c => Said(c.Label));
+        if (best is null || Said(best.Label) <= Said(m.Groups[1].Value)) return null;
+        // Sam Miller for Sam Ortiz. When both were named ("tell Sam. No, tell Mia"), Claude knows better who is meant.
+        return Said(m.Groups[1].Value) == 0 || Spoken.Tokens(best.Label)[0] == Spoken.Tokens(m.Groups[1].Value)[0] ? best.Label : null;
+    }
+
+    [GeneratedRegex(@"^(?:message|write to|send (?:a )?message to|type a message to|chat with)\s+(.+)$", RegexOptions.IgnoreCase)] private static partial Regex Writes();
 
     /// <summary>Whether the window in front is the one a step was meant to bring there.</summary>
     public static bool Arrived(Step step, ScreenState planned, ScreenState before, ScreenState now)
@@ -90,6 +111,11 @@ internal static class Aim
         return Ways(now).Any(w => !known.Contains(w)) && now.Controls.Count(c => c.Role == "button") > 1;
     }
 
+    /// <summary>Claude would be told the very same list again.</summary>
+    public static bool Same(ScreenState a, ScreenState b) =>
+        ReferenceEquals(a, b) || a.Handle == b.Handle && a.App == b.App && a.Title == b.Title && a.Url == b.Url && a.Selection == b.Selection && a.Blocked == b.Blocked && a.Partial == b.Partial
+        && a.Controls.SequenceEqual(b.Controls) && a.Windows.SequenceEqual(b.Windows);
+
     /// <summary>One number for how a screen looks, to notice when nothing changes.</summary>
     public static int Looks(ScreenState s)
     {
@@ -118,7 +144,7 @@ internal static class Effects
         Step.Write => Effect.Small,
         Step.Click { Kind: ClickKind.Single } when target is not null && (target.IsField || target.Role is "checkbox" or "radio" or "switch") => Effect.Small,
         Step.Key k when Harmless(k.Keys) => Effect.Small,
-        Step.Volume or Step.Media or Step.Brightness or Step.Copy or Step.Clipboard or Step.Find or Step.Weather or Step.Timer or Step.Remind
+        Step.Volume or Step.Media or Step.Brightness or Step.Copy or Step.Clipboard or Step.Find or Step.Search or Step.Calc or Step.Weather or Step.Timer or Step.Remind or Step.Cancel
             or Step.Stage or Step.Put or Step.System { What: "screenshot" } or Step.Scene { Act: SceneAct.Save or SceneAct.Delete or SceneAct.List } => Effect.None,
         _ => Effect.Large,
     };

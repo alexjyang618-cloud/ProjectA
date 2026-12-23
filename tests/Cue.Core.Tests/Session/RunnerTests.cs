@@ -100,7 +100,7 @@ public class RunnerTests
         rig.Pc.Screen = Mail("Invoice", "Lunch", "News");
         rig.Pc.OnStep = (s, seen) => { if (s is Step.Click { N: 2 }) rig.Pc.Screen = Mail("Lunch", "News", "Old one"); return StepResult.Did("ok"); };
         // Archive the first, then the third. The list moved up in between.
-        rig.Brain.Then(new Step.Click(2, "Archive"), new Step.Click(6, "Archive")).Then(new Step.Click(4, "Archive"));
+        rig.Brain.Then(new Step.Click(2, "Archive"), new Step.Click(6, "Archive")).Then(new Step.Click(4, "Archive"), new Step.Done());
         await rig.Ask("archive the invoice and the news");
         Assert.Equal([new Step.Click(2, "Archive"), new Step.Click(4, "Archive")], rig.Pc.Steps);
         Assert.Equal(2, rig.Prompt.Turns.Count);
@@ -194,7 +194,7 @@ public class RunnerTests
         rig.Brain.Then(new Step.Click(3, "Delete all"), Save).Then(new Step.Done());
         await rig.Ask(Long);
         Assert.Empty(rig.Pc.Did);
-        Assert.Contains(rig.FactsOf(1), f => f.Contains("another name"));
+        Assert.Contains(rig.FactsOf(1), f => f == "did not work: control 3 is called \"Cancel\", not \"Delete all\", so it was not clicked");
     }
 
     [Fact]
@@ -290,7 +290,7 @@ public class RunnerTests
     {
         using var rig = new Rig();
         rig.Pc.OnStep = (s, _) => StepResult.Did("found", s is Step.Find ? "a.txt" : null);
-        rig.Brain.Then(new Step.Find("a")).Then(new Step.Hard()).Then(new BrainException(BrainState.Broken, "x")).Then(new Step.Done());
+        rig.Brain.Then(new Step.Find("a")).Then(new Step.Hard()).Then(new Step.Note("n"), new BrainException(BrainState.Broken, "x")).Then(new Step.Done());
         await rig.Ask(Long);
         Assert.Equal("a.txt", rig.Prompt.Turns[1].Results.Single().Data);
         Assert.Equal("a.txt", rig.Prompt.Turns[2].Results.Single().Data);
@@ -488,7 +488,7 @@ public class RunnerTests
         Assert.True(rig.Prompt.Turns[1].First);
 
         using var twice = new Rig();
-        twice.Brain.Then(new BrainException(BrainState.Broken, "Claude stopped.")).Then(new BrainException(BrainState.Broken, "Claude stopped again."));
+        twice.Brain.Then(new Step.Type(2, "Sam"), new BrainException(BrainState.Broken, "Claude stopped.")).Then(new BrainException(BrainState.Broken, "Claude stopped again."));
         await twice.Ask(Long);
         Assert.Equal("Claude stopped again.", twice.Stage.Now.Line);
     }

@@ -324,6 +324,9 @@ internal static partial class Spoken
         return days switch { 0 => $"at {time}", 1 => $"tomorrow at {time}", < 7 and > 0 => $"on {at.DayOfWeek} at {time}", _ => $"on {at.ToString("MMMM d", CultureInfo.InvariantCulture)} at {time}" };
     }
 
+    /// <summary>"every weekday", or nothing for a single time.</summary>
+    public static string Say(Repeat every) => every switch { Repeat.Daily => "every day", Repeat.Weekdays => "every weekday", Repeat.Weekly => "every week", Repeat.Monthly => "every month", _ => "" };
+
     public static string Upper(string s) => s.Length == 0 ? s : char.ToUpper(s[0], CultureInfo.CurrentCulture) + s[1..];
 
     [GeneratedRegex(@"\s+")] private static partial Regex Space();

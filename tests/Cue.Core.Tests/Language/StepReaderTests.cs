@@ -113,8 +113,13 @@ public class StepReaderTests
         Assert.Empty((await Read("click \"Save the file now\"")).Steps);
         Assert.Empty((await Read("scroll sideways a bit")).Steps.OfType<Step.Scroll>());
         Assert.Empty((await Read("Okay")).Steps);
-        // With one real step the prose stays prose.
-        Assert.Equal<Step>([new Step.Done()], (await Read("I have done what you asked for.", "done")).Steps);
+        // With one real step the prose stays prose. With nothing but "done" it was the answer.
+        Assert.Equal<Step>([new Step.Click(3, null), new Step.Done()], (await Read("I click the third one.", "click 3", "done")).Steps);
+        Assert.Equal<Step>([new Step.Say("I can't control lights from this PC."), new Step.Done()], (await Read("I can't control lights from this PC.", "", "done")).Steps);
+        // A plan is no answer either: "had no line that is a step" makes Claude do it.
+        Assert.Empty((await Read("I need to see Mia's messages first, so I'll open them.")).Steps);
+        Assert.Empty((await Read("I'd open the event and change its start time.", "", "I'd need to see its editor before changing it, so the next step would be to click it.")).Steps);
+        Assert.Equal<Step>([new Step.Say("It isn't installed, so I'll tell you that instead.")], (await Read("It isn't installed, so I'll tell you that instead.")).Steps);
     }
 
     [Fact]

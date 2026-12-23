@@ -21,13 +21,13 @@ public class ConductorTests
         using var rig = new Rig();
         rig.Brain.Then(Save, new Step.Say("Saved."), new Step.Done());
         rig.Keys.Down();
-        rig.Ears.Hear("save the");
-        Assert.Equal("save the", rig.Stage.Now.Heard);
-        rig.Ears.Words = "save the document";
+        rig.Ears.Hear("save this file");
+        Assert.Equal("save this file", rig.Stage.Now.Heard);
+        rig.Ears.Words = "save this file and tell me";
         rig.Keys.Up();
         await rig.Until(() => rig.Stage.Now is { Mode: Mode.Answer, Line: "Saved." } && !rig.Conductor.Busy);
         Assert.Equal([Save], rig.Pc.Steps);
-        Assert.Equal("save the document", rig.Prompt.Turns.Single().Request);
+        Assert.Equal("save this file and tell me", rig.Prompt.Turns.Single().Request);
         Assert.Contains("Saved.", rig.Stage.Said);
         Assert.False(rig.Keys.Acting);
         Assert.Contains("said: Saved.", rig.Conductor.Recent.All.Single().Outcome);
@@ -183,8 +183,173 @@ public class ConductorTests
         Assert.Contains("the owner stopped it", rig.Conductor.Recent.All.Single().Outcome);
     }
 
+    [Theory]
+    [InlineData("okay")]
+    [InlineData("Thank you!")]
+    [InlineData("okay, great")]
+    public async Task A_nod_does_not_stop_the_running_request(string words)
+    {
+        using var rig = new Rig();
+        var go = new TaskCompletionSource();
+        rig.Brain.Then(new Step.Click(1, "Save"), go.Task, new Step.Click(5, "Send"), new Step.Done());
+        rig.Speak("please do the thing with the notes");
+        await rig.Until(() => rig.Pc.Did.Count == 1);
+        rig.Speak(words);
+        await rig.Until(() => rig.Stage.Now.Mode != Mode.Listening && rig.Ears.Calls.Count(c => c == "stop") == 2);
+        go.SetResult();
+        await rig.Until(() => !rig.Conductor.Busy);
+        Assert.Equal(2, rig.Pc.Did.Count);
+        Assert.Single(rig.Prompt.Turns);
+    }
+
+    [Theory]
+    [InlineData("wait")]
+    [InlineData("No, no, no!")]
+    [InlineData("hold on")]
+    public async Task Wait_and_no_stop_only_what_runs(string words)
+    {
+        using var rig = new Rig();
+        rig.Brain.Then(new Step.Click(1, "Save"), new TaskCompletionSource().Task);
+        rig.Speak("please do the thing with the notes");
+        await rig.Until(() => rig.Pc.Did.Count == 1);
+        rig.Speak(words);
+        await rig.Until(() => !rig.Conductor.Busy);
+        Assert.Equal("Stopped.", rig.Stage.Now.Line);
+        Assert.Single(rig.Prompt.Turns);
+        // With nothing to stop, Claude finds out what is meant.
+        Assert.False(Cue.Core.Session.Router.IsStop(words));
+    }
+
     [Fact]
-    public async Task Something_new_replaces_the_old_request_which_is_told_as_history()
+    public async Task Okay_is_an_answer_after_a_question_and_nothing_otherwise()
+    {
+        using var rig = new Rig();
+        rig.Brain.Then(new Step.Say("Photoshop is not installed. Shall I open Paint?"));
+        await rig.Ask("open photoshop for me");
+        rig.Speak("thanks");
+        await rig.Until(() => rig.Prompt.Turns.Count == 2 || rig.Stage.Now.Mode == Mode.Hidden);
+        Assert.Equal(2, rig.Prompt.Turns.Count);
+        await rig.Until(() => !rig.Conductor.Busy);
+        rig.Brain.Then(new Step.Say("There."));
+        await rig.Ask("open paint and maximize it");
+        rig.Speak("okay");
+        await rig.Until(() => rig.Stage.Now.Mode == Mode.Hidden, stepMs: 0);
+        Assert.Equal(3, rig.Prompt.Turns.Count);
+    }
+
+    [Fact]
+    public async Task Copy_that_after_an_answer_copies_the_answer()
+    {
+        using var rig = new Rig();
+        rig.Brain.Then(new Step.Say("In short: trees."), new Step.Card("**Trees** cool cities."));
+        await rig.Ask("what is my thesis about in short");
+        rig.Ears.Words = "copy that"; rig.Keys.Down(); rig.Keys.Up();
+        await rig.Until(() => rig.Pc.Steps.Count == 1);
+        Assert.Equal(new Step.Copy("**Trees** cool cities."), rig.Pc.Steps[0]);
+        rig.Time.Advance(TimeSpan.FromMinutes(5));
+        rig.Speak("copy that");
+        await rig.Until(() => rig.Pc.Steps.Count == 2);
+        Assert.Equal(new Step.Key(["ctrl", "c"]), rig.Pc.Steps[1]);
+    }
+
+    [Fact]
+    public async Task Words_that_sound_like_a_search_load_the_searcher_once()
+    {
+        using var rig = new Rig();
+        rig.Keys.Down();
+        rig.Ears.Hear("how");
+        await Rig.Calm();
+        Assert.Equal(0, rig.Brain.Searchers);
+        rig.Ears.Hear("how much is a kilo");
+        rig.Ears.Hear("how much is a kilo of saffron");
+        await rig.Until(() => rig.Brain.Searchers == 1, stepMs: 0);
+        await Rig.Calm();
+        Assert.Equal(1, rig.Brain.Searchers);
+    }
+
+    // ---- listening for a reply ----
+
+    private static async Task<Rig> Tapped(params object[] answer)
+    {
+        var rig = new Rig();
+        rig.Brain.Then(answer);
+        rig.Keys.Down(); rig.Keys.Tap();
+        await rig.Until(() => rig.Ears.Calls.Contains("start hands-free"), stepMs: 0);
+        rig.Ears.Finish("open photoshop for me please");
+        return rig;
+    }
+
+    [Fact]
+    public async Task A_question_to_an_owner_who_tapped_opens_the_microphone_once_the_voice_is_silent()
+    {
+        using var rig = await Tapped(new Step.Say("It is not installed. Shall I open Paint?"));
+        await rig.Until(() => !rig.Conductor.Busy && rig.Stage.Said.Count == 1);
+        Assert.Single(rig.Ears.Calls, "start hands-free");
+        rig.Stage.Silent();
+        await rig.Until(() => rig.Ears.Calls.Count(c => c == "start hands-free") == 2, stepMs: 0);
+        Assert.Equal((Mode.Listening, "It is not installed. Shall I open Paint?"), (rig.Stage.Now.Mode, rig.Stage.Now.Line));
+        rig.Brain.Then(new Step.Open("Paint"), new Step.Done());
+        rig.Ears.Finish("yes please");
+        await rig.Until(() => rig.Pc.Steps.Count == 1);
+        Assert.Contains("Shall I open Paint?", rig.Prompt.Turns[1].Recent.Single().Outcome);
+    }
+
+    [Fact]
+    public async Task Nobody_answers_and_the_words_come_back_for_a_moment()
+    {
+        using var rig = await Tapped(new Step.Say("Shall I open Paint?"));
+        await rig.Until(() => !rig.Conductor.Busy && rig.Stage.Said.Count == 1);
+        rig.Stage.Silent();
+        await rig.Until(() => rig.Stage.Now.Mode == Mode.Listening, stepMs: 0);
+        rig.Ears.Finish("");
+        Assert.Equal((Mode.Answer, "Shall I open Paint?"), (rig.Stage.Now.Mode, rig.Stage.Now.Line));
+        await rig.Until(() => rig.Stage.Now.Mode == Mode.Hidden, stepMs: 50);
+        rig.Stage.Silent();
+        await Rig.Calm();
+        Assert.Equal(Mode.Hidden, rig.Stage.Now.Mode);
+    }
+
+    [Fact]
+    public async Task An_open_question_in_the_middle_is_answered_the_same_way()
+    {
+        using var rig = await Tapped(new Step.Ask("Sam Miller or Sam Ortiz?"));
+        await rig.Until(() => rig.Stage.Now.Mode == Mode.Asking && rig.Stage.Said.Count == 1);
+        rig.Stage.Silent();
+        await rig.Until(() => rig.Ears.Calls.Count(c => c == "start hands-free") == 2, stepMs: 0);
+        rig.Ears.Finish("Sam Ortiz");
+        await rig.Until(() => !rig.Conductor.Busy);
+        Assert.Equal("Sam Ortiz", rig.Prompt.Turns[1].Results.Single().Data);
+    }
+
+    [Fact]
+    public async Task The_microphone_stays_shut_before_a_risky_step_after_a_held_key_and_after_a_plain_answer()
+    {
+        using var risky = new Rig();
+        risky.Safety.Rule = (s, _, _) => s is Step.Click ? new Verdict(Ruling.Ask, "Send it?") : Verdict.Allow;
+        risky.Brain.Then(new Step.Click(5, "Send"));
+        risky.Keys.Down(); risky.Keys.Tap();
+        risky.Ears.Finish("send this to everyone now");
+        await risky.Until(() => risky.Stage.Now.Mode == Mode.Asking && risky.Stage.Said.Count == 1);
+        risky.Stage.Silent();
+        await Rig.Calm();
+        Assert.Equal(Mode.Asking, risky.Stage.Now.Mode);
+
+        using var held = new Rig();
+        held.Brain.Then(new Step.Say("Shall I open Paint?"));
+        await held.Ask("open photoshop for me please");
+        held.Stage.Silent();
+        await Rig.Calm();
+        Assert.DoesNotContain("start hands-free", held.Ears.Calls);
+
+        using var plain = await Tapped(new Step.Say("It is open."));
+        await plain.Until(() => !plain.Conductor.Busy && plain.Stage.Said.Count == 1);
+        plain.Stage.Silent();
+        await Rig.Calm();
+        Assert.Single(plain.Ears.Calls, "start hands-free");
+    }
+
+    [Fact]
+    public async Task A_correction_stops_the_request_and_is_read_together_with_it()
     {
         using var rig = new Rig();
         rig.Pc.Hold = new();
@@ -195,9 +360,89 @@ public class ConductorTests
         rig.Speak("actually write hello instead");
         await rig.Until(() => rig.Stage.Now.Line == "Hello.");
         Assert.Equal(2, rig.Prompt.Turns.Count);
-        Assert.Equal("save it under a new name", rig.Prompt.Turns[1].Recent.Single().Request);
-        Assert.Contains("something new", rig.Prompt.Turns[1].Recent.Single().Outcome);
+        Assert.Equal("save it under a new name. Actually write hello instead", rig.Prompt.Turns[1].Request);
+        Assert.Empty(rig.Prompt.Turns[1].Recent);
         Assert.Single(rig.Pc.Started);
+    }
+
+    [Fact]
+    public async Task A_plain_command_that_corrects_replaces_the_request_which_is_told_as_history()
+    {
+        using var rig = new Rig();
+        rig.Brain.Then(new Step.Click(1, "Save"), new TaskCompletionSource().Task).Then(new Step.Done());
+        rig.Speak("save it under a new name");
+        await rig.Until(() => rig.Pc.Did.Count == 1);
+        rig.Speak("no, open spotify");
+        await rig.Until(() => rig.Pc.Steps.Contains(new Step.Open("Spotify")) && !rig.Conductor.Busy);
+        Assert.Single(rig.Prompt.Turns);
+        await rig.Ask("and what did you do before that");
+        Assert.Equal("did click; the owner said something new, so it stopped there", rig.Prompt.Turns[1].Recent[0].Outcome);
+    }
+
+    [Fact]
+    public async Task Something_more_is_done_together_with_what_is_unfinished()
+    {
+        using var rig = new Rig();
+        rig.Brain.Then(new Step.Click(1, "Save"), new TaskCompletionSource().Task).Then(new Step.Type(2, "x"), new Step.Done());
+        rig.Speak("tell Mia that I am on my way.");
+        await rig.Until(() => rig.Pc.Did.Count == 1);
+        rig.Speak("and open my calendar after that");
+        await rig.Until(() => rig.Pc.Did.Count == 2 && !rig.Conductor.Busy);
+        var second = rig.Prompt.Turns[1];
+        Assert.Equal("tell Mia that I am on my way. And open my calendar after that", second.Request);
+        // It knows what is done, and there is no half request in the history.
+        Assert.Equal(["did click"], second.Done);
+        Assert.Empty(second.Recent);
+        Assert.Equal(second.Request, rig.Conductor.Recent.All.Single().Request);
+        Assert.Equal(["Clicked “Save”", "Typed into “Name”"], rig.Stage.Shows.Last(s => s.Trail.Count > 0).Trail);
+    }
+
+    [Fact]
+    public async Task What_only_waits_for_its_last_word_is_finished_and_not_done_twice()
+    {
+        using var rig = new Rig();
+        rig.Brain.Then(new Step.Click(5, "Send")).Then(new TaskCompletionSource().Task).Then(new Step.Done());
+        rig.Speak("tell Mia that I am on my way.");
+        await rig.Until(() => rig.Prompt.Turns.Count == 2);
+        rig.Speak("and open my calendar after that");
+        await rig.Until(() => rig.Prompt.Turns.Count == 3 && !rig.Conductor.Busy);
+        Assert.Equal("and open my calendar after that", rig.Prompt.Turns[2].Request);
+        Assert.Equal("did click", rig.Prompt.Turns[2].Recent.Single().Outcome);
+    }
+
+    [Fact]
+    public async Task A_person_was_only_picked_so_the_message_is_still_to_come()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = Screens.Of("Slack", "slack.exe", 100, "general", ("treeitem", "Mia Torres"), ("textarea", "Message Mia Torres"));
+        rig.Brain.Then(new Step.Click(1, "Mia Torres")).Then(new TaskCompletionSource().Task).Then(new Step.Type(2, "On my way."), new Step.Done());
+        rig.Speak("tell Mia that I am on my way.");
+        await rig.Until(() => rig.Prompt.Turns.Count == 2);
+        rig.Speak("and open my calendar after that");
+        await rig.Until(() => rig.Prompt.Turns.Count == 3 && !rig.Conductor.Busy);
+        Assert.Equal("tell Mia that I am on my way. And open my calendar after that", rig.Prompt.Turns[2].Request);
+    }
+
+    [Fact]
+    public async Task A_plain_command_meanwhile_does_not_disturb_the_request()
+    {
+        using var rig = new Rig();
+        var go = new TaskCompletionSource();
+        rig.Brain.Then(new Step.Click(1, "Save"), go.Task, new Step.Click(5, "Send"), new Step.Done());
+        rig.Speak("tell Mia that I am on my way.");
+        await rig.Until(() => rig.Pc.Did.Count == 1);
+        rig.Speak("volume twenty");
+        await rig.Until(() => rig.Stage.Toasts.Count == 1);
+        Assert.Equal(("Cue", "Volume 20%"), rig.Stage.Toasts.Single());
+        rig.Speak("set a timer for ten minutes");
+        await rig.Until(() => rig.Conductor.Timers.All.Count == 1);
+        rig.Speak("what time is it");
+        await rig.Until(() => rig.Stage.Said.Any(s => s.StartsWith("It is 2:")));
+        Assert.True(rig.Conductor.Busy);
+        go.SetResult();
+        await rig.Until(() => !rig.Conductor.Busy);
+        Assert.Equal(3, rig.Pc.Did.Count);
+        Assert.Single(rig.Prompt.Turns);
     }
 
     [Fact]
@@ -524,7 +769,7 @@ public class ConductorTests
                 case "esc": rig.Keys.Esc(); break;
                 case "stop": rig.Speak("stop"); break;
                 case "touch": if (rig.Keys.Acting) rig.Keys.Touch(); else rig.Keys.Esc(); break;
-                case "new": rig.Speak("volume ten"); break;
+                case "new": rig.Speak("no, volume ten"); break;
                 case "dispose": rig.Conductor.Dispose(); break;
             }
             await rig.Until(() => !rig.Conductor.Busy, $"{how} at {point}");
