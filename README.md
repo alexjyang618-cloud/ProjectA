@@ -8,11 +8,13 @@ Cue opens apps, writes and sends mail, clicks through pages, finds files, answer
 
 You need Windows 11 (or 10), about 2 GB of free disk space, and a Claude plan.
 
-1. Download `Cue-win-x64` from the newest green run on the [Actions page](../../actions/workflows/windows.yml) and unzip it anywhere, for example to `C:\Users\you\Apps\Cue`.
+1. Download `Cue-win-x64` from the newest run on the [Actions page](../../actions/workflows/windows.yml) and unzip it. Your Downloads folder is fine: at the end of the welcome Cue puts a copy into your programs folder (`%LOCALAPPDATA%\Programs\Cue`) and itself into the Start menu.
 2. Start `Cue.exe`. Windows may warn about an unknown publisher, because the program is not signed: choose **More info**, then **Run anyway**.
 3. The welcome window checks Claude Code, your microphone and the speech model (a 760 MB download, once). If Claude Code is missing or signed out, it says what to do.
 
 After that Cue sits by the clock. Settings has a switch to start it with Windows.
+
+To update, download the new zip, unzip it and start the new `Cue.exe`: it takes over from the old one. To remove Cue, quit it and delete `%LOCALAPPDATA%\Programs\Cue`, `%LOCALAPPDATA%\Cue` and `%APPDATA%\Cue` (the last one holds your scenes and settings).
 
 ## Use it
 
@@ -34,11 +36,12 @@ Things to say:
 
 ### Scenes
 
-A scene is a set of windows with their files, pages, places, volume and look.
+A scene is a set of windows with their files, pages, tabs and places, and a note of where you stopped.
 
 - Arrange your windows and say **"save this as thesis"**.
 - **"Open my thesis scene"** brings everything back to its place, and the title card says where you left off.
-- **"That's a wrap"** saves where you are and clears the desk.
+- **"That's a wrap"** saves where you are and clears the desk. If you just close the lid, Cue has kept the scene up to date all the same.
+- **"What was I doing in thesis?"** and **"Which scenes do I have?"** are answered from its notes.
 - **"Set me up to plan a trip to Lisbon"** builds a new scene from nothing.
 
 ## What it costs
@@ -55,7 +58,7 @@ The log (Settings, This PC) holds what happened and how long it took. It never h
 
 - Speech recognition is English only.
 - Windows does not let Cue control programs that run as administrator.
-- Apps that draw their own content (the page inside Google Docs, for example) show Cue little text. It can take a picture instead, which is slower.
+- Apps that draw their own content (the page inside Google Docs, for example) show Cue little text. It can read what is selected there, or take a picture, which is slower.
 - Cue keeps the speech model in memory: expect about 1 GB while it runs.
 
 ## Build it
@@ -65,7 +68,7 @@ With the .NET 10 SDK:
 ```
 dotnet build Cue.slnx -c Release
 dotnet test tests/Cue.Core.Tests -c Release
-dotnet publish src/Cue.App -c Release -r win-x64 --self-contained true -o out/Cue
+dotnet publish src/Cue.App -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -o out/Cue
 ```
 
 `tests/Cue.WindowsCheck` drives the real parts on a real desktop, and `tests/Cue.Evals` asks real Claude to use a pretend one. [How it is built](docs/ARCHITECTURE.md), [what was measured](docs/MEASUREMENTS.md), [how it looks and why](docs/DESIGN.md), [credits](NOTICES.md).

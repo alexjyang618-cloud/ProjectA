@@ -135,7 +135,9 @@ public sealed partial class Safety : ISafety
             case Step.Run r: return Run(r.Command);
             case Step.System { What: "emptybin" }: return Ask("Empty the Recycle Bin? Everything in it is gone for good.");
             case Step.Scene { Act: SceneAct.Delete } s: return Ask($"Delete the scene “{Clean.Line(s.Name, 60)}”? The windows and files stay.");
-            // Wrapping up minimises. It closes nothing, so nothing can be lost and there is no question.
+            // Wrapping up only minimises, unless the owner says "close". What looks unsaved is named; each of those windows asks for itself too.
+            case Step.Scene { Act: SceneAct.Wrap } s when MeansClose(request):
+                return Ask($"Wrap up {(s.Name.Length > 0 ? $"“{Shown(s.Name)}”" : "this scene")} and close its windows?", seen.Windows.Where(w => Unsaved(w.Title)).Select(w => Shown(w.Title)).ToList() is { Count: > 0 } open ? "This looks like it is not saved:\n" + string.Join('\n', open) : null);
 
             case Step.Clipboard when !copied && !ClipboardWords().IsMatch(request): return Ask("Let Claude read what you copied last?");
             case Step.Copy c when ShellRules.Refuse(c.Text) is not null: return Ask("Put this command on the clipboard? It could do harm when it is run.", Clean.Shown(c.Text));
@@ -725,6 +727,9 @@ public sealed partial class Safety : ISafety
     [GeneratedRegex(@"\b(?:remind\w*|reminder|alarm|wake|timer|don'?t let me forget|don'?t forget|in \w+ (?:minutes?|hours?)|erinner\w*|weck\w*|rappel\w*|recuérd\w*|recordatorio|ricorda\w*|herinner\w*)\b", RegexOptions.IgnoreCase)] private static partial Regex RemindWords();
     [GeneratedRegex(@"^\s*[*●•⚫]|\*\s*(?:[-–—|]|$)|^\*?(?:untitled|unbenannt|ohne titel|sans titre|sin titulo|sin título|senza nome|senza titolo|sem titulo|sem título|naamloos|namnlös|ikke navngivet|bez tytułu)\b|^(?:document|dokument|documento|book|mappe|classeur|libro|cartel|presentation|präsentation|présentation|presentación|presentazione|drawing)\d+\s*(?:[-–—]|$)|\((?:modified|unsaved|not saved|geändert|nicht gespeichert|modifié|modificado|modificato)\)|\[(?:modified|\+|unsaved)\]|\bunsaved\b|[-–—] edited\b", RegexOptions.IgnoreCase)] private static partial Regex UnsavedTitle();
     [GeneratedRegex(@"^(?:close|schliessen|fermer|cerrar|fechar|chiudi|sluiten|stang|luk|lukk|sulje|zamknij|zavrit)\b")] private static partial Regex CloseName();
+    /// <summary>The owner wants windows closed, not only out of the way. A wrap then asks first.</summary>
+    internal static bool MeansClose(string request) => CloseWords().IsMatch(request);
+    [GeneratedRegex(@"\b(?:close|quit|exit|shut|kill|schlie(?:ß|ss)|ferme|cierra|chiud|fecha|sluit|stäng|luk)", RegexOptions.IgnoreCase)] private static partial Regex CloseWords();
     [GeneratedRegex(@"\b(?:cop(?:y|ied)|clipboard|paste|pasted|kopier\w*|zwischenablage|presse.papiers|copi\w+|portapapeles|appunti|klembord|gekopieerd)\b", RegexOptions.IgnoreCase)] private static partial Regex ClipboardWords();
     [GeneratedRegex(@"\b(?:trash|recycle bin|bin|papierkorb|corbeille|papelera|cestino|lixeira|prullenbak|papperskorgen|papirkurv|roskakori|kosz)\b")] private static partial Regex BinName();
     [GeneratedRegex(@"^\s*[=+@-]\s*(?:cmd|msexcel|powershell|rundll32)\s*\||\b(?:webservice|importxml|importdata|importhtml|importfeed)\s*\(\s*""?https?:|^\s*(?:javascript|vbscript|data:text/html)[:,]", RegexOptions.IgnoreCase)] private static partial Regex FormulaOut();

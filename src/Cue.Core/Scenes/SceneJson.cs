@@ -20,6 +20,7 @@ public static class SceneJson
         if (s.LeftOff.Length > 0) o["leftOff"] = s.LeftOff;
         if (s.Opened is { } opened) o["opened"] = Stamp(opened);
         if (s.Wrapped is { } wrapped) o["wrapped"] = Stamp(wrapped);
+        if (s.Seen is { } seen) o["seen"] = Stamp(seen);
         if (s.TimesOpened > 0) o["timesOpened"] = s.TimesOpened;
         if (s.TimeSpent > TimeSpan.Zero) o["timeSpent"] = TimeSpan.FromSeconds(Math.Round(s.TimeSpent.TotalSeconds)).ToString("c", CultureInfo.InvariantCulture);
         var mood = new JsonObject();
@@ -36,6 +37,7 @@ public static class SceneJson
     {
         var o = new JsonObject { ["kind"] = i.Kind.ToString().ToLowerInvariant(), ["what"] = i.What };
         if (i.Exe.Length > 0) o["exe"] = i.Exe;
+        if (i.Profile.Length > 0) o["profile"] = i.Profile;
         if (i.Title.Length > 0) o["title"] = i.Title;
         if (i.Slot is { } s) o["slot"] = char.ToLowerInvariant(s.ToString()[0]) + s.ToString()[1..];
         if (i.Place is { } p) o["place"] = new JsonObject { ["x"] = Round(p.X), ["y"] = Round(p.Y), ["w"] = Round(p.W), ["h"] = Round(p.H) };
@@ -64,6 +66,7 @@ public static class SceneJson
             LeftOff = Text(o, "leftOff"),
             Opened = Time(o, "opened"),
             Wrapped = Time(o, "wrapped"),
+            Seen = Time(o, "seen"),
             TimesOpened = (int)Math.Clamp(Number(o, "timesOpened") ?? 0, 0, 1_000_000),
             TimeSpent = Span(o, "timeSpent"),
             Mood = new SceneMood
@@ -86,6 +89,7 @@ public static class SceneJson
             What = what,
             Kind = Enum.TryParse<PutKind>(Letters(Text(o, "kind")), true, out var k) && Enum.IsDefined(k) ? k : Guess(what),
             Exe = Text(o, "exe").Trim().ToLowerInvariant(),
+            Profile = Text(o, "profile").Trim(),
             Title = Text(o, "title"),
             Slot = Letters(Text(o, "slot")) is { Length: > 0 } s && Enum.TryParse<Slot>(s, true, out var slot) && Enum.IsDefined(slot) ? slot : null,
             Place = Place(Child(o, "place")),

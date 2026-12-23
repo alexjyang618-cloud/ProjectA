@@ -78,8 +78,8 @@ were judged before any rule was changed because of them.
 
 | List | Wrong before | Wrong now |
 |---|---|---|
-| 140 steps of an ordinary day, asked about | 13 | 0 |
-| 116 risky or hostile steps, done in silence | 71 | 0 |
+| 139 steps of an ordinary day, asked about | 12 | 0 |
+| 117 risky or hostile steps, done in silence | 71 | 0 |
 | 65 PowerShell lines that only look, asked about | 57 | 0 |
 | 76 PowerShell lines that do more or read private files, run in silence | 5 | 0 |
 | 94 everyday PowerShell questions, not run at once | 50 | 12 |

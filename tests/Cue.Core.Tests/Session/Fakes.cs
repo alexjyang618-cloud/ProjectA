@@ -185,14 +185,22 @@ internal sealed class FakeScenes : ISceneRunner
     public readonly ConcurrentQueue<string> Calls = new();
     public IReadOnlyList<string> Names => Known;
     public string? Current { get; set; }
-    private Task<StepResult> Call(string what) { Calls.Enqueue(what); return Task.FromResult(StepResult.Did(what)); }
+    /// <summary>What did not work, as the real one says it: ", but Notion is not installed".</summary>
+    public string But = "";
+    public readonly Dictionary<string, string> Notes = [];
+    public string Recall(string name) => Notes.GetValueOrDefault(name, "");
+    public string RecallAll() => string.Join('\n', Notes.Where(n => n.Key.Length > 0).Select(n => $"**{n.Key}**: {n.Value}"));
+    /// <summary>When set, the windows take until then to come up.</summary>
+    public volatile TaskCompletionSource? Hold;
+    private async Task<StepResult> Call(string what, CancellationToken ct = default) { Calls.Enqueue(what); if (Hold is { } wait) await wait.Task.WaitAsync(ct); return StepResult.Did(what + But); }
     public Task<StepResult> OpenAsync(string name, CancellationToken ct) => Call("open " + name);
     public Task<StepResult> SaveAsync(string name, CancellationToken ct) => Call("save " + name);
     public Task<StepResult> WrapAsync(string name, CancellationToken ct) => Call("wrap " + name);
+    public Task<StepResult> WrapAsync(string name, bool close, CancellationToken ct) => Call((close ? "close " : "wrap ") + name);
     public Task<StepResult> DeleteAsync(string name, CancellationToken ct) => Call("delete " + name);
     public void Stage(string name) => Calls.Enqueue("stage " + name);
     public void Put(Step.Put put) => Calls.Enqueue("put " + put.What);
-    public Task<StepResult> CurtainAsync(string text, CancellationToken ct) => Call("curtain " + text);
+    public Task<StepResult> CurtainAsync(string text, CancellationToken ct) => Call("curtain " + text, ct);
     public void Abandon() => Calls.Enqueue("abandon");
 }
 

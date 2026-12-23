@@ -70,8 +70,13 @@ public static class PcChecks
         using var second = NewShell(outDir, "pc-index");
         var cached = second.Apps.Count; var load = clock.ElapsedMilliseconds;
         await File.WriteAllLinesAsync(Path.Combine(outDir, "pc-apps.txt"), first.Apps);
-        var ok = first.Apps.Any(a => a.Contains("Notepad", StringComparison.OrdinalIgnoreCase)) && first.Apps.Contains("File Explorer") && cached == first.Apps.Count;
-        return (ok, $"{first.Apps.Count} names in {scan} ms, {cached} from the cache in {load} ms; first: {string.Join(", ", first.Apps.Take(8))}");
+        // Names of files instead of apps, second editions, toolkits and setup programs.
+        var junk = first.Apps.Where(a => a is "dfrgui" or "services" or "Magnify" or "LiveCaptions" or "Administrative Tools" || a.EndsWith("(WOW)", StringComparison.Ordinal) || a.EndsWith("(ARM64)", StringComparison.Ordinal)
+            || a.Contains("Cross Tools") || a.Contains("Uninstall") || a.Contains("Setup") || a.Contains("Software Development Kit")).ToList();
+        string[] wanted = ["Calculator", "Settings", "File Explorer", "Control Panel", "Task Manager", "Command Prompt", "Microsoft Edge", "Google Chrome"];
+        var missing = wanted.Except(first.Apps).ToList();
+        var ok = first.Apps.Any(a => a.Contains("Notepad", StringComparison.OrdinalIgnoreCase)) && missing.Count == 0 && junk.Count == 0 && cached == first.Apps.Count;
+        return (ok, $"{first.Apps.Count} names in {scan} ms, {cached} from the cache in {load} ms; missing: {string.Join(", ", missing)}; junk: {string.Join(", ", junk)}; first: {string.Join(", ", first.Apps.Take(12))}");
     }
 
     /// <summary>What an installer does: a new shortcut in the Start menu. It has to turn up by itself, and open with its arguments.</summary>
@@ -98,7 +103,8 @@ public static class PcChecks
             var r = await Do(shell, new Step.Open(name.ToLowerInvariant().Replace("quokka", "kwokka")));
             w = Desk.All().FirstOrDefault(h => !before.Contains(h));
             var named = w != 0 && await Desk.UntilAsync(() => PcNative.Title(w).Contains(name, StringComparison.OrdinalIgnoreCase), 4000, None);
-            return (r.Ok && named && Desk.InFront(w), $"noticed after {seen} ms; {r.Fact}; window {(w != 0 ? PcNative.Title(w) : "not there")}");
+            // The five seconds are on purpose: an installer writes several shortcuts, and one look after the last of them is enough.
+            return (r.Ok && named && Desk.InFront(w), $"noticed after {seen} ms, of which 5000 wait for the installer to finish; {r.Fact}; window {(w != 0 ? PcNative.Title(w) : "not there")}");
         }
         finally { File.Delete(link); await Close(w); }
     }
@@ -145,6 +151,183 @@ public static class PcChecks
             return (wrong.Count == 0, wrong.Count == 0 ? $"{note}; all {Enum.GetValues<Slot>().Length} slots exact on {work.W}x{work.H}" : string.Join("; ", wrong));
         }
         finally { await Close(pad); await Close(other); }
+    }
+
+    /// <summary>What a window is, for the notes.</summary>
+    private static string Describe(nint w) => w == 0 ? "nothing" : $"{Desk.ExeOf(w)} {PcNative.ClassName(w)} \"{Words.Short(PcNative.Title(w), 40)}\"";
+
+    /// <summary>
+    /// Explorer opens a window and takes the front once more when it has loaded. Whoever asked for another window in the meantime
+    /// must still get that one, and keep it.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> AFocusedWindowStaysInFront(string outDir)
+    {
+        using var shell = NewShell(outDir);
+        var (pad, note) = await Notepad(shell);
+        if (pad == 0) return (false, note);
+        var notes = new List<string>();
+        var lost = 0;
+        var before = Desk.All().ToHashSet();
+        try
+        {
+            for (int round = 1; round <= 5; round++)
+            {
+                await Do(shell, new Step.Open("new window of my documents folder"));
+                // At once, and in the middle of loading.
+                await Task.Delay((round - 1) * 60);
+                var seen = Seen();
+                var clock = Stopwatch.StartNew();
+                var focus = await Do(shell, new Step.Focus(NumberOf(seen, pad)), seen);
+                var took = clock.ElapsedMilliseconds;
+                clock.Restart();
+                var gone = await Desk.UntilAsync(() => !Desk.InFront(pad), 1200, None);
+                if (gone || !focus.Ok) lost++;
+                notes.Add($"{took} ms{(focus.Ok ? "" : " refused")}{(gone ? $", lost after {clock.ElapsedMilliseconds} ms to {Describe(Front())}" : "")}");
+            }
+            return (lost == 0, $"lost {lost} of 5: {string.Join("; ", notes)}");
+        }
+        finally { await Close(pad); foreach (var w in Desk.All().Where(w => !before.Contains(w))) await Close(w); }
+    }
+
+    /// <summary>Asked for twice, there is still one: folders, Windows' own folders, the Control Panel and apps.</summary>
+    public static async Task<(bool Ok, string Note)> AskingTwiceOpensOne(string outDir)
+    {
+        using var shell = NewShell(outDir);
+        await Names(shell);
+        var before = Desk.All().ToHashSet();
+        var notes = new List<string>();
+        var wrong = new List<string>();
+        try
+        {
+            foreach (var what in new[] { "downloads", "recycle bin", "this pc", "control panel", "notepad", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures) })
+            {
+                var clock = Stopwatch.StartNew();
+                var one = await Do(shell, new Step.Open(what));
+                var first = clock.ElapsedMilliseconds;
+                await Task.Delay(600);
+                var (window, count) = (Front(), Desk.All().Count);
+                clock.Restart();
+                var two = await Do(shell, new Step.Open(what));
+                notes.Add($"{one.Fact} in {first} ms, {two.Fact} in {clock.ElapsedMilliseconds} ms");
+                await Task.Delay(600);
+                if (!one.Ok || !two.Ok || Desk.All().Count != count || Front() != window) wrong.Add($"{what}: {count} windows, then {Desk.All().Count}, in front {Describe(Front())}");
+            }
+            // A new window is still to be had when it is asked for.
+            var had = Desk.All().Count;
+            var fresh = await Do(shell, new Step.Open("new window of downloads"));
+            await Task.Delay(600);
+            if (!fresh.Ok || Desk.All().Count != had + 1) wrong.Add($"no second Downloads window when asked: {fresh.Fact}");
+            return (wrong.Count == 0, (wrong.Count > 0 ? "WRONG: " + string.Join("; ", wrong) + ". " : "") + string.Join("; ", notes));
+        }
+        finally { foreach (var w in Desk.All().Where(w => !before.Contains(w))) await Close(w); }
+    }
+
+    /// <summary>What people open on their first day, by the words they use. What this machine lacks is left out and named.</summary>
+    public static async Task<(bool Ok, string Note)> OpensEverydayThings(string outDir)
+    {
+        using var shell = NewShell(outDir);
+        await Names(shell);
+        var before = Desk.All().ToHashSet();
+        List<string> notes = [], wrong = [], absent = [];
+        // What is said, the app it needs, and a word of the window's program, class or title.
+        foreach (var (said, app, sign) in new[]
+        {
+            ("calculator", "Calculator", "calc"), ("file explorer", "File Explorer", "CabinetWClass"), ("settings", "Settings", "ApplicationFrameWindow"), ("control panel", "Control Panel", "Control Panel"),
+            ("task manager", "Task Manager", "taskmgr"), ("command prompt", "Command Prompt", "Command Prompt|cmd|WindowsTerminal"), ("power shell", "Windows PowerShell", "PowerShell|WindowsTerminal"), ("paint", "Paint", "mspaint"),
+            ("snipping tool", "Snipping Tool", "snip"), ("my browser", "Microsoft Edge", "msedge|chrome|firefox"), ("incognito window", "Microsoft Edge", "msedge|chrome|firefox"),
+            ("word", "Word", "winword"), ("vs code", "Visual Studio Code", "code"),
+        })
+        {
+            if (!shell.Apps.Contains(app)) { absent.Add(app); continue; }
+            var clock = Stopwatch.StartNew();
+            var r = await Do(shell, new Step.Open(said));
+            var took = clock.ElapsedMilliseconds;
+            await Desk.UntilAsync(() => !before.Contains(Front()) && !Desk.IsShell(Front()), 1500, None);
+            var w = Front();
+            var signs = Describe(w);
+            notes.Add($"{said}: {r.Fact} in {took} ms");
+            if (!r.Ok || !sign.Split('|').Any(s => signs.Contains(s, StringComparison.OrdinalIgnoreCase))) wrong.Add($"{said}: in front is {signs} ({r.Fact})");
+            else if (took > 5500) wrong.Add($"{said} took {took} ms: its window was not recognised");
+            foreach (var mine in Desk.All().Where(x => !before.Contains(x))) await Close(mine);
+        }
+        return (wrong.Count == 0, (wrong.Count > 0 ? "WRONG: " + string.Join("; ", wrong) + ". " : "") + string.Join("; ", notes) + $"; not on this machine: {string.Join(", ", absent)}");
+    }
+
+    public static async Task<(bool Ok, string Note)> MinimizesAllAndComesBack(string outDir)
+    {
+        using var shell = NewShell(outDir);
+        var (pad, note) = await Notepad(shell);
+        if (pad == 0) return (false, note);
+        try
+        {
+            var seen = Seen();
+            var clock = Stopwatch.StartNew();
+            var all = await Do(shell, new Step.Minimize(null));
+            var down = await Desk.UntilAsync(() => Desk.All().All(PcNative.IsIconic), 2000, None);
+            var took = clock.ElapsedMilliseconds;
+            var twice = await Do(shell, new Step.Minimize(null));
+            var desk = await Do(shell, new Step.System("showdesktop"));
+            await Task.Delay(500);
+            var stillDown = Desk.All().All(PcNative.IsIconic);
+            var back = await Do(shell, new Step.Focus(NumberOf(seen, pad)), seen);
+            return (all.Ok && down && stillDown && back.Ok && Desk.InFront(pad) && !PcNative.IsIconic(pad), $"{all.Fact}, all down after {took} ms; {twice.Fact}; {desk.Fact}, still down: {stillDown}; {back.Fact}");
+        }
+        finally { await Close(pad); }
+    }
+
+    /// <summary>The keys and the mouse move that Cue sends to raise a window or press "play" must not count as the owner's, who stops Cue by typing.</summary>
+    public static async Task<(bool Ok, string Note)> OwnKeysDoNotStopCue(string outDir)
+    {
+        var ready = new TaskCompletionSource<System.Windows.Threading.Dispatcher>();
+        var thread = new Thread(() => { ready.SetResult(System.Windows.Threading.Dispatcher.CurrentDispatcher); System.Windows.Threading.Dispatcher.Run(); }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        var ui = await ready.Task;
+        try
+        {
+            using var keys = new Cue.App.Voice.Keys(ui, () => new Settings()) { Acting = true };
+            var took = 0;
+            keys.TookOver += () => Interlocked.Increment(ref took);
+            await Task.Delay(200);
+            PcNative.Nudge(); PcNative.Tap(0x12, 0xE8); PcNative.Tap(0xE8);
+            await Task.Delay(300);
+            return (took == 0, $"{took} of Cue's own keys were taken for the owner's");
+        }
+        finally { ui.InvokeShutdown(); }
+    }
+
+    /// <summary>
+    /// Safety judges the name in the step. A program that turns up under a harmless name, in Downloads of all places, must be named
+    /// and not started; a document with just that name opens.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> AFoundProgramIsNotStarted(string outDir)
+    {
+        using var shell = NewShell(outDir);
+        await Names(shell);
+        var mark = "quillwort" + Random.Shared.Next(1000, 9999);
+        var folder = PcNative.KnownFolder("374DE290-123F-4565-9164-39C4925E467B")!;
+        Directory.CreateDirectory(folder);
+        string program = Path.Combine(folder, mark + " tool.exe"), text = Path.Combine(folder, mark + " essay.txt");
+        File.Copy(Path.Combine(Environment.SystemDirectory, "charmap.exe"), program);
+        await File.WriteAllTextAsync(text, "made by a check of Cue");
+        var before = Desk.All().ToHashSet();
+        try
+        {
+            var byName = await Do(shell, new Step.Open(mark + " tool.exe"));
+            var byPath = await Do(shell, new Step.Open(Path.Combine(folder, mark + " tool")));
+            var spoken = await Do(shell, new Step.Open($"my {mark} tool"));
+            await Task.Delay(1500);
+            var started = Desk.All().Where(w => !before.Contains(w)).Select(Describe).ToList();
+            var told = new[] { byName, byPath, spoken }.All(r => !r.Ok && r.Data?.Contains(program, StringComparison.OrdinalIgnoreCase) == true);
+            var essay = await Do(shell, new Step.Open($"my {mark} essay"));
+            var shown = Desk.All().Any(w => !before.Contains(w) && PcNative.Title(w).Contains(mark + " essay", StringComparison.OrdinalIgnoreCase));
+            return (started.Count == 0 && told && essay.Ok && shown, $"started: {string.Join(", ", started)}; {byName.Fact}; {byPath.Fact}; {spoken.Fact}; paths given: {told}; {essay.Fact}, shown: {shown}");
+        }
+        finally
+        {
+            foreach (var w in Desk.All().Where(w => !before.Contains(w))) await Close(w);
+            File.Delete(program); File.Delete(text);
+        }
     }
 
     public static async Task<(bool Ok, string Note)> MinimizesAndClosesAWindow(string outDir)
@@ -261,22 +444,60 @@ public static class PcChecks
         finally { File.Delete(path); }
     }
 
-    /// <summary>Not a failure when the index is off (it is on servers); the note tells which way files are found on this machine.</summary>
+    /// <summary>
+    /// The Windows index alone, without the walk through the folders. It is off on servers, so on the build machine (and only there)
+    /// it is started first. Not a failure when there is none; the note tells.
+    /// </summary>
     public static async Task<(bool Ok, string Note)> SearchIndexAnswers(string outDir)
     {
-        var lines = new List<string>();
-        var sink = Log.Sink;
-        Log.Sink = l => { lock (lines) lines.Add(l); sink?.Invoke(l); };
+        using var shell = NewShell(outDir);
+        var clock = Stopwatch.StartNew();
+        var r = await Do(shell, new Step.Find("newest document"));
+        var whole = $"{r.Fact} in {clock.ElapsedMilliseconds} ms";
+        await File.WriteAllTextAsync(Path.Combine(outDir, "pc-find.txt"), $"{r.Fact}\n{r.Data}");
+
+        var roots = new List<string> { Folders.Home };
+        async Task<(List<FileHit>? Hits, string Trouble)> Index(string said, bool inside)
+        {
+            try { return (await Sta.Run("index", () => Finder.Ask(FindQuery.Parse(said, DateTime.Now), roots, inside)).WaitAsync(TimeSpan.FromSeconds(8)), ""); }
+            catch (Exception e) { return (null, $"{(e.InnerException ?? e).GetType().Name} 0x{(e.InnerException ?? e).HResult:X8}"); }
+        }
+        var (start, off) = await Index("newest pdf", false);
+        var service = "it was on";
+        if (start is null)
+        {
+            if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return (true, $"skipped, the index is off here ({off}); {whole}");
+            var on = await Do(shell, new Step.Run("Set-Service WSearch -StartupType Manual; Start-Service WSearch; (Get-Service WSearch).Status"));
+            service = $"started by the check: {Words.Short(on.Data ?? on.Fact, 160)}";
+        }
+
+        var mark = "zwieback" + Random.Shared.Next(1000, 9999);
+        string folder = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), name = Path.Combine(folder, $"{mark} CV 2026-03.txt"), inside = Path.Combine(folder, "notes of the check.txt");
+        Directory.CreateDirectory(folder);
+        await File.WriteAllTextAsync(name, "made by a check of Cue");
+        await File.WriteAllTextAsync(inside, $"The {mark}cake is for Ana.");
         try
         {
-            using var shell = NewShell(outDir);
-            var clock = Stopwatch.StartNew();
-            var r = await Do(shell, new Step.Find("newest document"));
-            string[] trouble; lock (lines) trouble = lines.Where(l => l.Contains("find.index")).ToArray();
-            await File.WriteAllTextAsync(Path.Combine(outDir, "pc-find.txt"), $"{r.Fact}\n{r.Data}\n\n{string.Join('\n', trouble)}");
-            return (true, trouble.Length == 0 ? $"the index answered; {r.Fact} in {clock.ElapsedMilliseconds} ms" : "skipped, only the folder walk works here: " + trouble[0]);
+            clock.Restart();
+            long named = 0, akin = 0, read = 0, ask = 0;
+            var trouble = off;
+            while (clock.ElapsedMilliseconds < 75_000 && (named == 0 || akin == 0 || read == 0))
+            {
+                bool Has(List<FileHit>? hits, string path) => hits?.Any(h => h.Path.Equals(path, StringComparison.OrdinalIgnoreCase)) == true;
+                var at = clock.ElapsedMilliseconds;
+                var (hits, wrong) = await Index($"{mark} from today", false);
+                ask = clock.ElapsedMilliseconds - at;
+                if (wrong.Length > 0) trouble = wrong;
+                if (named == 0 && Has(hits, name)) named = clock.ElapsedMilliseconds;
+                // Under another name, and with the month only in the name.
+                if (akin == 0 && Has((await Index($"{mark} resume from march 2026", false)).Hits, name)) akin = clock.ElapsedMilliseconds;
+                if (read == 0 && Has((await Index(mark + "cake", true)).Hits, inside)) read = clock.ElapsedMilliseconds;
+                await Task.Delay(500);
+            }
+            var note = $"{service}; a new file by name after {named} ms, by another name and the month after {akin} ms, by its text after {read} ms, one question {ask} ms; {whole}";
+            return named == 0 && trouble.Length > 0 ? (true, $"skipped, no index to be had ({trouble}); {note}") : (named > 0 && akin > 0 && read > 0, note);
         }
-        finally { Log.Sink = sink; }
+        finally { File.Delete(name); File.Delete(inside); }
     }
 
     public static async Task<(bool Ok, string Note)> RunWorksAndStops(string outDir)
@@ -314,12 +535,14 @@ public static class PcChecks
     public static async Task<(bool Ok, string Note)> ClipboardRoundTrip(string outDir)
     {
         using var shell = NewShell(outDir);
+        var clock = Stopwatch.StartNew();
         var before = await Do(shell, new Step.Clipboard());
+        var first = clock.ElapsedMilliseconds;
         var text = "Cue ✓ line one\nline two\t\"quoted\" 🙂";
         var copy = await Do(shell, new Step.Copy(text));
         var read = await Do(shell, new Step.Clipboard());
         if (before is { Ok: true, Data: { } old } && !old.StartsWith("Copied files:", StringComparison.Ordinal)) await Do(shell, new Step.Copy(old));
-        return (copy.Ok && read.Data == text, $"{copy.Fact}; {read.Fact}{(read.Data == text ? "" : $", but got \"{read.Data}\"")}");
+        return (copy.Ok && read.Data == text, $"first look: {before.Fact} in {first} ms; {copy.Fact}; {read.Fact}{(read.Data == text ? "" : $", but got \"{read.Data}\"")}");
     }
 
     public static async Task<(bool Ok, string Note)> WeatherForBoston(string outDir)
@@ -365,16 +588,33 @@ public static class PcChecks
         var before = Desk.All().ToHashSet();
         try
         {
+            var notes = new List<string>();
+            var wrong = new List<string>();
             var clock = Stopwatch.StartNew();
-            var page = await Do(shell, new Step.Open("settings:display"));
-            long first = clock.ElapsedMilliseconds; var inFront = Desk.ExeOf(Front());
-            clock.Restart();
-            var web = await Do(shell, new Step.Go("example.com"));
-            var second = clock.ElapsedMilliseconds;
-            await Task.Delay(500);
+            async Task<long> Timed(string what, Step step)
+            {
+                clock.Restart();
+                var r = await Do(shell, step);
+                var took = clock.ElapsedMilliseconds;
+                notes.Add($"{r.Fact} in {took} ms, in front: {Describe(Front())}");
+                if (!r.Ok) wrong.Add(what);
+                return took;
+            }
+            await Timed("the settings page", new Step.Open("settings:display"));
+            var settings = Front();
+            if (await Timed("another settings page", new Step.Open("bluetooth settings")) > 1500) wrong.Add("a second settings page was slow");
             var browser = PcNative.HandlerOf("https");
-            // Servers have no Settings window for some accounts, so only the answer and the time count there.
-            return (page.Ok && web.Ok && (browser.Length == 0 || Desk.ExeOf(Front()) == browser), $"{page.Fact} in {first} ms (in front: {inFront}); {web.Fact} in {second} ms with {browser} (in front: {Desk.ExeOf(Front())})");
+            await Timed("the first page", new Step.Go("example.com"));
+            if (browser.Length > 0 && Desk.ExeOf(Front()) != browser) wrong.Add("the browser is not in front after the first page");
+            await Task.Delay(1500);
+            // A new tab in a browser that runs: in front already, and behind another window.
+            if (await Timed("a page in the browser in front", new Step.Go("example.org")) > 1500) wrong.Add("a new tab in the browser in front was slow");
+            await Task.Delay(1000);
+            if (settings != 0 && PcNative.IsWindow(settings)) await Desk.RaiseAsync(settings, None);
+            if (await Timed("a page in the browser behind", new Step.Go("www.iana.org")) > 1500) wrong.Add("a new tab in the browser behind was slow");
+            await Task.Delay(500);
+            if (browser.Length > 0 && Desk.ExeOf(Front()) != browser) wrong.Add("the browser is not in front at the end");
+            return (wrong.Count == 0, (wrong.Count > 0 ? "WRONG: " + string.Join("; ", wrong) + ". " : "") + $"browser {browser}; " + string.Join("; ", notes));
         }
         finally { foreach (var w in Desk.All().Where(w => !before.Contains(w))) await Close(w); }
     }
@@ -395,6 +635,8 @@ public static class PcChecks
         var saved = shot.Data is { } p && File.Exists(p) && new FileInfo(p).Length > 1000;
         if (saved) { File.Copy(shot.Data!, Path.Combine(outDir, "pc-screenshot.png"), true); File.Delete(shot.Data!); }
         notes.Add(shot.Fact);
+        // Sleeping would end the checks, so only which way it would go.
+        notes.Add($"sleeps {(Machine.SleepsTheOldWay() ? "the classic way" : "by switching the screen off")}");
         var unknown = await Do(shell, new Step.System("self destruct"));
         return ((up.Ok || up.Fact.Contains("speakers")) && media.Ok && saved && !unknown.Ok, string.Join("; ", notes));
     }

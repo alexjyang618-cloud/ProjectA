@@ -35,6 +35,8 @@ public class FindTests
     [InlineData("excel sheet budget", "budget", "xlsx", null, null, null)]
     [InlineData("résumé", "resume", "", null, null, null)]
     [InlineData("scholarship letter", "scholarship letter", "", null, null, null)]
+    [InlineData("the last thing I downloaded", "", "", null, null, "downloads")]
+    [InlineData("what did I download today", "", "", "2026-12-23 00:00", null, "downloads")]
     public void Reads_what_people_say(string said, string words, string ending, string? from, string? to, string? place)
     {
         var q = Q(said);
@@ -51,6 +53,7 @@ public class FindTests
         var shot = Q("latest screenshot");
         Assert.True(shot.Screenshots && shot.Order == FindOrder.Newest && shot.Endings.Contains("png") && shot.Words.Count == 0);
         Assert.Equal(FindOrder.Largest, Q("the biggest video").Order);
+        Assert.Equal(FindOrder.Largest, Q("large videos").Order);
         Assert.Equal(FindOrder.Oldest, Q("oldest photo").Order);
         Assert.Equal(FindOrder.Newest, Q("the last pdf").Order);
         Assert.Equal(FindOrder.Newest, Q("the file I just downloaded").Order);
@@ -120,6 +123,81 @@ public class FindTests
         Assert.Equal("", o.Note);
         Assert.Equal(first, o.Hits[0].Name);
         Assert.True(o.Hits.Count >= count, string.Join(", ", o.Hits.Select(h => h.Name)));
+    }
+
+    private static readonly FileHit[] Papers =
+    [
+        File(@"C:\Users\a\Documents\Bank\Statement March 2026.pdf", "2026-04-02 10:00"),
+        File(@"C:\Users\a\Documents\Bank\Statement February 2026.pdf", "2026-03-03 10:00"),
+        File(@"C:\Users\a\Documents\Bank\Statement March 2025.pdf", "2025-04-02 10:00"),
+        File(@"C:\Users\a\Documents\Bank\Statement 2026-11.pdf", "2026-12-02 10:00"),
+        File(@"C:\Users\a\Documents\Bank\03-31-2026 statement card.pdf", "2026-04-09 10:00"),
+        File(@"C:\Users\a\Documents\Tax return 2025.pdf", "2026-04-10 10:00"),
+        File(@"C:\Users\a\Documents\Tax return 2024.pdf", "2025-04-10 10:00"),
+        File(@"C:\Users\a\Documents\W-2 2025.pdf", "2026-02-01 10:00"),
+        File(@"C:\Users\a\Documents\March of the penguins.pdf", "2026-11-01 10:00"),
+        File(@"C:\Users\a\Documents\Jo CV 2026.pdf", "2026-09-01 10:00"),
+        File(@"C:\Users\a\Documents\recovery plan.pdf", "2026-12-01 10:00"),
+        File(@"C:\Users\a\Documents\Rental agreement.pdf", "2024-09-01 10:00"),
+    ];
+
+    [Theory]
+    [InlineData("the statement from march", "Statement March 2026.pdf")]
+    [InlineData("the statement from march 2025", "Statement March 2025.pdf")]
+    [InlineData("the bank statement from last month", "Statement 2026-11.pdf")]
+    [InlineData("card statement from march", "03-31-2026 statement card.pdf")]
+    [InlineData("the tax pdf from last year", "Tax return 2025.pdf")]
+    [InlineData("the tax return from 2025", "Tax return 2025.pdf")]
+    [InlineData("the tax pdf from february", "W-2 2025.pdf")]
+    [InlineData("the pdf from march", "03-31-2026 statement card.pdf")]
+    [InlineData("my resume", "Jo CV 2026.pdf")]
+    [InlineData("the lease", "Rental agreement.pdf")]
+    [InlineData("tax pdf february", "W-2 2025.pdf")]
+    [InlineData("statement march", "Statement March 2026.pdf")]
+    public void Finds_a_file_by_what_it_is_and_the_time_it_is_about(string said, string first)
+    {
+        var o = FindRank.Choose(Q(said), Papers, Now, InPlace);
+        Assert.Equal("", o.Note);
+        Assert.Equal(first, o.Hits[0].Name);
+        Assert.DoesNotContain(o.Hits, h => h.Name.Contains("penguins") || h.Name.Contains("recovery"));
+        // Whatever is chosen here has to come out of the index and out of the walk as well.
+        Assert.All(o.Hits, h => Assert.True(FindRank.Loose(Q(said), h.Name, false)));
+    }
+
+    [Theory]
+    [InlineData("report.docx", @"C:\d\report.docx", true)]
+    [InlineData("report.docx", @"C:\d\report final.docx", false)]
+    [InlineData("my thesis", @"C:\d\Thesis.docx", true)]
+    [InlineData("my thesis", @"C:\d\Thesis notes.docx", false)]
+    [InlineData("the lab report", @"C:\d\Lab-Report.pdf", true)]
+    [InlineData("the pdf from yesterday", @"C:\d\Yesterday.pdf", false)]
+    [InlineData("budget spreadsheet", @"C:\d\Budget.xlsx", false)]
+    public void Opens_by_name_only_what_has_just_that_name(string said, string path, bool same) =>
+        Assert.Equal(same, FindRank.IsCalled(File(path, "2026-12-01 10:00"), said, Q(said)));
+
+    [Theory]
+    [InlineData("pdf", true)]
+    [InlineData("docx", true)]
+    [InlineData("exe", false)]
+    [InlineData("msi", false)]
+    [InlineData("docm", false)]
+    [InlineData("py", false)]
+    [InlineData("lnk", false)]
+    [InlineData("", false)]
+    public void Knows_what_only_shows_something(string ending, bool harmless) => Assert.Equal(harmless, FindQuery.IsHarmless(ending));
+
+    [Fact]
+    public void Index_queries_know_other_names_and_dates_in_names()
+    {
+        var sql = SearchSql.Build(Q("tax pdf from march"), []);
+        Assert.Contains("System.FileName LIKE '%w_2%'", sql);
+        Assert.Contains("OR System.FileName LIKE '%mar%' OR System.FileName LIKE '%2026%03%' OR System.FileName LIKE '%03%2026%')", sql);
+        Assert.Contains("System.FileName LIKE '%2025%'", SearchSql.Build(Q("tax return from 2025"), []));
+        // Two words and a year: the year may only be the file's own date, so the index must not insist on it.
+        Assert.DoesNotContain("2025", SearchSql.Build(Q("tax return 2025"), []));
+        Assert.Contains("%2025%", SearchSql.Build(Q("2025"), []));
+        Assert.Contains("%1040%", SearchSql.Build(Q("1040 form"), []));
+        Assert.DoesNotContain("%mar%", SearchSql.Build(Q("tax since march"), []));
     }
 
     [Fact]

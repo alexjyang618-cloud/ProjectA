@@ -29,6 +29,8 @@ internal static class Program
             if (Take(one, TimeSpan.FromSeconds(10))) { one.ReleaseMutex(); return 0; }
             return 1;
         }
+        // Started from a fresh download while an older Cue runs: that is an update.
+        if (!first && Place.Temporary && !args.Contains("--data")) { leave.Set(); first = Take(one, TimeSpan.FromSeconds(10)); }
         if (!first) { if (!quiet) knock.Set(); return 0; }
         // An old wish to leave is not for this Cue.
         leave.Reset(); knock.Reset();

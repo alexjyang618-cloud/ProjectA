@@ -8,7 +8,12 @@ namespace Cue.App.Staging;
 
 /// <summary>What a window shows, ready to go into a scene (without its place).</summary>
 /// <param name="Sure">False when the window could not be asked in time; then it is not kept for the next look.</param>
-internal sealed record Shown(PutKind Kind, string What, string Exe, string Title, IReadOnlyList<string> Tabs, bool Sure = true);
+internal sealed record Shown(PutKind Kind, string What, string Exe, string Title, IReadOnlyList<string> Tabs, bool Sure = true)
+{
+    /// <summary>Further tabs whose address is not known.</summary>
+    public int MoreTabs { get; init; }
+    public string Profile { get; init; } = "";
+}
 
 /// <summary>Asks windows what they show, each kind of app in its own way and all at the same time. One slow app costs only its own answer.</summary>
 internal sealed class Looker(AppList apps) : IDisposable
@@ -58,9 +63,11 @@ internal sealed class Looker(AppList apps) : IDisposable
     private async Task<Shown> BrowserAsync(Win w, CancellationToken ct)
     {
         var page = await Limited.Run<BrowserPage?>("browser", TimeSpan.FromMilliseconds(1800), null, () => browsers.Read(w.Handle), ct);
+        var profile = BrowserFiles.Profile(w.Exe, StagingNative.Aumid(w.Handle));
         // The mark makes sure that a private window is recognised, and dropped, wherever this goes.
         if (page is { Private: true } || Titles.IsPrivate(w.Title)) return new(PutKind.App, Titles.Browsers[w.Exe], w.Exe, "(Incognito)", []);
-        if (page is not { HasBar: true })
+        // Tabs without a readable address bar are still a browser window, not a web app.
+        if (page is null or { HasBar: false, Tabs.Count: 0 })
         {
             // A web app in its own window has no address bar. It opens again under its own name.
             var app = await AppAsync(w, ct);
@@ -68,7 +75,7 @@ internal sealed class Looker(AppList apps) : IDisposable
             // The browser does not show its parts to other programs. The page in front can still be found by its name.
             var title = Titles.Page(w.Title);
             var visit = await Limited.Run("tabs", TimeSpan.FromMilliseconds(1200), [], () => TabAddresses.Find(w.Exe, [title]), ct);
-            return visit.TryGetValue(title, out var pages) ? new(PutKind.Url, pages[0], w.Exe, title, [], Sure: false) : app with { Sure = false };
+            return visit.TryGetValue(title, out var pages) ? new(PutKind.Url, pages[0], w.Exe, title, [], Sure: false) { MoreTabs = 99, Profile = profile } : app with { Sure = false };
         }
         var front = page.Tabs.FirstOrDefault(t => t.Front).Title is { Length: > 0 } f ? Titles.Tab(f) : Titles.Page(w.Title);
         var names = page.Tabs.Select(t => Titles.Tab(t.Title)).Where(t => t.Length > 0).ToList();
@@ -76,10 +83,23 @@ internal sealed class Looker(AppList apps) : IDisposable
         var address = page.Address;
         // The bar hides "https://www."; the visit has it all.
         if (visits.TryGetValue(front, out var same)) address = address is null ? null : same.FirstOrDefault(u => Addresses.Same(u, address)) ?? address;
-        if (address is null) return new(PutKind.App, Titles.Browsers[w.Exe], w.Exe, w.Title, []);
-        var others = page.Tabs.Where(t => !t.Front).Select(t => visits.GetValueOrDefault(Titles.Tab(t.Title))?[0]).OfType<string>().Where(u => !Addresses.Same(u, address)).DistinctBy(Addresses.Bare).Take(30).ToList();
-        if (page.Tabs.Count > 1) Log.Info("scenes browser", $"{others.Count} of {page.Tabs.Count - 1} other tabs have an address");
-        return new(PutKind.Url, address, w.Exe, front, others);
+        var behind = new List<(string Title, string Url)>();
+        var unknown = 0;
+        foreach (var name in page.Tabs.Where(t => !t.Front && !Titles.IsBlankPage(t.Title)).Select(t => Titles.Tab(t.Title)))
+        {
+            var pages = visits.GetValueOrDefault(name) ?? [];
+            // Two tabs with one name are two pages, as long as the list knows two.
+            if (pages.FirstOrDefault(u => (address is null || !Addresses.Same(u, address)) && !behind.Any(b => Addresses.Same(b.Url, u))) is { } url) behind.Add((name, url));
+            else if (pages.Count == 0) unknown++;
+        }
+        if (page.Tabs.Count > 1) Log.Info("scenes browser", $"{behind.Count} of {page.Tabs.Count - 1} other tabs have an address, {unknown} are unknown");
+        if (address is null)
+        {
+            if (behind.Count == 0) return new(PutKind.App, Titles.Browsers[w.Exe], w.Exe, w.Title, []);
+            // An empty tab in front, or somebody is typing an address: the pages behind it still count.
+            ((front, address), behind) = (behind[0], behind[1..]);
+        }
+        return new(PutKind.Url, address, w.Exe, front, [.. behind.Take(30).Select(b => b.Url)]) { MoreTabs = unknown, Profile = profile };
     }
 
     private async Task<Shown> AppAsync(Win w, CancellationToken ct)

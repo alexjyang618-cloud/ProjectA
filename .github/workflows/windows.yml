@@ -15,7 +15,7 @@ env:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -30,7 +30,7 @@ jobs:
       - name: Core tests
         run: dotnet test tests/Cue.Core.Tests -c Release --no-build
       - name: Publish Cue
-        run: dotnet publish src/Cue.App -c Release -r win-x64 --self-contained true -o out/Cue
+        run: dotnet publish src/Cue.App -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -o out/Cue
       - name: Speech model cache
         uses: actions/cache@v4
         with:
@@ -38,7 +38,7 @@ jobs:
           key: cue-models-${{ hashFiles('src/Cue.App/Voice/SpeechModels.cs') }}
       - name: Checks on the real desktop
         shell: pwsh
-        timeout-minutes: 18
+        timeout-minutes: 32
         run: |
           # A browser that was never started shows its welcome pages over everything. The owner's PC is past that.
           foreach ($p in "Microsoft\Edge", "Google\Chrome") {

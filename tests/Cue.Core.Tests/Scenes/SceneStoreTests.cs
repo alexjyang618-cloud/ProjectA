@@ -21,9 +21,9 @@ public class SceneStoreTests
         using var t = new Temp();
         var scene = new Scene
         {
-            Name = "Thesis", LeftOff = "You had \"Chapter 2\" open – naïve.", Opened = new DateTime(2026, 12, 23, 9, 0, 0), Wrapped = new DateTime(2026, 12, 23, 11, 30, 5), TimesOpened = 4, TimeSpent = new TimeSpan(1, 3, 20, 0),
+            Name = "Thesis", LeftOff = "You had \"Chapter 2\" open – naïve.", Opened = new DateTime(2026, 12, 23, 9, 0, 0), Wrapped = new DateTime(2026, 12, 23, 11, 30, 5), Seen = new DateTime(2026, 12, 23, 10, 0, 0), TimesOpened = 4, TimeSpent = new TimeSpan(1, 3, 20, 0),
             Mood = new() { Volume = 20, Dark = false, Music = "spotify:playlist:abc", Accent = "#112233" },
-            Items = [Make.Word(), Make.Page("https://a.example/?q=ä", "A", "https://b.example/") with { Monitor = 1 }, new() { Kind = PutKind.App, What = "Clock", Slot = Slot.RightThird }, Make.App("Slack", "slack.exe", min: true)],
+            Items = [Make.Word(), Make.Page("https://a.example/?q=ä", "A", "https://b.example/") with { Monitor = 1, Profile = "Profile 1" }, new() { Kind = PutKind.App, What = "Clock", Slot = Slot.RightThird }, Make.App("Slack", "slack.exe", min: true)],
         };
         Assert.True(t.Empty().Save(scene));
         var back = t.Store().Get("thesis")!;

@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace Cue.Core.Language;
 
 /// <summary>What "open" may start without a question. A name on a mail or a page is chosen by whoever wrote it, so programs and scripts are looked at by place and kind.</summary>
-public static partial class OpenRules
+internal static partial class OpenRules
 {
     private static readonly HashSet<string> Programs = new(StringComparer.OrdinalIgnoreCase) { "exe", "msi", "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "com", "scr", "pif", "cpl", "application", "msp", "jar", "gadget" };
     private static readonly HashSet<string> Scripts = new(StringComparer.OrdinalIgnoreCase)
@@ -20,10 +20,7 @@ public static partial class OpenRules
         "chrome.exe", "msedge.exe", "firefox.exe", "winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe", "onenote.exe", "spotify.exe", "slack.exe", "discord.exe", "teams.exe", "zoom.exe", "code.exe", "vlc.exe",
     };
 
-    /// <summary>What Windows does with a file of this name: it runs it. For places that find a file by themselves.</summary>
-    public static bool Runs(string path) => Kind(path) is var (program, script) && (program || script);
-
-    internal static Verdict Check(string what, Given given, string request)
+    public static Verdict Check(string what, Given given, string request)
     {
         var text = what.Trim();
         var shown = Clean.Shown(text, 500);

@@ -53,6 +53,8 @@ internal static class InputNative
     [DllImport("user32.dll")] public static extern uint EnumClipboardFormats(uint format);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterClipboardFormatW(string name);
     [DllImport("user32.dll")] public static extern nint GetClipboardOwner();
+    /// <summary>Goes up with every change of the clipboard.</summary>
+    [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] public static extern nint GetOpenClipboardWindow();
     public const uint CF_TEXT = 1, CF_BITMAP = 2, CF_METAFILEPICT = 3, CF_OEMTEXT = 7, CF_DIB = 8, CF_PALETTE = 9, CF_UNICODETEXT = 13, CF_ENHMETAFILE = 14, CF_HDROP = 15, CF_LOCALE = 16, CF_DIBV5 = 17;
     [DllImport("kernel32.dll", SetLastError = true)] public static extern nint GlobalAlloc(uint flags, nuint bytes);

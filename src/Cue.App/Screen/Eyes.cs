@@ -2,6 +2,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using Cue.App.Input;
 using Cue.Core;
 using Interop.UIAutomationClient;
 using static Cue.App.Screen.ScreenNative;
@@ -9,7 +10,8 @@ using static Cue.App.Screen.ScreenNative;
 namespace Cue.App.Screen;
 
 /// <summary>What one read knows beyond the ScreenState: the live elements behind the numbers, for Hands.</summary>
-internal sealed record Reading(AppWindow? Front, Box Frame, IReadOnlyList<Node> Nodes, Node? Page, Node? Reload);
+/// <param name="Vaults">Where a password manager's extension was open over the page.</param>
+internal sealed record Reading(AppWindow? Front, Box Frame, IReadOnlyList<Node> Nodes, Node? Page, Node? Reload, IReadOnlyList<Box> Vaults);
 
 /// <summary>
 /// Reads the front window through UI Automation and takes pictures of the screen. Safe from any thread. Every read runs
@@ -17,8 +19,10 @@ internal sealed record Reading(AppWindow? Front, Box Frame, IReadOnlyList<Node> 
 /// </summary>
 public sealed class Eyes : IEyes, IDisposable
 {
-    /// <summary>No read of the screen takes longer than this. Most take a third of it.</summary>
-    public const int HardMs = 900;
+    /// <summary>No read of the controls takes longer than this; most take a tenth of it. The text of a page gets as much time again: who asks for it cannot go on without.</summary>
+    public const int HardMs = 900, TextMs = 1800;
+    /// <summary>An app that does not answer within this time counts as hung. One that is only busy has mostly finished by then.</summary>
+    private const int BusyMs = 500;
     /// <summary>When the one question for a whole window takes longer than this, the level-by-level walk starts beside it.</summary>
     private const int AskMs = 420;
 
@@ -56,7 +60,7 @@ public sealed class Eyes : IEyes, IDisposable
 
     // ---- reading ---------------------------------------------------------------------------------------------------
 
-    public Task<ScreenState> LookAsync(bool withText, CancellationToken ct) => ReadAsync(withText, HardMs, ct);
+    public Task<ScreenState> LookAsync(bool withText, CancellationToken ct) => ReadAsync(withText, withText ? TextMs : HardMs, ct);
 
     /// <summary>What a read found so far. The worker fills it; when time is up, the state is made from what is there.</summary>
     private sealed class Draft
@@ -68,7 +72,7 @@ public sealed class Eyes : IEyes, IDisposable
         public volatile bool Blocked, Partial = true;
         public volatile string? Selection, Text;
         public volatile Node? Focus;
-        public volatile IReadOnlyList<Box> Covers = [];
+        public volatile IReadOnlyList<Box> Covers = [], Vaults = [];
         public readonly List<Node> Nodes = [];
         public Box Frame;
         public double Scale = 1;
@@ -114,11 +118,26 @@ public sealed class Eyes : IEyes, IDisposable
         };
         var reload = nodes.FirstOrDefault(n => n.Type == Kind.Button && n.Web && n.Box.Y < d.Frame.Y + 130 * d.Scale
             && (n.Name.StartsWith("Reload", StringComparison.OrdinalIgnoreCase) || n.Name.StartsWith("Refresh", StringComparison.OrdinalIgnoreCase) || n.Name.StartsWith("Stop", StringComparison.OrdinalIgnoreCase)));
-        var reading = new Reading(front, d.Frame, picked.Nodes, page, reload);
+        var reading = new Reading(front, d.Frame, picked.Nodes, page, reload, d.Vaults);
         readings.AddOrUpdate(controls, reading);
         newest = reading;
+        // The pieces of text were elements too, about one for every 30 characters.
+        Sweep(nodes.Count + (d.Text?.Length ?? 0) / 30);
         Log.Info("eyes", $"read {front.Exe}: {controls.Count} of {nodes.Count}, {d.Way}, {state.ReadMs:0} ms{(state.Blocked ? ", blocked" : "")}{(d.Partial ? ", partial" : "")}{(state.Text is { } t ? $", {t.Length} characters" : "")}");
         return state;
+    }
+
+    private int met;
+
+    /// <summary>
+    /// Every element keeps some kilobytes that belong to UI Automation, not to .NET. The garbage collector sees only small
+    /// objects and is in no hurry, so after some thousand elements it gets a word. It works beside the other threads.
+    /// </summary>
+    private void Sweep(int count)
+    {
+        if (Interlocked.Add(ref met, count) < 4000) return;
+        Volatile.Write(ref met, 0);
+        GC.Collect(2, GCCollectionMode.Forced, blocking: false);
     }
 
     private void Fill(Draft d, bool withText, int limitMs)
@@ -126,6 +145,15 @@ public sealed class Eyes : IEyes, IDisposable
         bool Stop() => d.Stop;
         bool Late(int ms) => d.Stop || d.Clock.ElapsedMilliseconds > ms;
 
+        if (Away())
+        {
+            // Another desktop has the screen. What lies under it cannot be used until the owner has answered.
+            d.Front = AppWindow.Shield;
+            d.Windows = AppWindow.List(null);
+            d.Blocked = true;
+            d.Partial = false;
+            return;
+        }
         var front = AppWindow.Front(watch.Last);
         if (front is null) { d.Windows = AppWindow.List(null); d.Partial = false; return; }
         d.Frame = front.IsDesktop ? VirtualDesktop : Bounds(front.Hwnd);
@@ -133,9 +161,8 @@ public sealed class Eyes : IEyes, IDisposable
         d.Front = front;
         d.Windows = AppWindow.List(front);
         if (Blocked(front.AppPid) || Blocked(front.Pid)) { d.Blocked = true; d.Partial = false; return; }
-        // A hung app answers nothing. The title and the window list are all there is then. One that is only busy gets time
-        // to finish what it does, and the wait ends the moment it answers.
-        if (!Answers(front.Hwnd, (uint)Math.Max(200, limitMs - 400))) { d.Way = "hung"; return; }
+        // A hung app answers nothing. The title and the window list are all there is then. The wait ends the moment it answers.
+        if (!Answers(front.Hwnd, BusyMs)) { d.Way = "hung"; return; }
 
         var ui = uia.Value;
         var root = ui.Root(front.Hwnd);
@@ -151,9 +178,15 @@ public sealed class Eyes : IEyes, IDisposable
         }
         if (Stop()) return;
 
-        var whole = Controls(d, ui, front, root, popups, limitMs);
-        whole &= WakePage(d, ui, front, root, popups, limitMs);
+        var views = front.WebViews();
+        var web = views.Any(v => Choose.Area(Choose.Meet(Bounds(v), d.Frame)) > 0.5 * Choose.Area(d.Frame));
+        // Never all of the time: the text comes after.
+        var most = withText ? limitMs - 700 : limitMs;
+        var whole = Controls(d, ui, front, root, web, popups, most);
+        whole &= WakePage(d, ui, front, views, () => Controls(d, ui, front, root, web, popups, most), most);
         d.Partial = !whole;
+        // It opened with the keyboard in it.
+        if (d.Vaults.Count > 0) { d.Focus = null; d.Selection = null; }
         if (Stop()) return;
 
         var nodes = d.Copy();
@@ -161,24 +194,34 @@ public sealed class Eyes : IEyes, IDisposable
         // The page can hold a selection while the keyboard is on one of its buttons, and a document keeps its selection while Cue has the keyboard.
         if (d.Selection is null && d.Focus is not { Editable: true } && !AppNames.IsSecret(front.Exe))
             d.Selection = PageText.Selection(page ?? nodes.Where(n => n is { Texts: true, Page: false, Type: Kind.Document or Kind.Edit }).MaxBy(n => Choose.Area(n.Box)));
+        // A page drawn as a picture: what is selected in it can still be had the way the owner would copy it.
+        var drawn = withText && page is not null && AppNames.IsDrawn(page.Value) && !Stop();
+        if (drawn && d.Selection is null && GetForegroundWindow() == front.Hwnd)
+            d.Selection = Paster.Copy(front.Hwnd, (int)Math.Min(600, limitMs - 400 - d.Clock.ElapsedMilliseconds)) is { } copied && Choose.Tidy(copied, PageText.SelectionMost) is { Length: > 0 } tidy ? tidy : null;
         if (withText && !AppNames.IsSecret(front.Exe) && !Stop())
-            d.Text = PageText.Read(ui, root, popups, nodes, page, d.Focus, d.Frame, Stop);
+            d.Text = (drawn && d.Selection is null ? PageText.OnlyDrawn : "") + PageText.Read(ui, root, popups, nodes, page, d.Focus, d.Frame, Stop);
         // The nodes are shared with the state made at the time limit, and a name that comes too late does no harm.
         ui.NameTheNameless(nodes, () => Late(Math.Min(limitMs - 150, 620)));
     }
 
     /// <summary>Fills in the controls. False when it could not see all of the window.</summary>
-    private bool Controls(Draft d, Uia ui, AppWindow front, IUIAutomationElement root, List<IUIAutomationElement> popups, int limitMs)
+    private bool Controls(Draft d, Uia ui, AppWindow front, IUIAutomationElement root, bool web, List<IUIAutomationElement> popups, int limitMs)
     {
         var over = new List<Node>();
-        foreach (var popup in popups) over.AddRange(ui.Ask(popup, true) ?? []);
+        foreach (var popup in popups.ToList())
+        {
+            var found = ui.Ask(popup, true, false) ?? [];
+            if (found.FirstOrDefault(n => n.Page && AppNames.IsSecretAddress(n.Value)) is not { } vault) { over.AddRange(found); continue; }
+            popups.Remove(popup);
+            d.Vaults = [.. d.Vaults, vault.Box];
+        }
         List<Node> Ordered(List<Node> nodes) { var all = over.Concat(nodes).ToList(); for (int i = 0; i < all.Count; i++) all[i].Order = i; return all; }
         d.Replace(Ordered([]));
 
         Task<List<Node>?>? ask = null;
         if (!slow.TryGetValue(front.Hwnd, out var until) || Environment.TickCount64 > until)
         {
-            ask = Worker.Run("Cue eyes ask", () => ui.Ask(root, false));
+            ask = Worker.Run("Cue eyes ask", () => ui.Ask(root, false, web));
             if (Task.WhenAny(ask).Wait(AskMs) && ask is { IsCompletedSuccessfully: true, Result: { } quick })
             {
                 d.Way = "asked";
@@ -193,7 +236,7 @@ public sealed class Eyes : IEyes, IDisposable
         bool Answered() => ask is { IsCompletedSuccessfully: true, Result: not null };
         var walked = new List<Node>();
         var clock = Stopwatch.StartNew();
-        var whole = ui.Walk([(root, false)], d.Frame, walked, () => d.Stop || Answered() || d.Clock.ElapsedMilliseconds > limitMs - 120 || Share());
+        var whole = ui.Walk(root, web, d.Frame, walked, () => d.Stop || Answered() || d.Clock.ElapsedMilliseconds > limitMs - 120 || Share());
         if (Answered() && ask!.Result!.Count >= walked.Count / 2) { d.Way = "asked late"; d.Replace(Ordered(ask.Result)); return true; }
         d.Replace(Ordered(walked));
         return whole;
@@ -207,17 +250,20 @@ public sealed class Eyes : IEyes, IDisposable
     }
 
     /// <summary>A browser part that shows no page yet: asks for the page and waits a little. False when it did not come.</summary>
-    private bool WakePage(Draft d, Uia ui, AppWindow front, IUIAutomationElement root, List<IUIAutomationElement> popups, int limitMs)
+    private bool WakePage(Draft d, Uia ui, AppWindow front, List<nint> views, Func<bool> readAgain, int limitMs)
     {
-        var views = front.WebViews();
         // Firefox draws everything in one window and starts its accessibility part at the first question.
         if (views.Count == 0 && ClassName(front.Hwnd) == "MozillaWindowClass") views = [front.Hwnd];
         if (views.Count == 0) return true;
-        if (d.Copy().Any(n => n is { Page: true, HasKids: true })) { Wake.Worked(front.Pid); return true; }
+        var nodes = d.Copy();
+        if (nodes.Any(n => n is { Page: true, HasKids: true })) { Wake.Worked(front.Pid); return true; }
         // It came empty and has filled since: only the reading has to be repeated.
-        var awake = ui.HasPage(d.Copy());
-        // In an app where the page showed before, this one is just empty, or still on its way.
-        var most = Wake.HasWorked(front.Pid) ? Math.Min(limitMs - 200, d.Clock.ElapsedMilliseconds + 250) : limitMs - 200;
+        var awake = ui.HasPage(nodes);
+        // A page that says its address is awake, and just empty or still on its way. One that does not is asleep: browsers stop
+        // describing their pages after half a minute without a question, and need as long as the first time to start again.
+        var empty = Wake.HasWorked(front.Pid) && nodes.Any(n => n.Page && n.Value.Length > 0);
+        // And some apps never show a page.
+        var most = empty || Wake.InVain(front.Pid) ? Math.Min(limitMs - 200, d.Clock.ElapsedMilliseconds + 250) : limitMs - 200;
         while (!d.Stop && d.Clock.ElapsedMilliseconds < most)
         {
             if (!awake)
@@ -230,7 +276,7 @@ public sealed class Eyes : IEyes, IDisposable
                 Thread.Sleep(40);
             }
             slow.TryRemove(front.Hwnd, out _);
-            var whole = Controls(d, ui, front, root, popups, limitMs);
+            var whole = readAgain();
             if (ui.HasPage(d.Copy())) { Wake.Worked(front.Pid); return whole; }
             awake = false;
         }
@@ -305,7 +351,7 @@ public sealed class Eyes : IEyes, IDisposable
         ct.ThrowIfCancellationRequested();
         Log.Info("eyes", $"settled in {clock.ElapsedMilliseconds} ms");
         // A browser that never showed its page before may take what is left of the time.
-        return await ReadAsync(withText, Math.Clamp(limit - (int)clock.ElapsedMilliseconds, HardMs, 2500), ct).ConfigureAwait(false);
+        return await ReadAsync(withText, Math.Clamp(limit - (int)clock.ElapsedMilliseconds, withText ? TextMs : HardMs, 2500), ct).ConfigureAwait(false);
     }
 
     private void Settle(int limit, CancellationToken ct)
@@ -372,12 +418,15 @@ public sealed class Eyes : IEyes, IDisposable
 
     private Picture? See(bool whole)
     {
+        if (Away()) return null;
         var front = AppWindow.Front(watch.Last);
         var hidden = SecretWindows();
         if (front is null || front.IsDesktop) return Camera.Take(MonitorOf(front?.Hwnd ?? 0), 0, hidden, true);
         if (whole) return Camera.Take(MonitorOf(front.Hwnd), 0, hidden, true);
-        var url = newest is { } r && r.Front?.Hwnd == front.Hwnd ? r.Page?.Value : null;
+        // The address from the last read holds as long as the title is the same.
+        var url = newest is { } r && r.Front?.Hwnd == front.Hwnd && r.Front.Title == front.Title ? r.Page?.Value : null;
         if (AppNames.IsSecret(front.Exe) || AppNames.IsSecretPage(front.Exe, front.Title, url)) return null;
+        if (newest is { } known && known.Front?.Hwnd == front.Hwnd) hidden.AddRange(known.Vaults);
         var area = Bounds(front.Hwnd);
         // A menu can hang out over the edge of its window.
         foreach (var p in front.Popups())
@@ -400,13 +449,7 @@ public sealed class Eyes : IEyes, IDisposable
             var exe = AppWindow.Of((nint)w.Handle, wait: false)?.Exe ?? "";
             if (!AppNames.IsSecret(exe) && !AppNames.IsSecretPage(exe, w.Title, null)) continue;
             // Only when some of it shows: a grey box over another window would hide what the owner asks about.
-            var shows = false;
-            for (int i = 0; i < 25 && !shows; i++)
-            {
-                var p = new POINT { X = (int)(w.Box.X + w.Box.W * (i % 5 + 0.5) / 5), Y = (int)(w.Box.Y + w.Box.H * (i / 5 + 0.5) / 5) };
-                shows = GetAncestor(WindowFromPoint(p), GA_ROOT) == (nint)w.Handle;
-            }
-            if (shows) found.Add(w.Box);
+            if (AppWindow.Shows((nint)w.Handle, w.Box)) found.Add(w.Box);
         }
         return found;
     }
@@ -415,6 +458,8 @@ public sealed class Eyes : IEyes, IDisposable
 
     internal Uia Uia => uia.Value;
     internal AppWindow? Front() => AppWindow.Front(watch.Last);
+    /// <summary>The address of the page in this window when it was last read.</summary>
+    internal string? PageIn(AppWindow front) => newest is { } r && r.Front?.Hwnd == front.Hwnd ? r.Page?.Value : null;
     internal Reading? ReadingOf(ScreenState seen) => readings.TryGetValue(seen.Controls, out var r) ? r : null;
 
     /// <summary>The element behind a number of the state it was planned from.</summary>

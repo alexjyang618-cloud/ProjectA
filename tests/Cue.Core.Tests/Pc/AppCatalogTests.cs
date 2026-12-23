@@ -148,6 +148,92 @@ public class AppCatalogTests
         Assert.Equal(["Zed", "Mail", "Alpha", "Beta"], c.Names);
     }
 
+    /// <summary>What the Windows machine of the checks really has, a developer's PC at its worst.</summary>
+    [Fact]
+    public void Clutter_is_not_listed_until_it_is_used()
+    {
+        string[] junk =
+        [
+            "Administrative Tools", "Application Verifier (WOW)", "Global Flags (ARM64)", "Global Flags (X86)", "Developer Command Prompt for VS", "Developer PowerShell for VS", "x64_x86 Cross Tools Command Prompt for VS",
+            "x86 Native Tools Command Prompt for VS", "Inno Setup Example Scripts", "Install Additional Tools for Node.js", "MySQL 8.4 Command Line Client - Unicode", "Visual Studio Installer", "WinDbg (ARM64)", "Windows Admin Center Setup",
+            "Windows App Cert Kit", "Windows PowerShell (x86)", "Windows Software Development Kit", "Reload Configuration", "Create local library areas", "ODBC Data Sources (32-bit)",
+        ];
+        string[] real = ["Application Verifier (X64)", "Global Flags (X64)", "WinDbg (X64)", "Windows PowerShell", "Word", "Notepad", "Event Viewer", "ODBC Data Sources (64-bit)", "Zotero", "Paint", "OBS Studio (64bit)", "Old Game (x86)"];
+        var entries = junk.Concat(real).Select(n => new AppEntry(n, AppKind.Shortcut, @"C:\m\" + n + ".lnk")).ToList();
+        var c = AppCatalog.Build(entries);
+        Assert.Empty(c.Names.Intersect(junk));
+        Assert.Equal(real.Order(), c.Names.Order());
+        // The tools of Windows come after everyday apps.
+        Assert.True(c.Names.ToList().IndexOf("Event Viewer") > c.Names.ToList().IndexOf("Zotero"), string.Join(", ", c.Names));
+        // Hidden is not gone.
+        Assert.Equal("Developer PowerShell for VS", c.Find("developer powershell for vs").App?.Name);
+        Assert.Equal("Visual Studio Installer", c.Find("visual studio installer").App?.Name);
+        Assert.Equal("Event Viewer", c.Find("event viewer").App?.Name);
+
+        var used = AppCatalog.Build(entries, new Dictionary<string, double> { ["developer powershell for vs.lnk"] = 12, ["event viewer.lnk"] = 3 });
+        Assert.Equal(["Developer PowerShell for VS", "Event Viewer"], used.Names.Take(2));
+        Assert.Equal(used.Names, AppCatalog.Load(used.Save()).Names);
+    }
+
+    [Theory]
+    [InlineData("Google Docs", true)]
+    [InlineData("Docs", true)]
+    [InlineData("Python 3.12 Module Docs (64-bit)", false)]
+    [InlineData("7-Zip Help", false)]
+    [InlineData("HelpDesk", true)]
+    [InlineData("Readme", false)]
+    public void Lists_apps_and_not_their_manuals(string name, bool listed) =>
+        Assert.Equal(listed, AppCatalog.Build([new(name, AppKind.Shortcut, @"C:\m\x.lnk")]).Names.Count == 1);
+
+    [Fact]
+    public void Use_and_version_decide_between_names_that_fit_alike()
+    {
+        AppEntry[] apps = [.. new[] { "Outlook (new)", "Outlook (classic)", "Git Bash", "Git GUI", "Git CMD", "Python 3.9 (64-bit)", "Python 3.14 (64-bit)", "Python 3.12 (64-bit)", "IDLE (Python 3.14 64-bit)" }.Select(n => new AppEntry(n, AppKind.Shortcut, @"C:\m\" + n + ".lnk"))];
+        var fresh = AppCatalog.Build(apps);
+        Assert.Equal("Python 3.14 (64-bit)", fresh.Find("python").App?.Name);
+        Assert.Null(fresh.Find("git").App);
+        Assert.Null(fresh.Find("outlook").App);
+
+        var used = AppCatalog.Build(apps, new Dictionary<string, double> { ["outlook (classic).lnk"] = 40, ["outlook (new).lnk"] = 2, ["git bash.lnk"] = 9, ["git gui.lnk"] = 5, ["python 3.12 (64-bit).lnk"] = 2 });
+        Assert.Equal("Outlook (classic)", used.Find("outlook").App?.Name);
+        Assert.Null(used.Find("git").App);
+        Assert.Equal("Python 3.12 (64-bit)", used.Find("python").App?.Name);
+    }
+
+    [Theory]
+    [InlineData("word", "Word")]
+    [InlineData("vs code", "Visual Studio Code")]
+    [InlineData("calculator", "Calculator")]
+    [InlineData("file explorer", "File Explorer")]
+    [InlineData("control panel", "Control Panel")]
+    [InlineData("task manager", "Task Manager")]
+    [InlineData("terminal", "Terminal")]
+    [InlineData("notepad", "Notepad")]
+    [InlineData("camera", "Camera")]
+    [InlineData("you tube music", "YouTube Music")]
+    [InlineData("command prompt", "Command Prompt")]
+    [InlineData("snip", "Snipping Tool")]
+    public void Opens_the_everyday_things_of_a_new_windows(string said, string name)
+    {
+        // Word on the web, a web app in its own window, and Store apps beside what comes from System32.
+        var c = AppCatalog.Build(
+        [
+            new("Word", AppKind.Shortcut, @"C:\m\Word.lnk") { Exe = "WINWORD.EXE" }, new("Word", AppKind.Shell, "Microsoft.Office.WINWORD.EXE.15") { AppId = "Microsoft.Office.WINWORD.EXE.15" },
+            new("Visual Studio Code", AppKind.Shortcut, @"C:\m\code.lnk") { Exe = "code.exe" }, new("Visual Studio 2022", AppKind.Shortcut, @"C:\m\vs.lnk") { Exe = "devenv.exe" },
+            new("Calculator", AppKind.Store, "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App") { AppId = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App" }, new("Calculator", AppKind.Program, "calc.exe") { Exe = "calc.exe" },
+            new("File Explorer", AppKind.Program, "explorer.exe") { Exe = "explorer.exe" }, new("Control Panel", AppKind.Shortcut, @"C:\m\Control Panel.lnk"), new("Control Panel", AppKind.Program, "control.exe") { Exe = "control.exe" },
+            new("Task Manager", AppKind.Shortcut, @"C:\m\Task Manager.lnk") { Exe = "taskmgr.exe" }, new("Terminal", AppKind.Store, "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App") { AppId = "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App" },
+            new("Notepad", AppKind.Store, "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App") { AppId = "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App" }, new("Notepad", AppKind.Program, "notepad.exe") { Exe = "notepad.exe" },
+            new("Camera", AppKind.Store, "Microsoft.WindowsCamera_8wekyb3d8bbwe!App") { AppId = "Microsoft.WindowsCamera_8wekyb3d8bbwe!App" }, new("Snipping Tool", AppKind.Store, "Microsoft.ScreenSketch_8wekyb3d8bbwe!App"),
+            new("YouTube Music", AppKind.Shortcut, @"C:\m\Chrome Apps\YouTube Music.lnk") { Exe = "chrome_proxy.exe", Args = "--app-id=x" }, new("YouTube Music", AppKind.Shell, "Chrome._crx_x") { AppId = "Chrome._crx_x" },
+            new("Command Prompt", AppKind.Shortcut, @"C:\m\Command Prompt.lnk") { Exe = "cmd.exe" }, new("Windows PowerShell", AppKind.Shortcut, @"C:\m\Windows PowerShell.lnk") { Exe = "powershell.exe" },
+        ]);
+        var pick = c.Find(said);
+        Assert.Equal(name, pick.App?.Name);
+        Assert.Contains(name, c.Names);
+        Assert.Single(c.Entries, e => e.Name == name);
+    }
+
     [Fact]
     public void The_cache_survives_a_round_trip_and_rubbish()
     {
@@ -181,6 +267,10 @@ public class AppCatalogTests
         Assert.Equal(20, UserAssist.Score(Record(20, 0), now), 3);
         Assert.Equal(10, UserAssist.Score(Record(20, 30), now), 3);
         Assert.Equal(0, UserAssist.Score(new byte[72], now));
+        // Starts with Windows and is in front all day: never started by hand, used all the same.
+        var open = new byte[72];
+        BinaryPrimitives.WriteUInt32LittleEndian(open.AsSpan(12), 6 * 3_600_000);
+        Assert.Equal(18, UserAssist.Score(open, now), 3);
         Assert.Equal(0, UserAssist.Score(new byte[8], now));
         Assert.Equal(0, UserAssist.Score(Enumerable.Repeat((byte)255, 72).ToArray(), now));
     }

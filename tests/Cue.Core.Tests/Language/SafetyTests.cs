@@ -417,8 +417,11 @@ public class SafetyTests
         Assert.Equal(Ruling.Allow, Check(new Step.System("lock")).Ruling);
         Assert.Equal(Ruling.Ask, Check(new Step.Scene(SceneAct.Delete, "Thesis")).Ruling);
         Assert.Equal(Ruling.Allow, Check(new Step.Scene(SceneAct.Wrap, "Thesis"), request: "that's a wrap").Ruling);
-        // Wrapping up only minimises, whatever the words are. A question about closing would say something that does not happen.
-        Assert.Equal(Ruling.Allow, Check(new Step.Scene(SceneAct.Wrap, "Thesis"), request: "wrap up and close everything").Ruling);
+        // Closing always asks, and names the work that would be lost.
+        var open = Page() with { Windows = [new(1, 1, "Word", "report.docx - Word", default), new(2, 2, "Notepad", "*Untitled - Notepad", default)] };
+        Assert.Equal("This looks like it is not saved:\n*Untitled - Notepad", Check(new Step.Scene(SceneAct.Wrap, "Thesis"), open, "wrap up and close everything").Detail);
+        Assert.Equal(Ruling.Allow, Check(new Step.Scene(SceneAct.Wrap, "Thesis"), open, "that's a wrap").Ruling);
+        Assert.Equal(new Verdict(Ruling.Ask, "Wrap up “Thesis” and close its windows?"), Check(new Step.Scene(SceneAct.Wrap, "Thesis"), open with { Windows = [open.Windows[0]] }, "wrap up and close everything"));
         Assert.Equal(Ruling.Allow, Check(new Step.Clipboard(), request: "summarize what I just copied").Ruling);
         Assert.Equal(Ruling.Ask, Check(new Step.Clipboard(), request: "summarize this page").Ruling);
         var s = new Safety();

@@ -18,18 +18,7 @@ internal static class TabAddresses
 
     private static IEnumerable<string> Files(string exe)
     {
-        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        var root = exe switch
-        {
-            "chrome.exe" => Path.Combine(local, @"Google\Chrome\User Data"),
-            "msedge.exe" => Path.Combine(local, @"Microsoft\Edge\User Data"),
-            "brave.exe" => Path.Combine(local, @"BraveSoftware\Brave-Browser\User Data"),
-            "vivaldi.exe" => Path.Combine(local, @"Vivaldi\User Data"),
-            "chromium.exe" => Path.Combine(local, @"Chromium\User Data"),
-            "opera.exe" => Path.Combine(roaming, @"Opera Software\Opera Stable"),
-            _ => "",
-        };
-        if (root.Length == 0 || !Directory.Exists(root)) return [];
+        if (BrowserFiles.Root(exe) is not { } root) return [];
         return new[] { root, Path.Combine(root, "Default") }.Concat(Directory.EnumerateDirectories(root, "Profile *")).Select(d => Path.Combine(d, "History")).Where(File.Exists)
             .OrderByDescending(File.GetLastWriteTimeUtc).Take(6);
     }

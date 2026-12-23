@@ -45,6 +45,8 @@ public sealed record Settings
     public bool StartWithWindows { get; init; }
     public bool ReducedMotion { get; init; }
     public bool Onboarded { get; init; }
+    /// <summary>The owner started the download of the speech models and did not stop it. Then it goes on at the next start.</summary>
+    public bool SpeechWanted { get; init; }
 
     private static readonly JsonSerializerOptions Options = new()
     {
