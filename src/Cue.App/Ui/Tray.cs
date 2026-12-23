@@ -86,8 +86,8 @@ public sealed class Tray : IDisposable
         if (state.Scenes.Count == 0) scenes.DropDownItems.Add(new Forms.ToolStripMenuItem("No scenes yet. Say \"save this as a scene\".") { Enabled = false });
         ((Forms.ToolStripDropDownMenu)scenes.DropDown).ShowImageMargin = false;
         usage.Text = state.UsageToday; usage.Visible = state.UsageToday.Length > 0;
-        pause.Text = state.Paused ? "Go on" : "Pause";
-        icon.Text = Short(state.Problem is { } p ? "Cue: " + p : state.Paused ? "Cue is paused" : $"Cue: hold {state.TalkKey} and speak", 120);
+        pause.Text = state.Paused ? "Resume" : "Pause";
+        icon.Text = Short(state.Problem is { } p ? "Cue: " + p : state.Paused ? "Cue is paused. Right-click to resume." : $"Cue: hold {state.TalkKey} and speak", 120);
         Redraw();
     }
 
@@ -139,15 +139,18 @@ public sealed class Tray : IDisposable
         var picture = new DrawingVisual();
         using (var dc = picture.RenderOpen())
         {
-            // Everything is placed on a 16 by 16 grid; whole numbers there are sharp at 100%.
-            dc.PushTransform(new ScaleTransform(size / 16.0, size / 16.0));
-            Geometry arch = Geometry.Parse("M1.75,14.25 L1.75,6.75 A5,5 0 0 1 6.75,1.75 L9.25,1.75 A5,5 0 0 1 14.25,6.75 L14.25,14.25");
-            arch = arch.GetWidenedPathGeometry(new(System.Windows.Media.Brushes.Black, 1.5) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round });
+            // Laid out in whole pixels of the size Windows asks for (20 and 24 on most laptops), so every edge is sharp.
+            int edge = size < 24 ? 1 : (size + 8) / 24, line = (int)Math.Round(size / 11.0), inner = size - 2 * (edge + line);
+            int dot = 2 * Math.Max(1, size / 12), gap = Math.Max(1, (inner - 3 * dot) / 4), first = (size - 3 * dot - 2 * gap) / 2;
+            double near = edge + line / 2.0, far = size - near, foot = size - edge, round = size * 0.31;
+            Geometry arch = Geometry.Parse(FormattableString.Invariant($"M{near},{foot} L{near},{near + round} A{round},{round} 0 0 1 {near + round},{near} L{far - round},{near} A{round},{round} 0 0 1 {far},{near + round} L{far},{foot}"));
+            arch = arch.GetWidenedPathGeometry(new(System.Windows.Media.Brushes.Black, line) { LineJoin = PenLineJoin.Round });
             // The red lamp gets a little room around it, so it does not melt into the arch.
-            if (trouble) arch = Geometry.Combine(arch, new EllipseGeometry(new(12.7, 3.3), 4.4, 4.4), GeometryCombineMode.Exclude, null);
+            var at = new System.Windows.Point(size * 0.79, size * 0.21);
+            if (trouble) arch = Geometry.Combine(arch, new EllipseGeometry(at, size * 0.275, size * 0.275), GeometryCombineMode.Exclude, null);
             dc.DrawGeometry(Solid(paused ? MediaColor.FromArgb(150, ink.R, ink.G, ink.B) : ink), null, arch);
-            foreach (var x in new[] { 5.0, 8, 11 }) dc.DrawEllipse(lamp, null, new(x, 13), 1.25, 1.25);
-            if (trouble) dc.DrawEllipse(Solid(lightTaskbar ? MediaColor.FromRgb(0xC4, 0x2B, 0x1C) : MediaColor.FromRgb(0xFF, 0x7A, 0x68)), null, new(12.7, 3.3), 3, 3);
+            for (var i = 0; i < 3; i++) dc.DrawRoundedRectangle(lamp, null, new(first + i * (dot + gap), foot - dot, dot, dot), dot > 2 ? dot / 2.0 : 0, dot > 2 ? dot / 2.0 : 0);
+            if (trouble) dc.DrawEllipse(Solid(lightTaskbar ? MediaColor.FromRgb(0xC4, 0x2B, 0x1C) : MediaColor.FromRgb(0xFF, 0x7A, 0x68)), null, at, size * 0.19, size * 0.19);
         }
         var bitmap = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(picture);

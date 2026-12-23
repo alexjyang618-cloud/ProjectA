@@ -6,9 +6,10 @@ namespace Cue.App.Ui;
 internal static class StageActs
 {
     /// <param name="hands">What the act can do. Null in pictures.</param>
-    public static Act For(Show show, StageView view, IActHands? hands) => show.Mode switch
+    /// <param name="hint">Shown under "Listening".</param>
+    public static Act For(Show show, StageView view, IActHands? hands, string hint = "") => show.Mode switch
     {
-        Mode.Listening => new WordsAct(show),
+        Mode.Listening => new WordsAct(show, hint),
         Mode.Thinking when show.Line.Length == 0 && show.Trail.Count == 0 => new WordsAct(show),
         Mode.Thinking or Mode.Acting => new DoingAct(show),
         Mode.Asking when show.YesNo => new ConfirmAct(show, yes => hands?.Answer(yes)),

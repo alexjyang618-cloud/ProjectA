@@ -41,11 +41,16 @@ internal sealed class TitleView : Grid
         lamps.Margin = new(0, 20 - lamps.Height * larger, 0, 0);
         words.Children.Add(lamps);
         Panel.SetZIndex(lamps, -1);
+        // The one thing on the card that the owner does not know yet, so it is as large as a sentence may be.
         if (card.LeftOff.Trim().Length > 0)
-            words.Children.Add(new TextBlock
+            words.Children.Add(new Even
             {
-                Text = card.LeftOff.Trim().ReplaceLineEndings(" "), FontFamily = Theme.Text, FontSize = 20, LineHeight = 29, Foreground = Theme.Now.Limelight, TextAlignment = TextAlignment.Center,
-                TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxHeight = 58, MaxWidth = Math.Min(widest, 760), Margin = new(0, 16, 0, 0),
+                Margin = new(0, 18, 0, 0), MaxWidth = Math.Min(widest, 860), MaxHeight = 66, HorizontalAlignment = HorizontalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = card.LeftOff.Trim().ReplaceLineEndings(" "), FontFamily = Theme.Display, FontSize = 24, LineHeight = 33, Foreground = Theme.Now.Limelight, TextAlignment = TextAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis,
+                },
             });
         if (Theme.Now.HighContrast) glow.Fill = null;
         else
@@ -127,14 +132,14 @@ internal sealed class TitleView : Grid
 /// </summary>
 internal sealed class TitleShow : IDisposable
 {
-    private const double Down = 0.16, Up = 0.22, Part = 0.48;
-    private const byte Dark = 208;                                  // the windows below stay visible as shapes while they glide
+    private const double Fall = 0.16, Up = 0.22, Part = 0.48;
+    private const byte Dark = 222;                                  // the windows below stay visible as shapes while they glide, and their text does not mix with the words
     private readonly Drape left = new(0x1A1310), right = new(0x1A1310);   // Blackout, as BGR
     private readonly Drape seamLeft = new(0x86BEFF), seamRight = new(0x86BEFF);
     private readonly WordsWindow window = new();
     private Area area;
     private double time = -1, hold;
-    private bool calm;
+    private bool calm, wasDown;
 
     public bool Playing => time >= 0;
 
@@ -164,7 +169,7 @@ internal sealed class TitleShow : IDisposable
 
     public void Open(TitleCard card, Area where, bool still)
     {
-        (area, calm, time) = (where, still, 0);
+        (area, calm, time, wasDown) = (where, still, 0, Pressed());
         var words = card.LeftOff.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
         hold = 1.1 + Math.Clamp((words - 4) * 0.07, 0, 0.9);      // a longer reminder gets a moment more to be read
         var screen = area.Whole;
@@ -191,15 +196,21 @@ internal sealed class TitleShow : IDisposable
     {
         if (time < 0) return false;
         time += dt;
+        // A click or Esc means: enough, let me at it.
+        var down = Pressed();
+        if (down && !wasDown) hold = Math.Min(hold, time);
+        wasDown = down;
         if (time >= hold + (calm ? 0 : Part)) { Close(); return false; }
         Draw(dt);
         return true;
     }
 
+    private static bool Pressed() => Down(0x01) || Down(0x02) || Down(0x1B);
+
     private void Draw(double dt)
     {
         var gone = calm ? 0 : Ease.InOut((time - hold) / Part);
-        var dark = calm ? 1 : Ease.Out(time / Down);
+        var dark = calm ? 1 : Ease.Out(time / Fall);
         var fade = (byte)Math.Round(Dark * dark * (1 - 0.35 * gone));
         left.Fade(fade); right.Fade(fade);
         var seam = gone <= 0 ? (byte)0 : (byte)Math.Round(230 * Math.Pow(1 - gone, 1.5));

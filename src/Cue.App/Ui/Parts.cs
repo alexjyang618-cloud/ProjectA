@@ -173,6 +173,7 @@ internal static class Parts
     /// <summary>The label of a key, as a small key cap.</summary>
     public static Border Cap(string text) => new()
     {
+        VerticalAlignment = VerticalAlignment.Center,
         BorderBrush = Now.Edge, BorderThickness = new(1, 1, 1, 2), CornerRadius = new(6), Padding = new(10, 4, 10, 5), Background = Now.Wings,
         Child = new TextBlock { Text = text, FontFamily = Theme.Text, FontSize = 13.5, Foreground = Now.Limelight },
     };
@@ -191,6 +192,14 @@ internal static class Parts
         };
         b.Unloaded += (_, _) => timer.Stop();
         return b;
+    }
+
+    /// <summary>Has a screen reader say the text of this element, now and when it changes.</summary>
+    public static void Announce(TextBlock t)
+    {
+        AutomationProperties.SetLiveSetting(t, AutomationLiveSetting.Polite);
+        if (!AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged)) return;
+        (UIElementAutomationPeer.FromElement(t) ?? UIElementAutomationPeer.CreatePeerForElement(t))?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     public static void Safely(Action work)
@@ -250,7 +259,7 @@ internal sealed class Meter : StackPanel
     private readonly IMicrophoneModel model;
     private readonly Func<string?> which;
     private readonly bool calm;
-    private readonly Footlights lamps = new(43) { HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly Footlights lamps = new(49);
     private readonly TextBlock words = Parts.Note("Say something. The lights follow your voice.");
     private double level, loud;
     private TimeSpan last;
@@ -267,18 +276,22 @@ internal sealed class Meter : StackPanel
         (this.model, this.which, this.calm) = (model, which, calm);
         lamps.Mode = Lamps.Voice;
         lamps.Calm = calm;
-        Children.Add(new Border { Background = Theme.Now.Wings, CornerRadius = new(8), Padding = new(16, 0, 16, 6), Height = 76, ClipToBounds = true, Child = new Border { Child = lamps, VerticalAlignment = VerticalAlignment.Bottom, Height = lamps.Height } });
+        // A canvas does not cut off light at the edge of the row, as other panels do with what is too wide for them.
+        var floor = new Canvas { Children = { lamps } };
+        floor.SizeChanged += (_, e) => { lamps.Span = e.NewSize.Width - 40; Canvas.SetLeft(lamps, (e.NewSize.Width - lamps.Width) / 2); lamps.InvalidateVisual(); };
+        Canvas.SetBottom(lamps, 7);
+        Children.Add(new Border { Background = Theme.Now.Wings, BorderBrush = Theme.Now.Rail, BorderThickness = new(Theme.Now.HighContrast ? 1 : 0), CornerRadius = new(8), Height = 76, ClipToBounds = true, Child = floor });
         words.Margin = new(0, 8, 0, 0);
         AutomationProperties.SetLiveSetting(words, AutomationLiveSetting.Polite);
         Children.Add(words);
         Loaded += (_, _) =>
         {
-            if (Window.GetWindow(this) is { } w && w != home) { home = w; w.StateChanged += OnState; }
+            if (Window.GetWindow(this) is { } w && w != home) { home = w; w.StateChanged += OnState; w.Deactivated += OnAway; w.Activated += OnBack; }
             Start();
         };
         Unloaded += (_, _) =>
         {
-            if (home is { } w) w.StateChanged -= OnState;
+            if (home is { } w) { w.StateChanged -= OnState; w.Deactivated -= OnAway; w.Activated -= OnBack; }
             home = null;
             Stop();
         };
@@ -287,6 +300,17 @@ internal sealed class Meter : StackPanel
     private Window? home;
     /// <summary>A minimized window does not listen.</summary>
     private void OnState(object? sender, EventArgs e) { if (home?.WindowState == WindowState.Minimized) Stop(); else if (!on) Start(); }
+
+    /// <summary>The microphone is let go while the owner is somewhere else. Back from Windows' settings, it is tried again.</summary>
+    private void OnAway(object? sender, EventArgs e)
+    {
+        if (!on) return;
+        Stop();
+        lamps.Level = 0;
+        lamps.Settle(0);
+    }
+
+    private void OnBack(object? sender, EventArgs e) { if (!on) Start(); }
 
     /// <summary>Starts, or starts again with another microphone.</summary>
     public void Start()

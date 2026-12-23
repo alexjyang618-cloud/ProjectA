@@ -28,7 +28,7 @@ internal sealed class StageView : Canvas
     private readonly List<Layer> leaving = [];
     private Layer? front;
     private Glide width = new(Narrow, 0.085), height = new(60, 0.085), here = new(0, 0.05), noteHere = new(0, 0.06), noteLift = new(0, 0.085);
-    private double noteHeight;
+    private double noteHeight, unlit;
 
     /// <summary>An act and how visible it is.</summary>
     private sealed class Layer(Act act)
@@ -66,6 +66,7 @@ internal sealed class StageView : Canvas
     /// <summary>What is on the stage, or null.</summary>
     public Act? Act => front?.Act;
     public Lamps Lamp => lamps.Mode;
+    internal int Pictures => lamps.Pictures;
     public double Level { set => lamps.Level = value; }
     /// <summary>Progress, or time left.</summary>
     public double Share { set => lamps.Share = value; }
@@ -93,7 +94,7 @@ internal sealed class StageView : Canvas
         act.RenderTransform = front.Shift;
         act.Opacity = 0;
         boards.Children.Add(act);
-        act.SizeChanged += (_, _) => { if (front?.Act == act) { Refit(); Moved?.Invoke(); } };
+        act.SizeChanged += (_, _) => { if (front?.Act == act) { Refit(); Place(); Moved?.Invoke(); } };
         Refit();
         if (here.Value <= 0) { width.Jump(width.Target); height.Jump(height.Target); }
         here.Target = 1;
@@ -167,11 +168,21 @@ internal sealed class StageView : Canvas
         if (Calm) { width.Jump(width.Target); height.Jump(height.Target); }
     }
 
-    /// <summary>One frame. True while anything still moves or waits for the voice.</summary>
+    /// <summary>
+    /// The lamps go on. Soft light looks the same with 30 pictures a second as with 60, for half the work, so whoever owns
+    /// this view calls it from a slow clock while nothing else moves.
+    /// </summary>
+    public void Glow(double dt)
+    {
+        lamps.Calm = Calm;
+        lamps.Step(Math.Min(dt, 0.05));          // after a hitch, go on from where it was
+        unlit = 0;
+    }
+
+    /// <summary>One frame. True while anything still moves; the lamps do not count.</summary>
     public bool Step(double dt)
     {
         dt = Math.Min(dt, 0.05);                 // after a hitch, go on from where it was
-        lamps.Calm = Calm;
         var busy = here.Step(dt, 0.004) | width.Step(dt) | height.Step(dt) | noteHere.Step(dt, 0.004);
         noteLift.Target = NoteLift;
         busy |= noteLift.Step(dt);
@@ -182,6 +193,7 @@ internal sealed class StageView : Canvas
             if (!waits) { f.Seen = Math.Min(1, f.Seen + dt / 0.14); f.Act.Opacity = Ease.Out(f.Seen); }
             busy = true;
         }
+        if (front is { } playing) busy |= playing.Act.Step(dt, Calm);
         for (var i = leaving.Count - 1; i >= 0; i--)
         {
             var old = leaving[i];
@@ -193,7 +205,7 @@ internal sealed class StageView : Canvas
             leaving.RemoveAt(i);
         }
         if (here.Value <= 0 && here.Target <= 0) { Sweep(); if (front is { } gone) { boards.Children.Remove(gone.Act); front = null; } lamps.Mode = Lamps.Off; lamps.Settle(0); }
-        else busy |= lamps.Step(dt);
+        else if ((unlit += dt) > 0.03) Glow(unlit);
         if (noteHere.Value <= 0 && noteHere.Target <= 0 && noteWords is not null) { note.Children.Remove(noteWords); noteWords = null; }
         Place();
         return busy;
@@ -239,7 +251,8 @@ internal sealed class StageView : Canvas
         foreach (var layer in front is { } f ? leaving.Append(f) : leaving)
         {
             layer.Shift.X = Snap((room - layer.Act.Width) / 2);
-            layer.Shift.Y = top + Head;
+            // What grows upwards stands on its foot, so the line that matters stays where the eye is.
+            layer.Shift.Y = layer.Act.Grounded ? top + h - Lip - layer.Act.DesiredSize.Height : top + Head;
         }
 
         note.Opacity = noteHere.Value;

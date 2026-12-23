@@ -59,11 +59,12 @@ public static class UiChecks
 
     private static readonly double[] Quiet = [0.02, 0.01, 0.03, 0.02], Talk = [0.62, 0.5, 0.42, 0.7, 0.55, 0.3, 0.2, 0.42, 0.5, 0.26, 0.12, 0.2, 0.3, 0.16, 0.08, 0.1, 0.05];
 
-    private sealed record State(string Name, Show Show, double[]? Voice = null, double Share = 1, double Width = 900, double Height = 420);
+    private sealed record State(string Name, Show Show, double[]? Voice = null, double Share = 1, double Width = 900, double Height = 420, string Hint = "", string? Said = null);
 
     private static readonly State[] States =
     [
         new("listening-empty", new() { Mode = Mode.Listening }, Quiet),
+        new("listening-first-time", new() { Mode = Mode.Listening }, Quiet, Hint: "Let go when you are done. After a tap, just stop talking."),
         new("listening", new() { Mode = Mode.Listening, Heard = "open my thesis scene and turn the volume" }, Talk),
         new("listening-long", new() { Mode = Mode.Listening, Heard = LongWords }, Talk),
         new("thinking", new() { Mode = Mode.Thinking, Heard = "what is the weather in Boston this week", Tier = Tier.Quick }),
@@ -79,10 +80,12 @@ public static class UiChecks
         new("answer-card-small-screen", new() { Mode = Mode.Answer, Heard = "how do I move my thesis to latex", Line = "About an hour, in this order.", Card = Essay }, Width: 640, Height: 440),
         new("asking-command", new() { Mode = Mode.Asking, Heard = "clean up my downloads", Line = "Delete the files in Downloads that are older than 90 days?", Detail = Command, YesNo = true }, Share: 0.7),
         new("asking-message", new() { Mode = Mode.Asking, Heard = "tell Mara I am late", Line = "Send this message to Mara?", Detail = Message, YesNo = true }),
+        new("asking-voice", new() { Mode = Mode.Asking, Heard = "tell Mara I am late", Line = "Send this message to Mara?", Detail = Message, YesNo = true }, Talk, Said: "yes send"),
         new("asking-short", new() { Mode = Mode.Asking, Line = "Empty the recycle bin?", YesNo = true }),
         new("asking-hidden-characters", new() { Mode = Mode.Asking, Line = "Open this address?", Detail = "https://exam\u200Bple.com/\u202Egnp.exe", YesNo = true }),
         new("asking-long-small-screen", new() { Mode = Mode.Asking, Heard = "clean up my photos", Line = "Run this script?", Detail = string.Join('\n', Enumerable.Range(1, 40).Select(i => $"Move-Item \"D:\\Photos\\IMG_{i:0000}.jpg\" \"D:\\Photos\\2025\\\"")), YesNo = true }, Width: 640, Height: 440),
         new("error", new() { Mode = Mode.Error, Heard = "open my thesis scene", Line = "Claude Code is signed out. Open a terminal, run claude, and sign in." }),
+        new("error-long", new() { Mode = Mode.Error, Heard = "what is on my calendar", Line = "Claude Code is not installed. Open PowerShell, run \"irm https://claude.ai/install.ps1 | iex\", sign in, and try again." }),
     ];
 
     /// <summary>Every state of the overlay, at 100% and 150%.</summary>
@@ -97,7 +100,8 @@ public static class UiChecks
                 {
                     var view = Fresh(s.Width, s.Height);
                     view.Share = s.Show.Progress ?? s.Share;
-                    view.Enter(StageActs.For(s.Show, view, null), StageActs.Light(s.Show));
+                    view.Enter(StageActs.For(s.Show, view, null, s.Hint), StageActs.Light(s.Show));
+                    if (s.Said is not null) { view.Act!.Hear(s.Said); view.Light(Lamps.Voice); }
                     return (view, () => view.Settle(1.35, s.Voice));
                 });
                 made++;
@@ -205,7 +209,7 @@ public static class UiChecks
                 var view = new TitleView { Width = Math.Min(w, 1640), Height = 520, VerticalAlignment = VerticalAlignment.Top, Margin = new(0, (h - 520) * 0.42, 0, 0) };
                 view.Fill(card, w);
                 var house = new Grid { Width = w, Height = h };
-                house.Children.Add(new Rectangle { Fill = Palette.Stage.Blackout, Opacity = 208 / 255.0 });
+                house.Children.Add(new Rectangle { Fill = Palette.Stage.Blackout, Opacity = 222 / 255.0 });
                 house.Children.Add(view);
                 return (house, () => view.Light(1, 0, true));
             });
@@ -240,28 +244,18 @@ public static class UiChecks
         async Task Shot(Show show, int wait = 450) { stage.Render(show); await Task.Delay(wait); Screen(System.IO.Path.Combine(outDir, $"live-{++n:00}-{show.Mode.ToString().ToLowerInvariant()}.png")); }
         await Shot(new() { Mode = Mode.Listening });
         await Shot(new() { Mode = Mode.Listening, Heard = "what is the weather in" });
-        // How smooth it is while the lamps follow a voice and the panel is there: frames in one second.
-        var frames = 0;
-        var gaps = new List<double>();
-        var last = TimeSpan.Zero;
-        void Count(object? s, EventArgs e)
-        {
-            var at = ((RenderingEventArgs)e).RenderingTime;
-            if (at == last) return;
-            if (last != TimeSpan.Zero) gaps.Add((at - last).TotalMilliseconds);
-            last = at; frames++;
-        }
-        CompositionTarget.Rendering += Count;
-        await Task.Delay(1000);
-        CompositionTarget.Rendering -= Count;
-        gaps.Sort();
-        var smooth = $"{frames} frames in a second, the slowest 5% took {(gaps.Count == 0 ? 0 : gaps[(int)(gaps.Count * 0.95)]):0} ms";
+        var cost = new List<string> { await Cost(stage, "listening") };
+        var smooth = await Smoothness(stage);
         await Shot(new() { Mode = Mode.Listening, Heard = LongWords });
         talk.Change(Timeout.Infinite, Timeout.Infinite);
         await Shot(new() { Mode = Mode.Thinking, Heard = "what is the weather in Boston this week" });
+        cost.Add(await Cost(stage, "thinking"));
         await Shot(new() { Mode = Mode.Acting, Heard = "what is the weather in Boston this week", Line = "Looking up the weather" }, 60);     // in the middle of the change
+        await Task.Delay(400);
+        cost.Add(await Cost(stage, "acting"));
         await Shot(new() { Mode = Mode.Acting, Heard = "what is the weather in Boston this week", Line = "Looking up the weather", Progress = 0.4, Trail = ["Asked Open-Meteo"] });
         await Shot(States.First(s => s.Name == "answer-table").Show, 900);
+        cost.Add(await Cost(stage, "a card"));
         stage.Toast("Pasta", "Your 10 minute timer is done.");
         await Task.Delay(500);
         Screen(System.IO.Path.Combine(outDir, $"live-{++n:00}-toast.png"));
@@ -275,8 +269,112 @@ public static class UiChecks
             Screen(System.IO.Path.Combine(outDir, $"live-{++n:00}-title.png"));
         }
         await Task.Delay(1200);
+        for (var i = 0; i < 80 && !stage.Asleep; i++) await Task.Delay(100);           // the toast has its time
+        var asleep = stage.Asleep;
+        using var me = Process.GetCurrentProcess();
+        var before = me.TotalProcessorTime;
+        await Task.Delay(1000);
+        me.Refresh();
+        cost.Add($"darkness: {(me.TotalProcessorTime - before).TotalMilliseconds:0} ms of processor");
         var worst = first.Max();
-        return (worst < 50, $"first frame after Render: {string.Join(", ", first.Select(f => f.ToString("0")))} ms (limit 50); {smooth}; {n} screen pictures");
+        return (worst < 50 && asleep, $"{(asleep ? "" : "frames or timers go on in the dark; ")}first frame after Render: {string.Join(", ", first.Select(f => f.ToString("0")))} ms (limit 50); {smooth}; a second of {string.Join(", ", cost)}; {n} screen pictures");
+    }
+
+    /// <summary>
+    /// While Cue works, the line of what it does now stays where it is, and what is done rolls up above it. Measured in the
+    /// middle of the movement too.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> TheLineKeepsItsPlace(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        Stage.HideFromCapture = false;
+        using var stage = new Stage(Dispatcher.CurrentDispatcher, () => new Settings { Sounds = false });
+        await Task.Delay(1200);
+        double Foot(string text) => Inside<TextBlock>(stage.View).Where(t => t.Text == text).Select(t => t.TransformToAncestor(stage.View).Transform(new(0, t.ActualHeight)).Y).DefaultIfEmpty(double.NaN).First();
+        string[] all = ["Opened Spotify", "Searched for late night jazz", "Opened the playlist", "Set the volume to 25"];
+        var seen = new List<double>();
+        for (var n = 0; n <= all.Length; n++)
+        {
+            stage.Render(new() { Mode = Mode.Acting, Heard = "find a jazz playlist", Line = $"Step {n + 1}", Trail = [.. all.Take(n)] });
+            if (n == 0) await Task.Delay(500);
+            foreach (var wait in new[] { 60, 60, 400 }) { await Task.Delay(wait); seen.Add(Foot($"Step {n + 1}")); if (wait == 60 && n == 2) Screen(System.IO.Path.Combine(outDir, $"live-rolling-{seen.Count}.png")); }
+        }
+        var last = Foot(all[^1]);
+        var gone = double.IsNaN(Foot(all[0]));
+        var spread = seen.Max() - seen.Min();
+        stage.Render(new());
+        await Task.Delay(300);
+        return (spread < 1.5 && last < seen[^1] && gone, $"the line moved {spread:0.0} units while {all.Length} steps went by; the newest step stands {seen[^1] - last:0} above it, the oldest is gone: {gone}");
+    }
+
+    /// <summary>
+    /// While a download runs, the windows hear "changed" several times a second. A button must stay the same one through
+    /// that, or a click between press and release is lost; and "Delete it?" must not forget that it was asked.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> ClicksSurviveProgress(string outDir)
+    {
+        var wrong = new List<string>();
+        var welcome = new PretendWelcome { Speech = new(false, true, 0.1, "Downloading"), Claude = new(BrainState.NotInstalled) };
+        var window = new WelcomeWindow(welcome);
+        window.Show();
+        Button Named(System.Windows.Window w, string name) => Inside<Button>(w).First(b => b.Content as string == name || System.Windows.Automation.AutomationProperties.GetName(b) == name);
+        async Task Same(System.Windows.Window w, string where, Action change, params string[] names)
+        {
+            await Task.Delay(150);
+            var were = names.Select(n => Named(w, n)).ToList();
+            change();
+            await Task.Delay(150);
+            for (var i = 0; i < names.Length; i++) if (Inside<Button>(w).All(b => b != were[i])) wrong.Add($"{names[i]} on {where} was replaced");
+        }
+        await Same(window, "the first page", welcome.Tell, "Copy", "Check again", "Skip for now");
+        window.Go(2);
+        await Same(window, "the speech page", () => { foreach (var f in new[] { 0.2, 0.3, 0.4 }) { welcome.Speech = new(false, true, f, "Downloading"); welcome.Tell(); } }, "Stop", "Next", "Back");
+        if (!Inside<TextBlock>(window).Any(t => t.Text == "Downloading, 40%")) wrong.Add("the progress does not move");
+        welcome.Speech = new(true);
+        welcome.Tell();
+        await Task.Delay(150);
+        if (Inside<Button>(window).All(b => b.Content as string != "Next")) wrong.Add("the page does not see that the download is done");
+        window.Close();
+
+        var model = new PretendSettings();
+        var settings = new SettingsWindow(model);
+        settings.Show();
+        settings.Go(4);
+        await Task.Delay(300);
+        var delete = Inside<Button>(settings).First(b => b.Content as string == "Delete");
+        delete.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        await Same(settings, "the scenes page", model.Tell, "Open Thesis", "Rename Thesis");
+        if (delete.Content as string != "Delete it?" || Inside<Button>(settings).All(b => b != delete)) wrong.Add("a question before deleting was forgotten");
+        settings.Close();
+        return (wrong.Count == 0, wrong.Count == 0 ? "the same buttons stand there after the model changed, and the texts moved on" : string.Join("; ", wrong));
+    }
+
+    /// <summary>What one second of the stage costs as it is now: how often the lamps are drawn, and the time of all processors.</summary>
+    private static async Task<string> Cost(Stage stage, string what)
+    {
+        using var me = Process.GetCurrentProcess();
+        var (busy, bytes, drawn) = (me.TotalProcessorTime, GC.GetTotalAllocatedBytes(), stage.View.Pictures);
+        await Task.Delay(1000);
+        me.Refresh();
+        return $"{what}: {stage.View.Pictures - drawn} pictures, {(me.TotalProcessorTime - busy).TotalMilliseconds:0} ms of processor, {(GC.GetTotalAllocatedBytes() - bytes) / 1024} KB";
+    }
+
+    /// <summary>How even the frames are while the panel grows and shrinks for a second.</summary>
+    private static async Task<string> Smoothness(Stage stage)
+    {
+        var gaps = new List<double>();
+        var last = TimeSpan.Zero;
+        void Count(object? s, EventArgs e)
+        {
+            var at = ((RenderingEventArgs)e).RenderingTime;
+            if (at != last && last != TimeSpan.Zero) gaps.Add((at - last).TotalMilliseconds);
+            last = at;
+        }
+        CompositionTarget.Rendering += Count;
+        for (var i = 0; i < 4; i++) { stage.Render(new() { Mode = Mode.Listening, Heard = i % 2 == 0 ? LongWords : "what is the weather in" }); await Task.Delay(250); }
+        CompositionTarget.Rendering -= Count;
+        gaps.Sort();
+        return $"{gaps.Count} frames in a second of movement, the slowest 5% took {(gaps.Count == 0 ? 0 : gaps[(int)(gaps.Count * 0.95)]):0} ms";
     }
 
     /// <summary>Questions end the right way: the buttons, being stopped, a second question waiting, Hidden, and time of the typed one.</summary>
@@ -319,6 +417,26 @@ public static class UiChecks
         stage.Render(new());                                                         // the request was stopped
         if (await waiting.WaitAsync(TimeSpan.FromSeconds(2))) wrong.Add("Hidden said yes");
 
+        // The owner holds the talk key while a question is up: it must look like listening, and the question must wait.
+        stage.Render(new() { Mode = Mode.Asking, Line = "Send it?", Detail = Message, YesNo = true });
+        var spoken = stage.ConfirmAsync("Send it?", Message, default);
+        await Task.Delay(300);
+        string Note() => string.Join(" / ", Inside<TextBlock>(stage.View).Select(t => t.Text));
+        if (stage.View.Lamp is not Lamps.Waiting || !Note().Contains("say yes or no", StringComparison.Ordinal)) wrong.Add("the question does not say that it can be answered by voice");
+        stage.Render(new() { Mode = Mode.Listening, Line = "Send it?" });
+        await Task.Delay(200);
+        if (stage.View.Lamp is not Lamps.Voice || !Note().Contains("Listening", StringComparison.Ordinal)) wrong.Add("nothing shows that the answer is listened to");
+        stage.Render(new() { Mode = Mode.Listening, Heard = "yes please", Line = "Send it?" });
+        await Task.Delay(200);
+        if (!Note().Contains("yes please", StringComparison.Ordinal)) wrong.Add("the spoken answer is not shown");
+        Screen(System.IO.Path.Combine(outDir, "live-asking-voice.png"));
+        if (spoken.IsCompleted) wrong.Add("listening ended the question");
+        stage.Render(new() { Mode = Mode.Asking, Line = "Send it?", Detail = Message, YesNo = true });         // nothing was said after all
+        await Task.Delay(200);
+        if (stage.View.Lamp is not Lamps.Waiting || Note().Contains("yes please", StringComparison.Ordinal)) wrong.Add("after listening the question does not come back");
+        Press(stage, "No");
+        if (await spoken.WaitAsync(TimeSpan.FromSeconds(2))) wrong.Add("No after listening said yes");
+
         var words = stage.AskAsync("Which Sam do you mean?", default);
         await Task.Delay(500);
         Screen(System.IO.Path.Combine(outDir, "live-asking-words.png"));
@@ -344,7 +462,7 @@ public static class UiChecks
         await Keyboard("a letter", null, false, (down, letter, 0, 1300));
         stage.Render(new());
         await Task.Delay(300);
-        return (wrong.Count == 0, wrong.Count == 0 ? "yes, no, stopped, waiting, hidden and typed all end right; Enter and Esc count only when they are meant" : string.Join("; ", wrong));
+        return (wrong.Count == 0, wrong.Count == 0 ? "yes, no, stopped, waiting, hidden, spoken and typed all end right; Enter and Esc count only when they are meant" : string.Join("; ", wrong));
     }
 
     /// <summary>
@@ -402,8 +520,31 @@ public static class UiChecks
         Point(5, 5);
         await Task.Delay(5500);
         if (stage.Visible || left != 1) wrong.Add($"the answer did not leave by itself (Left came {left} times)");
+
+        // The conductor has a time of its own for an answer, and says Hidden when it is over.
+        async Task Rest()
+        {
+            stage.Render(new() { Mode = Mode.Answer, Line = "Eight." });
+            await Task.Delay(500);
+            (x, y) = Middle();
+            Point(x, y);
+            await Task.Delay(200);
+            stage.Render(new());
+            await Task.Delay(400);
+        }
+        await Rest();
+        if (!stage.Visible) wrong.Add("the answer was taken away from under the pointer");
+        stage.Dismiss();
+        await Task.Delay(400);
+        if (stage.Visible) wrong.Add("Esc did not take the answer away");
+        await Rest();
+        Point(5, 5);
+        await Task.Delay(5000);
+        if (stage.Visible) wrong.Add("the kept answer did not leave after the pointer did");
+        await Task.Delay(300);
+        if (!stage.Asleep) wrong.Add("frames or timers go on while the stage is dark");
         other.Close();
-        return (wrong.Count == 0, wrong.Count == 0 ? "no focus taken, clicks go through, a card waits for the pointer and then leaves" : string.Join("; ", wrong));
+        return (wrong.Count == 0, wrong.Count == 0 ? "no focus taken, clicks go through, a card waits for the pointer and then leaves, nothing runs in the dark" : string.Join("; ", wrong));
     }
 
     /// <summary>The typed box opens with the focus, keeps an unsent line, sends, remembers, and gives the focus back.</summary>
@@ -559,8 +700,8 @@ public static class UiChecks
             await Task.Delay(350);
             foreach (var scale in new[] { 1.0, 1.5 }) { Window(System.IO.Path.Combine(outDir, $"welcome-{name}-{scale * 100:0}.png"), window, scale); n++; }
         }
-        await Shot("1-claude-missing", 0, () => model.Claude = new(BrainState.NotInstalled));
-        await Shot("1-claude-signed-out", 0, () => model.Claude = new(BrainState.SignedOut));
+        await Shot("1-claude-missing", 0, () => model.Claude = new(BrainState.NotInstalled, "Claude Code is not installed. Open PowerShell, run \"irm https://claude.ai/install.ps1 | iex\", sign in, and try again."));
+        await Shot("1-claude-signed-out", 0, () => model.Claude = new(BrainState.SignedOut, "Claude Code is signed out. Open a terminal, run \"claude auth login\", and try again."));
         await Shot("1-claude-ready", 0, () => model.Claude = new(BrainState.Ready));
         await Shot("2-microphone", 1, () => { });
         await Shot("2-microphone-blocked", 1, () => model.Trouble = "Windows does not let desktop apps use the microphone. Switch that on in Windows' microphone settings.");
@@ -721,7 +862,8 @@ public static class UiChecks
         public bool Empty { get; set; }
         public Settings Settings { get; private set; } = new() { OwnerName = "Alex", HomePlace = "Boston" };
         public void Change(Func<Settings, Settings> change) => Settings = change(Settings);
-        public event Action? Changed { add { } remove { } }
+        public event Action? Changed;
+        public void Tell() => Changed?.Invoke();
         public event Action<bool>? TalkKey { add { } remove { } }
         public string? KeyProblem => null;
         public bool KeysPaused { get; set; }
