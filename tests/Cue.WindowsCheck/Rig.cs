@@ -144,11 +144,27 @@ internal sealed class Rig : IAsyncDisposable
     /// <summary>Made once: a voice that is made again and again would show up in the numbers of Cue.</summary>
     private static readonly ConcurrentDictionary<string, float[]> Spoken = [];
 
+    private static async Task<float[]> SpeechAsync(string words)
+    {
+        if (!Spoken.TryGetValue(words, out var speech)) Spoken[words] = speech = (await VoiceChecks.Speak(words)).Speech;
+        return speech;
+    }
+
+    /// <summary>Taps the talk key, says it, and keeps quiet. The time is that of the last word.</summary>
+    public async Task<long> TapAndSayAsync(string words)
+    {
+        var speech = await SpeechAsync(words);
+        await PressAsync(60, RightCtrl);
+        await Task.Delay(300);
+        await mic.SayAsync(speech);
+        return Stopwatch.GetTimestamp();
+    }
+
     /// <summary>Holds the talk key, says it into the microphone and lets go right after the last word. The times are those of the key.</summary>
     /// <param name="midway">Called on another thread when most of it is said.</param>
     public async Task<(long Down, long Up)> SayAsync(string words, Action? midway = null)
     {
-        if (!Spoken.TryGetValue(words, out var speech)) Spoken[words] = speech = (await VoiceChecks.Speak(words)).Speech;
+        var speech = await SpeechAsync(words);
         var down = Stopwatch.GetTimestamp();
         Win32.Key(RightCtrl, false, 0);
         try

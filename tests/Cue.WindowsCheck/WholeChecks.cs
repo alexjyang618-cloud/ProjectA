@@ -57,6 +57,23 @@ public static class WholeChecks
         });
     }
 
+    /// <summary>A tap, a sentence, silence: Cue stops listening by itself. A plain question needs no Claude.</summary>
+    [Limit(660)]
+    public static async Task<(bool Ok, string Note)> ATapListensUntilTheOwnerIsDone(string outDir)
+    {
+        if (await NoSpeech()) return (false, "the speech model is not there");
+        await using var rig = await Rig.StartAsync((_, _) => ["say \"Claude was asked.\"", "done"], hears: true);
+        var tapped = Now;
+        var silent = await rig.TapAndSayAsync("What time is it?");
+        var began = await Rig.UntilAsync(() => rig.Began(tapped).Count > 0, 15);
+        await Rig.UntilAsync(() => !rig.Conductor.Busy, 5);
+        await Task.Delay(300);
+        Shoot(outDir, "whole-1-tapped");
+        var (words, heard) = rig.Began(tapped).FirstOrDefault();
+        return (began && heard > silent && rig.Turns == 0 && rig.Said.Any(s => s.StartsWith("It is ", StringComparison.Ordinal)),
+            $"heard [{words}] {Ms(silent, heard):0} ms after the last word, of which {new Settings().SilenceMs} ms make sure that it was the last; {rig.Turns} turns; said: {string.Join(" / ", rig.Said)}{rig.Errors}");
+    }
+
     [Limit(660)]
     public static Task<(bool Ok, string Note)> ASpokenYesLetsACommandRunOnce(string outDir) => Risky(outDir, "Yes.", true);
 
@@ -165,13 +182,15 @@ public static class WholeChecks
         Shoot(outDir, "whole-4-title-card");
         var over = await Over(work, 60);
         var took = Ms(asked, Now);
+        Box? Where(string title) => Desk.Windows().FirstOrDefault(w => !set.Before.Contains(w.Handle) && !w.Minimized && w.Title.Contains(title, StringComparison.Ordinal)) is { } w ? SceneChecks.Place(w.Handle) : null;
+        // A browser that starts cold here can be later than the scene waits. Cue says so, and still puts it in its place.
+        await Rig.UntilAsync(() => Where("Cue page lisbon") is not null, 12);
         await Task.Delay(2500);
         Shoot(outDir, "whole-4-set-up");
 
         var problems = new List<string>();
         if (!over) problems.Add("it did not end");
         if (card.What?.Name != "Lisbon trip") problems.Add($"title card: {card.What?.Name ?? "none"}");
-        Box? Where(string title) => Desk.Windows().FirstOrDefault(w => !set.Before.Contains(w.Handle) && !w.Minimized && w.Title.Contains(title, StringComparison.Ordinal)) is { } w ? SceneChecks.Place(w.Handle) : null;
         foreach (var (title, want) in new[] { ("Cue check notes", new Box(0, 0, 0.5, 1)), ("Cue figures, final", new Box(0.5, 0, 0.5, 0.5)), ("Cue page lisbon", new Box(0.5, 0.5, 0.5, 0.5)) })
         {
             // Windows of a scene stand a little apart, so a few percent are right.
@@ -179,8 +198,8 @@ public static class WholeChecks
             else if (SceneChecks.Off(at, want) is > 0.05 and var off) problems.Add($"{title} is {off:P1} off its slot, at {at.X:0.00} {at.Y:0.00} {at.W:0.00} {at.H:0.00}");
         }
         if (rig.Scenes.Get("Lisbon trip") is not { Items.Count: 3 }) problems.Add($"saved: {rig.Scenes.Get("Lisbon trip")?.Items.Count.ToString() ?? "nothing"}");
-        if (!rig.Said.Contains("Your Lisbon trip is up.")) problems.Add("said: " + string.Join(" / ", rig.Said));
-        return (problems.Count == 0, $"{string.Join("; ", problems.DefaultIfEmpty("three windows in their slots, saved, and said so"))}; {took:0} ms in all, card after {Ms(asked, card.At):0} ms; {rig.Turns} turns{rig.Errors}");
+        if (!rig.Said.Any(s => s.StartsWith("Your Lisbon trip is up", StringComparison.Ordinal))) problems.Add("said: " + string.Join(" / ", rig.Said));
+        return (problems.Count == 0, $"{string.Join("; ", problems.DefaultIfEmpty("three windows in their slots, saved, and said so"))}; \"{rig.Said.LastOrDefault()}\"; {took:0} ms in all, card after {Ms(asked, card.At):0} ms; {rig.Turns} turns{rig.Errors}");
     }
 
     // ---- 5: a form -------------------------------------------------------------------------------------------------
