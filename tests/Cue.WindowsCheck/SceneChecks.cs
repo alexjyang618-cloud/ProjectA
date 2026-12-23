@@ -159,7 +159,7 @@ public static class SceneChecks
         using (var reader = new BrowserReader())
         {
             await Until(() => (page = Mine() is { } w ? reader.Read(w.Handle) : null) is { HasBar: true, Tabs.Count: 2 }, 15);
-            // A window without an address bar, as a browser that Cue cannot read well looks to it: there the page itself gives the address.
+            // A window that shows no address bar. Edge keeps a hidden one in it, but what counts here is that the page itself gives the address too.
             Process.Start(new ProcessStartInfo("msedge.exe", ["--no-first-run", "--app=" + site.Url("barelyword")]) { UseShellExecute = true })?.Dispose();
             await Until(() => (bare = Desk.Windows().FirstOrDefault(w => w.Exe == "msedge.exe" && w.Title.Contains("barelyword")) is { } w ? reader.Read(w.Handle) : null) is { InPage: not null }, 25);
         }
@@ -169,7 +169,7 @@ public static class SceneChecks
         string[] secret = ["secretword", "otherword", "barelyword", "Cue page", "localhost", new Uri(site.Url("x")).Port.ToString(System.Globalization.CultureInfo.InvariantCulture)];
         var told = secret.Where(s => text.Contains(s, StringComparison.OrdinalIgnoreCase)).ToList();
         var useful = text.Contains("value:http") && text.Contains("2 tabs") && text.Contains("TabItem");
-        return (told.Count == 0 && useful && page is { HasBar: true, Tabs.Count: 2 } && bare is { HasBar: false } && bare.InPage == site.Url("barelyword"), $"{text.Length} letters{(told.Count > 0 ? "; it tells " + string.Join(", ", told) : "")}{(useful ? "" : "; it says too little")}; without a bar the page gives {bare?.InPage ?? "no address"}{(bare is { HasBar: true } ? ", but there is a bar" : "")}");
+        return (told.Count == 0 && useful && page is { HasBar: true, Tabs.Count: 2 } && bare?.InPage == site.Url("barelyword"), $"{text.Length} letters{(told.Count > 0 ? "; it tells " + string.Join(", ", told) : "")}{(useful ? "" : "; it says too little")}; the page itself gives {bare?.InPage ?? "no address"}");
     }
 
     /// <summary>

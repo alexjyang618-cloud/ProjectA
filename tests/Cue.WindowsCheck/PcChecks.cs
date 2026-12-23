@@ -240,7 +240,18 @@ public static class PcChecks
         {
             if (!shell.Apps.Contains(app)) { absent.Add(app); continue; }
             var clock = Stopwatch.StartNew();
+            // How long an app takes to start is the machine's business. How long Cue takes to see that its window is there is not.
+            var there = 0L;
+            using var over = new CancellationTokenSource();
+            var watch = Task.Run(async () =>
+            {
+                for (; !over.IsCancellationRequested; await Task.Delay(30))
+                    if (Desk.All().Any(x => !before.Contains(x) && sign.Split('|').Any(s => Describe(x).Contains(s, StringComparison.OrdinalIgnoreCase)))) { Volatile.Write(ref there, clock.ElapsedMilliseconds); return; }
+            });
             var r = await Do(shell, new Step.Open(said));
+            var took = clock.ElapsedMilliseconds;
+            over.Cancel();
+            await watch;
             // A Cue with administrator rights starts apps through Explorer, which passes no switches on. It has to say so and
             // must never open a normal window instead. The owner's Cue has no such rights; this test machine has.
             if (said == "incognito window" && PcNative.SelfElevated)
@@ -249,13 +260,13 @@ public static class PcChecks
                 if (r.Ok) wrong.Add($"{said}: {r.Fact}, although it cannot be private");
                 continue;
             }
-            var took = clock.ElapsedMilliseconds;
             await Desk.UntilAsync(() => !before.Contains(Front()) && !Desk.IsShell(Front()), 1500, None);
             var w = Front();
             var signs = Describe(w);
-            notes.Add($"{said}: {r.Fact} in {took} ms");
+            notes.Add($"{said}: {r.Fact} in {took} ms{(there > 0 ? $", its window after {there}" : "")}");
             if (!r.Ok || !sign.Split('|').Any(s => signs.Contains(s, StringComparison.OrdinalIgnoreCase))) wrong.Add($"{said}: in front is {signs} ({r.Fact})");
-            else if (took > 5500) wrong.Add($"{said} took {took} ms: its window was not recognised");
+            // After two and a half seconds Cue takes any new window for the app's. An app it had to do that for was not recognised.
+            else if (took > 2500 && there > 0 && took - there > 1000) wrong.Add($"{said}: its window was there after {there} ms and recognised after {took} ms");
             foreach (var mine in Desk.All().Where(x => !before.Contains(x))) await Close(mine);
         }
         return (wrong.Count == 0, (wrong.Count > 0 ? "WRONG: " + string.Join("; ", wrong) + ". " : "") + string.Join("; ", notes) + $"; not on this machine: {string.Join(", ", absent)}");
