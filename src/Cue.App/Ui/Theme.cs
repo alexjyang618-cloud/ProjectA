@@ -197,7 +197,7 @@ internal static class Theme
     }
 
     /// <summary>Reads the fonts from disk away from the UI thread, before a window needs them.</summary>
-    public static Task WarmAsync() => Task.Run(() => { _ = Fonts.Value; });
+    public static Task WarmAsync() => Task.Run(() => { _ = Fonts.Value; Cue.Core.Look.OrbField.Warm(); });
 
     // ---- styles ----
 

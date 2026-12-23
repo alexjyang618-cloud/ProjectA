@@ -939,6 +939,163 @@ public static class UiChecks
 
     private static StageView Fresh(double width, double height) => new() { Width = width, Height = height };
 
+    /// <summary>
+    /// The orb by itself: every look, calm ones too, the ring, trouble, and how the dots go from one look to the next, on a light and a
+    /// dark ground at three sizes, and in high contrast. And what a picture does not show: each dot lies on the pixels it was
+    /// painted for wherever the orb stands, on the real screen too, reduced motion comes to rest, and a frame costs next to nothing.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> OrbPictures(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var wrong = new List<string>();
+        var looks = Enum.GetValues<OrbLook>();
+        static Orb Still(OrbLook look, double scale, double? ring = null, bool trouble = false, bool calm = false)
+        {
+            var orb = new Orb { Look = look, Level = 0.6, Ring = ring, Trouble = trouble, Calm = calm, Sharpness = scale };
+            orb.Settle(1.35);
+            return orb;
+        }
+        // The orb at moments after its look became another one.
+        static IEnumerable<Orb> Way(OrbLook from, OrbLook to, double scale) => new[] { 0, 6, 12, 18, 24, 30, 36, 62 }.Select(frames =>
+        {
+            var orb = Still(from, scale);
+            orb.Look = to;
+            for (var n = 0; n < frames; n++) orb.Step(1 / 60.0);
+            return orb;
+        });
+        try
+        {
+            foreach (var (name, palette, ground) in new[] { ("light", Palette.Light, Brushes.White), ("dark", Palette.Night, Brushes.Black), ("contrast", Palette.Contrast(Colors.Black, Colors.White, Colors.Cyan, Colors.Black, Colors.Yellow), Brushes.Black) })
+                foreach (var scale in new[] { 1, 1.5, 3 })
+                {
+                    if (palette.HighContrast && scale != 1) continue;
+                    Theme.Forced = palette;
+                    var rows = new List<IEnumerable<Orb>>
+                    {
+                        looks.Select(l => Still(l, scale)),
+                        looks.Select(l => Still(l, scale, calm: true)),
+                        new double?[] { 0, 0.02, 0.25, 0.5, 0.75, 0.98, 1 }.Select(r => Still(OrbLook.Waiting, scale, r)).Concat([Still(OrbLook.Slow, scale, trouble: true), Still(OrbLook.Slow, scale, 0.4, true)]),
+                        Way(OrbLook.Searching, OrbLook.Clicking, scale), Way(OrbLook.Clicking, OrbLook.Typing, scale), Way(OrbLook.Typing, OrbLook.Waiting, scale),
+                    };
+                    var sheet = new StackPanel { Background = ground };
+                    foreach (var row in rows)
+                    {
+                        var line = new StackPanel { Orientation = Orientation.Horizontal };
+                        foreach (var orb in row) line.Children.Add(orb);
+                        sheet.Children.Add(line);
+                    }
+                    Draw(System.IO.Path.Combine(outDir, $"orb-{name}-{scale * 100:0}.png"), sheet, 76 * looks.Length, 76 * rows.Count, scale);
+                }
+
+            // The pixels of the dots, against the painter, at the scales Windows has and at places between the pixels.
+            Theme.Forced = Palette.Light;
+            // The largest difference of a colour inside the disc, when its box starts at one of the four pixels around this place.
+            static (int Most, int Left, int Top) Miss(byte[] seen, int across, double atX, double atY, OrbField field, double scale)
+            {
+                var wide = (int)Math.Ceiling(60 * scale);
+                var want = new byte[wide * wide * 4];
+                OrbPaint.Dots(field.Dots, want, wide, wide, wide * 4, scale, 0xFFFFFFFF);
+                int From(int left, int top)
+                {
+                    var most = 0;
+                    for (var y = 0; y < wide; y++)
+                        for (var x = 0; x < wide; x++)
+                            if (Math.Pow(x + 0.5 - wide / 2.0, 2) + Math.Pow(y + 0.5 - wide / 2.0, 2) < Math.Pow(28 * scale, 2))
+                                most = Math.Max(most, Math.Abs(seen[((y + top) * across + x + left) * 4 + 1] - (want[(y * wide + x) * 4 + 1] + 0x15 * (255 - want[(y * wide + x) * 4 + 3]) / 255)));
+                    return most;
+                }
+                return new[] { Math.Floor(atX), Math.Ceiling(atX) }.SelectMany(x => new[] { Math.Floor(atY), Math.Ceiling(atY) }.Select(y => (From((int)x, (int)y), (int)x, (int)y))).Min();
+            }
+            var field = new OrbField(OrbLook.Reading);
+            field.Settle(1350);
+            foreach (var scale in new[] { 1, 1.25, 1.5, 1.75, 2 })
+                foreach (var off in new[] { 0, 3.3, 14.6 })
+                {
+                    var orb = Still(OrbLook.Reading, scale);
+                    (orb.HorizontalAlignment, orb.VerticalAlignment, orb.Margin) = (HorizontalAlignment.Left, VerticalAlignment.Top, new(off, off / 2, 0, 0));
+                    var house = new Grid { Children = { orb } };
+                    house.Measure(new(120, 120)); house.Arrange(new(0, 0, 120, 120)); house.UpdateLayout();
+                    var all = (int)(120 * scale);
+                    var bitmap = new RenderTargetBitmap(all, all, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+                    bitmap.Render(house);
+                    var seen = new byte[all * all * 4];
+                    bitmap.CopyPixels(seen, all * 4, 0);
+                    var (miss, left, top) = Miss(seen, all, (off + Orb.Collar) * scale, (off / 2 + Orb.Collar) * scale, field, scale);
+                    if (miss > 2) wrong.Add($"at {scale * 100}% and {off} the dots are up to {miss} of 255 off");
+                    // The disc has moved onto the pixels with them: its left edge looks like its right one, as far as WPF draws a circle evenly (23).
+                    int wide = (int)Math.Ceiling(60 * scale), row = (top + wide / 2) * all;
+                    int Edge(int x) => seen[(row + x) * 4 + 3];
+                    var uneven = Enumerable.Range(-2, 4).Max(k => Math.Abs(Edge(left + k) - Edge(left + wide - 1 - k)));
+                    if (uneven > 30) wrong.Add($"at {scale * 100}% and {off} the disc lies beside its dots ({uneven} of 255)");
+                }
+
+            // On the real screen: frames only change the sheet, and WPF has to show that by itself.
+            var shown = new Orb();
+            var window = new Window { WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.White, Topmost = true, ShowActivated = false, ShowInTaskbar = false, Left = 200, Top = 200, Width = 76, Height = 76, Content = shown };
+            window.Show();
+            await Task.Delay(300);
+            var same = new OrbField();
+            foreach (var look in new[] { OrbLook.Searching, OrbLook.Typing })
+            {
+                shown.Look = look; same.Set(look);
+                for (var n = 0; n < 50; n++) { shown.Step(0.016); same.Step(0.016 * 1000); if (n % 10 == 0) await Task.Delay(20); }
+            }
+            var dpi = VisualTreeHelper.GetDpi(shown).DpiScaleX;
+            var corner = shown.PointToScreen(new(0, 0));
+            var onScreen = 255;
+            for (var tries = 0; tries < 20 && onScreen > 2; tries++)
+            {
+                await Task.Delay(100);
+                var across = (int)Math.Ceiling(76 * dpi) + 2;
+                using var photo = new System.Drawing.Bitmap(across, across, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                using (var g = System.Drawing.Graphics.FromImage(photo)) g.CopyFromScreen((int)corner.X, (int)corner.Y, 0, 0, photo.Size);
+                var bits = photo.LockBits(new(0, 0, across, across), System.Drawing.Imaging.ImageLockMode.ReadOnly, photo.PixelFormat);
+                var seen = new byte[across * across * 4];
+                System.Runtime.InteropServices.Marshal.Copy(bits.Scan0, seen, 0, seen.Length);
+                photo.UnlockBits(bits);
+                (onScreen, _, _) = Miss(seen, across, corner.X % 1 + Orb.Collar * dpi, corner.Y % 1 + Orb.Collar * dpi, same, dpi);
+            }
+            window.Close();
+            if (onScreen > 2) wrong.Add($"on the screen the dots are up to {onScreen} of 255 off");
+
+            // Reduced motion: there at once, then rest.
+            var calm = new Orb { Calm = true, Sharpness = 1 };
+            calm.Measure(new(76, 76)); calm.Arrange(new(0, 0, 76, 76));
+            calm.Look = OrbLook.Typing; calm.Ring = 0.5;
+            if (!calm.Step(0.016) || calm.Step(0.016) || calm.Collared != 1) wrong.Add("reduced motion does not come to rest");
+            calm.Look = OrbLook.Listening; calm.Step(0.016);
+            var painted = calm.Pictures;
+            calm.Level = 0.7;
+            if (calm.Pictures != painted + 1 || !calm.Step(0.016) || calm.Step(0.016)) wrong.Add("reduced motion does not show the voice, or does not stop");
+
+            // The ring comes in 0.22 s, glides to a new share, and goes.
+            var live = new Orb { Sharpness = 1.5 };
+            live.Measure(new(76, 76)); live.Arrange(new(0, 0, 76, 76));
+            live.Ring = double.NaN; live.Step(0.1);
+            var half = live.Collared;
+            live.Step(0.1); live.Step(0.1);
+            if (half is < 0.2 or > 0.7 || live.Collared != 1 || live.Ring != 0) wrong.Add($"the ring comes wrongly: {half:0.00}, then {live.Collared:0.00}");
+            live.Ring = null;
+            for (var i = 0; i < 20; i++) live.Step(1 / 60.0);
+            if (live.Collared != 0) wrong.Add("the ring stays");
+            if (System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(live) is not null) wrong.Add("a screen reader meets the orb");
+
+            OrbField.Warm();
+            painted = live.Pictures;
+            var clock = Stopwatch.StartNew();
+            for (var i = 0; i < 1200; i++) { if (i % 40 == 0) live.Look = looks[i / 40 % looks.Length]; live.Step(1 / 60.0); }
+            var frame = clock.Elapsed.TotalMilliseconds / 1200;
+            if (live.Pictures != painted + 1200) wrong.Add($"{live.Pictures - painted} pictures in 1200 frames");
+            // Other colours show with the next drawing.
+            painted = live.Pictures;
+            Theme.Forced = Palette.Contrast(Colors.Black, Colors.White, Colors.Cyan, Colors.Black, Colors.Yellow);
+            live.InvalidateVisual(); live.UpdateLayout();
+            if (live.Pictures != painted + 1) wrong.Add("the dots keep the old colour");
+            return (wrong.Count == 0, (wrong.Count == 0 ? "" : string.Join("; ", wrong) + "; ") + $"7 sheets; a frame of the orb at 150% takes {frame:0.00} ms");
+        }
+        finally { Theme.Forced = null; }
+    }
+
     // ---- the windows ----
 
     /// <summary>Every page of the settings window, at the size it opens with (and the first page on a small screen), at 100% and 150%.</summary>
