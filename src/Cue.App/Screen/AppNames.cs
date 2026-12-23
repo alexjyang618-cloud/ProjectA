@@ -6,7 +6,7 @@ using Cue.Core;
 
 namespace Cue.App.Screen;
 
-/// <summary>The name people use for a program, and what kind of program it is. Names never come from a window's title, which is app text.</summary>
+/// <summary>The name people use for a program, and what kind of program it is.</summary>
 internal static class AppNames
 {
     private static readonly Dictionary<string, string> Known = new(StringComparer.OrdinalIgnoreCase)
@@ -40,6 +40,7 @@ internal static class AppNames
         "credentialuibroker.exe", "consent.exe", "logonui.exe", "keepassx.exe", "avirapasswordmanager.exe", "rememBear.exe",
     };
 
+    public static bool IsKnown(string exe) => Known.ContainsKey(exe);
     public static bool IsBrowser(string exe) => Browsers.Contains(exe);
     public static bool IsSecret(string exe) => Secret.Contains(exe);
 

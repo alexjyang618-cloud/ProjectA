@@ -42,7 +42,8 @@ internal sealed class Node
     public bool Dialog { get; init; }
     /// <summary>In a menu, drop-down or pop-up window above the front window.</summary>
     public bool Popup { get; init; }
-    public bool HasKids { get; init; }
+    /// <summary>Documents only: there is something in it. A browser shows an empty one until its page is awake.</summary>
+    public bool HasKids { get; set; }
     /// <summary>Text of the parts inside, for a control without a name of its own.</summary>
     public string Inside { get; set; } = "";
 

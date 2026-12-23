@@ -18,8 +18,8 @@ namespace Cue.App.Screen;
 /// </summary>
 internal sealed class Uia
 {
-    /// <summary>One call waits at most this long for the other app.</summary>
-    public const int CallMs = 450, ConnectMs = 300;
+    /// <summary>One call waits at most this long for the other app. Reads have their own, shorter limit around all their calls.</summary>
+    public const int CallMs = 750, ConnectMs = 300;
 
     private readonly IUIAutomation2 uia;
     private readonly IUIAutomationCacheRequest full, brief, piece;
@@ -296,11 +296,22 @@ internal sealed class Uia
         var el = Try(() => uia.ElementFromHandleBuildCache(webView, brief));
         if (el is null) return false;
         // The part's root is the page itself, or a pane that holds it.
-        if (Try(() => el.GetCachedChildren()) is not { Length: > 0 } kids) return false;
+        if (Try(() => el.GetCachedChildren()) is not { Length: > 0 } kids) return Type(el) == Kind.Document && HasLiveKids(el);
         if (Type(el) == Kind.Document) return true;
         for (int i = 0; i < Math.Min(kids.Length, 4); i++)
-            if (Try(() => kids.GetElement(i)) is { } kid && Type(kid) == Kind.Document) return Try(() => kid.FindFirst(TreeScope.TreeScope_Children, uia.ControlViewCondition)) is not null;
+            if (Try(() => kids.GetElement(i)) is { } kid && Type(kid) == Kind.Document) return HasLiveKids(kid);
         return kids.Length > 1;
+    }
+
+    private bool HasLiveKids(IUIAutomationElement el) => Try(() => el.FindFirst(TreeScope.TreeScope_Children, uia.ControlViewCondition)) is not null;
+
+    /// <summary>One of these is a web page with something in it. Asks again for one that came empty: it may have filled since.</summary>
+    public bool HasPage(IEnumerable<Node> nodes)
+    {
+        var pages = nodes.Where(n => n.Page).ToList();
+        if (pages.Any(n => n.HasKids)) return true;
+        foreach (var page in pages.Take(3)) page.HasKids = HasLiveKids((IUIAutomationElement)page.Element!);
+        return pages.Any(n => n.HasKids);
     }
 
     private static int Type(IUIAutomationElement el) { try { return el.CachedControlType; } catch (Exception e) when (Known(e)) { return 0; } }

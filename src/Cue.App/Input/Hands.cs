@@ -145,17 +145,18 @@ public sealed class Hands(Eyes eyes) : IHands
             if (now is null) throw new MissedException(other is null || other.Name.Length == 0 ? $"{Quote(control)} is not there anymore" : $"{Quote(control)} has changed to {Quote(other.Name)}");
         }
         ct.ThrowIfCancellationRequested();
-        if (Visible(now, front).W < 3)
-        {
-            if (Uia.Pattern<IUIAutomationScrollItemPattern>(now.Element, UIA_PatternIds.UIA_ScrollItemPatternId) is { } scroll)
-            {
-                try { scroll.ScrollIntoView(); } catch (Exception e) when (Uia.Known(e)) { }
-                Pause(150, ct);
-                now = uia.Again(now) ?? throw new MissedException($"{Quote(control)} is not there anymore");
-            }
-        }
+        if (Visible(now, front) is { W: < 3 } or { H: < 3 }) now = IntoView(now, ct) ?? now;
         if (!now.Enabled) throw new MissedException($"{Quote(control)} is greyed out right now");
         return now;
+    }
+
+    /// <summary>Asks the list or page around a control to scroll to it. Null when it cannot.</summary>
+    private Node? IntoView(Node node, CancellationToken ct)
+    {
+        if (Uia.Pattern<IUIAutomationScrollItemPattern>(node.Element, UIA_PatternIds.UIA_ScrollItemPatternId) is not { } scroll) return null;
+        try { scroll.ScrollIntoView(); } catch (Exception e) when (Uia.Known(e)) { return null; }
+        Pause(150, ct);
+        return eyes.Uia.Again(node);
     }
 
     /// <summary>The part of a control that shows on a monitor and inside its window.</summary>
@@ -167,9 +168,10 @@ public sealed class Hands(Eyes eyes) : IHands
 
     /// <summary>
     /// A point where a click lands on this control and nothing else, or null with what is in the way. A link over two
-    /// lines has its middle outside of itself, so a few places are tried.
+    /// lines has its middle outside of itself, so a few places are tried. Sure is false when the app only said that the
+    /// point is somewhere in the part around the control.
     /// </summary>
-    private (int X, int Y)? Clickable(Node node, AppWindow front, CancellationToken ct, out string? cover)
+    private (int X, int Y, bool Sure)? Clickable(Node node, AppWindow front, CancellationToken ct, out string? cover)
     {
         cover = null;
         var uia = eyes.Uia;
@@ -177,6 +179,7 @@ public sealed class Hands(Eyes eyes) : IHands
         if (box.W < 3 || box.H < 3) { cover = "out of view"; return null; }
         var scale = ScaleOf(front.Hwnd);
         double inset = Math.Min(box.W / 2, 12 * scale), top = Math.Min(box.H / 2, 10 * scale);
+        (int X, int Y, bool Sure)? around = null;
         (double X, double Y)[] places = [(box.MidX, box.MidY), (box.X + inset, box.Y + top), (box.Right - inset, box.Bottom - top), (box.X + box.W / 4, box.MidY)];
         foreach (var (x, y) in places.Distinct())
         {
@@ -191,20 +194,28 @@ public sealed class Hands(Eyes eyes) : IHands
                 cover ??= AppWindow.Of(GetAncestor(hwnd, GA_ROOT), wait: false)?.App ?? "another window";
                 continue;
             }
-            if (over) { cover ??= "Cue"; if (LetThrough.Can(hwnd)) return (px, py); continue; }
+            if (over) { cover ??= "Cue"; if (LetThrough.Can(hwnd)) return (px, py, true); continue; }
             for (int attempt = 0; attempt < 2; attempt++)
             {
                 var hit = uia.At(px, py);
-                // No answer: the window itself is right, and that has to do. An outer part: the app does not look deeper.
-                if (hit is null || uia.Within(hit, node) || uia.Within(node, hit)) return (px, py);
+                // No answer: the window itself is right, and that has to do.
+                if (hit is null || uia.Within(hit, node)) return (px, py, true);
+                // The part around it: most apps do not look deeper, but a browser does, and means it.
+                if (uia.Within(node, hit))
+                {
+                    if (!node.Web) return (px, py, true);
+                    if (attempt == 1) { around ??= (px, py, false); break; }
+                    Pause(45, ct);
+                    continue;
+                }
                 // A label or a picture drawn over a small control passes the click on.
-                if (Choose.Area(hit.Box) <= 1.6 * Choose.Area(node.Box) && Choose.Overlap(hit.Box, node.Box) > 0.5 * Choose.Area(hit.Box) && hit.Type is Kind.Text or Kind.Image or Kind.Group or Kind.Custom) return (px, py);
+                if (Choose.Area(hit.Box) <= 1.6 * Choose.Area(node.Box) && Choose.Overlap(hit.Box, node.Box) > 0.5 * Choose.Area(hit.Box) && hit.Type is Kind.Text or Kind.Image or Kind.Group or Kind.Custom) return (px, py, true);
                 if (attempt == 1 || !node.Web) { cover ??= hit.Name.Length > 0 ? Quote(hit.Name) : "something else in the window"; break; }
                 // A browser answers with what it knew last, asks its page, and knows better a moment later.
                 Pause(45, ct);
             }
         }
-        return null;
+        return around;
     }
 
     private static bool Belongs(nint hwnd, int pid, AppWindow front, Node node)
@@ -221,15 +232,18 @@ public sealed class Hands(Eyes eyes) : IHands
         var front = InFront(seen, ct);
         var node = Live(seen, control, front, ct);
         var did = step.Kind switch { ClickKind.Double => "double-clicked", ClickKind.Right => "right-clicked", _ => "clicked" };
-        if (Clickable(node, front, ct, out var cover) is { } at)
-        {
-            ClickAt(at.X, at.Y, step.Kind, front, ct);
-            return StepResult.Did($"{did} {Quote(control)}");
-        }
-        if (step.Kind == ClickKind.Single)
+        var place = Clickable(node, front, ct, out var cover);
+        // Half under the edge of its list, or under a header that stays in place: a little scrolling frees it.
+        if (place is null && !node.Popup && IntoView(node, ct) is { } moved) { node = moved; place = Clickable(node, front, ct, out cover); }
+        if (place is not { Sure: true } && step.Kind == ClickKind.Single)
         {
             eyes.BeforeActing();
             if (Use(node, ct)) return StepResult.Did($"{did} {Quote(control)}");
+        }
+        if (place is { } at)
+        {
+            ClickAt(at.X, at.Y, step.Kind, front, ct);
+            return StepResult.Did($"{did} {Quote(control)}");
         }
         throw new MissedException(cover == "out of view" ? $"{Quote(control)} is out of view. Scroll to it first" : $"{Quote(control)} is covered by {cover ?? "something"}");
     }
@@ -337,7 +351,7 @@ public sealed class Hands(Eyes eyes) : IHands
     private StepResult Type(Step.Type step, ScreenState seen, CancellationToken ct)
     {
         var text = step.Text.Replace("\r\n", "\n").Replace('\r', '\n');
-        if (text.Length == 0) return StepResult.Did("typed nothing, the text was empty");
+        if (text.Length == 0 && step.N is null) return StepResult.Did("typed nothing, the text was empty");
         AppWindow front;
         Node? field;
         var where = "";
@@ -352,6 +366,15 @@ public sealed class Hands(Eyes eyes) : IHands
             var held = eyes.Uia.Focus() is { } f && eyes.Uia.Same(f.Element, node.Element);
             field = held ? node : IntoField(node, control, front, ct);
             where = $" into {Quote(control)}";
+            // type 4 "" empties the field.
+            if (text.Length == 0)
+            {
+                eyes.BeforeActing();
+                Sender.Chord(KeyCodes.Ctrl, 'A');
+                Pause(25, ct);
+                Sender.Chord(0x2E);
+                return StepResult.Did($"emptied {Quote(control)}");
+            }
             if (control.Role != "textarea" && (field.Value.Length > 0 || field.Type != Kind.Edit && node.Value.Length > 0))
             {
                 Sender.Chord(KeyCodes.Ctrl, 'A');
@@ -427,7 +450,8 @@ public sealed class Hands(Eyes eyes) : IHands
         var caret = Wake.Caret(front.Hwnd);
         if (caret == true) return true;
         var box = f.Type is Kind.Group or Kind.Custom or Kind.Pane or Kind.Text;
-        return !box ? false : f.Texts ? true : caret;
+        // In Chrome only text boxes and whole pages have a text interface. Firefox gives one to every paragraph.
+        return !box ? false : f.Texts && f.Framework == "Chrome" ? true : caret;
     }
 
     /// <summary>

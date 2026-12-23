@@ -39,12 +39,12 @@ public sealed class Eyes : IEyes, IDisposable
     public Eyes(Settings settings)
     {
         Settings = settings;
-        // The first UI Automation call and the first look into every open program are slow. Both happen now, not at the first request.
-        _ = Worker.Run("Cue eyes start", () =>
+        // The first read of all is slow: UI Automation loads, every open program is met for the first time, and .NET compiles
+        // the code on the way. So it happens now, for nobody, and not at the first request.
+        _ = Task.Run(async () =>
         {
-            try { _ = uia.Value; AppWindow.List(AppWindow.Front(watch.Last)); }
+            try { await ReadAsync(true, 5000, CancellationToken.None).ConfigureAwait(false); }
             catch (Exception e) { Log.Error("eyes start", e); }
-            return true;
         });
     }
 
@@ -100,7 +100,7 @@ public sealed class Eyes : IEyes, IDisposable
         var nodes = d.Copy();
         var secret = AppNames.IsSecret(front.Exe);
         Focused(nodes, d.Focus);
-        var picked = Choose.Pick(nodes, d.Frame, d.Covers, d.Scale);
+        var picked = Choose.Pick(nodes, Choose.Meet(d.Frame, VirtualDesktop), d.Covers, d.Scale);
         var controls = picked.Controls;
         if (secret) controls = [.. controls.Select(c => c with { Value = null })];
         var page = MainPage(nodes, d.Frame);
@@ -213,21 +213,26 @@ public sealed class Eyes : IEyes, IDisposable
         // Firefox draws everything in one window and starts its accessibility part at the first question.
         if (views.Count == 0 && ClassName(front.Hwnd) == "MozillaWindowClass") views = [front.Hwnd];
         if (views.Count == 0) return true;
-        bool Ready() => d.Copy().Any(n => n.Page && n.HasKids);
-        if (Ready()) { Wake.Worked(front.Pid); return true; }
-        var start = d.Clock.ElapsedMilliseconds;
-        // It has worked before, so this page is just empty, or still on its way.
-        var most = Wake.HasWorked(front.Pid) ? Math.Min(limitMs - 200, start + 250) : limitMs - 200;
+        if (d.Copy().Any(n => n is { Page: true, HasKids: true })) { Wake.Worked(front.Pid); return true; }
+        // It came empty and has filled since: only the reading has to be repeated.
+        var awake = ui.HasPage(d.Copy());
+        // In an app where the page showed before, this one is just empty, or still on its way.
+        var most = Wake.HasWorked(front.Pid) ? Math.Min(limitMs - 200, d.Clock.ElapsedMilliseconds + 250) : limitMs - 200;
         while (!d.Stop && d.Clock.ElapsedMilliseconds < most)
         {
-            Wake.Ask(front.Pid, views);
-            Thread.Sleep(60);
-            if (!views.Any(ui.PageReady)) continue;
+            if (!awake)
+            {
+                Wake.Ask(front.Pid, views);
+                Thread.Sleep(60);
+                awake = views.Any(ui.PageReady);
+                if (!awake) continue;
+                // The page fills in over a few frames.
+                Thread.Sleep(40);
+            }
             slow.TryRemove(front.Hwnd, out _);
-            // The page fills in over a few frames.
-            Thread.Sleep(40);
             var whole = Controls(d, ui, front, root, popups, limitMs);
-            if (Ready()) { Wake.Worked(front.Pid); return whole; }
+            if (ui.HasPage(d.Copy())) { Wake.Worked(front.Pid); return whole; }
+            awake = false;
         }
         return false;
     }

@@ -88,7 +88,7 @@ internal sealed record AppWindow(nint Hwnd, int Pid, int AppPid, string Exe, str
         }
         var exe = Path.GetFileName(path ?? "").ToLowerInvariant();
         var desktop = Desktop(ClassName(hwnd));
-        var name = desktop ? "Desktop" : framed && title.Length is > 0 and <= 40 ? title : AppNames.Of(path, wait);
+        var name = desktop ? "Desktop" : framed && !AppNames.IsKnown(exe) && title.Length is > 0 and <= 40 ? title : AppNames.Of(path, wait);
         return new AppWindow(hwnd, pid, app, exe, name, desktop ? "" : title, desktop) { Framed = framed };
     }
 
