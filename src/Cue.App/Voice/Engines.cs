@@ -1,0 +1,224 @@
+// Adapted from OsmoDive (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
+using System.IO;
+using System.Runtime.InteropServices;
+using Cue.Core.Voice;
+using SherpaOnnx;
+
+namespace Cue.App.Voice;
+
+// The code around sherpa-onnx. No Windows calls in this file: it is linked into a console program to measure it anywhere.
+
+internal static class Native
+{
+    private static int done;
+
+    /// <summary>
+    /// Loads the onnxruntime.dll that belongs to sherpa-onnx before anything else can. Windows has an older one of the same
+    /// name in System32, and whichever is loaded first serves the whole process.
+    /// </summary>
+    public static void Load()
+    {
+        if (Interlocked.Exchange(ref done, 1) != 0) return;
+        var name = OperatingSystem.IsWindows() ? "onnxruntime.dll" : "libonnxruntime.so";
+        var home = AppContext.BaseDirectory;
+        foreach (var folder in new[] { home, Path.Combine(home, "runtimes", RuntimeInformation.RuntimeIdentifier, "native") })
+        {
+            var path = Path.Combine(folder, name);
+            if (File.Exists(path) && NativeLibrary.TryLoad(path, out _)) return;
+        }
+    }
+
+    /// <summary>The library itself will not load on this PC: another download of a model does not help.</summary>
+    public static bool Missing(Exception e) => e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException
+        || e is TypeInitializationException { InnerException: { } inner } && Missing(inner);
+}
+
+/// <summary>NVIDIA Parakeet TDT 0.6B v2 (English) through sherpa-onnx. Takes about 0.9 GB of memory while loaded.</summary>
+internal sealed class Parakeet : IDisposable
+{
+    public static readonly string[] Files = ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"];
+
+    private readonly OfflineRecognizer recognizer;
+    private readonly Lock busy = new();
+    private bool disposed;
+
+    /// <summary>Four threads: more hardly help this model, and the rest of the PC stays quick while the owner talks.</summary>
+    public static int Threads(int processors) => Math.Clamp(processors / 2, 2, 4);
+
+    /// <exception cref="FileNotFoundException">A model file is missing. The native library ends the whole program for that, so it is checked first.</exception>
+    public Parakeet(string folder, int threads)
+    {
+        foreach (var f in Files)
+            if (new FileInfo(Path.Combine(folder, f)) is not { Exists: true, Length: > 0 }) throw new FileNotFoundException("Speech model file missing", f);
+        Native.Load();
+        var c = new OfflineRecognizerConfig();
+        c.FeatConfig.SampleRate = Sound.Rate;
+        c.FeatConfig.FeatureDim = 80;
+        c.ModelConfig.Transducer.Encoder = Path.Combine(folder, Files[0]);
+        c.ModelConfig.Transducer.Decoder = Path.Combine(folder, Files[1]);
+        c.ModelConfig.Transducer.Joiner = Path.Combine(folder, Files[2]);
+        c.ModelConfig.Tokens = Path.Combine(folder, Files[3]);
+        c.ModelConfig.ModelType = "nemo_transducer";
+        c.ModelConfig.NumThreads = threads;
+        c.ModelConfig.Provider = "cpu";
+        c.ModelConfig.Debug = 0;
+        c.DecodingMethod = "greedy_search";
+        recognizer = new OfflineRecognizer(c);
+    }
+
+    /// <summary>16 kHz mono sound to words. One call at a time; cannot be stopped halfway.</summary>
+    public string Decode(float[] sound)
+    {
+        lock (busy)
+        {
+            if (disposed) return "";
+            using var stream = recognizer.CreateStream();
+            stream.AcceptWaveform(Sound.Rate, sound);
+            recognizer.Decode(stream);
+            return stream.Result.Text ?? "";
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (busy)
+        {
+            if (disposed) return;
+            disposed = true;
+            recognizer.Dispose();
+        }
+    }
+}
+
+/// <summary>The Silero voice model: knows a voice from typing, music and chairs. About 0.1 ms per frame.</summary>
+internal sealed class SileroGate : IVoiceGate, IDisposable
+{
+    private readonly VoiceActivityDetector detector;
+    private readonly Lock busy = new();
+    private bool disposed;
+
+    public SileroGate(string file)
+    {
+        if (new FileInfo(file) is not { Exists: true, Length: > 0 }) throw new FileNotFoundException("Voice model missing", file);
+        Native.Load();
+        var c = new VadModelConfig();
+        c.SampleRate = Sound.Rate;
+        c.NumThreads = 1;
+        c.Provider = "cpu";
+        c.Debug = 0;
+        c.SileroVad.Model = file;
+        c.SileroVad.Threshold = 0.5f;
+        // As short as it goes: the listener does its own smoothing and counts its own silence.
+        c.SileroVad.MinSilenceDuration = 0.064f;
+        c.SileroVad.MinSpeechDuration = 0.064f;
+        c.SileroVad.MaxSpeechDuration = 100;
+        c.SileroVad.WindowSize = VoiceGate.Frame;
+        detector = new VoiceActivityDetector(c, 70);
+    }
+
+    public bool Hear(ReadOnlySpan<float> frame)
+    {
+        lock (busy)
+        {
+            if (disposed) return false;
+            detector.AcceptWaveform(frame.ToArray());
+            while (!detector.IsEmpty()) detector.Pop();     // it also collects the speech; that is not needed here
+            return detector.IsSpeechDetected();
+        }
+    }
+
+    public void Reset()
+    {
+        lock (busy)
+        {
+            if (disposed) return;
+            detector.Reset();
+            detector.Clear();
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (busy)
+        {
+            if (disposed) return;
+            disposed = true;
+            detector.Dispose();
+        }
+    }
+}
+
+/// <summary>
+/// Supertonic, a natural English voice with ten speakers, through sherpa-onnx. It reads letters, not a word list, so names
+/// such as Spotify or Obsidian come out too. (Kokoro sounds as good, but this version of sherpa-onnx leaves out every word
+/// that is not in its word list.)
+/// </summary>
+internal sealed class NaturalVoice : IDisposable
+{
+    public const int Speakers = 10;
+    /// <summary>
+    /// More steps sound smoother and cost about 20 ms each for a short sentence. The words are equally clear to a recogniser
+    /// from two to eight (measured), so this is a matter of taste.
+    /// </summary>
+    public const int Steps = 5;
+
+    private readonly OfflineTts tts;
+    private readonly Lock busy = new();
+    private volatile bool stop;
+    private bool disposed;
+
+    public int Rate { get; }
+
+    /// <exception cref="FileNotFoundException">A model file is missing. The native library ends the whole program for that, so it is checked first.</exception>
+    public NaturalVoice(string folder, int threads)
+    {
+        string File(string name) => new FileInfo(Path.Combine(folder, name)) is { Exists: true, Length: > 0 } f ? f.FullName : throw new FileNotFoundException("Voice file missing", name);
+        var c = new OfflineTtsConfig();
+        c.Model.Supertonic.DurationPredictor = File("duration_predictor.int8.onnx");
+        c.Model.Supertonic.TextEncoder = File("text_encoder.int8.onnx");
+        c.Model.Supertonic.VectorEstimator = File("vector_estimator.int8.onnx");
+        c.Model.Supertonic.Vocoder = File("vocoder.int8.onnx");
+        c.Model.Supertonic.TtsJson = File("tts.json");
+        c.Model.Supertonic.UnicodeIndexer = File("unicode_indexer.bin");
+        c.Model.Supertonic.VoiceStyle = File("voice.bin");
+        c.Model.NumThreads = threads;
+        c.Model.Provider = "cpu";
+        c.Model.Debug = 0;
+        c.MaxNumSentences = 1;
+        Native.Load();
+        tts = new OfflineTts(c);
+        Rate = tts.SampleRate;
+    }
+
+    /// <summary>One piece of text to sound, mono, at <see cref="Rate"/>. Empty when stopped.</summary>
+    public float[] Make(string text, int speaker, float speed, int steps = Steps)
+    {
+        lock (busy)
+        {
+            if (disposed) return [];
+            stop = false;
+            var how = new OfflineTtsGenerationConfig
+            {
+                Sid = Math.Clamp(speaker, 0, Speakers - 1), Speed = Math.Clamp(speed, 0.6f, 2f), NumSteps = steps, SilenceScale = 0.2f,
+                Extra = new System.Collections.Hashtable { ["lang"] = "en" },
+            };
+            var made = tts.GenerateWithConfig(text, how, (_, _, _, _) => stop ? 0 : 1);
+            try { return stop || made.NumSamples <= 0 ? [] : made.Samples; }
+            finally { made.Dispose(); }
+        }
+    }
+
+    /// <summary>The piece that is being made is not wanted any more.</summary>
+    public void Stop() => stop = true;
+
+    public void Dispose()
+    {
+        stop = true;
+        lock (busy)
+        {
+            if (disposed) return;
+            disposed = true;
+            tts.Dispose();
+        }
+    }
+}
