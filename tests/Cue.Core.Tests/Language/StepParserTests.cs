@@ -124,6 +124,7 @@ public class StepParserTests
         { "put bottom file \"C:\\new\\a.docx\"", new Step.Put(Slot.Bottom, PutKind.File, @"C:\new\a.docx") },
         { "put top left web google \"best laptops\"", new Step.Put(Slot.TopLeft, PutKind.Web, "google", "best laptops") },
         { "put leftwide web \"best laptops\"", new Step.Put(Slot.LeftWide, PutKind.Web, "google", "best laptops") },
+        { "put bottomright web site \"rtings.com laptop reviews\"", new Step.Put(Slot.BottomRight, PutKind.Web, "google", "rtings.com laptop reviews") },
         { "put left \"https://rtings.com\"", new Step.Put(Slot.Left, PutKind.Url, "https://rtings.com") }, { "put left \"Notion\"", new Step.Put(Slot.Left, PutKind.App, "Notion") }, { "put left \"C:\\a.txt\"", new Step.Put(Slot.Left, PutKind.File, @"C:\a.txt") },
         { "curtain \"Everything is up.\"", new Step.Curtain("Everything is up.") }, { "curtain", new Step.Curtain("") },
         // talk

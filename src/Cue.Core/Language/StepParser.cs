@@ -34,7 +34,7 @@ public static partial class StepParser
 
     private static readonly Dictionary<string, string> SiteAliases = new(StringComparer.Ordinal)
     {
-        ["twitter"] = "x", ["googlemaps"] = "maps", ["map"] = "maps", ["wiki"] = "wikipedia", ["yt"] = "youtube", ["mail"] = "gmail", ["web"] = "google", ["insta"] = "instagram",
+        ["twitter"] = "x", ["googlemaps"] = "maps", ["map"] = "maps", ["wiki"] = "wikipedia", ["yt"] = "youtube", ["mail"] = "gmail", ["web"] = "google", ["site"] = "google", ["search"] = "google", ["insta"] = "instagram",
         ["stack-overflow"] = "stackoverflow", ["ddg"] = "duckduckgo",
     };
 
