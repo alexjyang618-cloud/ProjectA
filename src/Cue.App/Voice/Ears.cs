@@ -66,6 +66,9 @@ public sealed class Ears : IEars, IDisposable
     /// </summary>
     public string? Problem => modelProblem ?? mic.Problem ?? takeProblem;
 
+    /// <summary>The recogniser is still loading, as it does for about two seconds at every start.</summary>
+    public bool Starting => modelProblem == Loading;
+
     /// <summary>True while a request is being recorded or its last words are being worked out.</summary>
     public bool Listening { get { lock (gate) return current is not null; } }
 

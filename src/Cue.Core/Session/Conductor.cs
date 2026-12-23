@@ -101,6 +101,20 @@ public sealed class Conductor : IRunHost, IDisposable
     /// <summary>The type key was pressed and the screen behind it is being read: show the typing box now. Raised on the thread the key came on.</summary>
     public event Action? TypeBoxWanted;
 
+    /// <summary>A request starts; these are its words. On a worker thread.</summary>
+    public event Action<string>? Began;
+
+    /// <summary>Starts listening without a key, hands-free: for the menu.</summary>
+    public void Talk() => box.Post(() =>
+    {
+        if (listen is null) StartListening();
+        // The last tap may have ended what was going on: then there is nothing to make hands-free.
+        if (listen is { HandsFree: false, Finishing: false } l) HandsFree(l);
+    });
+
+    /// <summary>Opens the typing box without a key: for the menu, and for a second start of Cue.</summary>
+    public void Type() => OnTypeBox();
+
     /// <summary>What the typing box calls with the owner's text. It ends when the request has ended; the box need not wait for that.</summary>
     public Task SubmitAsync(string text)
     {
@@ -155,10 +169,15 @@ public sealed class Conductor : IRunHost, IDisposable
     {
         if (listen is not { Finishing: false } l) return;
         if (l.HandsFree) { if (l.Again) { DropListening(); Back(l.Touched); } return; }
+        HandsFree(l);
+    });
+
+    private void HandsFree(Listen l)
+    {
         l.HandsFree = true;
         Cap(l, NoWordsYet);
         mic.Run(() => ears.Start(true), _ => box.Post(() => Deaf(l)));
-    });
+    }
 
     private void OnAborted() => box.Post(() =>
     {
@@ -373,6 +392,7 @@ public sealed class Conductor : IRunHost, IDisposable
         var a = active = new Active(run);
         if (glance is null) { glance = new Glance(eyes, time); glance.Start(again: false); }
         Render(run.Show());
+        if (Began is { } began) _ = Task.Run(() => began(words));
         var before = work;
         work = Task.Run(() => WorkAsync(a, glance, before));
         return a;

@@ -18,6 +18,7 @@
     <!-- WPF and WinForms share type names. WPF wins; WinForms is only for the tray icon and is named in full. -->
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
+    <Using Include="System.IO" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="FlaUI.UIA3" Version="5.0.0" />

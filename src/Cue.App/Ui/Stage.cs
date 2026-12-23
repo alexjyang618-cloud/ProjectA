@@ -119,6 +119,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
     /// <summary>For the checks.</summary>
     internal StageView View => window.View;
     internal nint Handle => window.Handle;
+    internal bool Asking => question is not null;
 
     /// <summary>True while anything but a toast is on the stage.</summary>
     public bool Visible { get; private set; }

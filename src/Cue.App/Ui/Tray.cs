@@ -23,6 +23,8 @@ public sealed class Tray : IDisposable
     public event Action<string>? OpenScene;
     public event Action<bool>? Pause;
     public event Action? OpenSettings;
+    /// <summary>The line about a problem was clicked.</summary>
+    public event Action? Fix;
     public event Action? Quit;
 
     private readonly Dispatcher ui;
@@ -46,7 +48,7 @@ public sealed class Tray : IDisposable
     {
         menu = new() { ShowImageMargin = false, ShowCheckMargin = false, Padding = new(4, 6, 4, 6) };
         menu.Font = new Font("Segoe UI", 9.75f);
-        problem = Item("", () => OpenSettings?.Invoke());
+        problem = Item("", () => Fix?.Invoke());
         problem.Visible = false;
         talk = Item("Talk", () => Talk?.Invoke());
         type = Item("Type", () => Type?.Invoke());

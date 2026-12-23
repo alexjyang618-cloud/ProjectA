@@ -33,6 +33,9 @@ public sealed class SceneStore(DataFolders folders)
         }
     }
 
+    /// <summary>A scene was saved or deleted. On the thread that did it.</summary>
+    public event Action? Changed;
+
     public IReadOnlyList<string> Names => [.. All.Select(s => s.Name)];
 
     /// <summary>The scene with this name, give or take case, accents and "my ... scene". Reads what is on disk now.</summary>
@@ -66,6 +69,13 @@ public sealed class SceneStore(DataFolders folders)
     /// <param name="keepBackup">Only a time or a note changed: the .bak stays the last version with other windows.</param>
     public bool Save(Scene scene, bool keepBackup = false)
     {
+        if (!Write(scene, keepBackup)) return false;
+        Changed?.Invoke();
+        return true;
+    }
+
+    private bool Write(Scene scene, bool keepBackup)
+    {
         lock (gate)
         {
             Refresh();
@@ -91,6 +101,13 @@ public sealed class SceneStore(DataFolders folders)
 
     /// <summary>Takes the scene away. Its last version stays as .bak until a scene with this name is saved twice again.</summary>
     public bool Delete(string name)
+    {
+        if (!Remove(name)) return false;
+        Changed?.Invoke();
+        return true;
+    }
+
+    private bool Remove(string name)
     {
         lock (gate)
         {

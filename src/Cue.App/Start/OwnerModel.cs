@@ -1,0 +1,181 @@
+using System.Diagnostics;
+using System.Windows.Threading;
+using Cue.App.Ui;
+using Cue.App.Voice;
+using Cue.Core;
+using Cue.Core.Claude;
+using Cue.Core.Scenes;
+using Cue.Core.Session;
+using Cue.Core.Voice;
+
+namespace Cue.App.Start;
+
+/// <summary>What the settings and the welcome window show and change, taken from the parts of Cue.</summary>
+internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
+{
+    private readonly CueApp app;
+    private readonly Dispatcher ui;
+    private readonly SettingsHome home;
+    private readonly ClaudeBrain brain;
+    private readonly UsageLedger ledger;
+    private readonly SpeechModels models;
+    private readonly Ears ears;
+    private readonly Mouth mouth;
+    private readonly Keys keys;
+    private readonly SceneStore scenes;
+    private readonly Conductor conductor;
+    private readonly MicMeter meter;
+    private readonly string logs;
+    private long told;
+
+    public OwnerModel(CueApp app, Dispatcher ui, SettingsHome home, ClaudeBrain brain, UsageLedger ledger, SpeechModels models, Ears ears, Mouth mouth, Keys keys,
+        SceneStore scenes, Conductor conductor, MicMeter meter, string logs)
+    {
+        (this.app, this.ui, this.home, this.brain, this.ledger, this.models, this.ears) = (app, ui, home, brain, ledger, models, ears);
+        (this.mouth, this.keys, this.scenes, this.conductor, this.meter, this.logs) = (mouth, keys, scenes, conductor, meter, logs);
+        meter.Level += level => Level?.Invoke(level);
+        keys.TalkDown += () => TalkKey?.Invoke(true);
+        keys.TalkUp += () => TalkKey?.Invoke(false);
+        keys.TalkTapped += () => TalkKey?.Invoke(false);
+        keys.TalkAborted += () => TalkKey?.Invoke(false);
+        conductor.Began += words => Heard?.Invoke(words);
+        conductor.Facts.Changed += Tell;
+        models.Progress += OnProgress;
+    }
+
+    public event Action? Changed;
+    public event Action<double>? Level;
+    public event Action<bool>? TalkKey;
+    public event Action<string>? Heard;
+
+    /// <summary>Something the windows may show is different now.</summary>
+    public void Tell() => Changed?.Invoke();
+
+    private void OnProgress(ModelProgress p)
+    {
+        // Many times a second: enough for a file, too many for a window.
+        var now = Environment.TickCount64;
+        if (p.Stage is ModelStage.Downloading && now - Interlocked.Read(ref told) < 150) return;
+        Interlocked.Exchange(ref told, now);
+        Tell();
+    }
+
+    // ---- settings ----
+
+    public Settings Settings => home.Now;
+    public void Change(Func<Settings, Settings> change) => home.Change(change);
+    public string? KeyProblem => keys.Problem;
+    public bool KeysPaused { set => app.Recording(value); }
+
+    public Task<IReadOnlyList<Choice>> VoicesAsync() => Task.Run<IReadOnlyList<Choice>>(() => [.. Mouth.Voices().Select(v => new Choice(v.Id, v.Name))]);
+    public void Preview(string voice, double speed, string text) => mouth.Say(text, voice);
+
+    public Task<IReadOnlyList<DayUse>> UsageAsync() => Task.Run<IReadOnlyList<DayUse>>(() => [.. ledger.Days(7).OrderBy(d => d.Day).Select(d => new DayUse(d.Day, d.Requests, d.Dollars))]);
+
+    public Task<IReadOnlyList<SceneRow>> ScenesAsync() => Task.Run<IReadOnlyList<SceneRow>>(() => [.. scenes.All.Select(s => new SceneRow(s.Name, About(s), s.Mood.Accent))]);
+
+    private static string About(Scene s)
+    {
+        var parts = new List<string> { s.Items.Count == 1 ? "1 window" : $"{s.Items.Count} windows" };
+        if (s.TimesOpened > 0) parts.Add(s.TimesOpened == 1 ? "opened once" : $"opened {s.TimesOpened} times");
+        if (s.Wrapped is { } at) parts.Add("last on " + ((DateTime.Today - at.Date).TotalDays < 7 ? at.ToString("dddd") : at.ToString("d")));
+        return string.Join(", ", parts);
+    }
+
+    public void OpenScene(string name) => app.OpenScene(name);
+
+    public Task<string?> RenameSceneAsync(string from, string to) => Task.Run(() =>
+    {
+        to = to.Trim();
+        if (to.Length == 0) return "A scene needs a name.";
+        if (scenes.Get(from) is not { } scene) return "That scene is gone.";
+        if (to.Equals(from, StringComparison.Ordinal)) return null;
+        var same = to.Equals(from, StringComparison.OrdinalIgnoreCase);
+        if (!same && scenes.Get(to) is not null) return $"There is a scene called {to} already.";
+        if (!scenes.Save(scene with { Name = to })) return "The scene could not be saved under that name.";
+        if (!same) scenes.Delete(from);
+        return (string?)null;
+    });
+
+    public Task<string?> DeleteSceneAsync(string name) => Task.Run(() => scenes.Delete(name) ? null : (string?)"The scene could not be deleted.");
+
+    public Task<IReadOnlyList<FactRow>> FactsAsync() => Task.FromResult<IReadOnlyList<FactRow>>([.. conductor.Facts.All.Reverse().Select(f => new FactRow(f.Text, f.Text))]);
+
+    public Task<string?> ForgetAsync(string id) => Task.Run(() =>
+    {
+        if (conductor.Facts.All.FirstOrDefault(f => f.Text == id) is { } fact) conductor.Facts.Remove(fact);
+        return (string?)null;
+    });
+
+    public Task<string?> StartWithWindowsAsync(bool on) => Task.Run(() =>
+    {
+        var problem = Autostart.Set(on);
+        if (problem is null) home.Change(s => s with { StartWithWindows = on });
+        return problem;
+    });
+
+    public void OpenLogs() => _ = Task.Run(() => { Directory.CreateDirectory(logs); Open("explorer.exe", $"\"{logs}\""); });
+    public string Version => CueApp.Version;
+
+    // ---- Claude ----
+
+    public BrainHealth Claude => brain.Health;
+    public async Task CheckClaudeAsync() { await brain.CheckAsync(); Tell(); }
+    public string InstallCommand => ClaudeLocator.InstallCommand;
+
+    public Task<string?> OpenSignInAsync() => Task.Run(() =>
+    {
+        if (ClaudeLocator.Find() is not { } exe) return "Claude Code is not installed yet.";
+        // cmd keeps its window open, so an error can be read. The outer quotes belong to cmd's own rules.
+        return Open("cmd.exe", $"/k \"\"{exe}\" auth login\"") ? null : $"Open PowerShell and run: {ClaudeLocator.SignInCommand}";
+    });
+
+    private static bool Open(string file, string arguments)
+    {
+        try { using var p = Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = true }); return true; }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or FileNotFoundException) { Log.Error("open", e); return false; }
+    }
+
+    // ---- microphone ----
+
+    public Task<IReadOnlyList<Choice>> MicrophonesAsync() => Task.Run<IReadOnlyList<Choice>>(() => [.. Ears.Microphones().Select(m => new Choice(m.Id, m.Name))]);
+    public Task<string?> StartMeterAsync(string? microphone) => meter.StartAsync(microphone);
+    public void StopMeter() => meter.Stop();
+    public string? Microphone { get => home.Now.Microphone; set => home.Change(s => s with { Microphone = value }); }
+    public void OpenMicrophonePrivacy() => Open("ms-settings:privacy-microphone", "");
+
+    // ---- speech ----
+
+    public SpeechSetup Speech
+    {
+        get
+        {
+            if (models.Installed) return new(true);
+            if (models.Running(ModelKind.Hearing) is { } r) return new(false, true, r.Fraction, r.Text);
+            return new(false, Problem: models.Problem(ModelKind.Hearing));
+        }
+    }
+
+    public string SpeechSize => $"{(ModelFiles.Hearing.Size + ModelFiles.Voice.Size) / 1_000_000.0:0} MB";
+
+    /// <summary>Hearing first: Cue works from then on, with a Windows voice until its own has arrived too.</summary>
+    public void SetUpSpeech() => _ = Task.Run(async () =>
+    {
+        Tell();
+        if (await models.InstallAsync(ModelKind.Hearing)) await models.InstallAsync(ModelKind.Voice);
+        Tell();
+    });
+
+    public void CancelSpeech() { models.Cancel(ModelKind.Hearing); models.Cancel(ModelKind.Voice); }
+
+    // ---- the first try ----
+
+    public string TalkKeyName => KeyWords.Say(home.Now.TalkKeys.FirstOrDefault() ?? "rightctrl");
+    public void BeginTryOut() => app.Ready();
+
+    public void Finish(bool completed)
+    {
+        app.Ready();
+        if (completed) home.Change(s => s with { Onboarded = true });
+    }
+}

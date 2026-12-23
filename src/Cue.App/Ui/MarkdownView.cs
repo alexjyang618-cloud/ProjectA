@@ -238,7 +238,7 @@ internal static class Signs
 
     public static FrameworkElement Draw(string data, double size, Brush ink, double thick = 1.4)
     {
-        var path = new Path
+        var path = new System.Windows.Shapes.Path
         {
             Data = Geometry.Parse(data), Stroke = ink, StrokeThickness = thick, StrokeLineJoin = PenLineJoin.Round,
             StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, Width = 16, Height = 16,
