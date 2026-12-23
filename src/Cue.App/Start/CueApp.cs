@@ -82,6 +82,8 @@ internal sealed class CueApp : IDisposable
         stage.Submitted += text => _ = conductor.SubmitAsync(text);
         stage.Left += conductor.WentDark;
         stage.Closed += conductor.Cancel;
+        stage.Stopped += conductor.Cancel;
+        stage.StopAt += keys.StopAt;
         stage.Typing += conductor.Typing;
         conductor.TypeBoxWanted += stage.ToggleTypeBox;
         mouth.Level += stage.Level;

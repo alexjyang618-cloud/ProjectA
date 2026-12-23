@@ -89,8 +89,18 @@ internal static class Sender
     internal static (int X, int Y) Absolute(int x, int y, int left, int top, int width, int height) =>
         ((int)Math.Round((x - left + 0.25) * 65536 / Math.Max(1, width)), (int)Math.Round((y - top + 0.25) * 65536 / Math.Max(1, height)));
 
+    private static long put = long.MinValue;
+
+    /// <summary>The pointer is where Cue put it last, so it says nothing about the owner. From any thread.</summary>
+    public static bool Mine(int x, int y)
+    {
+        var at = Interlocked.Read(ref put);
+        return at != long.MinValue && Math.Abs((int)(at >> 32) - x) <= 2 && Math.Abs((int)at - y) <= 2;
+    }
+
     private static INPUT MoveTo(int x, int y)
     {
+        Interlocked.Exchange(ref put, (long)x << 32 | (uint)y);
         var (dx, dy) = Absolute(x, y, GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
         return Mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, dx, dy);
     }

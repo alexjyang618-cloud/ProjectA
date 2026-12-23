@@ -8,6 +8,7 @@ using System.Windows.Shapes;
 using System.Windows.Threading;
 using Cue.App.Ui;
 using Cue.Core;
+using Cue.Core.Look;
 
 namespace Cue.WindowsCheck;
 
@@ -57,22 +58,28 @@ public static class UiChecks
     private const string Message = "Hi Mara, I am running about 20 minutes late. Please start without me, I will read the first section on the train. Alex";
     private const string LongWords = "okay so what I want is to find a laptop for my sister that is good for photo editing and under twelve hundred dollars and it should not weigh more than three pounds and have a really good screen and then open the three best ones next to each other in the browser and also make me a small table in a note so I can send it to her tonight before she goes to bed";
 
-    private static readonly double[] Quiet = [0.02, 0.01, 0.03, 0.02], Talk = [0.62, 0.5, 0.42, 0.7, 0.55, 0.3, 0.2, 0.42, 0.5, 0.26, 0.12, 0.2, 0.3, 0.16, 0.08, 0.1, 0.05];
 
-    private sealed record State(string Name, Show Show, double[]? Voice = null, double Share = 1, double Width = 900, double Height = 420, string Hint = "", string? Said = null);
+    private sealed record State(string Name, Show Show, double Level = 0, double? Share = null, double Width = 640, double Height = 420, string Hint = "", string? Said = null);
 
     private static readonly State[] States =
     [
-        new("listening-empty", new() { Mode = Mode.Listening }, Quiet),
-        new("listening-first-time", new() { Mode = Mode.Listening }, Quiet, Hint: "Let go when you are done. After a tap, just stop talking."),
-        new("listening", new() { Mode = Mode.Listening, Heard = "open my thesis scene and turn the volume" }, Talk),
-        new("listening-long", new() { Mode = Mode.Listening, Heard = LongWords }, Talk),
+        new("listening-empty", new() { Mode = Mode.Listening }, 0.05),
+        new("listening-first-time", new() { Mode = Mode.Listening }, 0.05, Hint: "Let go when you are done. After a tap, just stop talking."),
+        new("listening", new() { Mode = Mode.Listening, Heard = "open my thesis scene and turn the volume" }, 0.6),
+        new("listening-long", new() { Mode = Mode.Listening, Heard = LongWords }, 0.6),
         new("thinking", new() { Mode = Mode.Thinking, Heard = "what is the weather in Boston this week", Tier = Tier.Quick }),
         new("thinking-deep", new() { Mode = Mode.Thinking, Heard = "compare these two contracts and tell me what changed", Tier = Tier.Deep }),
-        new("acting", new() { Mode = Mode.Acting, Heard = "find a jazz playlist and make it quiet", Line = "Opening Spotify" }),
+        new("acting", new() { Mode = Mode.Acting, Heard = "find a jazz playlist and make it quiet", Line = "Opening Spotify", Doing = Doing.Working }),
+        new("clicking", new() { Mode = Mode.Acting, Line = "Clicking \u201CReply\u201D", Doing = Doing.Clicking }),
+        new("typing-into", new() { Mode = Mode.Acting, Line = "Typing into \u201CMessage\u201D", Doing = Doing.Typing }),
+        new("reading", new() { Mode = Mode.Thinking, Line = "Reading the screen", Doing = Doing.Reading }),
+        new("searching", new() { Mode = Mode.Thinking, Line = "Searching the web", Doing = Doing.Searching }),
+        new("command", new() { Mode = Mode.Acting, Line = "Running a command", Doing = Doing.Command }),
+        new("slow", new() { Mode = Mode.Thinking, Line = "Claude is slow to answer. Still waiting", Doing = Doing.Slow }),
+        new("long-step", new() { Mode = Mode.Acting, Line = "Clicking \u201CAccept the invitation and add it to your calendar\u201D in the window", Doing = Doing.Clicking }),
         new("acting-trail", new() { Mode = Mode.Acting, Heard = "find a jazz playlist and make it quiet", Line = "Pressing play", Trail = ["Opened Spotify", "Searched for late night jazz", "Opened the playlist Late Night Jazz", "Set the volume to 25"] }),
-        new("acting-scene", new() { Mode = Mode.Acting, Heard = "open my thesis scene", Line = "Setting the stage for Thesis", Progress = 0.6, Trail = ["Opened chapter3.docx", "Opened Zotero"] }),
-        new("answer-short", new() { Mode = Mode.Answer, Heard = "how many ounces in a cup", Line = "Eight fluid ounces." }),
+        new("acting-scene", new() { Mode = Mode.Acting, Heard = "open my thesis scene", Line = "Setting the stage for Thesis", Progress = 0.6, Trail = ["Opened chapter3.docx", "Opened Zotero"], Doing = Doing.Scene }),
+        new("answer-short", new() { Mode = Mode.Answer, Heard = "how many ounces in a cup", Line = "Eight fluid ounces." }, Share: 1),
         new("answer-ending", new() { Mode = Mode.Answer, Heard = "how many ounces in a cup", Line = "Eight fluid ounces." }, Share: 0.4),
         new("answer-long", new() { Mode = Mode.Answer, Heard = "why is my laptop fan so loud", Line = "Chrome is using most of the processor right now, mainly one tab with a video call. Closing that tab, or the call, should make the fan slow down within a minute." }),
         new("answer-table", new() { Mode = Mode.Answer, Heard = "what is the weather in Boston this week", Line = "Dry except Thursday, when it rains from noon.", Card = Weather }, Height: 640),
@@ -80,7 +87,7 @@ public static class UiChecks
         new("answer-card-small-screen", new() { Mode = Mode.Answer, Heard = "how do I move my thesis to latex", Line = "About an hour, in this order.", Card = Essay }, Width: 640, Height: 440),
         new("asking-command", new() { Mode = Mode.Asking, Heard = "clean up my downloads", Line = "Delete the files in Downloads that are older than 90 days?", Detail = Command, YesNo = true }, Share: 0.7),
         new("asking-message", new() { Mode = Mode.Asking, Heard = "tell Mara I am late", Line = "Send this message to Mara?", Detail = Message, YesNo = true }),
-        new("asking-voice", new() { Mode = Mode.Asking, Heard = "tell Mara I am late", Line = "Send this message to Mara?", Detail = Message, YesNo = true }, Talk, Said: "yes send"),
+        new("asking-voice", new() { Mode = Mode.Asking, Heard = "tell Mara I am late", Line = "Send this message to Mara?", Detail = Message, YesNo = true }, 0.6, Said: "yes send"),
         new("asking-short", new() { Mode = Mode.Asking, Line = "Empty the recycle bin?", YesNo = true }),
         new("asking-hidden-characters", new() { Mode = Mode.Asking, Line = "Open this address?", Detail = "https://exam\u200Bple.com/\u202Egnp.exe", YesNo = true }),
         new("asking-long-small-screen", new() { Mode = Mode.Asking, Heard = "clean up my photos", Line = "Run this script?", Detail = string.Join('\n', Enumerable.Range(1, 40).Select(i => $"Move-Item \"D:\\Photos\\IMG_{i:0000}.jpg\" \"D:\\Photos\\2025\\\"")), YesNo = true }, Width: 640, Height: 440),
@@ -99,14 +106,40 @@ public static class UiChecks
                 Pair(System.IO.Path.Combine(outDir, $"stage-{s.Name}-{scale * 100:0}.png"), s.Width, s.Height, scale, () =>
                 {
                     var view = Fresh(s.Width, s.Height);
-                    view.Share = s.Show.Progress ?? s.Share;
-                    view.Enter(StageActs.For(s.Show, view, null, s.Hint), StageActs.Light(s.Show));
-                    if (s.Said is not null) { view.Act!.Hear(s.Said); view.Light(Lamps.Voice); }
-                    return (view, () => view.Settle(1.35, s.Voice));
+                    Fill(view, s);
+                    return (view, () => view.Settle(1.35, s.Level, scale));
                 });
                 made++;
             }
         return Task.FromResult((true, $"{made} pictures"));
+    }
+
+    private static void Fill(StageView view, State s)
+    {
+        view.Share = s.Show.Progress ?? s.Share;
+        view.Enter(StageActs.For(s.Show, view, null, s.Hint), StageActs.Look(s.Show), s.Show.Mode is Mode.Error);
+        if (s.Name == "acting-trail") { view.Act!.Near(true); view.Renew(); }
+        if (s.Said is not null) { view.Act!.Hear(s.Said); view.Shine(OrbLook.Listening); }
+    }
+
+    /// <summary>The states that differ most, with Windows in dark mode.</summary>
+    public static Task<(bool Ok, string Note)> DarkPictures(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        string[] names = ["listening", "thinking", "acting-trail", "acting-scene", "answer-short", "answer-long", "answer-card", "answer-table", "asking-command", "asking-message", "error"];
+        try
+        {
+            Theme.Forced = Palette.Night;
+            foreach (var s in States.Where(s => names.Contains(s.Name)))
+                Pair(System.IO.Path.Combine(outDir, $"dark-{s.Name}.png"), s.Width, s.Height, 1, () =>
+                {
+                    var view = Fresh(s.Width, s.Height);
+                    Fill(view, s);
+                    return (view, () => view.Settle(1.35, s.Level));
+                });
+        }
+        finally { Theme.Forced = null; }
+        return Task.FromResult((true, $"{names.Length} pictures"));
     }
 
     /// <summary>
@@ -130,8 +163,8 @@ public static class UiChecks
                     Pair(System.IO.Path.Combine(outDir, $"contrast-{name}-{state}.png"), s.Width, s.Height, 1, () =>
                     {
                         var view = Fresh(s.Width, s.Height);
-                        view.Enter(StageActs.For(s.Show, view, null), StageActs.Light(s.Show));
-                        return (view, () => view.Settle(1.35, s.Voice));
+                        Fill(view, s);
+                        return (view, () => view.Settle(1.35, s.Level));
                     });
                 }
             }
@@ -173,20 +206,20 @@ public static class UiChecks
         Directory.CreateDirectory(outDir);
         foreach (var scale in new[] { 1.0, 1.5 })
         {
-            void One(string name, Action<StageView> fill, double height = 420) => Pair(System.IO.Path.Combine(outDir, $"stage-{name}-{scale * 100:0}.png"), 900, height, scale, () =>
+            void One(string name, Action<StageView> fill, double height = 300) => Pair(System.IO.Path.Combine(outDir, $"stage-{name}-{scale * 100:0}.png"), 640, height, scale, () =>
             {
-                var view = Fresh(900, height);
+                var view = Fresh(640, height);
                 fill(view);
-                return (view, () => view.Settle(1.35));
+                return (view, () => view.Settle(1.35, 0, scale));
             });
             static TypeAct Box(string question, string text) => new(question, text, ["open my thesis scene"], _ => { }, () => { });
-            One("typing-empty", v => v.Enter(Box("", ""), Lamps.Waiting));
-            One("typing", v => v.Enter(Box("", "find the pdf my landlord sent in March and open it next to the lease"), Lamps.Waiting));
-            One("asking-words", v => v.Enter(Box("Which Sam do you mean, Sam Ortiz or Sam Lindqvist?", ""), Lamps.Waiting));
+            One("typing-empty", v => v.Enter(Box("", ""), OrbLook.Rest));
+            One("typing", v => v.Enter(Box("", "find the pdf my landlord sent in March and open it next to the lease"), OrbLook.Rest));
+            One("asking-words", v => v.Enter(Box("Which Sam do you mean, Sam Ortiz or Sam Lindqvist?", ""), OrbLook.Waiting));
             One("toast", v => v.Say("Pasta", "Your 10 minute timer is done.", () => { }));
             One("toast-over-stage", v =>
             {
-                v.Enter(new DoingAct(new() { Mode = Mode.Acting, Heard = "open my thesis scene", Line = "Opening chapter3.docx" }), Lamps.Chase);
+                v.Enter(StageActs.For(new() { Mode = Mode.Acting, Line = "Opening chapter3.docx" }, v, null), OrbLook.Scene);
                 v.Say("Call mom", "You asked me to remind you at 17:30. This is a longer reminder, to see how two or three lines of text sit in the small panel above the stage.", () => { });
             });
         }
@@ -281,30 +314,202 @@ public static class UiChecks
     }
 
     /// <summary>
-    /// While Cue works, the line of what it does now stays where it is, and what is done rolls up above it. Measured in the
-    /// middle of the movement too.
+    /// The orb and the text come down as two things: the orb first, each a little too far and back. They go up with the text
+    /// first, and a new request in the middle of that turns them round without a jump.
     /// </summary>
-    public static async Task<(bool Ok, string Note)> TheLineKeepsItsPlace(string outDir)
+    public static async Task<(bool Ok, string Note)> TheyDropAndGo(string outDir)
     {
         Directory.CreateDirectory(outDir);
         Stage.HideFromCapture = false;
         using var stage = new Stage(Dispatcher.CurrentDispatcher, () => new Settings { Sounds = false });
-        await Task.Delay(1200);
-        double Foot(string text) => Inside<TextBlock>(stage.View).Where(t => t.Text == text).Select(t => t.TransformToAncestor(stage.View).Transform(new(0, t.ActualHeight)).Y).DefaultIfEmpty(double.NaN).First();
-        string[] all = ["Opened Spotify", "Searched for late night jazz", "Opened the playlist", "Set the volume to 25"];
-        var seen = new List<double>();
-        for (var n = 0; n <= all.Length; n++)
-        {
-            stage.Render(new() { Mode = Mode.Acting, Heard = "find a jazz playlist", Line = $"Step {n + 1}", Trail = [.. all.Take(n)] });
-            if (n == 0) await Task.Delay(500);
-            foreach (var wait in new[] { 60, 60, 400 }) { await Task.Delay(wait); seen.Add(Foot($"Step {n + 1}")); if (wait == 60 && n == 2) Screen(System.IO.Path.Combine(outDir, $"live-rolling-{seen.Count}.png")); }
-        }
-        var last = Foot(all[^1]);
-        var gone = double.IsNaN(Foot(all[0]));
-        var spread = seen.Max() - seen.Min();
+        await Task.Delay(1500);
+        var wrong = new List<string>();
+        var seen = new List<(double At, double Orb, double Text)>();
+        var clock = Stopwatch.StartNew();
+        void Look(object? s, EventArgs e) => seen.Add((clock.Elapsed.TotalMilliseconds, Canvas.GetTop(stage.View.Orb), stage.View.Panel.Top));
+        async Task<List<(double At, double Orb, double Text)>> Watch(Action start, int ms) { seen.Clear(); clock.Restart(); start(); await Task.Delay(ms); return [.. seen]; }
+        CompositionTarget.Rendering += Look;
+        var down = await Watch(() => stage.Render(new() { Mode = Mode.Listening }), 1000);
+        double orbHome = down[^1].Orb, textHome = down[^1].Text;
+        double Crosses(List<(double At, double Orb, double Text)> way, Func<(double At, double Orb, double Text), double> of, double home) => way.FirstOrDefault(w => of(w) >= home).At;
+        double orbOver = down.Max(d => d.Orb) - orbHome, textOver = down.Max(d => d.Text) - textHome, orbAt = Crosses(down, d => d.Orb, orbHome), textAt = Crosses(down, d => d.Text, textHome);
+        if (orbHome != 6 || textHome != 82) wrong.Add($"they came to rest at {orbHome:0.0} and {textHome:0.0}, not at 6 and 82");
+        if (orbOver is < 3 or > 10 || textOver is < 3 or > 11) wrong.Add($"they went {orbOver:0.0} and {textOver:0.0} too far");
+        if (textAt - orbAt is < 20 or > 200) wrong.Add($"the text came {textAt - orbAt:0} ms after the orb");
+        var up = await Watch(() => stage.Render(new()), 800);
+        if (stage.View.Up || !stage.View.Dark) wrong.Add("they did not go");
+        if (up.Max(d => d.Text) - textHome is < 0.5 or > 9) wrong.Add($"the text dipped {up.Max(d => d.Text) - textHome:0.0} before it went");
+        // Round and round, faster than the movement.
+        var turns = await Watch(() => _ = Again(), 1900);
+        async Task Again() { for (var i = 0; i < 8; i++) { stage.Render(i % 2 == 0 ? new() { Mode = Mode.Listening, Heard = "open" } : new()); await Task.Delay(160); } stage.Render(new() { Mode = Mode.Listening }); }
+        CompositionTarget.Rendering -= Look;
+        var jump = turns.Zip(turns.Skip(1), (a, b) => Math.Abs(b.Orb - a.Orb) / Math.Max(16, b.At - a.At)).DefaultIfEmpty(0).Max();
+        if (jump > 2.5) wrong.Add($"the orb jumped: {jump:0.0} units in a ms");
+        if (Canvas.GetTop(stage.View.Orb) != 6 || stage.View.Panel.Top != 82) wrong.Add("after going back and forth they are not in their places");
         stage.Render(new());
-        await Task.Delay(300);
-        return (spread < 1.5 && last < seen[^1] && gone, $"the line moved {spread:0.0} units while {all.Length} steps went by; the newest step stands {seen[^1] - last:0} above it, the oldest is gone: {gone}");
+        for (var i = 0; i < 30 && !stage.Asleep; i++) await Task.Delay(50);
+        if (!stage.Asleep) wrong.Add($"frames go on after they went (dark {stage.View.Dark}, {stage.Restless})");
+        return (wrong.Count == 0, wrong.Count == 0 ? $"the orb is there after {orbAt:0} ms and goes {orbOver:0.0} too far, the text after {textAt:0} ms and {textOver:0.0}; gone in 0.4 s" : string.Join("; ", wrong));
+    }
+
+    /// <summary>Under the pointer the pill opens to the steps so far; a click there still belongs to the app below; and the stop button's place is told.</summary>
+    public static async Task<(bool Ok, string Note)> StepsUnderThePointer(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        Stage.HideFromCapture = false;
+        using var stage = new Stage(Dispatcher.CurrentDispatcher, () => new Settings { Sounds = false });
+        await Task.Delay(1300);
+        var wrong = new List<string>();
+        var stop = (0, 0, 0, 0);
+        stage.StopAt += (l, t, r, b) => stop = (l, t, r, b);
+        void Point(double x, double y) => System.Windows.Forms.Cursor.Position = new((int)x, (int)y);
+        Point(5, 700);
+        string[] trail = ["Opened Spotify", "Searched for late night jazz", "Opened the playlist", "Set the volume to 25"];
+        stage.Render(new() { Mode = Mode.Acting, Line = "Pressing play", Trail = trail, Doing = Doing.Clicking });
+        await Task.Delay(900);
+        var closed = stage.View.Panel;
+        UiNative.GetWindowRect(stage.Handle, out var me);
+        var scale = VisualTreeHelper.GetDpi(stage.View).DpiScaleX;
+        if (stop.Item3 - stop.Item1 < 20 * scale || stop.Item2 < me.Top + closed.Top * scale - 6 || stop.Item4 > me.Top + closed.Bottom * scale + 6) wrong.Add($"the stop button is said to be at {stop}");
+        if (closed.Height != 36) wrong.Add($"the pill is {closed.Height} high");
+        Point(me.Left + (closed.Left + 30) * scale, me.Top + (closed.Top + 18) * scale);
+        await Task.Delay(700);
+        Screen(System.IO.Path.Combine(outDir, "live-steps.png"));
+        var open = stage.View.Panel;
+        if (open.Height < 110 || !Inside<TextBlock>(stage.View).Any(t => t.Text == trail[0])) wrong.Add($"it did not open ({open.Height:0} high)");
+        if ((UiNative.GetWindowLongPtr(stage.Handle, UiNative.GWL_EXSTYLE) & (nint)UiNative.WS_EX_TRANSPARENT) == 0) wrong.Add("open, it catches the clicks of Cue");
+        stage.Render(new() { Mode = Mode.Acting, Line = "Turning it down", Trail = [.. trail, "Pressed play"], Doing = Doing.Working });
+        await Task.Delay(400);
+        if (!Inside<TextBlock>(stage.View).Any(t => t.Text == "Pressed play")) wrong.Add("a new step does not show in the open pill");
+        Point(5, 700);
+        await Task.Delay(700);
+        if (stage.View.Panel.Height != 36) wrong.Add("it did not close");
+        stage.Render(new() { Mode = Mode.Answer, Line = "Done." });
+        await Task.Delay(200);
+        if (stop != (0, 0, 0, 0)) wrong.Add("there is nothing to stop, but the stop button has a place");
+        stage.Render(new());
+        await Task.Delay(500);
+        return (wrong.Count == 0, wrong.Count == 0 ? $"opens from {closed.Width:0} x {closed.Height:0} to {open.Width:0} x {open.Height:0} and closes again" : string.Join("; ", wrong));
+    }
+
+    /// <summary>
+    /// The glass shows what is behind it, blurred, and nothing of Cue itself; and the glow lies on the border of the screen
+    /// while Cue works, and only then.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> GlassAndGlow(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var wrong = new List<string>();
+        var b = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+        var ground = new Grid { Background = Brushes.White };
+        var red = new Rectangle { Fill = new SolidColorBrush(Color.FromRgb(230, 60, 40)), HorizontalAlignment = HorizontalAlignment.Left };
+        ground.Children.Add(red);
+        ground.Children.Add(new TextBlock { Text = string.Concat(Enumerable.Repeat("Words behind the glass that nobody should be able to read through it. ", 60)), FontSize = 15, TextWrapping = TextWrapping.Wrap });
+        var other = new Window { WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, Left = 0, Top = 0, Title = "The app below", Content = ground };
+        other.SourceInitialized += (_, _) => UiNative.SetWindowPos(new System.Windows.Interop.WindowInteropHelper(other).Handle, 0, b.Left, b.Top, b.Width, b.Height, UiNative.SWP_NOZORDER);
+        other.Show();
+        red.Width = other.ActualWidth / 2;
+        await Task.Delay(500);
+
+        static System.Drawing.Color At(System.Drawing.Bitmap from, double x, double y, int around = 3)
+        {
+            int r = 0, g = 0, bl = 0, n = 0;
+            for (var i = -around; i <= around; i++)
+                for (var k = -around; k <= around; k++)
+                {
+                    int px = Math.Clamp((int)x + i, 0, from.Width - 1), py = Math.Clamp((int)y + k, 0, from.Height - 1);
+                    var c = from.GetPixel(px, py); r += c.R; g += c.G; bl += c.B; n++;
+                }
+            return System.Drawing.Color.FromArgb(r / n, g / n, bl / n);
+        }
+        static System.Drawing.Bitmap Take(System.Drawing.Rectangle b)
+        {
+            var image = new System.Drawing.Bitmap(b.Width, b.Height);
+            using (var g = System.Drawing.Graphics.FromImage(image)) g.CopyFromScreen(b.Left, b.Top, 0, 0, b.Size);
+            return image;
+        }
+
+        // As in a recording: Cue can be seen, and the glass has one picture from before.
+        Stage.HideFromCapture = false;
+        using (var stage = new Stage(Dispatcher.CurrentDispatcher, () => new Settings { Sounds = false }))
+        {
+            await Task.Delay(1500);
+            using var bare = Take(b);
+            stage.Render(new() { Mode = Mode.Listening, Heard = "open my thesis scene and turn the volume" });
+            await Task.Delay(900);
+            using var listening = Take(b);
+            listening.Save(System.IO.Path.Combine(outDir, "live-glass.png"), System.Drawing.Imaging.ImageFormat.Png);
+            UiNative.GetWindowRect(stage.Handle, out var me);
+            var scale = VisualTreeHelper.GetDpi(stage.View).DpiScaleX;
+            var pill = stage.View.Panel;
+            if (stage.Behind.Picture is null) wrong.Add("the glass has no picture");
+            // Between the text and the lower edge there is only glass.
+            double y = me.Top + (pill.Bottom - 5) * scale - b.Top, l = me.Left + (pill.Left + 26) * scale - b.Left, r = me.Left + (pill.Right - 26) * scale - b.Left;
+            var (left, right) = (At(listening, l, y, 1), At(listening, r, y, 1));
+            if (left.R - left.B < 14 || left.R < 200) wrong.Add($"the glass over red is {left}");
+            if (Math.Abs(right.R - right.B) > 14 || right.R < 215) wrong.Add($"the glass over white is {right}");
+            foreach (var (x, v) in new[] { (3, b.Height / 2), (b.Width - 4, b.Height / 2) })
+                if (Math.Abs(At(listening, x, v).B - At(bare, x, v).B) > 3) wrong.Add("the border glows although Cue only listens");
+            stage.Render(new() { Mode = Mode.Acting, Line = "Opening Spotify", Doing = Doing.Working });
+            await Task.Delay(1400);
+            using var working = Take(b);
+            working.Save(System.IO.Path.Combine(outDir, "live-glow.png"), System.Drawing.Imaging.ImageFormat.Png);
+            // On white, a light blue takes red away. All four sides, and not in the middle.
+            int Blue(System.Drawing.Bitmap now, double x, double y) => At(bare, x, y, 6).R - At(now, x, y, 6).R;
+            var edge = Blue(working, b.Width - 8, b.Height * 0.6);
+            if (edge is < 12 or > 110) wrong.Add($"the glow takes {edge} of 255 from the red at the right edge");
+            if (Blue(working, b.Width * 0.75, b.Height * 0.6) > 3) wrong.Add("the glow reaches into the middle");
+            foreach (var (x, v, name) in new[] { (b.Width * 0.75, b.Height - 8.0, "bottom"), (b.Width * 0.8, 8.0, "top") }) if (Blue(working, x, v) < 10) wrong.Add($"no glow at the {name}");
+            stage.Render(new() { Mode = Mode.Answer, Line = "Done." });
+            await Task.Delay(1100);
+            using var after = Take(b);
+            if (Math.Abs(Blue(after, b.Width - 8, b.Height * 0.6)) > 3) wrong.Add("the glow stays after the work");
+            stage.Render(new());
+            await Task.Delay(600);
+        }
+
+        // As the owner has it: left out of screenshots, and the glass follows what happens behind it.
+        var follows = "it cannot be hidden from screenshots here, so the glass keeps one picture";
+        Stage.HideFromCapture = true;
+        try
+        {
+            using var stage = new Stage(Dispatcher.CurrentDispatcher, () => new Settings { Sounds = false });
+            await Task.Delay(1500);
+            using var bare = Take(b);
+            stage.Render(new() { Mode = Mode.Acting, Line = "Opening Spotify", Doing = Doing.Working });
+            await Task.Delay(1200);
+            if (stage.Behind.Follows)
+            {
+                using var now = Take(b);
+                var differs = 0;
+                for (var y = 0; y < 200; y += 3) for (var x = b.Width / 2 - 200; x < b.Width / 2 + 200; x += 3) if (Math.Abs(now.GetPixel(x, y).G - bare.GetPixel(x, y).G) > 12) differs++;
+                if (differs > 20) wrong.Add($"Cue can be seen in a screenshot ({differs} places)");
+                static double Redness(BitmapSource? p)
+                {
+                    if (p is null) return double.NaN;
+                    var px = new byte[p.PixelWidth * p.PixelHeight * 4];
+                    p.CopyPixels(px, p.PixelWidth * 4, 0);
+                    double sum = 0;
+                    for (var i = 0; i < px.Length; i += 4) sum += px[i + 2] - px[i];
+                    return sum / (px.Length / 4.0);
+                }
+                var first = Redness(stage.Behind.Picture);
+                await Task.Delay(1500);
+                var second = Redness(stage.Behind.Picture);
+                if (Math.Abs(first - second) > 3) wrong.Add($"the glass drifts although nothing changes ({first:0} to {second:0}): it sees itself");
+                red.Width = other.ActualWidth;
+                await Task.Delay(700);
+                var third = Redness(stage.Behind.Picture);
+                if (third - second < 40) wrong.Add($"the glass does not follow what is behind it ({second:0} to {third:0})");
+                follows = $"the glass follows the screen ({second:0} to {third:0}) and Cue is in no screenshot";
+            }
+            else if (stage.Behind.Picture is null) wrong.Add("there is no picture for the glass");
+            stage.Render(new());
+            await Task.Delay(600);
+            if (stage.Behind.Picture is not null) wrong.Add("a picture of the screen is kept after the overlay went");
+        }
+        finally { Stage.HideFromCapture = false; other.Close(); }
+        return (wrong.Count == 0, wrong.Count == 0 ? follows + "; the border glows on all sides while Cue works, and only then" : string.Join("; ", wrong));
     }
 
     /// <summary>
@@ -351,7 +556,7 @@ public static class UiChecks
         return (wrong.Count == 0, wrong.Count == 0 ? "the same buttons stand there after the model changed, and the texts moved on" : string.Join("; ", wrong));
     }
 
-    /// <summary>What one second of the stage costs as it is now: how often the lamps are drawn, and the time of all processors.</summary>
+    /// <summary>What one second of the stage costs as it is now: how often the dots are drawn, and the time of all processors.</summary>
     private static async Task<string> Cost(Stage stage, string what)
     {
         using var me = Process.GetCurrentProcess();
@@ -424,10 +629,10 @@ public static class UiChecks
         var spoken = stage.ConfirmAsync("Send it?", Message, default);
         await Task.Delay(300);
         string Note() => string.Join(" / ", Inside<TextBlock>(stage.View).Select(t => t.Text));
-        if (stage.View.Lamp is not Lamps.Waiting || !Note().Contains("say yes or no", StringComparison.Ordinal)) wrong.Add("the question does not say that it can be answered by voice");
+        if (stage.View.Look is not OrbLook.Waiting || !Note().Contains("Or say it", StringComparison.Ordinal)) wrong.Add("the question does not say that it can be answered by voice");
         stage.Render(new() { Mode = Mode.Listening, Line = "Send it?" });
         await Task.Delay(200);
-        if (stage.View.Lamp is not Lamps.Voice || !Note().Contains("Listening", StringComparison.Ordinal)) wrong.Add("nothing shows that the answer is listened to");
+        if (stage.View.Look is not OrbLook.Listening || !Note().Contains("Listening", StringComparison.Ordinal)) wrong.Add("nothing shows that the answer is listened to");
         stage.Render(new() { Mode = Mode.Listening, Heard = "yes please", Line = "Send it?" });
         await Task.Delay(200);
         if (!Note().Contains("yes please", StringComparison.Ordinal)) wrong.Add("the spoken answer is not shown");
@@ -435,7 +640,7 @@ public static class UiChecks
         if (spoken.IsCompleted) wrong.Add("listening ended the question");
         stage.Render(new() { Mode = Mode.Asking, Line = "Send it?", Detail = Message, YesNo = true });         // nothing was said after all
         await Task.Delay(200);
-        if (stage.View.Lamp is not Lamps.Waiting || Note().Contains("yes please", StringComparison.Ordinal)) wrong.Add("after listening the question does not come back");
+        if (stage.View.Look is not OrbLook.Waiting || Note().Contains("yes please", StringComparison.Ordinal)) wrong.Add("after listening the question does not come back");
         Press(stage, "No");
         if (await spoken.WaitAsync(TimeSpan.FromSeconds(2))) wrong.Add("No after listening said yes");
 
@@ -606,7 +811,7 @@ public static class UiChecks
         Type(stage, "volume 40");
         await Task.Delay(500);
         if (sent is not ["volume 40"]) wrong.Add("Submitted came " + sent.Count + " times");
-        if (Acting(stage) is not WordsAct) wrong.Add("the stage does not think about the typed line");
+        if (Acting(stage) is not PillAct) wrong.Add("the stage does not think about the typed line");
         stage.Render(new());
         await Task.Delay(400);
         stage.OpenTypeBox();
@@ -625,6 +830,56 @@ public static class UiChecks
         if (!frontWhenSent) wrong.Add("the app below was not in front again when the line was sent");
         other.Close();
         return (wrong.Count == 0, wrong.Count == 0 ? "opens focused, keeps, sends, recalls, closes, gives the focus back" : string.Join("; ", wrong));
+    }
+
+    /// <summary>Windows goes dark at sunset while something is up: it changes its colours and nothing else. What was typed stays, and a question can still be answered.</summary>
+    public static async Task<(bool Ok, string Note)> ColoursChangeWhileItIsUp(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        Stage.HideFromCapture = false;
+        var wrong = new List<string>();
+        using var stage = new Stage(Dispatcher.CurrentDispatcher, () => new Settings { Sounds = false });
+        await Task.Delay(1200);
+        try
+        {
+            Theme.Force(Palette.Light);
+            var yes = stage.ConfirmAsync("Send this message to Mara?", Message, default);
+            await Task.Delay(600);
+            Theme.Force(Palette.Night);
+            await Task.Delay(400);
+            Screen(System.IO.Path.Combine(outDir, "live-dark-question.png"));
+            if (yes.IsCompleted) wrong.Add("the question ended");
+            if (Inside<TextBlock>(stage.View).FirstOrDefault(t => t.Text.StartsWith("Send this", StringComparison.Ordinal))?.Foreground != Palette.Night.Ink) wrong.Add("the question kept its old colours");
+            Press(stage, "Yes");
+            if (!await yes.WaitAsync(TimeSpan.FromSeconds(2))) wrong.Add("Yes did not count after the change");
+
+            stage.Render(new());
+            await Task.Delay(600);
+            stage.OpenTypeBox();
+            await Task.Delay(500);
+            var box = ((TypeAct)Acting(stage)!).Box;
+            box.Text = "half a thought";
+            box.CaretIndex = 4;
+            Theme.Force(Palette.Light);
+            await Task.Delay(400);
+            var now = (Acting(stage) as TypeAct)?.Box;
+            if (now is null || now == box || now.Text != "half a thought" || now.CaretIndex != 4) wrong.Add($"the typed line is now \"{now?.Text}\" with the cursor at {now?.CaretIndex}");
+            var sent = "";
+            stage.Submitted += t => sent = t;
+            Type(stage, "volume 40");
+            await Task.Delay(500);
+            if (sent != "volume 40") wrong.Add("the box does not send after the change");
+
+            stage.Render(new() { Mode = Mode.Answer, Line = "Dry except Thursday, when it rains from noon.", Card = Weather });
+            stage.Toast("Pasta", "Your 10 minute timer is done.");
+            await Task.Delay(500);
+            Theme.Force(Palette.Night);
+            await Task.Delay(400);
+            if (Acting(stage) is not AnswerAct || !stage.View.NoteUp || !Inside<TextBlock>(stage.View).Any(t => t.Text == "Pasta" && t.Foreground == Palette.Night.Ink)) wrong.Add("the answer or the message did not come through the change");
+            stage.Render(new());
+        }
+        finally { Theme.Force(null); }
+        return (wrong.Count == 0, wrong.Count == 0 ? "a question, a half typed line, an answer and a message all come through it" : string.Join("; ", wrong));
     }
 
     private static Act? Acting(Stage stage) => stage.View.Act;

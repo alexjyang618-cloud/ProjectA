@@ -111,6 +111,8 @@ internal static class Theme
     public static Palette Now => Forced ?? (SystemParameters.HighContrast ? windows ??= Palette.FromWindows() : dark ? Palette.Night : Palette.Light);
     /// <summary>For the checks: draw with these colours whatever Windows is set to.</summary>
     internal static Palette? Forced { get; set; }
+    /// <summary>For the checks: as if the owner had just changed Windows' colours.</summary>
+    internal static void Force(Palette? palette) { Forced = palette; Tell(); }
 
     /// <summary>Windows' "Transparency effects". Off means: nothing see-through, so no glass.</summary>
     public static bool Transparency { get; private set; } = Reads("EnableTransparency", 1) != 0;

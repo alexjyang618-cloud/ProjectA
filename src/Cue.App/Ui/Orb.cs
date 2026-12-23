@@ -32,6 +32,10 @@ internal sealed class Orb : FrameworkElement
     /// <summary>Nothing travels (reduced motion): a new look, the ring and the level show at once.</summary>
     public bool Calm { get; set; }
 
+    internal double Collared => Ring is null ? 0 : 1;
+    internal double? Sharpness { get; set; }
+    internal int Pictures { get; }
+
     /// <summary>One frame of dt seconds. True while the picture changes.</summary>
     public bool Step(double dt) => false;
 
