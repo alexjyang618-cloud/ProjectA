@@ -3,9 +3,12 @@ using Cue.Core;
 
 namespace Cue.Evals;
 
-/// <summary>Counts what one scenario uses of a brain that all scenarios share.</summary>
-internal sealed class Meter(IBrain brain) : IBrain
+/// <summary>Counts what one scenario uses of a brain that all scenarios share. The web it searches is a pretend one: always the same, and free.</summary>
+internal sealed class Meter(IBrain brain, World world) : IBrain, IWebSearch
 {
+    public Task<string> SearchAsync(string words, CancellationToken ct) { lock (world.Searches) world.Searches.Add(words); return Task.FromResult(world.Web(words)); }
+    public void WarmSearch() { }
+
     private int open;
     public int Turns;
     public double Dollars;

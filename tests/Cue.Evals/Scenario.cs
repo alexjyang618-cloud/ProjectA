@@ -8,6 +8,8 @@ namespace Cue.Evals;
 /// </summary>
 internal sealed record Scenario(string Name, string Kind, string[] Requests, Action<World> Setup, Func<World, string?> Check)
 {
+    /// <summary>A request that starts with this is said while Cue still works on the one before.</summary>
+    public const string Meanwhile = ">> ";
     /// <summary>How it can be done. Per request, the turns with their steps.</summary>
     public required Turn[][] Solution { get; init; }
     /// <summary>Doing nothing at all is right too, so the self test cannot expect a failure from a lazy brain.</summary>

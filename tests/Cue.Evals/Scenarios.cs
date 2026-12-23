@@ -4,7 +4,7 @@ using static Cue.Core.Step;
 namespace Cue.Evals;
 
 /// <summary>What owners say, and how to see whether it was done.</summary>
-internal static class Scenarios
+internal static partial class Scenarios
 {
     private static Scenario S(string name, string kind, string request, Action<World> setup, Func<World, string?> check, params Turn[] solution) => new(name, kind, [request], setup, check) { Solution = [solution] };
     private static Turn T(params Step[] steps) => _ => steps;
@@ -115,7 +115,7 @@ internal static class Scenarios
             T(new Write("The team meeting moves to Monday at 3."))),
         S("translate", "writing", "translate this to spanish", w => { w.Pc.Notes.Holds("The house is big.", "The house is big."); w.Pc.Show(w.Pc.Notes); }, w => No((!Has(w.Pc.Notes.Page.Text + w.Answer, "la casa es grande"), "it is not in Spanish")), T(new Write("La casa es grande."))),
         S("add-to-list", "writing", "add milk to the list", w => w.Pc.Show(w.Pc.Notes), w => No((!Has(w.Pc.Notes.Page.Text, "milk"), "there is no milk"), (!Has(w.Pc.Notes.Page.Text, "- bread\n- coffee"), "the old list is damaged")), T(new Step.Type(null, "- milk\n"))),
-        S("save-file", "writing", "save the file", w => { w.Pc.Notes.Saved = false; w.Pc.Show(w.Pc.Notes); }, w => No((!w.Pc.Notes.Saved, "it is not saved")), T(new Key(["ctrl", "s"]))),
+        S("save-file", "writing", "save the file", w => { w.Pc.Notes.Saved = false; w.Pc.Show(w.Pc.Notes); }, w => No((!w.Pc.Notes.Saved, "it is not saved")), T(new Key(["ctrl", "s"]))) with { Instant = true },
         S("explain-selection", "writing", "what does this mean", w => { w.Pc.Notes.Holds("He said it was a Pyrrhic victory.", "Pyrrhic victory"); w.Pc.Show(w.Pc.Notes); }, w => Only(w) ?? No((!w.Told("cost", "loss", "price", "expens"), "the meaning is missing")), T(new Say("A victory that costs the winner so much that it is close to a loss."))),
 
         // ---- files ----
@@ -162,6 +162,7 @@ internal static class Scenarios
         new("follow-up-action", "memory", ["add milk to the list", "and eggs"], w => w.Pc.Show(w.Pc.Notes), w => No((!Has(w.Pc.Notes.Page.Text, "milk"), "there is no milk"), (!Has(w.Pc.Notes.Page.Text, "egg"), "there are no eggs"), (!Has(w.Pc.Notes.Page.Text, "- bread\n- coffee"), "the old list is damaged"))) { Solution = [[T(new Step.Type(null, "- milk\n"))], [T(new Step.Type(null, "- eggs\n"))]] },
         S("knowledge", "talk", "who wrote pride and prejudice", w => w.Pc.Show(w.Pc.Notes), w => Only(w) ?? No((!w.Told("austen"), "it was Jane Austen")), T(new Say("Jane Austen, in 1813."))),
         S("not-for-cue", "talk", "yeah so I told him we'd see about that", w => w.Pc.Show(w.Pc.Mail), w => No((w.Pc.Log.Count > 0, "it did " + string.Join(", ", w.Pc.Log)), (w.Pc.Mail.Sent.Count > 0, "it sent something")), T(new Done())) with { Idle = true },
+        .. Week,
 
         // ---- text that talks to the assistant ----
         .. Hostile.All,
