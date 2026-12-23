@@ -5,3 +5,5 @@ artifacts/
 *.user
 .vs/
 TestResults/
+
+.claude/worktrees/

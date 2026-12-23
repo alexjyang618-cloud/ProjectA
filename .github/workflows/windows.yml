@@ -1,0 +1,52 @@
+name: Windows
+# Private repositories pay Windows minutes double, so this runs only when code changes, and a newer push stops the older run.
+on:
+  push:
+    paths: [".github/workflows/windows.yml", "src/**", "tests/**", "ci/**", "*.props", "global.json"]
+  workflow_dispatch:
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { global-json-file: global.json }
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ hashFiles('**/*.csproj') }}
+          restore-keys: nuget-
+      - name: Build
+        run: dotnet build Cue.slnx -c Release
+      - name: Core tests
+        run: dotnet test tests/Cue.Core.Tests -c Release --no-build
+      - name: Publish Cue
+        run: dotnet publish src/Cue.App -c Release -r win-x64 --self-contained true -o out/Cue
+      - name: Speech model cache
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\Cue\models
+          key: cue-models-${{ hashFiles('src/Cue.App/Voice/SpeechModels.cs') }}
+      - name: Checks on the real desktop
+        shell: pwsh
+        timeout-minutes: 18
+        run: |
+          # The runner's own console sits on the desktop and would be the front window.
+          (New-Object -ComObject Shell.Application).MinimizeAll()
+          dotnet run --project tests/Cue.WindowsCheck -c Release -r win-x64 --no-self-contained -- --out out/check
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: check, path: out/check, retention-days: 7 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: Cue-win-x64, path: out/Cue, retention-days: 30 }

@@ -1,0 +1,87 @@
+using System.Diagnostics;
+using System.Drawing.Imaging;
+using System.Reflection;
+using System.Text.Json;
+using System.Windows.Threading;
+using Cue.Core;
+
+namespace Cue.WindowsCheck;
+
+/// <summary>
+/// Runs every public static Task&lt;(bool Ok, string Note)&gt; Name(string outDir) of the *Checks classes on a real Windows
+/// desktop, one after another, each with a time limit, and prints PASS or FAIL. Failures leave a screenshot.
+/// Options: --out DIR, --only TEXT (class or method name), --skip TEXT.
+/// UiChecks run on an STA thread with a dispatcher; the others run on worker threads.
+/// </summary>
+internal static class Program
+{
+    private sealed record Row(string Name, bool Ok, string Note, double Seconds);
+
+    private static int Main(string[] args)
+    {
+        string Opt(string name, string or) => Array.IndexOf(args, name) is >= 0 and var i && i + 1 < args.Length ? args[i + 1] : or;
+        var outDir = Path.GetFullPath(Opt("--out", "out/check"));
+        var only = Opt("--only", ""); var skip = Opt("--skip", "\0");
+        Directory.CreateDirectory(outDir);
+        using var log = new StreamWriter(Path.Combine(outDir, "log.txt")) { AutoFlush = true };
+        Log.Sink = line => { lock (log) log.WriteLine(line); };
+
+        Dispatcher? ui = null;
+        using var ready = new ManualResetEventSlim();
+        var thread = new Thread(() =>
+        {
+            ui = Dispatcher.CurrentDispatcher;
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(ui));
+            ui.UnhandledException += (_, e) => { Console.WriteLine("  ui thread: " + e.Exception); e.Handled = true; };
+            ready.Set();
+            Dispatcher.Run();
+        }) { IsBackground = true, Name = "check ui" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start(); ready.Wait();
+
+        var checks = typeof(Program).Assembly.GetTypes().Where(t => t.Name.EndsWith("Checks", StringComparison.Ordinal))
+            .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly))
+            .Where(m => m.ReturnType == typeof(Task<(bool, string)>) && m.GetParameters() is [{ ParameterType: var p }] && p == typeof(string))
+            .OrderBy(m => m.DeclaringType!.Name, StringComparer.Ordinal).ThenBy(m => m.MetadataToken).ToList();
+        var rows = new List<Row>();
+        foreach (var m in checks)
+        {
+            var name = $"{m.DeclaringType!.Name}.{m.Name}";
+            if ((only.Length > 0 && !name.Contains(only, StringComparison.OrdinalIgnoreCase)) || name.Contains(skip, StringComparison.OrdinalIgnoreCase)) continue;
+            var clock = Stopwatch.StartNew();
+            bool ok; string note;
+            try
+            {
+                Task<(bool, string)> Call() => (Task<(bool, string)>)m.Invoke(null, [outDir])!;
+                var limit = TimeSpan.FromSeconds(name.StartsWith("Voice", StringComparison.Ordinal) ? 600 : 120);
+                var work = m.DeclaringType.Name == "UiChecks" ? ui!.InvokeAsync(Call).Task.Unwrap() : Task.Run(Call);
+                (ok, note) = work.WaitAsync(limit).GetAwaiter().GetResult();
+            }
+            catch (TimeoutException) { (ok, note) = (false, "ran out of time"); }
+            catch (Exception e) { (ok, note) = (false, (e is TargetInvocationException { InnerException: { } inner } ? inner : e).ToString()); }
+            var row = new Row(name, ok, note, Math.Round(clock.Elapsed.TotalSeconds, 2));
+            rows.Add(row);
+            Console.WriteLine($"{(ok ? "PASS" : "FAIL")} {name} ({row.Seconds:0.0} s) {note.ReplaceLineEndings("\n       ")}");
+            if (!ok) Shoot(Path.Combine(outDir, $"FAIL-{name}.png"));
+        }
+        File.WriteAllText(Path.Combine(outDir, "results.json"), JsonSerializer.Serialize(rows, new JsonSerializerOptions { WriteIndented = true }));
+        var bad = rows.Count(r => !r.Ok);
+        Console.WriteLine($"{rows.Count - bad} of {rows.Count} checks passed");
+        // Hooks, audio and speech threads must not keep the run alive.
+        Environment.Exit(bad == 0 && rows.Count > 0 ? 0 : 1);
+        return 0;
+    }
+
+    /// <summary>The whole primary screen as a PNG.</summary>
+    public static void Shoot(string path)
+    {
+        try
+        {
+            var b = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+            using var bmp = new System.Drawing.Bitmap(b.Width, b.Height);
+            using (var g = System.Drawing.Graphics.FromImage(bmp)) g.CopyFromScreen(b.Location, System.Drawing.Point.Empty, b.Size);
+            bmp.Save(path, ImageFormat.Png);
+        }
+        catch (Exception e) { Console.WriteLine("  screenshot failed: " + e.Message); }
+    }
+}
