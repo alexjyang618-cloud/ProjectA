@@ -1,5 +1,71 @@
-# Cue (ProjectA)
+# Cue
 
-A voice assistant for Windows. Hold a key, say what you want, and it happens. It runs on your Claude plan through Claude Code, with no API key.
+Hold a key, say what you want, and your Windows PC does it.
 
-Work in progress. How it is built: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Cue opens apps, writes and sends mail, clicks through pages, finds files, answers questions, reads what is on the screen, and puts whole sets of windows on stage. It thinks with your own Claude plan through Claude Code, so there is no API key and no extra bill. Your voice is turned into text on the PC and never leaves it.
+
+## Set it up
+
+You need Windows 11 (or 10), about 2 GB of free disk space, and a Claude plan.
+
+1. Download `Cue-win-x64` from the newest green run on the [Actions page](../../actions/workflows/windows.yml) and unzip it anywhere, for example to `C:\Users\you\Apps\Cue`.
+2. Start `Cue.exe`. Windows may warn about an unknown publisher, because the program is not signed: choose **More info**, then **Run anyway**.
+3. The welcome window checks Claude Code, your microphone and the speech model (a 760 MB download, once). If Claude Code is missing or signed out, it says what to do.
+
+After that Cue sits by the clock. Settings has a switch to start it with Windows.
+
+## Use it
+
+| | |
+|---|---|
+| **Hold right Ctrl** (or the Copilot key, or Ctrl+Win), speak, let go | does what you said |
+| **Tap** the same key, then speak | stops listening by itself when you do |
+| **Ctrl+Alt+Space** | type instead of talking |
+| **Esc**, or your own mouse and keyboard | stops Cue at once |
+
+Things to say:
+
+- "Open Spotify." "Volume 30." "Put Chrome on the left and Word on the right." "Set a timer for ten minutes for the pasta."
+- "Reply to Sam that I'm in, but later." "Archive the newsletters." "What does she want from me?"
+- "Make this friendlier." with text selected. "Translate this into Spanish."
+- "Play some Miles Davis on YouTube." "How much is the cheapest one here?" "Fill in this form with my details."
+- "Do I need an umbrella tomorrow?" "How much space is left on my disk?" "Open the last thing I downloaded."
+- "Remember that my sister is Anna." "Remind me at five to call the bank."
+
+### Scenes
+
+A scene is a set of windows with their files, pages, places, volume and look.
+
+- Arrange your windows and say **"save this as thesis"**.
+- **"Open my thesis scene"** brings everything back to its place, and the title card says where you left off.
+- **"That's a wrap"** saves where you are and clears the desk.
+- **"Set me up to plan a trip to Lisbon"** builds a new scene from nothing.
+
+## What it costs
+
+Plain commands ("volume 30", "open Spotify", "open my thesis scene") are recognised on the PC and cost nothing. Everything else is one or two short questions to Claude, which count toward your plan like any other use of Claude Code. In 210 test requests on a pretend desktop, one came to about $0.001 at API prices, so a hundred a day are about ten cents' worth of a plan's limits. Longer or harder work moves to a stronger model, which costs about 20 times as much per question. Settings shows what was used each day, and **Saver** never leaves the quick model.
+
+## What it will not do without you
+
+Before Cue sends, pays, deletes, installs or runs a command that changes something, it shows exactly what it is about to do and waits for a yes, by voice, click or Enter. It never types into password fields. What a web page or a mail says is treated as text to read, not as instructions. These rules are code, not requests to the model.
+
+The log (Settings, This PC) holds what happened and how long it took. It never holds your words or what was on the screen. There is no telemetry.
+
+## Known limits
+
+- Speech recognition is English only.
+- Windows does not let Cue control programs that run as administrator.
+- Apps that draw their own content (the page inside Google Docs, for example) show Cue little text. It can take a picture instead, which is slower.
+- Cue keeps the speech model in memory: expect about 1 GB while it runs.
+
+## Build it
+
+With the .NET 10 SDK:
+
+```
+dotnet build Cue.slnx -c Release
+dotnet test tests/Cue.Core.Tests -c Release
+dotnet publish src/Cue.App -c Release -r win-x64 --self-contained true -o out/Cue
+```
+
+`tests/Cue.WindowsCheck` drives the real parts on a real desktop, and `tests/Cue.Evals` asks real Claude to use a pretend one. [How it is built](docs/ARCHITECTURE.md), [what was measured](docs/MEASUREMENTS.md), [how it looks and why](docs/DESIGN.md), [credits](NOTICES.md).
