@@ -1,0 +1,367 @@
+// Adapted from OsmoDive (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Cue.Core;
+using Interop.UIAutomationClient;
+using static Interop.UIAutomationClient.UIA_PropertyIds;
+
+namespace Cue.App.Screen;
+
+/// <summary>
+/// The UI Automation client. Every call here blocks until the other app answers or a limit passes, so it only runs on
+/// Cue's own worker threads, never on the UI thread: the app being read may call back into Cue's windows.
+///
+/// Reading asks one question for the whole window ("everything visible that is a control, with these properties"), which
+/// the app answers in its own process in one round trip. Asking node by node costs a round trip each. Very large windows
+/// can take too long over the one question, so there is a second way, <see cref="Walk"/>, that goes level by level and
+/// can stop at any point with what it has.
+/// </summary>
+internal sealed class Uia
+{
+    /// <summary>One call waits at most this long for the other app.</summary>
+    public const int CallMs = 450, ConnectMs = 300;
+
+    private readonly IUIAutomation2 uia;
+    private readonly IUIAutomationCacheRequest full, brief, piece;
+    private readonly IUIAutomationCondition visible, controls, texts, anything, scrolls;
+    private readonly IUIAutomationTreeWalker walker;
+
+    public Uia()
+    {
+        uia = (IUIAutomation2)new CUIAutomation8Class();
+        uia.ConnectionTimeout = ConnectMs;
+        uia.TransactionTimeout = CallMs;
+        walker = uia.ControlViewWalker;
+
+        full = Request(TreeScope.TreeScope_Element | TreeScope.TreeScope_Children,
+            UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_BoundingRectanglePropertyId, UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId,
+            UIA_HelpTextPropertyId, UIA_IsPasswordPropertyId, UIA_FrameworkIdPropertyId, UIA_AriaRolePropertyId, UIA_AriaPropertiesPropertyId,
+            UIA_AutomationIdPropertyId, UIA_ClassNamePropertyId, UIA_HasKeyboardFocusPropertyId, UIA_IsKeyboardFocusablePropertyId,
+            UIA_IsInvokePatternAvailablePropertyId, UIA_IsTogglePatternAvailablePropertyId, UIA_IsSelectionItemPatternAvailablePropertyId,
+            UIA_IsExpandCollapsePatternAvailablePropertyId, UIA_IsTextPatternAvailablePropertyId, UIA_IsValuePatternAvailablePropertyId,
+            UIA_IsRangeValuePatternAvailablePropertyId, UIA_ToggleToggleStatePropertyId, UIA_SelectionItemIsSelectedPropertyId,
+            UIA_ValueValuePropertyId, UIA_ValueIsReadOnlyPropertyId, UIA_RangeValueValuePropertyId, UIA_IsDialogPropertyId);
+        brief = Request(TreeScope.TreeScope_Element | TreeScope.TreeScope_Children, UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_BoundingRectanglePropertyId);
+        piece = Request(TreeScope.TreeScope_Element, UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_BoundingRectanglePropertyId,
+            UIA_AutomationIdPropertyId, UIA_ValueValuePropertyId, UIA_IsPasswordPropertyId);
+
+        visible = uia.CreatePropertyCondition(UIA_IsOffscreenPropertyId, false);
+        // Conditions are tried in order and the first miss ends the test. "On screen" goes first: on a long page it rules out nearly everything.
+        controls = uia.CreateAndCondition(visible, uia.CreateOrConditionFromArray(
+        [
+            .. Types(Kind.Button, Kind.Link, Kind.Edit, Kind.ListItem, Kind.MenuItem, Kind.CheckBox, Kind.TabItem, Kind.ComboBox, Kind.Radio, Kind.DataItem,
+                Kind.TreeItem, Kind.Document, Kind.SplitButton, Kind.Slider, Kind.Menu),
+            uia.CreateAndCondition(uia.CreateOrConditionFromArray(Types(Kind.Group, Kind.Text, Kind.Custom, Kind.Pane, Kind.Image, Kind.HeaderItem)),
+                uia.CreateOrConditionFromArray(
+                [
+                    uia.CreatePropertyCondition(UIA_IsInvokePatternAvailablePropertyId, true),
+                    uia.CreatePropertyCondition(UIA_IsTogglePatternAvailablePropertyId, true),
+                    // A plain box that a web page made into a text field.
+                    uia.CreateAndConditionFromArray([uia.CreatePropertyCondition(UIA_IsKeyboardFocusablePropertyId, true),
+                        uia.CreatePropertyCondition(UIA_IsValuePatternAvailablePropertyId, true), uia.CreatePropertyCondition(UIA_ValueIsReadOnlyPropertyId, false)]),
+                ])),
+            uia.CreatePropertyCondition(UIA_IsDialogPropertyId, true),
+            uia.CreatePropertyCondition(UIA_HasKeyboardFocusPropertyId, true),
+        ]));
+        texts = uia.CreateAndCondition(visible, uia.CreateOrConditionFromArray(Types(Kind.Text, Kind.ListItem, Kind.DataItem, Kind.TreeItem, Kind.Edit, Kind.HeaderItem)));
+        anything = uia.CreateAndCondition(visible, uia.CreateOrConditionFromArray(Types(Kind.Text)));
+        scrolls = uia.CreateAndCondition(visible, uia.CreatePropertyCondition(UIA_ScrollVerticallyScrollablePropertyId, true));
+    }
+
+    private IUIAutomationCondition[] Types(params int[] types) => [.. types.Select(t => uia.CreatePropertyCondition(UIA_ControlTypePropertyId, t))];
+
+    private IUIAutomationCacheRequest Request(TreeScope scope, params int[] properties)
+    {
+        var r = uia.CreateCacheRequest();
+        r.TreeScope = scope;
+        r.TreeFilter = uia.ControlViewCondition;
+        foreach (var p in properties) try { r.AddProperty(p); } catch (Exception e) when (Known(e)) { Log.Error("uia property", e); }
+        return r;
+    }
+
+    // ---- failures --------------------------------------------------------------------------------------------------
+
+    /// <summary>What the other app can do to a call: be gone, be busy, refuse, or not know the question.</summary>
+    public static bool Known(Exception e) => e is COMException or TimeoutException or InvalidOperationException or UnauthorizedAccessException
+        or ArgumentException or NotImplementedException or NotSupportedException or InvalidCastException or NullReferenceException or ExternalException;
+
+    /// <summary>UIA_E_TIMEOUT.</summary>
+    public static bool TimedOut(Exception e) => e is TimeoutException || unchecked((uint)e.HResult) == 0x80131505;
+
+    public static T? Try<T>(Func<T?> ask, string? what = null) where T : class
+    {
+        try { return ask(); }
+        catch (Exception e) when (Known(e)) { if (what is not null) Log.Error(what, e); return null; }
+    }
+
+    // ---- elements --------------------------------------------------------------------------------------------------
+
+    public IUIAutomationElement? Root(nint hwnd) => Try(() => uia.ElementFromHandleBuildCache(hwnd, full), "uia root");
+
+    public Node? Focus()
+    {
+        var el = Try(() => uia.GetFocusedElementBuildCache(full));
+        return el is null ? null : ToNode(el, false);
+    }
+
+    public Node? At(int x, int y)
+    {
+        var el = Try(() => uia.ElementFromPointBuildCache(new tagPOINT { x = x, y = y }, full));
+        return el is null ? null : ToNode(el, false);
+    }
+
+    /// <summary>The same control asked again. Null when it is gone.</summary>
+    public Node? Again(Node node)
+    {
+        var el = Try(() => ((IUIAutomationElement)node.Element!).BuildUpdatedCache(full));
+        return el is null ? null : ToNode(el, node.Popup);
+    }
+
+    public static int Pid(Node node) { try { return ((IUIAutomationElement)node.Element!).CurrentProcessId; } catch (Exception e) when (Known(e)) { return 0; } }
+
+    public bool Same(object? a, object? b)
+    {
+        if (a is null || b is null) return false;
+        try { return uia.CompareElements((IUIAutomationElement)a, (IUIAutomationElement)b) != 0; }
+        catch (Exception e) when (Known(e)) { return false; }
+    }
+
+    public Node? Parent(Node node)
+    {
+        var el = Try(() => walker.GetParentElementBuildCache((IUIAutomationElement)node.Element!, full));
+        return el is null ? null : ToNode(el, false);
+    }
+
+    /// <summary><paramref name="inner"/> is <paramref name="outer"/> or lies somewhere inside it.</summary>
+    public bool Within(Node inner, Node outer, int most = 14)
+    {
+        if (Same(inner.Element, outer.Element)) return true;
+        var el = inner.Element as IUIAutomationElement;
+        for (int n = 0; n < most && el is not null; n++)
+        {
+            var from = el;
+            el = Try(() => walker.GetParentElement(from));
+            if (Same(el, outer.Element)) return true;
+        }
+        return false;
+    }
+
+    public static T? Pattern<T>(object? element, int id) where T : class =>
+        element is IUIAutomationElement el ? Try(() => el.GetCurrentPattern(id) as T) : null;
+
+    // ---- reading ---------------------------------------------------------------------------------------------------
+
+    /// <summary>The one question. Null when the app could not answer in time.</summary>
+    public List<Node>? Ask(IUIAutomationElement root, bool popup)
+    {
+        try
+        {
+            var found = root.FindAllBuildCache(TreeScope.TreeScope_Subtree, controls, full);
+            var list = new List<Node>();
+            for (int i = 0, n = Math.Min(found?.Length ?? 0, 4000); i < n; i++)
+                if (Try(() => found!.GetElement(i)) is { } el && ToNode(el, popup) is { } node) list.Add(node);
+            return list;
+        }
+        catch (Exception e) when (Known(e)) { Log.Error("uia ask", e); return null; }
+    }
+
+    // Parts of these are never controls of their own, so looking inside only costs time.
+    private static readonly HashSet<int> Leaves =
+    [
+        Kind.Text, Kind.Edit, Kind.Link, Kind.CheckBox, Kind.Radio, Kind.Button, Kind.Image, Kind.ScrollBar, Kind.Thumb, Kind.ProgressBar, Kind.Slider,
+        Kind.Separator, Kind.ToolTip, Kind.HeaderItem,
+    ];
+
+    /// <summary>
+    /// Level by level from the top, into <paramref name="into"/> as it goes. One round trip brings an element with its
+    /// children, so only elements that have children of their own cost one. Returns true when it saw everything.
+    /// </summary>
+    public bool Walk(IReadOnlyList<(IUIAutomationElement Root, bool Popup)> roots, Box frame, List<Node> into, Func<bool> stop)
+    {
+        var queue = new Queue<(IUIAutomationElement El, bool Popup, bool Top)>();
+        foreach (var (root, popup) in roots) queue.Enqueue((root, popup, true));
+        int seen = 0, failed = 0;
+        while (queue.Count > 0)
+        {
+            if (stop() || seen > 3000 || failed > 2) return false;
+            var (el, popup, top) = queue.Dequeue();
+            if (ToNode(el, popup) is not { } node) continue;
+            seen++;
+            // Scrolled away or outside the window: skip it and everything in it.
+            if (!top && (Offscreen(el) || !popup && !node.Box.Empty && !node.Box.Hits(frame))) continue;
+            if (node.Box.W > 2 && node.Box.H > 2) lock (into) { node.Order = into.Count; into.Add(node); }
+            if (Leaves.Contains(node.Type) || node.Type == Kind.Document && !node.Page && node.Texts) continue;
+            IUIAutomationElementArray? kids = null;
+            try { kids = el.FindAllBuildCache(TreeScope.TreeScope_Children, uia.ControlViewCondition, full); }
+            catch (Exception e) when (Known(e)) { if (TimedOut(e)) failed++; }
+            for (int i = 0, n = Math.Min(kids?.Length ?? 0, 400); i < n; i++)
+                if (Try(() => kids!.GetElement(i)) is { } kid) queue.Enqueue((kid, popup, false));
+        }
+        return true;
+    }
+
+    private static bool Offscreen(IUIAutomationElement el) { try { return el.CachedIsOffscreen != 0; } catch (Exception e) when (Known(e)) { return false; } }
+
+    /// <summary>The properties that came with the element. No call to the app.</summary>
+    public static Node? ToNode(IUIAutomationElement el, bool popup)
+    {
+        try
+        {
+            var type = el.CachedControlType;
+            var r = el.CachedBoundingRectangle;
+            var password = el.CachedIsPassword != 0;
+            bool toggles = Flag(el, UIA_IsTogglePatternAvailablePropertyId), selects = Flag(el, UIA_IsSelectionItemPatternAvailablePropertyId);
+            bool values = Flag(el, UIA_IsValuePatternAvailablePropertyId), ranges = type == Kind.Slider && Flag(el, UIA_IsRangeValuePatternAvailablePropertyId);
+            var name = el.CachedName ?? "";
+            var node = new Node
+            {
+                Element = el, Popup = popup, Type = type, Name = name, Help = el.CachedHelpText ?? "", Aria = el.CachedAriaRole ?? "",
+                AriaProps = type is Kind.Edit ? el.CachedAriaProperties ?? "" : "", Framework = el.CachedFrameworkId ?? "",
+                Id = el.CachedAutomationId ?? "", Class = el.CachedClassName ?? "", Box = new Box(r.left, r.top, r.right - r.left, r.bottom - r.top),
+                Enabled = el.CachedIsEnabled != 0, Password = password, Focused = el.CachedHasKeyboardFocus != 0, Focusable = el.CachedIsKeyboardFocusable != 0,
+                Invokes = Flag(el, UIA_IsInvokePatternAvailablePropertyId), Toggles = toggles, Selects = selects,
+                Expands = Flag(el, UIA_IsExpandCollapsePatternAvailablePropertyId), Texts = Flag(el, UIA_IsTextPatternAvailablePropertyId),
+                Values = values, ReadOnly = values && Flag(el, UIA_ValueIsReadOnlyPropertyId), Ranges = ranges,
+                Toggle = toggles && Get(el, UIA_ToggleToggleStatePropertyId) is int t ? t : 2,
+                Selected = selects && Flag(el, UIA_SelectionItemIsSelectedPropertyId),
+                Value = values && !password ? Get(el, UIA_ValueValuePropertyId) as string ?? "" : "",
+                Range = ranges && Get(el, UIA_RangeValueValuePropertyId) is double d ? d : 0,
+                Dialog = type != Kind.Document && Flag(el, UIA_IsDialogPropertyId),
+                HasKids = type is Kind.Document && Kids(el).Any(),
+            };
+            // A window's own root is a dialog too. Only one drawn inside the window matters.
+            if (name.Length == 0 || name.Contains('.')) node.Inside = Inside(el, type);
+            return node;
+        }
+        catch (Exception e) when (Known(e)) { return null; }
+    }
+
+    private static object? Get(IUIAutomationElement el, int id) { try { return el.GetCachedPropertyValue(id); } catch (Exception e) when (Known(e)) { return null; } }
+    private static bool Flag(IUIAutomationElement el, int id) => Get(el, id) is true;
+
+    private static IEnumerable<IUIAutomationElement> Kids(IUIAutomationElement el)
+    {
+        IUIAutomationElementArray? kids = null;
+        try { kids = el.GetCachedChildren(); } catch (Exception e) when (Known(e)) { }
+        for (int i = 0, n = Math.Min(kids?.Length ?? 0, 12); i < n; i++)
+            if (Try(() => kids!.GetElement(i)) is { } kid) yield return kid;
+    }
+
+    /// <summary>The text of an element's parts, from what came with it. Never from fields.</summary>
+    private static string Inside(IUIAutomationElement el, int type)
+    {
+        if (type is Kind.Edit or Kind.Document or Kind.Window) return "";
+        var several = type is Kind.ListItem or Kind.DataItem or Kind.TreeItem;
+        var found = new List<string>();
+        foreach (var kid in Kids(el))
+        {
+            try { if (kid.CachedIsPassword != 0 || kid.CachedControlType is Kind.Edit or Kind.Document) continue; } catch (Exception e) when (Known(e)) { continue; }
+            var name = Choose.Clean(Try(() => kid.CachedName), 60);
+            if (name.Length == 0 || found.Contains(name)) continue;
+            found.Add(name);
+            if (!several || found.Count == 4) break;
+        }
+        return string.Join(", ", found);
+    }
+
+    /// <summary>
+    /// Names for the controls that still have none: a look one level deeper inside, for as long as there is time. Icon
+    /// buttons on web pages keep their name on a picture two levels down.
+    /// </summary>
+    public void NameTheNameless(List<Node> nodes, Func<bool> stop, int most = 24)
+    {
+        foreach (var node in nodes)
+        {
+            if (most <= 0 || stop()) return;
+            if (node.Inside.Length > 0 || Choose.Clean(node.Name, 8).Length > 0 || Choose.Clean(node.Help, 8).Length > 0 || node.Box.W <= 2) continue;
+            if (node.Type is not (Kind.Button or Kind.Link or Kind.ListItem or Kind.DataItem or Kind.TreeItem or Kind.MenuItem or Kind.TabItem)) continue;
+            most--;
+            var found = Try(() => ((IUIAutomationElement)node.Element!).FindAllBuildCache(TreeScope.TreeScope_Descendants, uia.ControlViewCondition, piece));
+            var names = new List<string>();
+            for (int i = 0, n = Math.Min(found?.Length ?? 0, 20); i < n && names.Count < 4; i++)
+            {
+                var name = Try(() => found!.GetElement(i)) is { } kid && !Secret(kid) ? Choose.Clean(Try(() => kid.CachedName), 60) : "";
+                if (name.Length > 0 && !names.Contains(name)) names.Add(name);
+                if (names.Count > 0 && node.Type is Kind.Button or Kind.Link or Kind.TabItem) break;
+            }
+            node.Inside = string.Join(", ", names);
+        }
+    }
+
+    private static bool Secret(IUIAutomationElement el) { try { return el.CachedIsPassword != 0 || el.CachedControlType == Kind.Edit; } catch (Exception e) when (Known(e)) { return true; } }
+
+    /// <summary>The web page in a browser part is there: its document has something in it.</summary>
+    public bool PageReady(nint webView)
+    {
+        var el = Try(() => uia.ElementFromHandleBuildCache(webView, brief));
+        if (el is null) return false;
+        // The part's root is the page itself, or a pane that holds it.
+        if (Try(() => el.GetCachedChildren()) is not { Length: > 0 } kids) return false;
+        if (Type(el) == Kind.Document) return true;
+        for (int i = 0; i < Math.Min(kids.Length, 4); i++)
+            if (Try(() => kids.GetElement(i)) is { } kid && Type(kid) == Kind.Document) return Try(() => kid.FindFirst(TreeScope.TreeScope_Children, uia.ControlViewCondition)) is not null;
+        return kids.Length > 1;
+    }
+
+    private static int Type(IUIAutomationElement el) { try { return el.CachedControlType; } catch (Exception e) when (Known(e)) { return 0; } }
+
+    // ---- text ------------------------------------------------------------------------------------------------------
+
+    /// <summary>The visible pieces of text under an element, in the order the app keeps them. <paramref name="page"/>: only plain text, as on web pages.</summary>
+    public List<(string Text, Box Box, object Element)> Pieces(object root, bool page, int most)
+    {
+        var output = new List<(string, Box, object)>();
+        try
+        {
+            var found = ((IUIAutomationElement)root).FindAllBuildCache(TreeScope.TreeScope_Descendants, page ? anything : texts, piece);
+            for (int i = 0, n = Math.Min(found?.Length ?? 0, most); i < n; i++)
+            {
+                if (Try(() => found!.GetElement(i)) is not { } el) continue;
+                try
+                {
+                    if (el.CachedIsPassword != 0) continue;
+                    var type = el.CachedControlType;
+                    var name = el.CachedName ?? "";
+                    var value = type is Kind.Edit or Kind.DataItem ? Get(el, UIA_ValueValuePropertyId) as string ?? "" : "";
+                    // The columns of a file list are fields that only show text. Other fields already stand in the control list.
+                    if (type == Kind.Edit) { if (!(el.CachedAutomationId ?? "").StartsWith("System.", StringComparison.Ordinal)) continue; name = value; }
+                    else if (type == Kind.DataItem && value.Length > 0 && value != name) name = $"{name}: {value}";
+                    else if (type == Kind.DataItem && (el.CachedAutomationId ?? "").Length is > 0 and < 8 && value.Length == 0 && name.Length < 8) continue;
+                    var r = el.CachedBoundingRectangle;
+                    if (name.Length > 0) output.Add((name, new Box(r.left, r.top, r.right - r.left, r.bottom - r.top), el));
+                }
+                catch (Exception e) when (Known(e)) { }
+            }
+        }
+        catch (Exception e) when (Known(e)) { Log.Error("uia text", e); }
+        return output;
+    }
+
+    /// <summary>The largest part of the window that scrolls up and down.</summary>
+    public Node? Scrollable(nint hwnd, Box frame)
+    {
+        if (Root(hwnd) is not { } root) return null;
+        var found = Try(() => root.FindAllBuildCache(TreeScope.TreeScope_Subtree, scrolls, full), "uia scroll");
+        Node? best = null;
+        for (int i = 0, n = Math.Min(found?.Length ?? 0, 60); i < n; i++)
+            if (Try(() => found!.GetElement(i)) is { } el && ToNode(el, false) is { } node && (best is null || Choose.Overlap(node.Box, frame) > Choose.Overlap(best.Box, frame))) best = node;
+        return best;
+    }
+
+    /// <summary>A visible control with this name and type, closest to where it was: pages rebuild their parts all the time.</summary>
+    public Node? Find(nint hwnd, Node like)
+    {
+        if (like.Name.Length == 0 || Root(hwnd) is not { } root) return null;
+        var condition = uia.CreateAndConditionFromArray([visible, uia.CreatePropertyCondition(UIA_ControlTypePropertyId, like.Type), uia.CreatePropertyCondition(UIA_NamePropertyId, like.Name)]);
+        var found = Try(() => root.FindAllBuildCache(TreeScope.TreeScope_Subtree, condition, full), "uia find");
+        Node? best = null;
+        double near = double.MaxValue;
+        for (int i = 0, n = Math.Min(found?.Length ?? 0, 40); i < n; i++)
+        {
+            if (Try(() => found!.GetElement(i)) is not { } el || ToNode(el, like.Popup) is not { Box.Empty: false } node) continue;
+            var far = Math.Abs(node.Box.MidX - like.Box.MidX) + Math.Abs(node.Box.MidY - like.Box.MidY);
+            if (far < near) { near = far; best = node; }
+        }
+        return best;
+    }
+}
