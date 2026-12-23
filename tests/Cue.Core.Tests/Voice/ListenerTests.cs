@@ -1,0 +1,237 @@
+using System.Collections.Concurrent;
+using Cue.Core.Voice;
+
+namespace Cue.Core.Tests.Voice;
+
+public class ListenerTests
+{
+    private const int Rate = Sound.Rate;
+
+    /// <summary>
+    /// A pretend recogniser: one word per 100 ms burst of tone it finds, so what was decoded can be read from the words.
+    /// </summary>
+    private sealed class Pretend
+    {
+        public readonly ConcurrentQueue<double> Clips = [];
+        public int DelayMs;
+        public Exception? Fail;
+
+        public string Decode(float[] x)
+        {
+            Clips.Enqueue((double)x.Length / Rate);
+            if (DelayMs > 0) Thread.Sleep(DelayMs);
+            if (Fail is not null) throw Fail;
+            var words = new List<string>();
+            var on = false;
+            for (var i = 0; i + 160 <= x.Length; i += 160)
+            {
+                var loud = Sound.Rms(x.AsSpan(i, 160)) > 0.05f;
+                if (loud && !on) words.Add("w");
+                on = loud;
+            }
+            return string.Join(' ', words);
+        }
+    }
+
+    private static float[] Quiet(double seconds)
+    {
+        var random = new Random(1);
+        return [.. Enumerable.Range(0, (int)(Rate * seconds)).Select(_ => (float)(random.NextDouble() * 0.002 - 0.001))];
+    }
+
+    /// <summary>Words of 200 ms with 100 ms between them.</summary>
+    private static float[] Words(int count) =>
+        [.. Enumerable.Range(0, count).SelectMany(_ => Enumerable.Range(0, Rate / 5).Select(i => (float)(0.3 * Math.Sin(i * 0.2))).Concat(Quiet(0.1)))];
+
+    /// <summary>Feeds sound as fast as the listener can take it, but lets its thread keep up.</summary>
+    private static void Play(Listener l, params float[][] sounds)
+    {
+        foreach (var x in sounds)
+            for (var i = 0; i < x.Length; i += 320) { l.Hear(x.AsSpan(i, Math.Min(320, x.Length - i))); if (i % 3200 == 0) Thread.Sleep(2); }
+    }
+
+    private static async Task<string> End(Listener l)
+    {
+        var done = l.FinishAsync();
+        for (var i = 0; i < 100 && !done.IsCompleted; i++) { l.Hear(Quiet(0.02)); await Task.Delay(1); }
+        return await done.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task Hears_all_words_and_shows_them_on_the_way()
+    {
+        var p = new Pretend();
+        using var l = new Listener(p.Decode, new EnergyGate());
+        var seen = new ConcurrentQueue<string>();
+        l.Partial += seen.Enqueue;
+        Play(l, Quiet(0.3), Words(10));
+        Assert.Equal(string.Join(' ', Enumerable.Repeat("w", 10)), (await End(l)).ToLowerInvariant());
+        Assert.NotEmpty(seen);
+        Assert.True(seen.First().Length < 19);
+    }
+
+    [Fact]
+    public async Task A_pause_is_decoded_ahead_so_the_end_costs_nothing()
+    {
+        var p = new Pretend();
+        using var l = new Listener(p.Decode, new EnergyGate());
+        Play(l, Quiet(0.3), Words(3), Quiet(0.4));
+        await Task.Delay(100);
+        var before = p.Clips.Count;
+        Assert.Equal("W w w", await End(l));
+        Assert.Equal(before, p.Clips.Count);
+    }
+
+    [Fact]
+    public async Task The_last_word_may_come_after_the_key()
+    {
+        var p = new Pretend();
+        using var l = new Listener(p.Decode, new EnergyGate());
+        Play(l, Quiet(0.3), Words(3));
+        var last = Words(1);
+        Play(l, last[..1600]);
+        var done = l.FinishAsync();
+        Play(l, last[1600..], Quiet(0.4));
+        Assert.Equal("W w w w", await done.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task Silence_gives_no_words_and_asks_nobody()
+    {
+        var p = new Pretend();
+        using var l = new Listener(p.Decode, new EnergyGate());
+        Play(l, Quiet(1));
+        Assert.Equal("", await End(l));
+        Assert.Empty(p.Clips);
+        Assert.False(l.Spoke);
+    }
+
+    [Fact]
+    public async Task Hands_free_ends_after_silence()
+    {
+        var p = new Pretend();
+        using var l = new Listener(p.Decode, new EnergyGate(), 900, true);
+        var end = new TaskCompletionSource<ListenEnd>();
+        l.Ended += e => end.TrySetResult(e);
+        Play(l, Quiet(0.5), Words(3), Quiet(0.6));
+        Assert.False(end.Task.IsCompleted);
+        Play(l, Words(2), Quiet(0.6));
+        Assert.False(end.Task.IsCompleted);
+        Play(l, Quiet(0.5));
+        Assert.Equal(ListenEnd.Silence, await end.Task.WaitAsync(TimeSpan.FromSeconds(1)));
+        Assert.Equal("W w w w w", await End(l));
+    }
+
+    [Fact]
+    public void Hands_free_waits_longer_for_an_unfinished_request()
+    {
+        using var l = new Listener(_ => "what's the weather in", new EnergyGate(), 900, true);
+        ListenEnd? end = null;
+        l.Ended += e => end = e;
+        Play(l, Quiet(0.5), Words(3), Quiet(0.8));
+        Thread.Sleep(50);
+        Play(l, Quiet(0.6));
+        Assert.Null(end);
+        Play(l, Quiet(0.8));
+        Assert.Equal(ListenEnd.Silence, end);
+    }
+
+    [Fact]
+    public async Task Hands_free_gives_up_when_nobody_speaks()
+    {
+        using var l = new Listener(new Pretend().Decode, new EnergyGate(), 900, true);
+        ListenEnd? end = null;
+        l.Ended += e => end = e;
+        Play(l, Quiet(5.9));
+        Assert.Null(end);
+        Play(l, Quiet(0.2));
+        Assert.Equal(ListenEnd.NoSpeech, end);
+        Assert.Equal("", await End(l));
+    }
+
+    [Fact]
+    public async Task Holding_never_ends_by_itself_until_a_minute()
+    {
+        using var l = new Listener(new Pretend().Decode, new EnergyGate());
+        var ends = 0;
+        l.Ended += _ => ends++;
+        Play(l, Words(3), Quiet(12));
+        Assert.Equal(0, ends);
+        l.HandsFree = true;             // a tap: the same take goes on hands-free
+        Play(l, Quiet(0.1));
+        Assert.Equal(1, ends);
+        Assert.Equal("W w w", await End(l));
+    }
+
+    [Fact]
+    public async Task A_long_take_is_cut_at_pauses_and_loses_nothing()
+    {
+        var p = new Pretend();
+        using var l = new Listener(p.Decode, new EnergyGate());
+        for (var i = 0; i < 8; i++) { Play(l, Words(12), Quiet(0.4)); Thread.Sleep(20); }
+        Assert.Equal(96, (await End(l)).Split(' ').Length);
+        Assert.True(p.Clips.Max() < 17, $"longest clip {p.Clips.Max()} s");
+    }
+
+    [Fact]
+    public async Task A_minute_is_the_most()
+    {
+        using var l = new Listener(new Pretend().Decode, new EnergyGate(), 900, true);
+        var ends = new List<ListenEnd>();
+        l.Ended += ends.Add;
+        for (var i = 0; i < 25; i++) Play(l, Words(9));
+        Assert.Contains(ListenEnd.TooLong, ends);
+        Assert.InRange(l.Length.TotalSeconds, 59.9, 60.1);
+        Assert.NotEqual("", await End(l));
+    }
+
+    [Fact]
+    public async Task Cancel_gives_nothing_and_leaves_at_once()
+    {
+        var p = new Pretend { DelayMs = 300 };
+        var l = new Listener(p.Decode, new EnergyGate());
+        var seen = 0;
+        l.Partial += _ => seen++;
+        Play(l, Quiet(0.3), Words(4));
+        await Task.Delay(30);
+        var done = l.FinishAsync();
+        l.Cancel();
+        Assert.True(done.IsCompleted);
+        Assert.Equal("", await done);
+        await Task.Delay(400);
+        Assert.Equal(0, seen);
+        l.Hear(Quiet(0.1));
+    }
+
+    [Fact]
+    public async Task A_broken_recogniser_ends_the_take_instead_of_hanging()
+    {
+        var p = new Pretend { Fail = new InvalidOperationException() };
+        using var l = new Listener(p.Decode, new EnergyGate(), 900, true);
+        var end = new TaskCompletionSource<ListenEnd>();
+        l.Ended += e => end.TrySetResult(e);
+        Play(l, Quiet(0.3), Words(4));
+        Assert.Equal(ListenEnd.Failed, await end.Task.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal("", await l.FinishAsync().WaitAsync(TimeSpan.FromSeconds(1)));
+    }
+
+    [Fact]
+    public async Task A_microphone_that_stops_does_not_hold_up_the_end()
+    {
+        using var l = new Listener(new Pretend().Decode, new EnergyGate());
+        Play(l, Quiet(0.3), Words(3));
+        Assert.Equal("W w w", await l.FinishAsync().WaitAsync(TimeSpan.FromSeconds(2)));    // no more sound comes
+    }
+
+    [Fact]
+    public void Levels_come_about_thirty_times_a_second()
+    {
+        using var l = new Listener(new Pretend().Decode, new EnergyGate());
+        var levels = new List<double>();
+        l.Level += levels.Add;
+        Play(l, Quiet(1), Words(3));
+        Assert.InRange(levels.Count, 57, 61);
+        Assert.All(levels, v => Assert.InRange(v, 0, 1));
+        Assert.True(levels.Take(25).Average() < 0.1 && levels.Max() > 0.9);
+    }
+}
