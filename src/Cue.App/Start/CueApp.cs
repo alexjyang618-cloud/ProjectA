@@ -152,11 +152,12 @@ internal sealed class CueApp : IDisposable
     /// <summary>The line in the menu about something that does not work: opens the page where that is put right. In the order of <see cref="Problem"/>.</summary>
     private void Fix()
     {
-        const int claude = 0, speech = 2, talking = 0, thisPc = 6;
+        const int claude = 0, microphone = 1, speech = 2, talking = 0, thisPc = 6;
         if (brain.Health.State is BrainState.NotInstalled or BrainState.SignedOut) ShowWelcome(claude);
         else if (brain.Health.State is not (BrainState.Ready or BrainState.Starting)) ShowSettings(thisPc);
-        else if (keys.Problem is null && (!models.Installed || ears.Damaged)) ShowWelcome(speech);
-        else ShowSettings(talking);
+        else if (keys.Problem is not null) ShowSettings(talking);
+        else if (!models.Installed || ears.Damaged) ShowWelcome(speech);
+        else ShowWelcome(microphone);
     }
 
     /// <summary>What an owner can do right now to be heard. The download of speech may still run, or never have been started.</summary>
@@ -209,11 +210,17 @@ internal sealed class CueApp : IDisposable
         {
             mouth.Reload();
             // Chosen by name, so it is wanted: get it.
-            if (after.Voice.StartsWith("natural", StringComparison.OrdinalIgnoreCase) && !models.VoiceInstalled) _ = models.InstallAsync(ModelKind.Voice);
+            if (after.Voice.StartsWith("natural", StringComparison.OrdinalIgnoreCase) && !models.VoiceInstalled) _ = GetVoiceAsync();
         }
         // What Claude is told and which model it is follow from the settings. Loaded now, the next request has them.
         if (!waiting) brain.Warm(Tier.Quick);
         Show();
+    }
+
+    private async Task GetVoiceAsync()
+    {
+        stage.Toast("Voice", $"This voice is a download of {SpeechModels.SizeText(ModelKind.Voice)}. Until it is here, a voice of Windows speaks.");
+        if (!await models.InstallAsync(ModelKind.Voice) && models.Problem(ModelKind.Voice) is { } why) stage.Toast("Voice", why);
     }
 
     private long progressAt;
