@@ -193,28 +193,99 @@ public static class UiChecks
         return Task.FromResult((true, "10 pictures"));
     }
 
-    /// <summary>The words of the title card over the dark, for short, long and very long names, with and without a colour.</summary>
+    /// <summary>The title card on its veil, light and dark, over a white and a black desktop: short, long and very long names.</summary>
     public static Task<(bool Ok, string Note)> TitlePictures(string outDir)
     {
         Directory.CreateDirectory(outDir);
         (string Name, TitleCard Card, double W, double H)[] cards =
         [
-            ("thesis", new("Thesis", "You were rewriting the second paragraph of chapter 3.", ""), 1536, 960),
+            ("thesis", new("Thesis", "You stopped in chapter 3, halfway through the section on sampling.", ""), 1200, 680),
             ("shopping", new("Laptop shopping", "", "#7FB7FF"), 1536, 960),
             ("long", new("Quarterly planning with the Berlin and Boston teams", "Three open questions on the budget sheet, and Mara still has to send the numbers for the second half of the year.", "#0B3D2E"), 1024, 768),
+            ("longest", new("Donaudampfschifffahrtsgesellschaftskapitaenspatent and everything else that has to be renewed before the first of January this year", string.Join(' ', Enumerable.Repeat("You were still reading.", 20)), ""), 1024, 768),
         ];
-        foreach (var (name, card, w, h) in cards)
-            Pair(System.IO.Path.Combine(outDir, $"title-{name}.png"), w, h, 1, () =>
-            {
-                var view = new TitleView { Width = Math.Min(w, 1640), Height = 520, VerticalAlignment = VerticalAlignment.Top, Margin = new(0, (h - 520) * 0.42, 0, 0) };
-                view.Fill(card, w);
-                var house = new Grid { Width = w, Height = h };
-                house.Children.Add(new Rectangle { Fill = Palette.Night.Ground, Opacity = 222 / 255.0 });
-                house.Children.Add(view);
-                return (house, () => view.Light(1, 0, true));
-            });
-        return Task.FromResult((true, $"{cards.Length} pictures"));
+        var n = 0;
+        try
+        {
+            foreach (var palette in new[] { Palette.Light, Palette.Night })
+                foreach (var (name, card, w, h) in cards)
+                {
+                    Theme.Forced = palette;
+                    Pair(System.IO.Path.Combine(outDir, $"title-{name}-{(palette.Dark ? "dark" : "light")}.png"), w, h, 1, () =>
+                    {
+                        var view = new TitleView { Width = Math.Min(w, 1440), Height = 520, VerticalAlignment = VerticalAlignment.Top, Margin = new(0, (h - 520) * 0.42, 0, 0) };
+                        view.Fill(card, w);
+                        var (colour, share) = TitleShow.VeilOf(palette);
+                        var room = new Grid { Width = w, Height = h };
+                        room.Children.Add(new Rectangle { Fill = Palette.Solid(colour), Opacity = share });
+                        room.Children.Add(view);
+                        return (room, () => view.Show(1, 0));
+                    });
+                    n++;
+                }
+        }
+        finally { Theme.Forced = null; }
+        return Task.FromResult((true, $"{n} pictures"));
     }
+
+    /// <summary>
+    /// The real title card over the real screen: it covers the monitor, takes no focus, leaves by itself or at Esc, and
+    /// nothing of it is left. A second card in the middle of the first does not let the desktop flash through.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> TitleComesAndGoes(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        Stage.HideFromCapture = false;
+        var wrong = new List<string>();
+        var other = new Window { Width = 700, Height = 460, Left = 100, Top = 100, Title = "The app below", Content = new TextBox { Text = "The app below" } };
+        other.Show();
+        other.Activate();
+        await Task.Delay(300);
+        using var show = new TitleShow();
+        var veil = FindWindowW("CueVeil", null);
+        byte Thick() => GetLayeredWindowAttributes(veil, out _, out var alpha, out _) ? alpha : (byte)0;
+        var clock = Stopwatch.StartNew();
+        var last = 0.0;
+        void Frame(object? s, EventArgs e) { var now = clock.Elapsed.TotalSeconds; show.Step(now - last); last = now; }
+        void Open(string name, string left, bool calm) { last = clock.Elapsed.TotalSeconds; show.Open(new(name, left, ""), Area.OfFront(), calm); }
+        void Gone(string when) { if (show.Playing || IsWindowVisible(veil)) wrong.Add("the title card is still there " + when); }
+        CompositionTarget.Rendering += Frame;
+        try
+        {
+            foreach (var calm in new[] { false, true })
+            {
+                Open("Thesis", "You stopped in chapter 3, halfway through the section on sampling.", calm);
+                if (calm && Thick() < 200) wrong.Add("with reduced motion the veil is not there at once");
+                await Task.Delay(500);
+                Screen(System.IO.Path.Combine(outDir, $"live-title{(calm ? "-calm" : "")}.png"));
+                UiNative.GetWindowRect(veil, out var r);
+                var whole = Area.OfFront().Whole;
+                if (!IsWindowVisible(veil) || Thick() is < 200 or 255 || (r.Left, r.Top, r.Right, r.Bottom) != (whole.Left, whole.Top, whole.Right, whole.Bottom)) wrong.Add($"the veil does not lie over the monitor ({r.Width} x {r.Height}, {Thick()})");
+                if (!other.IsActive) wrong.Add("the title card took the focus");
+                Open("Laptop shopping", "", calm);
+                if (Thick() < 200) wrong.Add("the desktop flashes through between two cards");
+                await Task.Delay(700);
+                if (!show.Playing) wrong.Add("the second card has not its whole time");
+                await Task.Delay(1100);
+                Gone("after its time");
+                Open("Thesis", "", calm);
+                await Task.Delay(300);
+                Esc(0);
+                await Task.Delay(60);
+                Esc(2);
+                await Task.Delay(450);
+                Gone("after Esc");
+            }
+        }
+        finally { CompositionTarget.Rendering -= Frame; other.Close(); }
+        return (wrong.Count == 0, wrong.Count == 0 ? "covers the monitor, takes no focus, leaves by itself and at Esc" : string.Join("; ", wrong));
+
+        static void Esc(uint flags) => UiNative.SendInput(1, [new() { type = 1, u = new() { ki = new() { wVk = 0x1B, dwFlags = flags } } }], System.Runtime.InteropServices.Marshal.SizeOf<UiNative.INPUT>());
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern nint FindWindowW(string type, string? title);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool GetLayeredWindowAttributes(nint hwnd, out uint key, out byte alpha, out uint flags);
 
     // ---- the real overlay ----
 
@@ -686,72 +757,237 @@ public static class UiChecks
 
     // ---- the windows ----
 
-    /// <summary>Every page of the settings window, at the size it opens with (and the first page on a small screen), at 100% and 150%.</summary>
+    /// <summary>Every page of the settings window, light and dark, at the size it opens with and at 150%, in the smallest window, and what is unfolded or empty.</summary>
     public static async Task<(bool Ok, string Note)> SettingsPictures(string outDir)
     {
         Directory.CreateDirectory(outDir);
-        var model = new PretendSettings();
-        var window = new SettingsWindow(model);
-        window.Show();
+        System.Windows.Forms.Cursor.Position = new(5, 5);           // nothing is under the pointer
         var n = 0;
-        for (var i = 0; i < window.Pages.Count; i++)
+        var left = 0;
+        try
         {
-            window.Go(i);
-            await Task.Delay(350);                       // lists load, the meter starts
-            var name = window.Pages[i].ToLowerInvariant().Replace(' ', '-');
-            foreach (var scale in new[] { 1.0, 1.5 }) { Window(System.IO.Path.Combine(outDir, $"settings-{i + 1}-{name}-{scale * 100:0}.png"), window, scale); n++; }
-            Long(System.IO.Path.Combine(outDir, $"settings-{i + 1}-{name}-whole.png"), window); n++;
+            foreach (var palette in new[] { Palette.Light, Palette.Night })
+            {
+                Theme.Forced = palette;
+                var tone = palette.Dark ? "dark" : "light";
+                string File(string name) { n++; return System.IO.Path.Combine(outDir, $"settings-{tone}-{name}.png"); }
+                var model = new PretendSettings();
+                var window = new SettingsWindow(model);
+                window.Show();
+                window.Activate();
+                for (var i = 0; i < window.Pages.Count; i++)
+                {
+                    window.Go(i);
+                    await Task.Delay(300);                       // lists load, the meter starts
+                    var name = $"{i + 1}-{window.Pages[i].ToLowerInvariant().Replace(' ', '-')}";
+                    Window(File(name), window, 1);
+                    Long(File(name + "-whole"), window, i == 0 ? 1.5 : 1);
+                }
+                window.Go(0);
+                await Task.Delay(200);
+                model.Press(true);
+                await Task.Delay(100);
+                Window(File("1-key-down"), window, 1);
+                model.Press(false);
+                foreach (var (button, name) in new[] { ("Add a key", "1-new-talk-key"), ("Change", "1-new-typing-key") })
+                {
+                    Click(window, button);
+                    await Task.Delay(100);
+                    Window(File(name), window, 1);
+                    Click(window, "Cancel");
+                    await Task.Delay(50);
+                }
+                var pick = Inside<ComboBox>(window).First();
+                pick.IsDropDownOpen = true;
+                await Task.Delay(300);
+                Screen(File("1-microphones"));
+                pick.IsDropDownOpen = false;
+                window.Width = 560; window.Height = 480;
+                for (var i = 0; i < window.Pages.Count; i++) { window.Go(i); await Task.Delay(150); Long(File($"small-{i + 1}"), window, 1); }
+                window.Go(0);
+                await Task.Delay(200);
+                Window(File("small"), window, 1);
+                model.Empty = true;
+                window.Width = 940; window.Height = 680;
+                foreach (var i in new[] { 3, 4, 5 }) { window.Go(0); window.Go(i); await Task.Delay(200); Window(File($"{i + 1}-empty"), window, 1); }
+                window.Close();
+                await Task.Delay(100);
+                left += model.Metering ? 1 : 0;
+            }
         }
-        window.Width = 660; window.Height = 480;
-        window.Go(0);
-        await Task.Delay(300);
-        Window(System.IO.Path.Combine(outDir, "settings-small.png"), window, 1); n++;
-        model.Empty = true;
-        window.Width = 940; window.Height = 680;
-        foreach (var i in new[] { 3, 4, 5 }) { window.Go(0); window.Go(i); await Task.Delay(300); Window(System.IO.Path.Combine(outDir, $"settings-{i + 1}-empty.png"), window, 1); n++; }
-        window.Close();
-        await Task.Delay(100);
-        return (!model.Metering, $"{n} pictures{(model.Metering ? "; the microphone was not let go" : "")}");
+        finally { Theme.Forced = null; }
+        return (left == 0, $"{n} pictures{(left > 0 ? "; the microphone was not let go" : "")}");
     }
 
-    /// <summary>Every step of the welcome window in each of its states.</summary>
+    /// <summary>Every step of the welcome window in each of its states, light and dark.</summary>
     public static async Task<(bool Ok, string Note)> WelcomePictures(string outDir)
     {
         Directory.CreateDirectory(outDir);
-        var model = new PretendWelcome();
-        var window = new WelcomeWindow(model);
-        window.Show();
         var n = 0;
-        async Task Shot(string name, int step, Action set)
+        var wrong = "";
+        try
         {
-            set();
-            model.Tell();
-            window.Go(step);
-            await Task.Delay(350);
-            foreach (var scale in new[] { 1.0, 1.5 }) { Window(System.IO.Path.Combine(outDir, $"welcome-{name}-{scale * 100:0}.png"), window, scale); n++; }
+            foreach (var palette in new[] { Palette.Light, Palette.Night })
+            {
+                Theme.Forced = palette;
+                var model = new PretendWelcome();
+                var window = new WelcomeWindow(model);
+                window.Show();
+                async Task Shot(string name, int step, Action set, double scale = 1)
+                {
+                    set();
+                    model.Tell();
+                    window.Go(step);
+                    await Task.Delay(300);
+                    Window(System.IO.Path.Combine(outDir, $"welcome-{(palette.Dark ? "dark" : "light")}-{name}.png"), window, scale); n++;
+                }
+                await Shot("1-claude-missing", 0, () => model.Claude = new(BrainState.NotInstalled, "Claude Code is not installed. Open PowerShell, run \"irm https://claude.ai/install.ps1 | iex\", sign in, and try again."));
+                await Shot("1-claude-signed-out", 0, () => model.Claude = new(BrainState.SignedOut, "Claude Code is signed out. Open a terminal, run \"claude auth login\", and try again."), 1.5);
+                await Shot("1-claude-ready", 0, () => model.Claude = new(BrainState.Ready));
+                await Shot("2-microphone", 1, () => { }, 1.5);
+                await Shot("2-microphone-blocked", 1, () => model.Trouble = "Windows does not let desktop apps use the microphone. Switch that on in Windows' microphone settings.");
+                await Shot("3-speech", 2, () => { });
+                await Shot("3-speech-starting", 2, () => model.Speech = new(false, true, null, "Unpacking"));
+                await Shot("3-speech-loading", 2, () => model.Speech = new(false, true, 0.43, "Downloading"));
+                await Shot("3-speech-failed", 2, () => model.Speech = new(false, Problem: "The download stopped because the PC went offline. Try again; it goes on where it was."));
+                await Shot("3-speech-ready", 2, () => model.Speech = new(true));
+                await Shot("4-try", 3, () => { });
+                await Shot("4-heard", 3, () => model.Say("what time is it in Tokyo"));
+                window.Width = 560; window.Height = 480;
+                await Shot("small-4", 3, () => { });
+                await Shot("small-3", 2, () => model.Speech = new(false, true, 0.43, "Downloading"));
+                await Shot("small-2", 1, () => { });
+                model.Speech = new(true);
+                window.Close();
+                await Task.Delay(100);
+                if (model.Metering) wrong = "; the microphone was not let go";
+                if (model.Finished != true) wrong += "; closed after a request that worked, it did not count as done";
+            }
         }
-        await Shot("1-claude-missing", 0, () => model.Claude = new(BrainState.NotInstalled, "Claude Code is not installed. Open PowerShell, run \"irm https://claude.ai/install.ps1 | iex\", sign in, and try again."));
-        await Shot("1-claude-signed-out", 0, () => model.Claude = new(BrainState.SignedOut, "Claude Code is signed out. Open a terminal, run \"claude auth login\", and try again."));
-        await Shot("1-claude-ready", 0, () => model.Claude = new(BrainState.Ready));
-        await Shot("2-microphone", 1, () => { });
-        await Shot("2-microphone-blocked", 1, () => model.Trouble = "Windows does not let desktop apps use the microphone. Switch that on in Windows' microphone settings.");
-        await Shot("3-speech", 2, () => { });
-        await Shot("3-speech-loading", 2, () => model.Speech = new(false, true, 0.43, "Downloading"));
-        await Shot("3-speech-failed", 2, () => model.Speech = new(false, Problem: "The download stopped because the PC went offline. Try again; it goes on where it was."));
-        await Shot("3-speech-ready", 2, () => model.Speech = new(true));
-        await Shot("4-try", 3, () => { });
-        await Shot("4-heard", 3, () => model.Say("what time is it in Tokyo"));
-        window.Close();
-        await Task.Delay(100);
-        return (!model.Metering && model.Finished == true, $"{n} pictures{(model.Metering ? "; the microphone was not let go" : "")}{(model.Finished == true ? "" : "; closed after a request that worked, it did not count as done")}");
+        finally { Theme.Forced = null; }
+        return (wrong.Length == 0, $"{n} pictures{wrong}");
     }
 
-    /// <summary>The tray icon in the sizes Windows asks for, on a light and a dark taskbar, large enough to judge; and the real icon and menu.</summary>
+    /// <summary>
+    /// Windows goes from light to dark while a window is open and in use. The window follows, stays on its page, keeps what
+    /// is being typed, and has the microphone once: not twice, and not still when it is closed.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> WindowsFollowTheTheme(string outDir)
+    {
+        const string where = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", what = "AppsUseLightTheme";
+        Directory.CreateDirectory(outDir);
+        var wrong = new List<string>();
+        var before = Microsoft.Win32.Registry.GetValue(where, what, null);
+        var changes = 0;
+        void Count() => changes++;
+        Theme.Changed += Count;
+        async Task Turn(bool dark) { Microsoft.Win32.Registry.SetValue(where, what, dark ? 0 : 1); Theme.Recheck(); await Task.Delay(250); }
+        var model = new PretendSettings();
+        var settings = new SettingsWindow(model);
+        var welcome = new PretendWelcome { Claude = new(BrainState.NotInstalled) };
+        WelcomeWindow? first = null;
+        try
+        {
+            await Turn(false);
+            settings.Show();
+            settings.Activate();
+            await Task.Delay(300);
+            var started = model.Starts;
+            var asked = changes;
+            await Turn(true);
+            if (changes != asked + 1) wrong.Add($"the change was told {changes - asked} times");
+            if (!Theme.Now.Dark || settings.Background != Palette.Night.Ground) wrong.Add("the settings stayed light");
+            if (model.Starts != started + 1 || !model.Metering) wrong.Add($"the microphone was started {model.Starts - started} times and is {(model.Metering ? "on" : "off")} after the change");
+
+            settings.Go(5);
+            await Task.Delay(200);
+            if (model.Metering) wrong.Add("the microphone is still on, on another page");
+            var name = Inside<TextBox>(settings).First();
+            name.Focus();
+            name.Text = "Alexandra ";
+            name.CaretIndex = 4;
+            await Turn(false);
+            var again = Inside<TextBox>(settings).First();
+            if (again == name) wrong.Add("the page was not built anew");
+            if (again.Text != "Alexandra " || again.CaretIndex != 4 || !again.IsKeyboardFocused) wrong.Add($"the name that was being typed became \"{again.Text}\", cursor {again.CaretIndex}, focus {again.IsKeyboardFocused}");
+            if (model.Settings.OwnerName != "Alexandra") wrong.Add($"the typed name was not saved but \"{model.Settings.OwnerName}\"");
+
+            settings.Go(0);
+            await Task.Delay(200);
+            Inside<Slider>(settings).First().Value = 2.2;            // not applied yet: the hand still rests on it
+            await Turn(true);
+            if (Math.Abs(Inside<Slider>(settings).First().Value - 2.2) > 0.01 || model.Settings.SilenceMs != 2200) wrong.Add($"a slider that was just moved went back to {Inside<Slider>(settings).First().Value:0.0}");
+
+            settings.Go(4);
+            await Task.Delay(200);
+            Click(settings, "Rename Thesis");
+            await Task.Delay(100);
+            var box = Inside<TextBox>(settings).First();
+            box.Text = "Thesis, second";
+            box.CaretIndex = 6;
+            await Turn(false);
+            var next = Inside<TextBox>(settings).FirstOrDefault();
+            if (model.Renamed.Count > 0) wrong.Add("half a name was given to a scene");
+            if (next is null || next == box || next.Text != "Thesis, second" || next.CaretIndex != 6 || !next.IsKeyboardFocused) wrong.Add($"the new name of a scene was lost: {next?.Text ?? "no box"}, cursor {next?.CaretIndex}, focus {next?.IsKeyboardFocused}");
+            else
+            {
+                next.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, PresentationSource.FromVisual(next)!, 0, System.Windows.Input.Key.Enter) { RoutedEvent = System.Windows.Input.Keyboard.KeyDownEvent });
+                await Task.Delay(150);
+                if (!model.Renamed.SequenceEqual(["Thesis > Thesis, second"])) wrong.Add($"after Enter the scene was renamed {model.Renamed.Count} times");
+                if (Inside<TextBox>(settings).Any()) wrong.Add("the box for the name stays");
+            }
+            Click(settings, "Delete");
+            await Turn(true);
+            if (model.Deleted > 0 || Inside<Button>(settings).Any(b => b.Content as string == "Delete it?")) wrong.Add("a question before deleting did not end with its page");
+            Window(System.IO.Path.Combine(outDir, "theme-settings.png"), settings, 1);
+            settings.Close();
+            await Task.Delay(100);
+            if (model.Metering) wrong.Add("the closed settings keep the microphone");
+
+            first = new(welcome);
+            first.Show();
+            first.Activate();
+            first.Go(1);
+            await Task.Delay(300);
+            started = welcome.Starts;
+            Inside<Button>(first).First(b => b.Content as string == "Back").Focus();
+            await Turn(false);
+            if (first.Background != Palette.Light.Ground || Inside<TextBlock>(first).All(t => t.Text != "Can Cue hear you?")) wrong.Add("the welcome window did not stay on its step");
+            if (welcome.Starts != started + 1 || !welcome.Metering) wrong.Add($"the welcome window started the microphone {welcome.Starts - started} times and has it {(welcome.Metering ? "on" : "off")}");
+            if (System.Windows.Input.Keyboard.FocusedElement is not Button { Content: "Back" }) wrong.Add("the focus in the welcome window was lost");
+            welcome.Speech = new(false, true, 0.2, "Downloading");
+            first.Go(2);
+            await Turn(true);
+            welcome.Speech = new(false, true, 0.4, "Downloading");
+            welcome.Tell();
+            await Task.Delay(150);
+            if (Inside<TextBlock>(first).All(t => t.Text != "Downloading, 40%")) wrong.Add("the download does not go on after the change");
+            Window(System.IO.Path.Combine(outDir, "theme-welcome.png"), first, 1);
+            first.Close();
+            first = null;
+            await Task.Delay(100);
+            if (welcome.Metering) wrong.Add("the closed welcome window keeps the microphone");
+        }
+        finally
+        {
+            first?.Close();
+            settings.Close();
+            if (before is null) { using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(where[(where.IndexOf('\\') + 1)..], true); key?.DeleteValue(what, false); }
+            else Microsoft.Win32.Registry.SetValue(where, what, before);
+            Theme.Recheck();
+            Theme.Changed -= Count;
+        }
+        return (wrong.Count == 0, wrong.Count == 0 ? "same page, same words, same focus, one microphone" : string.Join("; ", wrong));
+    }
+
+    private static void Click(Window w, string name) => Inside<Button>(w).First(b => b.Content as string == name || System.Windows.Automation.AutomationProperties.GetName(b) == name).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+
+    /// <summary>The tray icon in the sizes Windows asks for, on a light and a dark taskbar, large enough to judge; and the real icon and menu, light and dark.</summary>
     public static async Task<(bool Ok, string Note)> TrayPictures(string outDir)
     {
         Directory.CreateDirectory(outDir);
-        int[] sizes = [16, 20, 24, 32, 48];
-        using (var sheet = new System.Drawing.Bitmap(1180, 520))
+        (int Size, bool Paused, bool Trouble)[] icons = [(16, false, false), (20, false, false), (24, false, false), (28, false, false), (32, false, false), (40, false, false), (48, false, false), (16, true, false), (24, true, false), (16, false, true), (20, false, true), (32, false, true)];
+        using (var sheet = new System.Drawing.Bitmap(20 + 162 * icons.Length, 500))
         {
             using (var g = System.Drawing.Graphics.FromImage(sheet))
             {
@@ -759,34 +995,46 @@ public static class UiChecks
                 g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
                 foreach (var light in new[] { false, true })
                 {
-                    var top = light ? 260 : 0;
+                    var top = light ? 250 : 0;
                     using var ground = new System.Drawing.SolidBrush(light ? System.Drawing.Color.FromArgb(0xEE, 0xF2, 0xF7) : System.Drawing.Color.FromArgb(0x1C, 0x1F, 0x26));
-                    g.FillRectangle(ground, 0, top, sheet.Width, 260);
+                    g.FillRectangle(ground, 0, top, sheet.Width, 250);
                     var x = 20;
-                    foreach (var (paused, trouble) in new[] { (false, false), (true, false), (false, true) })
-                        foreach (var size in sizes.Take(paused || trouble ? 1 : 5))
-                        {
-                            using var file = new MemoryStream(Tray.Ico(Tray.Draw(size, light, paused, trouble)));
-                            using var made = new System.Drawing.Icon(file);
-                            using var icon = made.ToBitmap();
-                            g.DrawImage(icon, new System.Drawing.Rectangle(x, top + 20, size, size));
-                            g.DrawImage(icon, new System.Drawing.Rectangle(x, top + 90, 140, 140));
-                            x += 162;
-                        }
+                    foreach (var (size, paused, trouble) in icons)
+                    {
+                        using var file = new MemoryStream(Tray.Ico(Tray.Draw(size, light, paused, trouble)));
+                        using var made = new System.Drawing.Icon(file);
+                        using var icon = made.ToBitmap();
+                        g.DrawImage(icon, new System.Drawing.Rectangle(x, top + 20, size, size));
+                        var large = size * (144 / size);
+                        g.DrawImage(icon, new System.Drawing.Rectangle(x, top + 90, large, large));
+                        x += 162;
+                    }
                 }
             }
             sheet.Save(System.IO.Path.Combine(outDir, "tray-icon.png"), System.Drawing.Imaging.ImageFormat.Png);
         }
-        using var tray = new Tray(Dispatcher.CurrentDispatcher);
-        tray.Update(new(["Thesis", "Laptop shopping", "Monday & mail"], "34 requests today, $0.21 at API prices", Problem: "Claude Code is signed out. Open settings to fix it."));
-        await Task.Delay(300);
-        tray.Menu.Show(new System.Drawing.Point(300, 300));
-        await Task.Delay(500);
-        Screen(System.IO.Path.Combine(outDir, "tray-menu.png"));
-        tray.Menu.Close();
-        tray.Update(new([], "", Paused: true));
-        await Task.Delay(200);
-        return (true, "icon sheet and the real menu");
+        try
+        {
+            using var tray = new Tray(Dispatcher.CurrentDispatcher);
+            foreach (var palette in new[] { Palette.Light, Palette.Night })
+            {
+                Theme.Forced = palette;
+                tray.Update(new(["Thesis", "Laptop shopping", "Monday & mail"], "34 requests today, $0.21 at API prices", Problem: "Claude Code is signed out. Open settings to fix it."));
+                await Task.Delay(300);
+                tray.Menu.Show(new System.Drawing.Point(300, 300));
+                await Task.Delay(200);
+                var scenes = tray.Menu.Items.OfType<System.Windows.Forms.ToolStripMenuItem>().First(i => i.Text == "Scenes");
+                scenes.Select();
+                scenes.ShowDropDown();
+                await Task.Delay(400);
+                Screen(System.IO.Path.Combine(outDir, $"tray-menu-{(palette.Dark ? "dark" : "light")}.png"));
+                tray.Menu.Close();
+            }
+            tray.Update(new([], "", Paused: true));
+            await Task.Delay(200);
+        }
+        finally { Theme.Forced = null; }
+        return (true, "icon sheet and the real menu, light and dark");
     }
 
     /// <summary>Pressing keys into the recorder gives the names the settings use, and refuses keys that must stay free.</summary>
@@ -885,11 +1133,14 @@ public static class UiChecks
         private Timer? timer;
         public string? Trouble { get; set; }
         public bool Metering { get; private set; }
+        /// <summary>How often the microphone was opened.</summary>
+        public int Starts { get; private set; }
         public event Action<double>? Level;
         public Task<IReadOnlyList<Choice>> MicrophonesAsync() => Task.FromResult<IReadOnlyList<Choice>>([new("a", "Microphone Array (Intel Smart Sound Technology)"), new("b", "Headset (WH-1000XM5)")]);
         public Task<string?> StartMeterAsync(string? microphone)
         {
             Metering = true;
+            Starts++;
             timer ??= new(_ => Level?.Invoke(Trouble is null ? 0.15 + 0.6 * Math.Abs(Math.Sin(Environment.TickCount64 / 140.0)) : 0), null, 0, 33);
             return Task.FromResult(Trouble);
         }
@@ -904,7 +1155,8 @@ public static class UiChecks
         public void Change(Func<Settings, Settings> change) => Settings = change(Settings);
         public event Action? Changed;
         public void Tell() => Changed?.Invoke();
-        public event Action<bool>? TalkKey { add { } remove { } }
+        public event Action<bool>? TalkKey;
+        public void Press(bool down) => TalkKey?.Invoke(down);
         public string? KeyProblem => null;
         public bool KeysPaused { get; set; }
         public Task<IReadOnlyList<Choice>> VoicesAsync() => Task.FromResult<IReadOnlyList<Choice>>([new("ava", "Ava (natural)"), new("david", "David")]);
@@ -918,8 +1170,10 @@ public static class UiChecks
             new("Thesis", "5 things, opened 12 times, last on Friday"), new("Laptop shopping", "3 things, opened twice, last today", "#7FB7FF"), new("Quarterly planning with the Berlin and Boston teams", "9 things, opened once", "#0B3D2E"),
         ]);
         public void OpenScene(string name) { }
-        public Task<string?> RenameSceneAsync(string from, string to) => Task.FromResult<string?>(null);
-        public Task<string?> DeleteSceneAsync(string name) => Task.FromResult<string?>(null);
+        public List<string> Renamed { get; } = [];
+        public int Deleted { get; private set; }
+        public Task<string?> RenameSceneAsync(string from, string to) { Renamed.Add($"{from} > {to}"); return Task.FromResult<string?>(null); }
+        public Task<string?> DeleteSceneAsync(string name) { Deleted++; return Task.FromResult<string?>(null); }
         public Task<IReadOnlyList<FactRow>> FactsAsync() => Task.FromResult<IReadOnlyList<FactRow>>(Empty ? [] : [new("1", "My sister's name is Jenny, and she lives in Portland."), new("2", "I write my thesis in Word, in the folder Documents\\Thesis, and Professor Hall wants chapter 3 before the end of January.")]);
         public Task<string?> ForgetAsync(string id) => Task.FromResult<string?>(null);
         public Task<string?> StartWithWindowsAsync(bool on) => Task.FromResult<string?>(null);
@@ -963,17 +1217,18 @@ public static class UiChecks
     }
 
     /// <summary>The whole page behind the scroll bar.</summary>
-    private static void Long(string path, Window window)
+    private static void Long(string path, Window window, double scale)
     {
+        window.UpdateLayout();
         var page = (FrameworkElement)Inside<ScrollViewer>(window).First(s => s.Content is Grid).Content;
         var ground = new DrawingVisual();
-        double w = page.ActualWidth, h = page.ActualHeight;
+        double w = page.ActualWidth + page.Margin.Left + page.Margin.Right, h = page.ActualHeight + page.Margin.Top + page.Margin.Bottom;
         using (var dc = ground.RenderOpen())
         {
             dc.DrawRectangle(window.Background, null, new(0, 0, w, h));
             dc.DrawRectangle(new VisualBrush(page) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = new(0, 0, w, h) }, null, new(0, 0, w, h));
         }
-        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(w), (int)Math.Ceiling(h), 96, 96, PixelFormats.Pbgra32);
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(w * scale), (int)Math.Ceiling(h * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
         bitmap.Render(ground);
         Save(path, bitmap);
     }
