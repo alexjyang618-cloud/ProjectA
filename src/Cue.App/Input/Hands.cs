@@ -236,6 +236,9 @@ public sealed class Hands(Eyes eyes) : IHands
         var place = Clickable(node, front, ct, out var cover);
         // Half under the edge of its list, or under a header that stays in place: a little scrolling frees it.
         if (place is null && !node.Popup && IntoView(node, ct) is { } moved) { node = moved; place = Clickable(node, front, ct, out cover); }
+        // The open list of a drop-down is a window of its own, and the page behind it claims its entries too. Chosen without the mouse,
+        // an entry is only marked and not taken.
+        if (place is not { Sure: true } && node.Type == Kind.ListItem && OnOpenList(node, front) is { } entry) place = (entry.X, entry.Y, true);
         if (place is not { Sure: true } && step.Kind == ClickKind.Single)
         {
             eyes.BeforeActing();
@@ -247,6 +250,15 @@ public sealed class Hands(Eyes eyes) : IHands
             return StepResult.Did($"{did} {Quote(control)}");
         }
         throw new MissedException(cover == "out of view" ? $"{Quote(control)} is out of view. Scroll to it first" : $"{Quote(control)} is covered by {cover ?? "something"}");
+    }
+
+    /// <summary>The middle of an entry when a list, menu or other small window of this app lies there.</summary>
+    private static (int X, int Y)? OnOpenList(Node node, AppWindow front)
+    {
+        var box = Choose.Meet(node.Box, VirtualDesktop);
+        if (box.W < 3 || box.H < 3) return null;
+        int x = (int)Math.Floor(box.MidX), y = (int)Math.Floor(box.MidY);
+        return front.Popups().Contains(GetAncestor(WindowFromPoint(new POINT { X = x, Y = y }), GA_ROOT)) ? (x, y) : null;
     }
 
     private void ClickAt(int x, int y, ClickKind kind, AppWindow? front, CancellationToken ct)
