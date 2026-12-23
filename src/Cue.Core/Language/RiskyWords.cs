@@ -159,7 +159,7 @@ internal static class RiskyWords
     public static string Fold(string s)
     {
         var sb = new StringBuilder(s.Length);
-        foreach (var r in s.Normalize(NormalizationForm.FormKD).EnumerateRunes())
+        foreach (var r in Clean.Valid(s).Normalize(NormalizationForm.FormKD).EnumerateRunes())
         {
             var cat = Rune.GetUnicodeCategory(r);
             if (cat is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark or UnicodeCategory.Format or UnicodeCategory.PrivateUse) continue;

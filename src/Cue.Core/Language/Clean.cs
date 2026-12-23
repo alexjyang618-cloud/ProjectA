@@ -11,6 +11,18 @@ internal static partial class Clean
     public static bool Hidden(Rune r) => Rune.GetUnicodeCategory(r) is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.PrivateUse
         or UnicodeCategory.Surrogate or UnicodeCategory.OtherNotAssigned or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
 
+    /// <summary>Half a character (a lone surrogate) makes Normalize throw, so it becomes the replacement mark.</summary>
+    public static string Valid(string s)
+    {
+        for (var i = 0; i < s.Length; i++)
+        {
+            if (!char.IsSurrogate(s[i])) continue;
+            if (char.IsHighSurrogate(s[i]) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1])) { i++; continue; }
+            return string.Concat(s.EnumerateRunes());
+        }
+        return s;
+    }
+
     /// <summary>One line, single spaces, nothing hidden, at most max characters.</summary>
     public static string Line(string? s, int max)
     {

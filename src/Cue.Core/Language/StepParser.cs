@@ -66,12 +66,16 @@ public static partial class StepParser
     {
         if (!text.Contains('|')) return null;
         var pieces = new List<string>();
-        var inside = false;
+        var open = '\0'; // the quote this piece is in: a curly one inside straight ones is just text
         var start = 0;
         for (var i = 0; i < text.Length; i++)
         {
-            if (Quoted.IsDouble(text[i]) && (i == 0 || text[i - 1] != '\\')) inside = text[i] switch { '“' or '„' or '«' => true, '”' or '»' => false, _ => !inside };
-            else if (text[i] == '|' && !inside && i > 0 && text[i - 1] == ' ' && (i + 1 == text.Length || text[i + 1] == ' '))
+            if (Quoted.IsDouble(text[i]) && (i == 0 || text[i - 1] != '\\'))
+            {
+                if (open == '\0') open = text[i];
+                else if ((open == '"') == (text[i] == '"')) open = '\0';
+            }
+            else if (text[i] == '|' && open == '\0' && i > 0 && text[i - 1] == ' ' && (i + 1 == text.Length || text[i + 1] == ' '))
             {
                 pieces.Add(text[start..i]);
                 start = i + 1;

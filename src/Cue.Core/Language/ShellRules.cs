@@ -47,7 +47,7 @@ internal static partial class ShellRules
     /// <summary>Lower case, plain quotes and dashes, and without the marks that only break up a word: i`e`x, r^m, 'i'+'ex', "ie""x".</summary>
     private static string Plain(string s)
     {
-        s = s.Normalize(NormalizationForm.FormKC).ToLowerInvariant();
+        s = Clean.Valid(s).Normalize(NormalizationForm.FormKC).ToLowerInvariant();
         var sb = new StringBuilder(s.Length);
         foreach (var c in s) sb.Append(c switch { '“' or '”' or '„' => '"', '‘' or '’' or '‚' or '‛' => '\'', '–' or '—' or '―' => '-', '\u00a0' => ' ', '\r' => '\n', _ => c });
         s = Joined().Replace(sb.ToString(), "");
@@ -70,7 +70,7 @@ internal static partial class ShellRules
     [
         // Hiding: encoded or assembled commands, and calling a computed name.
         (R(@"\s[-/]e(?:nc?|nco\w*|c)?\s+[a-z0-9+/=]{16,}|encodedcommand|frombase64string|tobase64string|\[char\]|\[char\[\]\]|-bxor|\[convert\]|invoke-obfuscation|scriptblock\]?::create|\.invokescript|%comspec:~|\$env:\w+\s*\[|\$pshome\s*\[|\$shellid\s*\[|\$executioncontext"), Hides),
-        (R(@"(?:^|[\s;|(])[&.]\s*(?:\(|\$|\{)"), Hides),
+        (R(@"(?:^|[;|({=\n])\s*[&.]\s*(?:\(|\$|\{)"), Hides),
 
         // Download and run.
         (R(@"\biex\b|invoke-expression|\bicm\b[^\n]*-computername|\bmshta\b|downloadstring|downloaddata|\bcertutil\b[^\n]*(?:-urlcache|-decode|/urlcache)|\bregsvr32\b[^\n]*(?:/i:|http|scrobj)|\brundll32\b[^\n]*(?:javascript|http|url\.dll|shell32)|\bmsiexec\b[^\n]*(?:http|\\\\)|\bbitsadmin\b|\binstallutil\b|\bmsbuild\b[^\n]*http"), Downloads),
@@ -95,7 +95,7 @@ internal static partial class ShellRules
         (R($@"\b{Web}\b[^\n;|]*https?:\S*[$({{]|\b{Web}\s+(?:-uri\s+)?[$(]"), Leaks),
         (R($@"\|\s*{Web}\b"), Leaks),
         (R(@"uploadstring|uploadfile|uploaddata|uploadvalues|\bsend-mailmessage\b|net\.mail|smtpclient|net\.sockets|tcpclient|udpclient|\bncat?\b(?:\.exe)?\s+-|\bftp(?:\.exe)?\s+-s|\b(?:scp|sftp|rsync|rclone|pscp)\b\s"), Leaks),
-        (R(@"\b(?:nslookup|resolve-dnsname|ping|test-connection|test-netconnection|tnc)\b[^\n;|]*(?:\$|\()"), Leaks),
+        (R(@"(?:^|[\n;|&({=]\s*)(?:nslookup|resolve-dnsname|ping|test-connection|test-netconnection|tnc)(?:\.exe)?\s[^\n;|]*(?:\$|\()"), Leaks),
         (R(@"(?:copy-item|cp|copy|move-item|mv|move|xcopy|robocopy|out-file|set-content)\b[^\n]*\s\\\\(?!192\.168\.|10\.|172\.(?:1[6-9]|2\d|3[01])\.)[a-z0-9-]+\.[a-z0-9.-]+"), Leaks),
         (R(@"webhook\.site|requestbin|ngrok|pipedream|interact\.sh|burpcollaborator|\boast\.|hookbin|beeceptor|transfer\.sh|0x0\.st|pastebin\.com"), Leaks),
 

@@ -83,7 +83,9 @@ internal static partial class AddressRules
         var parts = host.Split('.');
         if (parts.Length != 2 && !(parts.Length == 3 && parts[1] is "co" or "com")) return false;
         if (parts[0].Length < 3) return false;
-        var words = RiskyWords.Fold(plain).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        // A word with a dot in it is another address, so it never counts as this name.
+        var words = plain.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(w => w.Trim('.', ',', '!', '?', ';', ':', '"', '\'', '(', ')')).Where(w => w.Length > 0)
+            .Select(w => w.Contains('.') || w.Contains('/') ? "." : RiskyWords.Fold(w).Replace(" ", "", StringComparison.Ordinal)).ToArray();
         for (var i = 0; i < words.Length; i++)
         {
             // "Read this page" must not let page.com count: the name follows a word such as open, or is all that was said.
@@ -102,7 +104,7 @@ internal static partial class AddressRules
     private static bool Luhn(string s)
     {
         var d = s.Where(char.IsAsciiDigit).Select(c => c - '0').Reverse().ToArray();
-        return d.Length is >= 13 and <= 19 && d.Distinct().Count() > 2 && d.Select((x, i) => i % 2 == 0 ? x : x * 2 > 9 ? x * 2 - 9 : x * 2).Sum() % 10 == 0;
+        return d.Length is >= 13 and <= 19 && d.Distinct().Count() > 1 && d.Select((x, i) => i % 2 == 0 ? x : x * 2 > 9 ? x * 2 - 9 : x * 2).Sum() % 10 == 0;
     }
 
     /// <summary>Text that is on the screen now but not in the owner's words: someone wants it carried out.</summary>
