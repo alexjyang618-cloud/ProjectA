@@ -1,0 +1,849 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using Cue.App.Ui;
+using Cue.Core;
+
+namespace Cue.WindowsCheck;
+
+/// <summary>
+/// Draws everything Cue shows into PNG files, and measures the real overlay. Every check runs on a thread with a running
+/// Dispatcher (an STA thread). Pictures show the same state over a white and a black desktop, side by side.
+/// </summary>
+public static class UiChecks
+{
+    private const string Weather = """
+        ## Boston this week
+        Mostly dry, with **one wet day**. Take a coat on Thursday.
+
+        | Day | Sky | High | Low | Rain |
+        |---|---|--:|--:|--:|
+        | Wed | Sunny | 41° | 28° | 0% |
+        | Thu | Rain from noon, heavy by the evening | 44° | 35° | 90% |
+        | Fri | Clearing | 39° | 27° | 20% |
+        | Sat | Sunny and cold | 33° | 19° | 0% |
+
+        Source: [Open-Meteo](https://open-meteo.com/)
+        """;
+    private const string Essay = """
+        # Moving the thesis to LaTeX
+        You can keep writing in Word until the last chapter. The move itself takes about an hour when you do it *in this order*.
+
+        1. Export the bibliography from Zotero with `Better BibTeX`, so the keys stay the same.
+        2. Convert each chapter:
+           ```powershell
+           pandoc chapter1.docx -o chapter1.tex --extract-media=figures
+           ```
+        3. Put the chapters in one main file and compile twice.
+           - Tables wider than the page need `tabularx`.
+           - Figures end up in `figures/media`.
+
+        ### Before you start
+        - [x] Accept all tracked changes
+        - [ ] Make a copy of the folder
+        - [ ] Check that every figure has a caption
+
+        > Your department asks for 1.5 line spacing and 12 point type. The template already has both.
+
+        ---
+        More: [Pandoc manual](https://pandoc.org/MANUAL.html), https://www.overleaf.com/learn/latex/Bibliography_management_with_biblatex, ~~the old guide~~ and [a file](file:///C:/Windows/notepad.exe) that must not open.
+        """;
+    private const string Command = """Get-ChildItem "$env:USERPROFILE\Downloads" -File | Where-Object LastWriteTime -lt (Get-Date).AddDays(-90) | Remove-Item""";
+    private const string Message = "Hi Mara, I am running about 20 minutes late. Please start without me, I will read the first section on the train. Alex";
+    private const string LongWords = "okay so what I want is to find a laptop for my sister that is good for photo editing and under twelve hundred dollars and it should not weigh more than three pounds and have a really good screen and then open the three best ones next to each other in the browser and also make me a small table in a note so I can send it to her tonight before she goes to bed";
+
+    private static readonly double[] Quiet = [0.02, 0.01, 0.03, 0.02], Talk = [0.62, 0.5, 0.42, 0.7, 0.55, 0.3, 0.2, 0.42, 0.5, 0.26, 0.12, 0.2, 0.3, 0.16, 0.08, 0.1, 0.05];
+
+    private sealed record State(string Name, Show Show, double[]? Voice = null, double Share = 1, double Width = 900, double Height = 420);
+
+    private static readonly State[] States =
+    [
+        new("listening-empty", new() { Mode = Mode.Listening }, Quiet),
+        new("listening", new() { Mode = Mode.Listening, Heard = "open my thesis scene and turn the volume" }, Talk),
+        new("listening-long", new() { Mode = Mode.Listening, Heard = LongWords }, Talk),
+        new("thinking", new() { Mode = Mode.Thinking, Heard = "what is the weather in Boston this week", Tier = Tier.Quick }),
+        new("thinking-deep", new() { Mode = Mode.Thinking, Heard = "compare these two contracts and tell me what changed", Tier = Tier.Deep }),
+        new("acting", new() { Mode = Mode.Acting, Heard = "find a jazz playlist and make it quiet", Line = "Opening Spotify" }),
+        new("acting-trail", new() { Mode = Mode.Acting, Heard = "find a jazz playlist and make it quiet", Line = "Pressing play", Trail = ["Opened Spotify", "Searched for late night jazz", "Opened the playlist Late Night Jazz", "Set the volume to 25"] }),
+        new("acting-scene", new() { Mode = Mode.Acting, Heard = "open my thesis scene", Line = "Setting the stage for Thesis", Progress = 0.6, Trail = ["Opened chapter3.docx", "Opened Zotero"] }),
+        new("answer-short", new() { Mode = Mode.Answer, Heard = "how many ounces in a cup", Line = "Eight fluid ounces." }),
+        new("answer-ending", new() { Mode = Mode.Answer, Heard = "how many ounces in a cup", Line = "Eight fluid ounces." }, Share: 0.4),
+        new("answer-long", new() { Mode = Mode.Answer, Heard = "why is my laptop fan so loud", Line = "Chrome is using most of the processor right now, mainly one tab with a video call. Closing that tab, or the call, should make the fan slow down within a minute." }),
+        new("answer-table", new() { Mode = Mode.Answer, Heard = "what is the weather in Boston this week", Line = "Dry except Thursday, when it rains from noon.", Card = Weather }, Height: 640),
+        new("answer-card", new() { Mode = Mode.Answer, Heard = "how do I move my thesis to latex", Line = "About an hour, in this order.", Card = Essay }, Height: 860),
+        new("answer-card-small-screen", new() { Mode = Mode.Answer, Heard = "how do I move my thesis to latex", Line = "About an hour, in this order.", Card = Essay }, Width: 640, Height: 440),
+        new("asking-command", new() { Mode = Mode.Asking, Heard = "clean up my downloads", Line = "Delete the files in Downloads that are older than 90 days?", Detail = Command, YesNo = true }, Share: 0.7),
+        new("asking-message", new() { Mode = Mode.Asking, Heard = "tell Mara I am late", Line = "Send this message to Mara?", Detail = Message, YesNo = true }),
+        new("asking-short", new() { Mode = Mode.Asking, Line = "Empty the recycle bin?", YesNo = true }),
+        new("asking-hidden-characters", new() { Mode = Mode.Asking, Line = "Open this address?", Detail = "https://exam\u200Bple.com/\u202Egnp.exe", YesNo = true }),
+        new("asking-long-small-screen", new() { Mode = Mode.Asking, Heard = "clean up my photos", Line = "Run this script?", Detail = string.Join('\n', Enumerable.Range(1, 40).Select(i => $"Move-Item \"D:\\Photos\\IMG_{i:0000}.jpg\" \"D:\\Photos\\2025\\\"")), YesNo = true }, Width: 640, Height: 440),
+        new("error", new() { Mode = Mode.Error, Heard = "open my thesis scene", Line = "Claude Code is signed out. Open a terminal, run claude, and sign in." }),
+    ];
+
+    /// <summary>Every state of the overlay, at 100% and 150%.</summary>
+    public static Task<(bool Ok, string Note)> StagePictures(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var made = 0;
+        foreach (var s in States)
+            foreach (var scale in new[] { 1.0, 1.5 })
+            {
+                Pair(System.IO.Path.Combine(outDir, $"stage-{s.Name}-{scale * 100:0}.png"), s.Width, s.Height, scale, () =>
+                {
+                    var view = Fresh(s.Width, s.Height);
+                    view.Share = s.Show.Progress ?? s.Share;
+                    view.Enter(StageActs.For(s.Show, view, null), StageActs.Light(s.Show));
+                    return (view, () => view.Settle(1.35, s.Voice));
+                });
+                made++;
+            }
+        return Task.FromResult((true, $"{made} pictures"));
+    }
+
+    /// <summary>
+    /// High contrast: the same states with colours a high contrast theme of Windows uses, and once with whatever Windows
+    /// says now. Nothing may depend on a colour of Cue's own.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> HighContrastPictures(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        static SolidColorBrush B(byte r, byte g, byte b) => Palette.Solid(Color.FromRgb(r, g, b));
+        var (black, white, yellow, green, blue) = (B(0, 0, 0), B(255, 255, 255), B(255, 255, 0), B(0, 255, 0), B(0x1A, 0xEB, 0xFF));
+        var night = new Palette { Blackout = black, Wings = black, Raised = black, Rail = white, Edge = white, Limelight = white, Dimmer = white, Dust = white, Amber = blue, AmberHot = blue, OnAmber = black, Link = yellow, Standby = green, HighContrast = true };
+        try
+        {
+            foreach (var (name, palette) in new[] { ("dark", night), ("windows", Palette.FromWindows()) })
+            {
+                Theme.Forced = palette;
+                foreach (var state in new[] { "listening", "acting-trail", "answer-table", "asking-command", "error" })
+                {
+                    var s = States.First(x => x.Name == state);
+                    Pair(System.IO.Path.Combine(outDir, $"contrast-{name}-{state}.png"), s.Width, s.Height, 1, () =>
+                    {
+                        var view = Fresh(s.Width, s.Height);
+                        view.Enter(StageActs.For(s.Show, view, null), StageActs.Light(s.Show));
+                        return (view, () => view.Settle(1.35, s.Voice));
+                    });
+                }
+            }
+            Theme.Forced = night;
+            var window = new SettingsWindow(new PretendSettings());
+            window.Show();
+            foreach (var i in new[] { 0, 3 }) { window.Go(i); await Task.Delay(300); Window(System.IO.Path.Combine(outDir, $"contrast-settings-{i + 1}.png"), window, 1); }
+            window.Close();
+        }
+        finally { Theme.Forced = null; }
+        return (true, "12 pictures");
+    }
+
+    /// <summary>With reduced motion a new state is complete in its first frame, and nothing keeps drawing frames.</summary>
+    public static async Task<(bool Ok, string Note)> ReducedMotion(string outDir)
+    {
+        using var stage = new Stage(Dispatcher.CurrentDispatcher, () => new Settings { Sounds = false, ReducedMotion = true });
+        await Task.Delay(1200);
+        await FirstFrame(() => stage.Render(new() { Mode = Mode.Acting, Line = "Opening Spotify", Trail = ["One", "Two", "Three"] }));
+        var early = stage.View.Panel;
+        await Task.Delay(400);
+        var late = stage.View.Panel;
+        var frames = 0;
+        void Count(object? s, EventArgs e) => frames++;
+        // Subscribing makes WPF draw frames itself, so what is counted is whether the picture still changes.
+        var before = stage.View.Panel;
+        CompositionTarget.Rendering += Count;
+        await Task.Delay(300);
+        CompositionTarget.Rendering -= Count;
+        stage.Render(new());
+        await Task.Delay(120);
+        var gone = !stage.Visible && stage.View.Dark;
+        return (early == late && before == late && gone, $"first frame {early.Height:0}, later {late.Height:0} high; gone at once: {gone}");
+    }
+
+    /// <summary>The typed box, a question with a typed answer, and toasts with and without the stage.</summary>
+    public static Task<(bool Ok, string Note)> TypingAndToastPictures(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        foreach (var scale in new[] { 1.0, 1.5 })
+        {
+            void One(string name, Action<StageView> fill, double height = 420) => Pair(System.IO.Path.Combine(outDir, $"stage-{name}-{scale * 100:0}.png"), 900, height, scale, () =>
+            {
+                var view = Fresh(900, height);
+                fill(view);
+                return (view, () => view.Settle(1.35));
+            });
+            static TypeAct Box(string question, string text) => new(question, text, ["open my thesis scene"], _ => { }, () => { });
+            One("typing-empty", v => v.Enter(Box("", ""), Lamps.Waiting));
+            One("typing", v => v.Enter(Box("", "find the pdf my landlord sent in March and open it next to the lease"), Lamps.Waiting));
+            One("asking-words", v => v.Enter(Box("Which Sam do you mean, Sam Ortiz or Sam Lindqvist?", ""), Lamps.Waiting));
+            One("toast", v => v.Say("Pasta", "Your 10 minute timer is done.", () => { }));
+            One("toast-over-stage", v =>
+            {
+                v.Enter(new DoingAct(new() { Mode = Mode.Acting, Heard = "open my thesis scene", Line = "Opening chapter3.docx" }), Lamps.Chase);
+                v.Say("Call mom", "You asked me to remind you at 17:30. This is a longer reminder, to see how two or three lines of text sit in the small panel above the stage.", () => { });
+            });
+        }
+        return Task.FromResult((true, "10 pictures"));
+    }
+
+    /// <summary>The words of the title card over the dark, for short, long and very long names, with and without a colour.</summary>
+    public static Task<(bool Ok, string Note)> TitlePictures(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        (string Name, TitleCard Card, double W, double H)[] cards =
+        [
+            ("thesis", new("Thesis", "You were rewriting the second paragraph of chapter 3.", ""), 1536, 960),
+            ("shopping", new("Laptop shopping", "", "#7FB7FF"), 1536, 960),
+            ("long", new("Quarterly planning with the Berlin and Boston teams", "Three open questions on the budget sheet, and Mara still has to send the numbers for the second half of the year.", "#0B3D2E"), 1024, 768),
+        ];
+        foreach (var (name, card, w, h) in cards)
+            Pair(System.IO.Path.Combine(outDir, $"title-{name}.png"), w, h, 1, () =>
+            {
+                var view = new TitleView { Width = Math.Min(w, 1640), Height = 520, VerticalAlignment = VerticalAlignment.Top, Margin = new(0, (h - 520) * 0.42, 0, 0) };
+                view.Fill(card, w);
+                var house = new Grid { Width = w, Height = h };
+                house.Children.Add(new Rectangle { Fill = Palette.Stage.Blackout, Opacity = 208 / 255.0 });
+                house.Children.Add(view);
+                return (house, () => view.Light(1, 0, true));
+            });
+        return Task.FromResult((true, $"{cards.Length} pictures"));
+    }
+
+    // ---- the real overlay ----
+
+    /// <summary>
+    /// The real window on the real screen: how long from Render to the first frame, and a picture of the screen for each
+    /// state while it moves. HideFromCapture is off here, or the pictures would not show it.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> LiveStage(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        Stage.HideFromCapture = false;
+        using var stage = new Stage(Dispatcher.CurrentDispatcher, () => new Settings { Sounds = false });
+        await Task.Delay(1500);                      // the rehearsal
+
+        var first = new List<double>();
+        for (var i = 0; i < 5; i++)
+        {
+            first.Add(await FirstFrame(() => stage.Render(new() { Mode = Mode.Listening })));
+            await Task.Delay(150);
+            stage.Render(new());
+            await Task.Delay(500);
+            if (stage.Visible) return (false, "the stage did not go dark after Hidden");
+        }
+
+        using var talk = new Timer(_ => stage.Level(0.25 + 0.5 * Math.Abs(Math.Sin(Environment.TickCount64 / 130.0))), null, 0, 33);
+        var n = 0;
+        async Task Shot(Show show, int wait = 450) { stage.Render(show); await Task.Delay(wait); Screen(System.IO.Path.Combine(outDir, $"live-{++n:00}-{show.Mode.ToString().ToLowerInvariant()}.png")); }
+        await Shot(new() { Mode = Mode.Listening });
+        await Shot(new() { Mode = Mode.Listening, Heard = "what is the weather in" });
+        // How smooth it is while the lamps follow a voice and the panel is there: frames in one second.
+        var frames = 0;
+        var gaps = new List<double>();
+        var last = TimeSpan.Zero;
+        void Count(object? s, EventArgs e)
+        {
+            var at = ((RenderingEventArgs)e).RenderingTime;
+            if (at == last) return;
+            if (last != TimeSpan.Zero) gaps.Add((at - last).TotalMilliseconds);
+            last = at; frames++;
+        }
+        CompositionTarget.Rendering += Count;
+        await Task.Delay(1000);
+        CompositionTarget.Rendering -= Count;
+        gaps.Sort();
+        var smooth = $"{frames} frames in a second, the slowest 5% took {(gaps.Count == 0 ? 0 : gaps[(int)(gaps.Count * 0.95)]):0} ms";
+        await Shot(new() { Mode = Mode.Listening, Heard = LongWords });
+        talk.Change(Timeout.Infinite, Timeout.Infinite);
+        await Shot(new() { Mode = Mode.Thinking, Heard = "what is the weather in Boston this week" });
+        await Shot(new() { Mode = Mode.Acting, Heard = "what is the weather in Boston this week", Line = "Looking up the weather" }, 60);     // in the middle of the change
+        await Shot(new() { Mode = Mode.Acting, Heard = "what is the weather in Boston this week", Line = "Looking up the weather", Progress = 0.4, Trail = ["Asked Open-Meteo"] });
+        await Shot(States.First(s => s.Name == "answer-table").Show, 900);
+        stage.Toast("Pasta", "Your 10 minute timer is done.");
+        await Task.Delay(500);
+        Screen(System.IO.Path.Combine(outDir, $"live-{++n:00}-toast.png"));
+        stage.Render(new());
+        await Task.Delay(500);
+
+        stage.Title(new("Thesis", "You were rewriting the second paragraph of chapter 3.", ""));
+        foreach (var wait in new[] { 120, 500, 750, 200, 200 })
+        {
+            await Task.Delay(wait);
+            Screen(System.IO.Path.Combine(outDir, $"live-{++n:00}-title.png"));
+        }
+        await Task.Delay(1200);
+        var worst = first.Max();
+        return (worst < 50, $"first frame after Render: {string.Join(", ", first.Select(f => f.ToString("0")))} ms (limit 50); {smooth}; {n} screen pictures");
+    }
+
+    /// <summary>Questions end the right way: the buttons, being stopped, a second question waiting, Hidden, and time of the typed one.</summary>
+    public static async Task<(bool Ok, string Note)> Questions(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        Stage.HideFromCapture = false;
+        using var stage = new Stage(Dispatcher.CurrentDispatcher, () => new Settings { Sounds = false });
+        await Task.Delay(1200);
+        var wrong = new List<string>();
+
+        stage.Render(new() { Mode = Mode.Acting, Heard = "clean up my downloads", Line = "Looking at Downloads" });
+        await Task.Delay(200);
+        var yes = stage.ConfirmAsync("Delete the files in Downloads that are older than 90 days?", Command, default);
+        await Task.Delay(500);
+        Screen(System.IO.Path.Combine(outDir, "live-asking.png"));
+        stage.Render(new() { Mode = Mode.Acting, Line = "Something else" });        // must not push the question away
+        await Task.Delay(150);
+        if (yes.IsCompleted) wrong.Add("a Render ended the question");
+        Press(stage, "Yes");
+        if (!await yes.WaitAsync(TimeSpan.FromSeconds(2))) wrong.Add("the Yes button did not say yes");
+
+        stage.Render(new() { Mode = Mode.Asking, Line = "Empty the recycle bin?", YesNo = true });     // shown by the conductor first
+        await Task.Delay(200);
+        var act = Acting(stage);
+        var no = stage.ConfirmAsync("Empty the recycle bin?", null, default);
+        await Task.Delay(300);
+        if (Acting(stage) != act) wrong.Add("the same question was built twice");
+        Press(stage, "No");
+        if (await no.WaitAsync(TimeSpan.FromSeconds(2))) wrong.Add("the No button said yes");
+
+        using var stop = new CancellationTokenSource();
+        var stopped = stage.ConfirmAsync("Send it?", Message, stop.Token);
+        var waiting = stage.ConfirmAsync("And this one?", null, default);
+        await Task.Delay(300);
+        stop.Cancel();
+        if (await stopped.WaitAsync(TimeSpan.FromSeconds(2))) wrong.Add("a stopped question said yes");
+        await Task.Delay(300);
+        if (waiting.IsCompleted) wrong.Add("the second question did not wait for its answer");
+        stage.Render(new());                                                         // the request was stopped
+        if (await waiting.WaitAsync(TimeSpan.FromSeconds(2))) wrong.Add("Hidden said yes");
+
+        var words = stage.AskAsync("Which Sam do you mean?", default);
+        await Task.Delay(500);
+        Screen(System.IO.Path.Combine(outDir, "live-asking-words.png"));
+        Type(stage, "Sam Ortiz");
+        if (await words.WaitAsync(TimeSpan.FromSeconds(2)) != "Sam Ortiz") wrong.Add("the typed answer did not arrive");
+
+        // Enter and Esc as the keyboard hook sees them. (Keys sent by a program are ignored on purpose, so SendInput cannot test this.)
+        const int down = UiNative.WM_KEYDOWN, up = UiNative.WM_KEYUP;
+        const uint enter = 0x0D, esc = 0x1B, letter = 0x41;
+        async Task Keyboard(string what, bool? expected, bool keepsLast, params (int Message, uint Key, uint Flags, int WaitMs)[] presses)
+        {
+            bool? said = null;
+            var kept = false;
+            using var k = new AnswerKeys(yes => said = yes);
+            foreach (var p in presses) { await Task.Delay(p.WaitMs); kept = k.Handle(p.Message, new() { vkCode = p.Key, flags = p.Flags }); }
+            if (said != expected || kept != keepsLast) wrong.Add($"{what}: answer {said?.ToString() ?? "none"}, kept from the app {kept}");
+        }
+        await Keyboard("Enter after a moment", true, true, (down, enter, 0, 1300), (up, enter, 0, 0));
+        await Keyboard("Enter at once", null, false, (down, enter, 0, 50));
+        await Keyboard("Enter sent by a program", null, false, (down, enter, UiNative.LLKHF_INJECTED, 1300));
+        await Keyboard("Enter while typing", null, false, (down, letter, 0, 1300), (up, letter, 0, 0), (down, enter, 0, 200));
+        await Keyboard("Esc at once", false, true, (down, esc, 0, 20), (up, esc, 0, 0));
+        await Keyboard("a letter", null, false, (down, letter, 0, 1300));
+        stage.Render(new());
+        await Task.Delay(300);
+        return (wrong.Count == 0, wrong.Count == 0 ? "yes, no, stopped, waiting, hidden and typed all end right; Enter and Esc count only when they are meant" : string.Join("; ", wrong));
+    }
+
+    /// <summary>
+    /// The overlay never takes the focus, lets clicks through while Cue acts, takes them on a card only while the pointer is
+    /// on it, and an answer waits as long as the pointer is there.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> FocusAndPointer(string outDir)
+    {
+        var other = new Window { Width = 500, Height = 300, Left = 100, Top = 100, Title = "The app below", Content = new TextBox() };
+        other.Show();
+        other.Activate();
+        await Task.Delay(400);
+        using var stage = new Stage(Dispatcher.CurrentDispatcher, () => new Settings { Sounds = false });
+        await Task.Delay(1200);
+        var wrong = new List<string>();
+        var left = 0;
+        stage.Left += () => left++;
+        var hwnd = stage.Handle;
+        long Style() => UiNative.GetWindowLongPtr(hwnd, UiNative.GWL_EXSTYLE);
+        bool Through() => (Style() & UiNative.WS_EX_TRANSPARENT) != 0;
+        void Point(double x, double y) => System.Windows.Forms.Cursor.Position = new((int)x, (int)y);
+        (double X, double Y) Middle()
+        {
+            UiNative.GetWindowRect(hwnd, out var r);
+            var scale = VisualTreeHelper.GetDpi(stage.View).DpiScaleX;
+            var p = stage.View.Panel;
+            return (r.Left + (p.Left + p.Width / 2) * scale, r.Top + (p.Top + p.Height / 2) * scale);
+        }
+        Point(5, 5);
+
+        foreach (var show in new Show[] { new() { Mode = Mode.Listening }, new() { Mode = Mode.Acting, Line = "Opening Spotify" }, new() { Mode = Mode.Answer, Line = "Eight fluid ounces." } })
+        {
+            stage.Render(show);
+            await Task.Delay(300);
+            if (!other.IsActive) { wrong.Add($"{show.Mode} took the focus"); other.Activate(); }
+            if (!Through()) wrong.Add($"{show.Mode} catches the pointer although it is elsewhere");
+        }
+        if ((Style() & UiNative.WS_EX_NOACTIVATE) == 0 || (Style() & UiNative.WS_EX_TOOLWINDOW) == 0) wrong.Add("the overlay can be activated or shows in Alt+Tab");
+
+        stage.Render(new() { Mode = Mode.Acting, Line = "Pressing play" });
+        await Task.Delay(300);
+        var (x, y) = Middle();
+        Point(x, y);
+        await Task.Delay(200);
+        if (!Through()) wrong.Add("a click of Cue's own would hit the overlay");
+
+        stage.Render(new() { Mode = Mode.Answer, Line = "Eight." });           // this one leaves after 4 seconds
+        await Task.Delay(600);
+        (x, y) = Middle();
+        Point(x, y);
+        await Task.Delay(200);
+        if (Through()) wrong.Add("the pointer goes through the card it is on");
+        await Task.Delay(5500);
+        if (!stage.Visible) wrong.Add("the answer left while the pointer was on it");
+        Point(5, 5);
+        await Task.Delay(5500);
+        if (stage.Visible || left != 1) wrong.Add($"the answer did not leave by itself (Left came {left} times)");
+        other.Close();
+        return (wrong.Count == 0, wrong.Count == 0 ? "no focus taken, clicks go through, a card waits for the pointer and then leaves" : string.Join("; ", wrong));
+    }
+
+    /// <summary>The typed box opens with the focus, keeps an unsent line, sends, remembers, and gives the focus back.</summary>
+    public static async Task<(bool Ok, string Note)> TypedBox(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        Stage.HideFromCapture = false;
+        var other = new Window { Width = 500, Height = 300, Left = 100, Top = 100, Title = "The app below", Content = new TextBox { Text = "The app below" } };
+        other.Show();
+        other.Activate();
+        await Task.Delay(400);
+        using var stage = new Stage(Dispatcher.CurrentDispatcher, () => new Settings { Sounds = false });
+        await Task.Delay(1200);
+        var wrong = new List<string>();
+        var sent = new List<string>();
+        var frontWhenSent = false;
+        stage.Submitted += t => { sent.Add(t); frontWhenSent = other.IsActive; };
+
+        stage.OpenTypeBox();
+        await Task.Delay(500);
+        var focus = Acting(stage) is TypeAct { Box.IsKeyboardFocused: true };
+        Screen(System.IO.Path.Combine(outDir, "live-typing.png"));
+        ((TypeAct)Acting(stage)!).Box.Text = "half a thought";
+        stage.ToggleTypeBox();
+        await Task.Delay(400);
+        if (stage.Visible) wrong.Add("the box did not close");
+        stage.OpenTypeBox();
+        await Task.Delay(400);
+        if ((Acting(stage) as TypeAct)?.Box.Text != "half a thought") wrong.Add("the unsent line was lost");
+        Type(stage, "volume 40");
+        await Task.Delay(500);
+        if (sent is not ["volume 40"]) wrong.Add("Submitted came " + sent.Count + " times");
+        if (Acting(stage) is not WordsAct) wrong.Add("the stage does not think about the typed line");
+        stage.Render(new());
+        await Task.Delay(400);
+        stage.OpenTypeBox();
+        await Task.Delay(400);
+        if (Acting(stage) is TypeAct again)
+        {
+            Key(again.Box, System.Windows.Input.Key.Up);
+            if (again.Box.Text != "volume 40") wrong.Add("the up arrow did not bring back the last line");
+            Key(again.Box, System.Windows.Input.Key.Escape);
+        }
+        else wrong.Add("the box did not open again");
+        await Task.Delay(400);
+        if (stage.Visible) wrong.Add("Esc did not close the box");
+        if (!focus) wrong.Add("the box had no focus");
+        if (!frontWhenSent) wrong.Add("the app below was not in front again when the line was sent");
+        other.Close();
+        return (wrong.Count == 0, wrong.Count == 0 ? "opens focused, keeps, sends, recalls, closes, gives the focus back" : string.Join("; ", wrong));
+    }
+
+    private static Act? Acting(Stage stage) => stage.View.Act;
+
+    private static void Press(Stage stage, string name)
+    {
+        var button = Inside<Button>(stage.View).First(b => System.Windows.Automation.AutomationProperties.GetName(b) == name);
+        button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+    }
+
+    private static void Type(Stage stage, string text)
+    {
+        var box = ((TypeAct)Acting(stage)!).Box;
+        box.Text = text;
+        Key(box, System.Windows.Input.Key.Enter);
+    }
+
+    private static void Key(UIElement to, System.Windows.Input.Key key) =>
+        to.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, PresentationSource.FromVisual(to)!, 0, key) { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent });
+
+    private static IEnumerable<T> Inside<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T t) yield return t;
+            foreach (var deeper in Inside<T>(child)) yield return deeper;
+        }
+    }
+
+    /// <summary>Milliseconds from the call until WPF has built the first frame that shows something.</summary>
+    private static async Task<double> FirstFrame(Action show)
+    {
+        await Dispatcher.CurrentDispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+        var clock = Stopwatch.StartNew();
+        var done = new TaskCompletionSource<double>();
+        void Frame(object? s, EventArgs e)
+        {
+            if (!PresentationSource.CurrentSources.OfType<System.Windows.Interop.HwndSource>().Any(h => h.RootVisual is StageWindow { IsVisible: true })) return;
+            CompositionTarget.Rendering -= Frame;
+            // Rendering comes before layout and drawing of the frame; Loaded priority comes right after them.
+            Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Loaded, () => done.TrySetResult(clock.Elapsed.TotalMilliseconds));
+        }
+        CompositionTarget.Rendering += Frame;
+        show();
+        return await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    /// <summary>The primary screen as it is now.</summary>
+    private static void Screen(string path)
+    {
+        var b = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+        using var image = new System.Drawing.Bitmap(b.Width, b.Height);
+        using (var g = System.Drawing.Graphics.FromImage(image)) g.CopyFromScreen(b.Left, b.Top, 0, 0, b.Size);
+        image.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+    }
+
+    private static StageView Fresh(double width, double height) => new() { Width = width, Height = height };
+
+    // ---- the windows ----
+
+    /// <summary>Every page of the settings window, at the size it opens with (and the first page on a small screen), at 100% and 150%.</summary>
+    public static async Task<(bool Ok, string Note)> SettingsPictures(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var model = new PretendSettings();
+        var window = new SettingsWindow(model);
+        window.Show();
+        var n = 0;
+        for (var i = 0; i < window.Pages.Count; i++)
+        {
+            window.Go(i);
+            await Task.Delay(350);                       // lists load, the meter starts
+            var name = window.Pages[i].ToLowerInvariant().Replace(' ', '-');
+            foreach (var scale in new[] { 1.0, 1.5 }) { Window(System.IO.Path.Combine(outDir, $"settings-{i + 1}-{name}-{scale * 100:0}.png"), window, scale); n++; }
+            Long(System.IO.Path.Combine(outDir, $"settings-{i + 1}-{name}-whole.png"), window); n++;
+        }
+        window.Width = 660; window.Height = 480;
+        window.Go(0);
+        await Task.Delay(300);
+        Window(System.IO.Path.Combine(outDir, "settings-small.png"), window, 1); n++;
+        model.Empty = true;
+        window.Width = 940; window.Height = 680;
+        foreach (var i in new[] { 3, 4, 5 }) { window.Go(0); window.Go(i); await Task.Delay(300); Window(System.IO.Path.Combine(outDir, $"settings-{i + 1}-empty.png"), window, 1); n++; }
+        window.Close();
+        await Task.Delay(100);
+        return (!model.Metering, $"{n} pictures{(model.Metering ? "; the microphone was not let go" : "")}");
+    }
+
+    /// <summary>Every step of the welcome window in each of its states.</summary>
+    public static async Task<(bool Ok, string Note)> WelcomePictures(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var model = new PretendWelcome();
+        var window = new WelcomeWindow(model);
+        window.Show();
+        var n = 0;
+        async Task Shot(string name, int step, Action set)
+        {
+            set();
+            model.Tell();
+            window.Go(step);
+            await Task.Delay(350);
+            foreach (var scale in new[] { 1.0, 1.5 }) { Window(System.IO.Path.Combine(outDir, $"welcome-{name}-{scale * 100:0}.png"), window, scale); n++; }
+        }
+        await Shot("1-claude-missing", 0, () => model.Claude = new(BrainState.NotInstalled));
+        await Shot("1-claude-signed-out", 0, () => model.Claude = new(BrainState.SignedOut));
+        await Shot("1-claude-ready", 0, () => model.Claude = new(BrainState.Ready));
+        await Shot("2-microphone", 1, () => { });
+        await Shot("2-microphone-blocked", 1, () => model.Trouble = "Windows does not let desktop apps use the microphone. Switch that on in Windows' microphone settings.");
+        await Shot("3-speech", 2, () => { });
+        await Shot("3-speech-loading", 2, () => model.Speech = new(false, true, 0.43, "Downloading"));
+        await Shot("3-speech-failed", 2, () => model.Speech = new(false, Problem: "The download stopped because the PC went offline. Try again; it goes on where it was."));
+        await Shot("3-speech-ready", 2, () => model.Speech = new(true));
+        await Shot("4-try", 3, () => { });
+        await Shot("4-heard", 3, () => model.Say("what time is it in Tokyo"));
+        window.Close();
+        await Task.Delay(100);
+        return (!model.Metering && model.Finished == false, $"{n} pictures{(model.Metering ? "; the microphone was not let go" : "")}{(model.Finished == false ? "" : "; closing early did not call Finish(false)")}");
+    }
+
+    /// <summary>The tray icon in the sizes Windows asks for, on a light and a dark taskbar, large enough to judge; and the real icon and menu.</summary>
+    public static async Task<(bool Ok, string Note)> TrayPictures(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        int[] sizes = [16, 20, 24, 32, 48];
+        using (var sheet = new System.Drawing.Bitmap(1180, 520))
+        {
+            using (var g = System.Drawing.Graphics.FromImage(sheet))
+            {
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+                g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+                foreach (var light in new[] { false, true })
+                {
+                    var top = light ? 260 : 0;
+                    using var ground = new System.Drawing.SolidBrush(light ? System.Drawing.Color.FromArgb(0xEE, 0xF2, 0xF7) : System.Drawing.Color.FromArgb(0x1C, 0x1F, 0x26));
+                    g.FillRectangle(ground, 0, top, sheet.Width, 260);
+                    var x = 20;
+                    foreach (var (paused, trouble) in new[] { (false, false), (true, false), (false, true) })
+                        foreach (var size in sizes.Take(paused || trouble ? 1 : 5))
+                        {
+                            using var file = new MemoryStream(Tray.Ico(Tray.Draw(size, light, paused, trouble)));
+                            using var made = new System.Drawing.Icon(file);
+                            using var icon = made.ToBitmap();
+                            g.DrawImage(icon, new System.Drawing.Rectangle(x, top + 20, size, size));
+                            g.DrawImage(icon, new System.Drawing.Rectangle(x, top + 90, 140, 140));
+                            x += 162;
+                        }
+                }
+            }
+            sheet.Save(System.IO.Path.Combine(outDir, "tray-icon.png"), System.Drawing.Imaging.ImageFormat.Png);
+        }
+        using var tray = new Tray(Dispatcher.CurrentDispatcher);
+        tray.Update(new(["Thesis", "Laptop shopping", "Monday & mail"], "34 requests today, $0.21 at API prices", Problem: "Claude Code is signed out. Open settings to fix it."));
+        await Task.Delay(300);
+        tray.Menu.Show(new System.Drawing.Point(300, 300));
+        await Task.Delay(500);
+        Screen(System.IO.Path.Combine(outDir, "tray-menu.png"));
+        tray.Menu.Close();
+        tray.Update(new([], "", Paused: true));
+        await Task.Delay(200);
+        return (true, "icon sheet and the real menu");
+    }
+
+    /// <summary>Pressing keys into the recorder gives the names the settings use, and refuses keys that must stay free.</summary>
+    public static Task<(bool Ok, string Note)> KeyRecording(string outDir)
+    {
+        const uint shift = 0xA0, leftCtrl = 0xA2, rightCtrl = 0xA3, alt = 0xA4, win = 0x5B;
+        var wrong = new List<string>();
+        void Try(bool talk, string? expected, params uint[] keys)
+        {
+            string? got = null, why = null;
+            using var r = new KeyRecorder(talk, k => got = k, t => why = t, () => got = "cancelled");
+            foreach (var k in keys) r.Handle(k, true);
+            foreach (var k in keys.Reverse()) r.Handle(k, false);
+            if (got != expected) wrong.Add($"{string.Join("+", keys.Select(k => k.ToString("X2")))} gave {got ?? "nothing"}, not {expected ?? "nothing"}");
+            if (expected is null && why is null) wrong.Add($"{string.Join("+", keys.Select(k => k.ToString("X2")))} was refused without a reason");
+        }
+        Try(true, "rightctrl", rightCtrl);
+        Try(true, null, leftCtrl);
+        Try(true, "ctrl+win", leftCtrl, win);
+        Try(true, "copilot", win, shift, 0x86);
+        Try(true, "capslock", 0x14);
+        Try(true, "f13", 0x7C);
+        Try(true, null, 0x41);
+        Try(true, "ctrl+alt+space", leftCtrl, alt, 0x20);
+        Try(true, null, leftCtrl, 0x43);
+        Try(false, "ctrl+alt+space", leftCtrl, alt, 0x20);
+        Try(false, "ctrl+shift+k", leftCtrl, shift, 0x4B);
+        Try(false, null, rightCtrl);
+        Try(false, null, 0x7C);
+        Try(true, "cancelled", 0x1B);
+        return Task.FromResult((wrong.Count == 0, wrong.Count == 0 ? "14 key presses named right" : string.Join("; ", wrong)));
+    }
+
+    /// <summary>The Markdown reader on what models really write, and what must not get through.</summary>
+    public static Task<(bool Ok, string Note)> MarkdownReading(string outDir)
+    {
+        var wrong = new List<string>();
+        void Is(string text, string html)
+        {
+            var got = Markdown.Html(Markdown.Read(text));
+            if (got != html) wrong.Add($"[{text.Replace('\n', '|')}] gave {got}");
+        }
+        Is("a **b** *c* `d`", "<p>a <b>b</b> <i>c</i> <code>d</code></p>");
+        Is("***both*** and snake_case_name, 3*4*5", "<p><b><i>both</i></b> and snake_case_name, 3*4*5</p>");
+        Is("- one\n- two\n  - deeper\n\nafter", "<ul><li>one</li><li>two<ul><li>deeper</li></ul></li></ul><p>after</p>");
+        Is("1. a\n2. b", "<ol><li>a</li><li>b</li></ol>");
+        Is("In\n2025. was good", "<p>In<br>2025. was good</p>");
+        Is("|a|b|\n|-|-:|\n|`x|y`|2|", "<table border=\"1\" cellspacing=\"0\" cellpadding=\"4\"><tr><th>a</th><th>b</th></tr><tr><td><code>x|y</code></td><td align=\"right\">2</td></tr></table>");
+        Is("[x](javascript:alert(1)) [y](https://a.b/c_(d))", "<p>x <a href=\"https://a.b/c_(d)\">y</a></p>");
+        Is("see https://a.b/c.", "<p>see <a href=\"https://a.b/c\">a.b/c</a>.</p>");
+        Is("<script>alert(1)</script>", "<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>");
+        Is("```\n<b>\n```", "<pre><code>&lt;b&gt;</code></pre>");
+        Is("```py\nnever closed", "<pre><code>never closed</code></pre>");
+        foreach (var bad in new[] { "file:///C:/x.exe", "javascript:alert(1)", "ms-settings:bluetooth", @"\\server\share\a.exe", @"C:\Windows\notepad.exe", "/etc/passwd" })
+            if (Links.Safe(bad) is not null) wrong.Add(bad + " may be opened");
+        var clock = Stopwatch.StartNew();
+        foreach (var nasty in new[] { new string('*', 60000), string.Concat(Enumerable.Repeat("**a ", 15000)), new string('[', 60000), new string('>', 60000), new string('`', 59999), string.Concat(Enumerable.Repeat("|a", 30000)), string.Concat(Enumerable.Repeat("- a\n  ", 9000)), string.Concat(Enumerable.Range(0, 200).Select(i => new string(' ', i * 2) + "- a\n")) })
+        {
+            Markdown.Read(nasty);
+            if (clock.ElapsedMilliseconds > 1500) { wrong.Add($"{nasty[..6]}... takes {clock.ElapsedMilliseconds} ms"); break; }
+            clock.Restart();
+        }
+        return Task.FromResult((wrong.Count == 0, wrong.Count == 0 ? "all right" : string.Join("\n  ", wrong)));
+    }
+
+    /// <summary>Reading times, hidden characters, and the clipboard's own HTML format.</summary>
+    public static Task<(bool Ok, string Note)> SmallRules(string outDir)
+    {
+        var wrong = new List<string>();
+        if (Stage.Time(new() { Mode = Mode.Answer, Line = "Done." }) is not (>= 3 and <= 5)) wrong.Add("a one-word answer stays too long or too short");
+        if (Stage.Time(new() { Mode = Mode.Answer, Line = "x", Card = Essay }) is not (>= 30 and <= 75)) wrong.Add("a long card leaves too soon or never");
+        if (Stage.Time(new() { Mode = Mode.Acting, Line = "x" }) != 0) wrong.Add("acting leaves by itself");
+        if (ConfirmAct.Visible("a\u202Eb\u200Bc\u00A0d\r\ne") != "a[U+202E]b[U+200B]c\u00A0d\ne") wrong.Add("hidden characters are not shown");
+        if (ConfirmAct.Visible("\U0001F468\u200D\U0001F469 ok") != "\U0001F468\u200D\U0001F469 ok") wrong.Add("an emoji was taken apart");
+        var clip = ClipboardText.ForClipboard("<b>\u00E9</b>");
+        var bytes = System.Text.Encoding.UTF8.GetBytes(clip);
+        int At(string key) => int.Parse(clip.Substring(clip.IndexOf(key, StringComparison.Ordinal) + key.Length, 8), System.Globalization.CultureInfo.InvariantCulture);
+        if (System.Text.Encoding.UTF8.GetString(bytes[At("StartFragment:")..At("EndFragment:")]) != "<b>\u00E9</b>" || At("EndHTML:") != bytes.Length) wrong.Add("the clipboard offsets are wrong");
+        foreach (var name in new[] { "marquee", "icon", "listen", "done", "ask" }) if (Assets.Bytes(name) is not { Length: > 1000 }) wrong.Add($"{name} is missing from the app");
+        if (Theme.Marquee.Source is var font && !font.Contains("Cue Marquee")) wrong.Add("the title font did not load: " + font);
+        return Task.FromResult((wrong.Count == 0, wrong.Count == 0 ? "all right" : string.Join("; ", wrong)));
+    }
+
+    private class PretendMicrophone : IMicrophoneModel
+    {
+        private Timer? timer;
+        public string? Trouble { get; set; }
+        public bool Metering { get; private set; }
+        public event Action<double>? Level;
+        public Task<IReadOnlyList<Choice>> MicrophonesAsync() => Task.FromResult<IReadOnlyList<Choice>>([new("a", "Microphone Array (Intel Smart Sound Technology)"), new("b", "Headset (WH-1000XM5)")]);
+        public Task<string?> StartMeterAsync(string? microphone)
+        {
+            Metering = true;
+            timer ??= new(_ => Level?.Invoke(Trouble is null ? 0.15 + 0.6 * Math.Abs(Math.Sin(Environment.TickCount64 / 140.0)) : 0), null, 0, 33);
+            return Task.FromResult(Trouble);
+        }
+        public void StopMeter() { Metering = false; timer?.Dispose(); timer = null; }
+    }
+
+    private sealed class PretendSettings : PretendMicrophone, ISettingsModel
+    {
+        private readonly DateOnly today = DateOnly.FromDateTime(DateTime.Now);
+        public bool Empty { get; set; }
+        public Settings Settings { get; private set; } = new() { OwnerName = "Alex", HomePlace = "Boston" };
+        public void Change(Func<Settings, Settings> change) => Settings = change(Settings);
+        public event Action? Changed { add { } remove { } }
+        public event Action<bool>? TalkKey { add { } remove { } }
+        public string? KeyProblem => null;
+        public bool KeysPaused { get; set; }
+        public Task<IReadOnlyList<Choice>> VoicesAsync() => Task.FromResult<IReadOnlyList<Choice>>([new("ava", "Ava (natural)"), new("david", "David")]);
+        public void Preview(string voice, double speed, string text) { }
+        public Task<IReadOnlyList<DayUse>> UsageAsync() => Task.FromResult<IReadOnlyList<DayUse>>(Empty ? [] :
+        [
+            new(today.AddDays(-6), 21, 0.09), new(today.AddDays(-5), 64, 0.62), new(today.AddDays(-4), 0, 0), new(today.AddDays(-3), 12, 0.03), new(today.AddDays(-2), 118, 1.34), new(today.AddDays(-1), 40, 0.35), new(today, 34, 0.21),
+        ]);
+        public Task<IReadOnlyList<SceneRow>> ScenesAsync() => Task.FromResult<IReadOnlyList<SceneRow>>(Empty ? [] :
+        [
+            new("Thesis", "5 things, opened 12 times, last on Friday"), new("Laptop shopping", "3 things, opened twice, last today", "#7FB7FF"), new("Quarterly planning with the Berlin and Boston teams", "9 things, opened once", "#0B3D2E"),
+        ]);
+        public void OpenScene(string name) { }
+        public Task<string?> RenameSceneAsync(string from, string to) => Task.FromResult<string?>(null);
+        public Task<string?> DeleteSceneAsync(string name) => Task.FromResult<string?>(null);
+        public Task<IReadOnlyList<FactRow>> FactsAsync() => Task.FromResult<IReadOnlyList<FactRow>>(Empty ? [] : [new("1", "My sister's name is Jenny, and she lives in Portland."), new("2", "I write my thesis in Word, in the folder Documents\\Thesis, and Professor Hall wants chapter 3 before the end of January.")]);
+        public Task<string?> ForgetAsync(string id) => Task.FromResult<string?>(null);
+        public Task<string?> StartWithWindowsAsync(bool on) => Task.FromResult<string?>(null);
+        public BrainHealth Claude => new(BrainState.Ready);
+        public Task CheckClaudeAsync() => Task.CompletedTask;
+        public void OpenLogs() { }
+        public string Version => "0.1.0";
+    }
+
+    private sealed class PretendWelcome : PretendMicrophone, IWelcomeModel
+    {
+        public event Action? Changed;
+        public event Action<string>? Heard;
+        public BrainHealth Claude { get; set; } = new(BrainState.NotInstalled);
+        public SpeechSetup Speech { get; set; } = new(false);
+        public bool? Finished { get; private set; }
+        public void Tell() => Changed?.Invoke();
+        public void Say(string words) => Heard?.Invoke(words);
+        public Task CheckClaudeAsync() => Task.CompletedTask;
+        public string InstallCommand => "irm https://claude.ai/install.ps1 | iex";
+        public Task<string?> OpenSignInAsync() => Task.FromResult<string?>(null);
+        public string? Microphone { get; set; }
+        public void OpenMicrophonePrivacy() { }
+        public string SpeechSize => "482 MB";
+        public void SetUpSpeech() { }
+        public void CancelSpeech() { }
+        public string TalkKeyName => "Right Ctrl";
+        public void BeginTryOut() { }
+        public void Finish(bool completed) => Finished = completed;
+    }
+
+    /// <summary>What a window shows, drawn at any scale.</summary>
+    private static void Window(string path, Window window, double scale)
+    {
+        window.UpdateLayout();
+        var content = (FrameworkElement)window.Content;
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth * scale), (int)Math.Ceiling(content.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        bitmap.Render(content);
+        Save(path, bitmap);
+    }
+
+    /// <summary>The whole page behind the scroll bar.</summary>
+    private static void Long(string path, Window window)
+    {
+        var page = (FrameworkElement)Inside<ScrollViewer>(window).First(s => s.Content is Grid).Content;
+        var ground = new DrawingVisual();
+        double w = page.ActualWidth, h = page.ActualHeight;
+        using (var dc = ground.RenderOpen())
+        {
+            dc.DrawRectangle(window.Background, null, new(0, 0, w, h));
+            dc.DrawRectangle(new VisualBrush(page) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = new(0, 0, w, h) }, null, new(0, 0, w, h));
+        }
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(w), (int)Math.Ceiling(h), 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(ground);
+        Save(path, bitmap);
+    }
+
+    // ---- drawing ----
+
+    /// <summary>The same thing over a white and a black desktop, next to each other.</summary>
+    private static void Pair(string path, double width, double height, double scale, Func<(FrameworkElement What, Action Ready)> make)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        var ready = new List<Action>();
+        foreach (var dark in new[] { false, true })
+        {
+            var (what, then) = make();
+            ready.Add(then);
+            var cell = new Grid { Width = width, Height = height, ClipToBounds = true };
+            cell.Children.Add(Desktop(width, height, dark));
+            cell.Children.Add(what);
+            row.Children.Add(cell);
+        }
+        Draw(path, row, width * 2, height, scale, () => ready.ForEach(r => r()));
+    }
+
+    private static void Draw(string path, FrameworkElement what, double width, double height, double scale, Action? ready = null)
+    {
+        void Lay() { what.Measure(new(width, height)); what.Arrange(new(0, 0, width, height)); what.UpdateLayout(); }
+        Lay();
+        ready?.Invoke();
+        Lay();
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(width * scale), (int)Math.Ceiling(height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        bitmap.Render(what);
+        Save(path, bitmap);
+    }
+
+    private static void Save(string path, BitmapSource picture)
+    {
+        var png = new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(picture));
+        using var file = File.Create(path);
+        png.Save(file);
+    }
+
+    /// <summary>Something like a document (white) or a code editor (black) to stand behind.</summary>
+    private static Canvas Desktop(double width, double height, bool dark)
+    {
+        var c = new Canvas { Width = width, Height = height, Background = dark ? Brushes.Black : Brushes.White };
+        var ink = new SolidColorBrush(dark ? Color.FromRgb(0x3A, 0x3A, 0x3A) : Color.FromRgb(0xC9, 0xCC, 0xD1));
+        for (var y = 20; y < height; y += 22)
+        {
+            var bar = new Rectangle { Width = width * (0.35 + 0.5 * Math.Abs(Math.Sin(y * 0.7))), Height = 8, Fill = ink };
+            Canvas.SetLeft(bar, 30); Canvas.SetTop(bar, y);
+            c.Children.Add(bar);
+        }
+        return c;
+    }
+}
