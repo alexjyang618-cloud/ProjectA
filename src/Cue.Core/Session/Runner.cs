@@ -37,7 +37,8 @@ internal sealed class Runner(Tools tools, IRunHost host)
         private Tier tier;
         private bool capped;
         private int told;
-        private readonly List<(string What, string Data, bool Trusted)> results = [];
+        private readonly List<(string What, string Data, bool Trusted)> results = [], given = [];
+        private ScreenState? textGiven;
         private readonly Dictionary<string, int> seen = [];
         private int turns, steps, pictures, refusals, troubles;
         private double firstStep = -1;
@@ -59,7 +60,8 @@ internal sealed class Runner(Tools tools, IRunHost host)
         private readonly List<string> turnSteps = [];
 
         private bool staging, spoke, instantly;
-        private readonly HashSet<string> approved = [];
+        /// <summary>The last yes of the owner that has not been used up: what it was for, and the screen it was given on.</summary>
+        private (string What, ScreenState On)? approved;
         private RunEnd? end;
 
         public async Task<RunEnd> GoAsync()
@@ -176,14 +178,20 @@ internal sealed class Runner(Tools tools, IRunHost host)
             // A picture costs as much as a long page of text, so each conversation gets it once.
             var show = picture is not null && !pictureOld && !ReferenceEquals(sawPicture, talk) ? picture : null;
             if (show is not null) sawPicture = talk;
+            // A new conversation has not seen what the last one was given, such as the files that were found.
+            if (first) { results.InsertRange(0, given.TakeLast(3)); given.Clear(); textGiven = null; }
+            // The text of a page is long. The same read is sent once; the hands still get the read itself.
+            var screen = planned.Text is not null && ReferenceEquals(planned, textGiven) ? planned with { Text = null } : planned;
+            textGiven = planned;
             var facts = run.Facts;
             var input = new TurnInput
             {
-                Request = run.Request, First = first, Screen = planned, Done = [.. facts.Skip(told)], Results = [.. results],
+                Request = run.Request, First = first, Screen = screen, Done = [.. facts.Skip(told)], Results = [.. results],
                 Recent = first ? t.Recent.Now() : [], Facts = first ? Known() : [], SceneNames = first ? t.Scenes?.Names ?? [] : [], CurrentScene = t.Scenes?.Current,
                 Picture = show, Now = t.Clock.Now,
             };
             told = facts.Count;
+            given.AddRange(results);
             results.Clear();
             var text = t.Prompt.Turn(input);
             run.Tier = tier; run.Mode = Mode.Thinking;
@@ -384,9 +392,9 @@ internal sealed class Runner(Tools tools, IRunHost host)
         private bool Halted => owner.IsCancellationRequested || Token.IsCancellationRequested;
         private void Halt() { owner.ThrowIfCancellationRequested(); Token.ThrowIfCancellationRequested(); }
 
-        private void Doing(Step step)
+        private void Doing(Step step, ScreenState? on = null)
         {
-            run.Line = Words.Doing(step, planned);
+            run.Line = Words.Doing(step, on ?? planned);
             run.Mode = step is Step.Read or Step.See or Step.Wait or Step.Find or Step.Weather or Step.Clipboard ? Mode.Thinking : Mode.Acting;
             host.Changed(run);
         }
@@ -416,7 +424,7 @@ internal sealed class Runner(Tools tools, IRunHost host)
         private async Task<string?> WithOwnerAsync(string what, string? detail, bool yesNo)
         {
             // The owner may use the mouse and take their time: neither counts against the request.
-            host.Acting(run, false);
+            host.Acting(run, false, false);
             using (budget.Pause()) return await host.AskAsync(run, what, detail, yesNo, owner).ConfigureAwait(false);
         }
 
@@ -435,7 +443,8 @@ internal sealed class Runner(Tools tools, IRunHost host)
                 return Flow.Again;
             }
             var key = verdict.What + "\n" + verdict.Detail;
-            if (verdict.Ruling == Ruling.Ask && !approved.Contains(key))
+            // A yes that was followed by a miss still holds, but only for the same thing in the same place.
+            if (verdict.Ruling == Ruling.Ask && !(approved is { } yes && yes.What == key && Aim.SamePage(yes.On, on)))
             {
                 if (await WithOwnerAsync(verdict.What, verdict.Detail, true).ConfigureAwait(false) != "yes")
                 {
@@ -443,26 +452,27 @@ internal sealed class Runner(Tools tools, IRunHost host)
                     end = new(EndKind.Declined, "Okay, I left it.");
                     return Flow.End;
                 }
-                // Kept until it is done, so that a miss right after a yes does not ask the same thing twice.
-                approved.Add(key);
                 aim = await AimAfterYesAsync(step, aimed, on).ConfigureAwait(false);
                 if (aim.Step is null) return Stale(aim.Why);
                 (aimed, on) = (aim.Step, aim.On);
+                approved = (key, on);
             }
 
             Halt();
-            Doing(aimed);
+            Doing(aimed, on);
             // "Open Spotify" and on with one's work: there is nothing left to stop, so a click elsewhere is no taking over.
-            if (Effects.Hands(aimed) && !instantly) host.Acting(run, true);
+            var hands = Effects.Hands(aimed);
+            var owns = run.Acting || (hands && !instantly);
+            host.Acting(run, true, owns);
             var target = aimed switch { Step.Click c => on.Find(c.N), Step.Type { N: { } n } => on.Find(n), _ => null };
             var before = now;
             var result = await DoAsync(aimed, on).ConfigureAwait(false);
+            host.Acting(run, false, owns);
             var effect = Effects.Of(aimed, target);
             if (effect != Effect.None) fresh = false;
             if (!result.Ok) { changed |= effect == Effect.Large; return Miss(result.Fact); }
 
-            approved.Remove(key);
-            if (Effects.Hands(aimed)) moved = true;
+            if (hands) { moved = true; approved = null; }
             run.Know(result.Fact.Length > 0 ? result.Fact : Words.Did(aimed, on));
             if (aimed is Step.Timer or Step.Remind or Step.Remember or Step.Forget) run.Did(Spoken.Upper(result.Fact));
             else if (aimed is not (Step.Stage or Step.Put)) run.Did(Words.Did(aimed, on));

@@ -39,6 +39,7 @@ internal sealed class Rig : IDisposable
             await Task.Delay(1);
             if (stepMs > 0) Time.Advance(TimeSpan.FromMilliseconds(stepMs));
         }
+        await Conductor.SettledAsync();
     }
 
     /// <summary>Real time for other threads to do something they should not do.</summary>

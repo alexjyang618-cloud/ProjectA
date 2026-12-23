@@ -69,7 +69,9 @@ internal interface IRunHost
 {
     /// <summary>Something that is shown has changed.</summary>
     void Changed(Run run);
-    void Acting(Run run, bool on);
+    /// <param name="sending">Cue is sending input right now, so what the keyboard hook sees is not the owner's.</param>
+    /// <param name="owns">Cue is using the desktop, so the owner's own mouse or keyboard means "let me".</param>
+    void Acting(Run run, bool sending, bool owns);
     void Speak(Run run, string text);
     /// <summary>Shows a question and waits for a click, typed words or the owner's voice. "yes" or "no" when yesNo; null: dismissed.</summary>
     Task<string?> AskAsync(Run run, string what, string? detail, bool yesNo, CancellationToken ct);

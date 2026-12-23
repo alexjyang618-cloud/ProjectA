@@ -118,6 +118,9 @@ public sealed class Conductor : IRunHost, IDisposable
     /// <summary>Stops listening, talking and whatever runs, as Esc does. For the tray menu and for a locked screen.</summary>
     public void Cancel() => OnEscape();
 
+    /// <summary>Ends once everything that was going on inside is finished. For tests.</summary>
+    internal Task SettledAsync() { var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); box.Post(done.SetResult); return done.Task; }
+
     public void Dispose()
     {
         keys.TalkDown -= OnTalkDown; keys.TalkUp -= OnTalkUp; keys.TalkTapped -= OnTapped; keys.TalkAborted -= OnAborted;
@@ -432,13 +435,13 @@ public sealed class Conductor : IRunHost, IDisposable
         if (active is { Question: null } a && a.Run == run && listen is null) Render(run.Show());
     });
 
-    void IRunHost.Acting(Run run, bool on)
+    void IRunHost.Acting(Run run, bool sending, bool owns)
     {
         lock (acting)
         {
             if (Volatile.Read(ref active) is not { Over: false } a || a.Run != run) return;
-            run.Acting = on;
-            keys.Acting = on;
+            run.Acting = owns;
+            keys.Acting = sending || owns;
         }
     }
 

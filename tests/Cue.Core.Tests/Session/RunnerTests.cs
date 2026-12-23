@@ -216,6 +216,30 @@ public class RunnerTests
     }
 
     [Fact]
+    public async Task A_long_text_is_sent_once_and_the_hands_get_the_read_itself()
+    {
+        using var rig = new Rig();
+        rig.Brain.Then(new Step.Read()).Then(new Step.Weather("")).Then(Save);
+        await rig.Ask("read this and check the weather");
+        Assert.NotNull(rig.Prompt.Turns[1].Screen.Text);
+        Assert.Null(rig.Prompt.Turns[2].Screen.Text);
+        Assert.NotNull(rig.Pc.Did.Last().Seen.Text);
+    }
+
+    [Fact]
+    public async Task What_was_found_is_not_lost_when_the_conversation_changes()
+    {
+        using var rig = new Rig();
+        rig.Pc.OnStep = (s, _) => StepResult.Did("found", s is Step.Find ? "a.txt" : null);
+        rig.Brain.Then(new Step.Find("a")).Then(new Step.Hard()).Then(new BrainException(BrainState.Broken, "x")).Then(new Step.Done());
+        await rig.Ask(Long);
+        Assert.Equal("a.txt", rig.Prompt.Turns[1].Results.Single().Data);
+        Assert.Equal("a.txt", rig.Prompt.Turns[2].Results.Single().Data);
+        Assert.Equal("a.txt", rig.Prompt.Turns[3].Results.Single().Data);
+        Assert.Equal(3, rig.Brain.Begun.Count);
+    }
+
+    [Fact]
     public async Task Pictures_can_be_turned_off_and_have_a_limit()
     {
         using var rig = new Rig();
@@ -532,6 +556,42 @@ public class RunnerTests
         Assert.Equal(2, tries);
     }
 
+    [Fact]
+    public async Task A_yes_that_was_not_used_does_not_hold_in_another_window()
+    {
+        using var rig = new Rig();
+        rig.Safety.Rule = (s, _, _) => s is Step.Click ? new Verdict(Ruling.Ask, "Send it?") : Verdict.Allow;
+        rig.Pc.OnStep = (s, _) =>
+        {
+            if (rig.Pc.Screen.Handle != 100) return StepResult.Did("sent");
+            rig.Pc.Screen = Screens.Of("Chat", "chat.exe", 55, "Other chat", ("button", "Send"));
+            return StepResult.Miss("the window was not in front");
+        };
+        rig.Brain.Then(Send).Then(new Step.Click(1, "Send"));
+        rig.Speak(Long);
+        await rig.Until(() => rig.Stage.Questions.Count == 1);
+        rig.Stage.Yes.SetResult(true);
+        rig.Stage.Yes = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await rig.Until(() => rig.Stage.Questions.Count == 2);
+        Assert.Single(rig.Pc.Did);
+        rig.Stage.Yes.SetResult(false);
+        await rig.Until(() => !rig.Conductor.Busy);
+        Assert.Single(rig.Pc.Did);
+    }
+
+    [Theory]
+    [InlineData("volume forty")]
+    [InlineData("copy that")]
+    public async Task Cues_own_input_is_marked_as_its_own(string words)
+    {
+        using var rig = new Rig();
+        var acting = false;
+        rig.Pc.OnStep = (_, _) => { acting = rig.Keys.Acting; return StepResult.Did("ok"); };
+        await rig.Ask(words);
+        Assert.True(acting);
+        Assert.False(rig.Keys.Acting);
+    }
+
     // ---- what Cue does itself ----
 
     [Fact]
@@ -612,15 +672,17 @@ public class RunnerTests
     {
         var log = new System.Collections.Concurrent.ConcurrentQueue<string>();
         var old = Log.Sink;
-        Log.Sink = log.Enqueue;
+        Action<string> mine = log.Enqueue;
+        Log.Sink = mine;
         try
         {
             using var rig = new Rig();
             rig.Brain.Then(new Step.Type(2, "secretword"), new Step.Say("secretword"), new BrainException(BrainState.Broken, "x")).Then(new Step.Done());
             await rig.Ask("please type secretword into the field");
-            await rig.Until(() => log.Any(l => l.Contains("run: Done")));
+            // Another test may take the one log over meanwhile. What came in until then still counts.
+            await rig.Until(() => log.Any(l => l.Contains("run: Done")) || Log.Sink != mine);
             Assert.DoesNotContain(log, l => l.Contains("secretword"));
         }
-        finally { Log.Sink = old; }
+        finally { if (Log.Sink == mine) Log.Sink = old; }
     }
 }
