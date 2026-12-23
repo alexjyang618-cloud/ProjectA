@@ -104,12 +104,64 @@ public class KeyWatchTests
     }
 
     [Fact]
+    public void Repeats_of_a_held_win_key_do_not_reach_windows()
+    {
+        var b = new Board();
+        b.Down(LCtrl).Down(Win);
+        for (var i = 0; i < 20; i++) b.Down(Win, i == 0 ? 500 : 33);
+        Assert.Equal("TalkDown Mask TalkUp", b.Up(Win).Up(LCtrl).Got);
+        Assert.Equal([LCtrl, Win, Win, LCtrl], b.Passed);       // each once down and once up
+        Assert.Empty(b.Windows);
+    }
+
+    [Fact]
+    public void Escape_while_holding_or_acting_is_for_cue_alone()
+    {
+        // Ctrl+Esc opens the Start menu, and an Esc to stop Cue must not also close what it was writing.
+        var b = new Board();
+        Assert.Equal("TalkDown Escape", b.Down(RCtrl).Down(Esc, 900).Down(Esc, 500).Up(Esc).Up(RCtrl, 100).Got);
+        Assert.DoesNotContain(Esc, b.Passed);
+        b.Acting = true;
+        Assert.Equal("Escape", b.Down(Esc).Up(Esc).Got);
+        Assert.DoesNotContain(Esc, b.Passed);
+        b.Acting = false;
+        Assert.Equal("Escape", b.Down(Esc).Up(Esc).Got);
+        Assert.Equal(2, b.Passed.Count(k => k == Esc));
+        Assert.Equal("TalkDown TalkUp", b.Down(RCtrl).Up(RCtrl, 600).Got);
+    }
+
+    [Fact]
+    public void A_lost_key_up_of_the_copilot_key_is_noticed_by_the_keys_it_presses()
+    {
+        var b = new Board(["copilot"]);
+        b.Down(Win).Down(LShift, 1).Down(F23, 1).Tick(200).Tick(100);
+        Assert.Equal("TalkDown Mask", b.Got);
+        b.Windows.Clear();                      // let go while Windows asked for an administrator's consent
+        Assert.Equal("TalkUp", b.Tick(100).Got);
+        // A keyboard that lets go of Win and Shift at once and holds only F23 goes on.
+        b = new Board(["copilot"]);
+        b.Down(Win).Down(LShift, 1).Down(F23, 1).Up(LShift, 1).Up(Win, 1).Tick(200).Tick(3000);
+        Assert.Equal("TalkDown Mask", b.Got);
+        Assert.Equal("TalkUp", b.Up(F23, 100).Got);
+    }
+
+    [Fact]
     public void Copilot_key_is_kept_from_windows()
     {
         var b = new Board(["copilot"]);
         b.Down(Win).Down(LShift, 1).Down(F23, 1).Up(F23, 700).Up(LShift, 1).Up(Win, 1);
         Assert.Equal("TalkDown Mask TalkUp", b.Got);
         Assert.DoesNotContain(F23, b.Passed);
+    }
+
+    [Fact]
+    public void A_copilot_key_made_into_a_right_ctrl_talks_too()
+    {
+        var b = new Board();
+        Assert.Equal("TalkDown TalkUp", b.Down(Win).Down(LShift, 1).Down(RCtrl, 1).Down(RCtrl, 500).Up(RCtrl, 700).Up(LShift, 1).Up(Win, 1).Got);
+        Assert.Equal("TalkDown TalkUp", b.Down(Win).Down(LShift, 1).Up(LShift, 1).Up(Win, 1).Down(RCtrl, 1).Up(RCtrl, 700).Got);
+        // By hand it is some shortcut.
+        Assert.Equal("", b.Down(Win).Down(LShift, 90).Down(RCtrl, 90).Up(RCtrl, 700).Up(LShift).Up(Win).Got);
     }
 
     [Fact]
@@ -188,7 +240,7 @@ public class KeyWatchTests
     public void Nothing_is_held_for_ever()
     {
         var b = new Board(["f13"]);
-        Assert.Equal("TalkDown", b.Down(F13).Tick(60_000).Got);
+        Assert.Equal("TalkDown", b.Down(F13).Tick(120_000).Got);
         Assert.Equal("TalkUp", b.Tick(6000).Got);
     }
 

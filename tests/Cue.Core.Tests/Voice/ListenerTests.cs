@@ -150,7 +150,7 @@ public class ListenerTests
     }
 
     [Fact]
-    public async Task Holding_never_ends_by_itself_until_a_minute()
+    public async Task Holding_does_not_end_by_itself()
     {
         using var l = new Listener(new Pretend().Decode, new EnergyGate());
         var ends = 0;
@@ -174,14 +174,14 @@ public class ListenerTests
     }
 
     [Fact]
-    public async Task A_minute_is_the_most()
+    public async Task Two_minutes_are_the_most()
     {
         using var l = new Listener(new Pretend().Decode, new EnergyGate(), 900, true);
         var ends = new List<ListenEnd>();
         l.Ended += ends.Add;
-        for (var i = 0; i < 25; i++) Play(l, Words(9));
+        for (var i = 0; i < 50; i++) Play(l, Words(9));
         Assert.Contains(ListenEnd.TooLong, ends);
-        Assert.InRange(l.Length.TotalSeconds, 59.9, 60.1);
+        Assert.InRange(l.Length.TotalSeconds, 119.9, 120.1);
         Assert.NotEqual("", await End(l));
     }
 

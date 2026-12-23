@@ -26,7 +26,7 @@ public sealed class Listener : IDisposable
     public const int EdgeMs = 64;
     /// <summary>The key often comes up before the last word is over. Recording goes on this long at most, less when it is quiet.</summary>
     public const int TailMs = 250;
-    public const int GiveUpMs = 6000, MostMs = 60_000;
+    public const int GiveUpMs = 6000, MostMs = 120_000;
     /// <summary>Hands-free: extra silence after words that want more, such as "what's the weather in".</summary>
     public const int ThinkMs = 900;
     /// <summary>Sound before the first voice that is given to the recogniser.</summary>
@@ -245,7 +245,8 @@ public sealed class Listener : IDisposable
             var over = after >= Ms(TailMs) || heard >= Ms(MostMs) || Stopwatch.GetElapsedTime(releasedTicks).TotalMilliseconds > TailMs + 200
                 || (spoke ? quiet >= Ms(200) || (after >= Frame && quiet >= Ms(EdgeMs)) : after >= Ms(100));
             if (!over) return (Job.None, [], 0);
-            if (!spoke && !MaybeSpoke()) return (Job.Final, [], 0);
+            // After a tap the key was not held while anybody spoke, so faint sound is more likely a television than the owner.
+            if (!spoke && (handsFree || !MaybeSpoke())) return (Job.Final, [], 0);
             var covered = spoke ? decodedTo >= Math.Min(heard, lastVoice + Ms(EdgeMs)) || lastVoice <= from : decodedTo > 0;
             return covered ? (Job.Final, [], 0) : (Job.Words, Clip(from, heard), heard);
         }

@@ -16,13 +16,20 @@ public enum KeySignal
 /// <param name="isDown">Whether Windows itself has the key as pressed now. Keys kept from other programs never show there.</param>
 public sealed class KeyWatch(Func<uint, bool> isDown)
 {
-    /// <summary>A shorter press is a tap: talk hands-free.</summary>
-    public const int TapMs = 280;
+    /// <summary>
+    /// A shorter press is a tap: talk hands-free. On the long side, because the two mistakes cost differently: a very short
+    /// hold that counts as a tap still ends by itself, a slow tap that counts as a hold loses everything said after it.
+    /// </summary>
+    public const int TapMs = 350;
     /// <summary>The slowest auto-repeat Windows can be set to starts after a second. A key that goes down again later was let go unseen.</summary>
     private const int FreshMs = 1100;
     /// <summary>A click this soon after a held Ctrl or Win means Ctrl+click. Later it is the owner pointing while talking.</summary>
     private const int ClickMs = 1000;
-    private const int LongestMs = 65_000;
+    /// <summary>Keys that go down this close together were pressed by a machine.</summary>
+    private const int MacroMs = 40;
+    /// <summary>A little longer than the longest take of <see cref="Listener"/>.</summary>
+    private const int LongestMs = Listener.MostMs + 5000;
+    private const uint RightCtrl = 0xA3;
 
     private readonly Dictionary<uint, long> down = [];      // key: time of the last down event
     private readonly HashSet<uint> kept = [];               // downs kept from other programs: their ups are kept too
@@ -30,6 +37,7 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
     private KeySpec? type;
     private KeySpec? held;
     private long heldAt;
+    private bool copilotMods;                               // Windows had Win and Shift of the held Copilot key as pressed
     private bool recording;
     private Mods recordMods;
     private uint recordOnly;
@@ -77,7 +85,18 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
         var repeat = down.TryGetValue(vk, out var last) && now - last < FreshMs;
         down[vk] = now;
         if (recording) { kept.Add(vk); if (!repeat) RecordDown(vk, to); return true; }
-        if (repeat) return kept.Contains(vk);
+        // Windows has a held modifier as pressed already, so its repeats tell nobody anything. And a repeat of Win after the
+        // mask could look like Win alone again, which opens Start.
+        if (repeat) return kept.Contains(vk) || held is not null && KeySpec.ModOf(vk) != Mods.None;
+
+        // Meant for Cue: the app in front must not close a draft over it. And with Ctrl held, Esc would open the Start menu.
+        if (vk == KeySpec.Escape && (held is not null || acting))
+        {
+            held = null;
+            to.Add(KeySignal.Escape);
+            kept.Add(vk);
+            return true;
+        }
 
         // The key was down all along and goes down again: its up got lost, and with it the end of that talk.
         if (held is not null && Part(held, vk)) End(now, to);
@@ -86,7 +105,7 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
         foreach (var talk in talks)
         {
             if (!Pressed(talk, vk, now)) continue;
-            (held, heldAt) = (talk, now);
+            (held, heldAt, copilotMods) = (talk, now, false);
             to.Add(KeySignal.TalkDown);
             if (talk.NeedsMask) to.Add(KeySignal.Mask);
             if (talk.Swallow) kept.Add(vk);
@@ -127,6 +146,7 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
         if (key.Main != 0 && key.Main != vk) return false;
         if (key.Chord && (KeySpec.ModOf(vk) & key.Mods) == 0) return false;
         var mods = Mods.None;
+        var macro = true;
         foreach (var k in down.Keys.ToArray())
         {
             if (k == vk && !key.Chord) continue;
@@ -135,9 +155,11 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
             var mod = KeySpec.ModOf(k);
             if (mod == Mods.None) return false;
             mods |= mod;
+            macro &= now - down[k] <= MacroMs;
         }
-        // The Copilot key is Win+Shift+F23.
-        return key.Copilot ? mods is Mods.None or (Mods.Win | Mods.Shift) : mods == key.Mods;
+        // The Copilot key is Win+Shift+F23. Made into a right Ctrl by Windows or a tool, it can still press Win and Shift first.
+        const Mods copilot = Mods.Win | Mods.Shift;
+        return key.Copilot ? mods is Mods.None or copilot : mods == key.Mods || key.Main == RightCtrl && key.Mods == Mods.None && mods == copilot && macro;
     }
 
     /// <summary>A mouse button or the wheel, outside Cue's own windows.</summary>
@@ -154,7 +176,10 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
         {
             var mods = Mods.None;
             foreach (var k in down.Keys) if (isDown(k)) mods |= KeySpec.ModOf(k);
-            var gone = key.Swallow ? !key.Copilot && (mods & key.Mods) != key.Mods : key.Chord ? (mods & key.Mods) != key.Mods : !isDown(key.Main);
+            // F23 is kept from Windows, but the Win and Shift that the Copilot key presses with it are not.
+            var both = (mods & (Mods.Win | Mods.Shift)) == (Mods.Win | Mods.Shift);
+            var gone = key.Copilot ? copilotMods && !both : key.Swallow || key.Chord ? (mods & key.Mods) != key.Mods : !isDown(key.Main);
+            copilotMods |= key.Copilot && both;
             if (gone || now - heldAt > LongestMs) End(now, to);
         }
         if (held is null && !recording)
