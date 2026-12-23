@@ -44,6 +44,8 @@ internal sealed class FakePc : IEyes, IHands, IShell
     public volatile TaskCompletionSource? Hold;
     public bool Deaf, EyesHang;
     public int Looks, Settles, Pictures;
+    /// <summary>Actions that were told to stop while they were held.</summary>
+    public int Stopped;
     public readonly ConcurrentQueue<(Step Step, ScreenState Seen)> Did = new();
     public readonly ConcurrentQueue<Step> Started = new();
     public IReadOnlyList<string> Apps { get; set; } = ["Spotify", "Google Chrome", "Notepad", "File Explorer", "Word", "Microsoft Teams", "Settings"];
@@ -63,7 +65,7 @@ internal sealed class FakePc : IEyes, IHands, IShell
     private async Task<StepResult> Act(Step step, ScreenState seen, CancellationToken ct)
     {
         Started.Enqueue(step);
-        if (Hold is { } h) { if (Deaf) await h.Task; else await h.Task.WaitAsync(ct); }
+        if (Hold is { } h) { if (Deaf) await h.Task; else try { await h.Task.WaitAsync(ct); } catch (OperationCanceledException) { Interlocked.Increment(ref Stopped); throw; } }
         ct.ThrowIfCancellationRequested();
         var result = OnStep?.Invoke(step, seen) ?? StepResult.Did("did " + step.GetType().Name.ToLowerInvariant());
         Did.Enqueue((step, seen));

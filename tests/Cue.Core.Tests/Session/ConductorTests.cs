@@ -174,6 +174,8 @@ public class ConductorTests
         await rig.Until(() => !rig.Conductor.Busy, stepMs: 0);
         Assert.Equal("Stopped.", rig.Stage.Now.Line);
         Assert.False(rig.Keys.Acting);
+        // The step that is under way hears of it too, a moment later.
+        await rig.Until(() => rig.Pc.Stopped == 1, "the click to be told", stepMs: 0);
         rig.Pc.Hold.TrySetResult();
         await Rig.Calm();
         Assert.Single(rig.Pc.Started);
