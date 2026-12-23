@@ -3,16 +3,27 @@ using System.Text.RegularExpressions;
 namespace Cue.Core.Language;
 
 /// <summary>What "open" may start without a question. A name on a mail or a page is chosen by whoever wrote it, so programs and scripts are looked at by place and kind.</summary>
-internal static partial class OpenRules
+public static partial class OpenRules
 {
     private static readonly HashSet<string> Programs = new(StringComparer.OrdinalIgnoreCase) { "exe", "msi", "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "com", "scr", "pif", "cpl", "application", "msp", "jar", "gadget" };
     private static readonly HashSet<string> Scripts = new(StringComparer.OrdinalIgnoreCase)
     {
         "bat", "cmd", "ps1", "psm1", "psd1", "ps1xml", "vbs", "vbe", "js", "jse", "ws", "wsf", "wsh", "hta", "reg", "inf", "scf", "msc", "chm", "hlp", "py", "pyw", "rb", "pl", "sh", "ahk", "au3", "lnk", "url", "iso", "img", "vhd", "vhdx", "settingcontent-ms", "library-ms", "search-ms", "xll", "wll", "ppam", "xlam", "dll", "sys", "diagcab", "theme", "themepack", "rdp",
+        "appref-ms", "jnlp", "msu", "iqy", "oqy", "rqy", "slk", "wsc", "sct", "shb", "shs", "xbap", "pyz", "pyzw", "mde", "accde", "ade", "adp", "website", "cdxml", "appcontent-ms", "desklink", "msh",
     };
     private static readonly HashSet<string> Macros = new(StringComparer.OrdinalIgnoreCase) { "docm", "dotm", "xlsm", "xltm", "xlsb", "pptm", "potm", "ppsm", "sldm", "one", "onepkg" };
 
-    public static Verdict Check(string what, ScreenState seen, string request)
+    /// <summary>Programs that belong to Windows or that everybody has.</summary>
+    private static readonly HashSet<string> Own = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "notepad.exe", "calc.exe", "mspaint.exe", "explorer.exe", "taskmgr.exe", "snippingtool.exe", "write.exe", "charmap.exe", "magnify.exe", "osk.exe", "control.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "wt.exe",
+        "chrome.exe", "msedge.exe", "firefox.exe", "winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe", "onenote.exe", "spotify.exe", "slack.exe", "discord.exe", "teams.exe", "zoom.exe", "code.exe", "vlc.exe",
+    };
+
+    /// <summary>What Windows does with a file of this name: it runs it. For places that find a file by themselves.</summary>
+    public static bool Runs(string path) => Kind(path) is var (program, script) && (program || script);
+
+    internal static Verdict Check(string what, Given given, string request)
     {
         var text = what.Trim();
         var shown = Clean.Shown(text, 500);
@@ -22,9 +33,9 @@ internal static partial class OpenRules
         {
             switch (s.Groups[1].Value.ToLowerInvariant())
             {
-                case "http" or "https": return AddressRules.Check(text, seen, request);
+                case "http" or "https": return AddressRules.Check(text, given, request);
                 case "settings" or "ms-settings" or "ms-clock" or "ms-photos" or "ms-windows-store" or "spotify" or "steam" or "calculator" or "outlookcal" or "ms-screenclip" or "ms-screensketch" or "microsoft-edge" or "notion" or "obsidian" or "slack" or "discord" or "zoommtg" or "msteams" or "whatsapp":
-                    return NestedWeb().Match(text) is { Success: true } inner ? AddressRules.Check(inner.Value, seen, request) : Verdict.Allow;
+                    return NestedWeb().Match(text) is { Success: true } inner ? AddressRules.Check(inner.Value, given, request) : Verdict.Allow;
                 case "mailto" or "tel" or "sms": return new(Ruling.Ask, "Open this contact link?", shown);
                 case "file": text = text[5..].TrimStart('/'); break;
                 case "shell" when text.Contains("startup", StringComparison.OrdinalIgnoreCase) is false: return Verdict.Allow;
@@ -46,13 +57,16 @@ internal static partial class OpenRules
         if (Launcher().IsMatch(text)) return ShellRules.Refuse(text) is { } why ? new(Ruling.Refuse, why, shown) : new(Ruling.Ask, "Start this command?", shown);
         if (!path)
         {
-            if (Kind(text).Scripts) return new(Ruling.Ask, $"Run {Clean.Line(text, 60)}?", shown);
-            return SiteName().IsMatch(text) && !text.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? AddressRules.Check(text, seen, request) : Verdict.Allow;
+            var kind = Kind(text);
+            // A bare name is looked for on the whole PC, so setup.exe would be found among the downloads.
+            if (kind.Scripts || kind.Programs && !Own.Contains(text) && !text.EndsWith(".com", StringComparison.OrdinalIgnoreCase)) return new(Ruling.Ask, $"Run {Clean.Line(text, 60)}?", shown);
+            return SiteName().IsMatch(text) && !text.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? AddressRules.Check(text, given, request) : Verdict.Allow;
         }
 
         var (program, script) = Kind(text);
         var name = text.TrimEnd('\\', '/', ' ', '.').Split('\\', '/')[^1];
         if (script) return new(Ruling.Ask, $"Run the script {Clean.Line(name, 60)}?", shown);
+        if (program && Remover().IsMatch(name)) return new(Ruling.Ask, $"Start {Clean.Line(name, 60)}? It installs or removes programs.", shown);
         if (program && !Installed().IsMatch(text.Replace('/', '\\'))) return new(Ruling.Ask, Loose(text) ? $"Start {Clean.Line(name, 60)}? It is a program from a download." : $"Start the program {Clean.Line(name, 60)}?", shown);
         if (Macros.Contains(Extension(text)) && Loose(text)) return new(Ruling.Ask, $"Open {Clean.Line(name, 60)}? It is a download that can hold macros.", shown);
         return Verdict.Allow;
@@ -78,6 +92,7 @@ internal static partial class OpenRules
 
     private static bool Loose(string text) => LooseFolder().IsMatch(text.Replace('/', '\\'));
 
+    [GeneratedRegex(@"^(?:un(?:ins|install|setup)|setup|install|remove|update)\w*(?:[ ._-].*)?\.\w+$|uninst", RegexOptions.IgnoreCase)] private static partial Regex Remover();
     [GeneratedRegex(@"^[a-z]:(?:[\\/]|$)", RegexOptions.IgnoreCase)] private static partial Regex Drive();
     [GeneratedRegex(@"^(?:\\\\|//)([^\\/]+)")] private static partial Regex Network();
     [GeneratedRegex(@"^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|127\.)|\.(?:local|lan|home|internal)$", RegexOptions.IgnoreCase)] private static partial Regex HomeAddress();

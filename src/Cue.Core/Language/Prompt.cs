@@ -163,9 +163,10 @@ public sealed class Prompt : IPrompt
             // For tabs and rows only the chosen one is news.
             if (c.On is { } on && (on || c.Role is "checkbox" or "switch" or "button")) sb.Append(on ? " (on)" : " (off)");
             if (c.Focused) sb.Append(" (focused)");
-            if (c.Role != "password" && c.Value is { } value)
+            if (!Surface.Password(c) && c.Value is { } value)
             {
-                var v = Clean.Line(value, 60);
+                // "Show password" turns the field into an ordinary one, and card numbers never were anything else.
+                var v = Surface.Sensitive(c) && value.Length > 0 ? "(filled in)" : Clean.Line(value, 60);
                 if (v.Length == 0) { if (c.IsField) sb.Append(" (empty)"); }
                 else if (v != label) sb.Append(" = \"").Append(v.Replace('"', '\'')).Append('"');
             }

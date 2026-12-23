@@ -167,7 +167,7 @@ public sealed class Shell : IShell, IDisposable
             var folder = Path.GetDirectoryName(path);
             var name = Path.GetFileName(path);
             if (folder is null || name.Length == 0 || name.IndexOfAny(['*', '?']) >= 0 || !Directory.Exists(folder)) return [];
-            return Directory.EnumerateFileSystemEntries(folder, name + ".*").Take(20).ToList();
+            return Directory.EnumerateFileSystemEntries(folder, name + ".*").Where(f => !Core.Language.OpenRules.Runs(f)).Take(20).ToList(); // a program is only started by its full name
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return []; }
     }
@@ -178,7 +178,7 @@ public sealed class Shell : IShell, IDisposable
         var now = DateTime.Now;
         var found = await Finder.SearchAsync(name, now, ct);
         var same = found.Hits.Where(h => !h.IsFolder && h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (same.Count == 0 && found is { Note: "", Hits.Count: 1 }) same = [.. found.Hits];
+        if (same.Count == 0 && found is { Note: "", Hits.Count: 1 } && !Core.Language.OpenRules.Runs(found.Hits[0].Path)) same = [.. found.Hits];
         if (same.Count == 1) return await Launcher.PathAsync(same[0].Path, ct);
         if (found.Hits.Count == 0) return null;
         return new(false, same.Count > 1 ? $"there are {same.Count} files called {Words.Short(name, 50)}" : $"no file is called exactly {Words.Short(name, 50)}", FindRank.Text(same.Count > 1 ? new(same, "") : found, now));

@@ -63,8 +63,12 @@ Lines from Claude run while Claude is still writing. A turn that ends with a ste
 - Text from the screen reaches Claude as marked data. Whatever Claude answers can only be one of the steps, and `Safety` judges each step right before it runs, in code.
 - Claude Code reads a file into the conversation when a message contains `@path`, and Cue's messages contain the screen. Two locks, each tested alone, stop that: a switch in `ClaudeEnvironment` and rules that deny reading (`docs/MEASUREMENTS.md`).
 - Claude Code runs without tools of its own except web search and page reading, without the owner's MCP servers, hooks, settings and `CLAUDE.md`.
-- A yes from the owner holds for exactly what was shown, on the same page, once.
-- A fact is only remembered when the owner asked for it or said most of its words.
+- A yes from the owner holds for exactly what was shown, on the same page, once. A spoken yes only counts when the owner began to talk after the question was there.
+- A button called "Yes", "OK" or "Continue" says nothing, so the words of its window decide. `Safety.NeedsText` tells the runner when they have to be read (about a tenth of a second).
+- `Safety` keeps what Claude was given for the request (windows, files, command output, the clipboard, facts). An address, or text typed into an unknown page, that repeats some of it is refused or asked about.
+- PowerShell runs without a question only when `ShellReader` can read every part of it and every command in it only looks.
+- A password manager in front, or the browser's own list of passwords, is never shown to Claude. A bank's page is: the owner asks about it, and "Confirm" there is always a question.
+- The two long lists in `SafetyTableTests` are the balance: daily steps that must pass in silence, and risky ones that must not. A new rule needs a row in each.
 
 ## Rules for the code
 

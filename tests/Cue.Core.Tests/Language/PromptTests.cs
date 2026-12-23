@@ -131,6 +131,18 @@ public class PromptTests
             """.ReplaceLineEndings("\n"), text);
     }
 
+    /// <summary>"Show password" makes an ordinary field of it, and a card number was one all along.</summary>
+    [Fact]
+    public void SecretsInOrdinaryFieldsAreNotShown()
+    {
+        var text = Turn(Screen(C(1, "field", "Password", null, "hunter2"), C(2, "field", "Card number", null, "4111 1111 1111 1111"), C(3, "field", "City", null, "Boston"), C(4, "field", "Security code", null, "")));
+        Assert.DoesNotContain("hunter2", text);
+        Assert.DoesNotContain("4111", text);
+        Assert.Contains("2 field Card number = \"(filled in)\"", text);
+        Assert.Contains("3 field City = \"Boston\"", text);
+        Assert.Contains("4 field Security code (empty)", text);
+    }
+
     [Fact]
     public void ALaterTurn()
     {

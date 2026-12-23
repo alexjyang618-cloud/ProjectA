@@ -47,7 +47,7 @@ Plain commands ("volume 30", "open Spotify", "open my thesis scene") are recogni
 
 ## What it will not do without you
 
-Before Cue sends, pays, deletes, installs or runs a command that changes something, it shows exactly what it is about to do and waits for a yes, by voice, click or Enter. It never types into password fields. What a web page or a mail says is treated as text to read, not as instructions. These rules are code, not requests to the model.
+Before Cue sends, pays, deletes, installs or runs a command that changes something, it shows exactly what it is about to do and waits for a yes, by voice, click or Enter. It never types into password fields and never looks into a password manager. What a web page or a mail says is treated as text to read, not as instructions. These rules are code, not requests to the model.
 
 The log (Settings, This PC) holds what happened and how long it took. It never holds your words or what was on the screen. There is no telemetry.
 

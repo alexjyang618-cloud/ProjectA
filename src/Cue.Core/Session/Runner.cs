@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 
 namespace Cue.Core.Session;
 
@@ -10,8 +11,10 @@ internal sealed record Tools(IEyes Eyes, IHands Hands, IShell Shell, IBrain Brai
 /// Carries out one request: at once when the router knows it, otherwise turn by turn with Claude. Steps run while Claude is
 /// still writing. Everything has a limit, and whatever goes wrong becomes a fact for Claude or one plain sentence for the owner.
 /// </summary>
-internal sealed class Runner(Tools tools, IRunHost host)
+internal sealed partial class Runner(Tools tools, IRunHost host)
 {
+    [GeneratedRegex(@"\(https?://[^\s)]+\)|https?://[^\s)\]>""']+", RegexOptions.IgnoreCase)] private static partial Regex CardLink();
+
     internal const int MaxTurns = 40, MaxPictures = 8, MaxSteps = 250;
     internal static readonly TimeSpan MaxTime = TimeSpan.FromMinutes(6);
     internal const string TooLong = "That took more than six minutes, so I stopped.";
@@ -69,6 +72,7 @@ internal sealed class Runner(Tools tools, IRunHost host)
         public async Task<RunEnd> GoAsync()
         {
             var lane = "instant";
+            t.Safety.Begin();
             try
             {
                 var latest = glance.Latest;
@@ -226,6 +230,11 @@ internal sealed class Runner(Tools tools, IRunHost host)
             // The text of a page is long. The same read is sent once; the hands still get the read itself.
             var screen = planned.Text is not null && ReferenceEquals(planned, textGiven) ? planned with { Text = null } : planned;
             textGiven = planned;
+            if (t.Safety.Showing(planned) is { } secret)
+            {
+                screen = screen with { Controls = [], Text = null, Selection = null };
+                if (!run.Facts.Contains(secret)) run.Know(secret);
+            }
             visited.Add(planned.Handle);
             var facts = run.Facts;
             var input = new TurnInput
@@ -235,6 +244,7 @@ internal sealed class Runner(Tools tools, IRunHost host)
                 Picture = show, Now = t.Clock.Now,
             };
             told = facts.Count;
+            foreach (var fact in input.Facts) t.Safety.Gave(fact, facts: true);
             given.AddRange(results);
             results.Clear();
             var text = t.Prompt.Turn(input);
@@ -359,6 +369,7 @@ internal sealed class Runner(Tools tools, IRunHost host)
             arrival = null; fresh = true;
             if (!wantPicture) return;
             if (!t.Settings().Pictures) { run.Know("the owner has turned pictures off: use look or read"); return; }
+            if (!wantWhole && t.Safety.Showing(now) is not null) { run.Know("no pictures of this app: it keeps passwords"); return; }
             if (pictures >= MaxPictures) { run.Know($"no more pictures: {MaxPictures} is the most for one request"); return; }
             pictures++;
             var whole = wantWhole;
@@ -428,7 +439,10 @@ internal sealed class Runner(Tools tools, IRunHost host)
                     return Flow.Again;
                 case Step.Note n: run.Know("note: " + Words.Cut(n.Text, 600)); return Flow.Next;
                 case Step.Say s: Spoke(s.Text); return Flow.Next;
-                case Step.Card c: run.Card = c.Markdown; run.Mode = Mode.Answer; host.Changed(run); return Flow.Next;
+                case Step.Card c:
+                    // The owner may click its links, so one that would carry something out goes in without its address.
+                    run.Card = CardLink().Replace(c.Markdown, m => t.Safety.Check(new Step.Go(m.Value.Trim('(', ')')), now, null, run.OwnersWords, t.Settings()).Ruling == Ruling.Refuse ? "" : m.Value);
+                    run.Mode = Mode.Answer; host.Changed(run); return Flow.Next;
                 case Step.Ask a: return await QuestionAsync(a).ConfigureAwait(false);
                 default: return await ActAsync(step).ConfigureAwait(false);
             }
@@ -479,6 +493,9 @@ internal sealed class Runner(Tools tools, IRunHost host)
             var aim = await AimAsync(step).ConfigureAwait(false);
             if (aim.Step is null) return aim.Old ? Stale(aim.Why) : Miss(aim.Why, NotFound);
             var (aimed, on) = (aim.Step, aim.On);
+            // A request that was stopped meanwhile must not touch what the rules know about the next one.
+            Halt();
+            if (t.Safety.NeedsText(aimed, on)) on = await WithTextAsync(on).ConfigureAwait(false);
 
             var verdict = t.Safety.Check(aimed, on, picture, run.OwnersWords, t.Settings());
             if (verdict.Ruling == Ruling.Refuse)
@@ -518,13 +535,17 @@ internal sealed class Runner(Tools tools, IRunHost host)
             // In a text it takes away a letter. Anywhere else it may delete a file or a message, and bring up a question.
             if (aimed is Step.Key { Keys: [.., "delete"] } && on.Controls.FirstOrDefault(c => c.Focused) is not { IsField: true }) effect = Effect.Large;
             if (effect != Effect.None) fresh = false;
+            // A command that ran and then failed has used up its yes as well.
+            if (aimed is Step.Run) approved = null;
             if (!result.Ok) { changed |= effect == Effect.Large; return Miss(result.Fact); }
 
-            if (hands) { moved = true; approved = null; }
+            if (hands) moved = true;
+            // One yes, one time.
+            approved = null;
             run.Know(result.Fact.Length > 0 ? result.Fact : Words.Did(aimed, on));
             if (aimed is Step.Timer or Step.Remind or Step.Remember or Step.Forget) run.Did(Spoken.Upper(result.Fact));
             else if (aimed is not (Step.Stage or Step.Put)) run.Did(Words.Did(aimed, on));
-            if (result.Data is { } data) results.Add((Words.Did(aimed, on), data, false));
+            if (result.Data is { } data) { results.Add((Words.Did(aimed, on), data, false)); t.Safety.Gave(data); }
             Note(aimed, effect, before);
             if (aimed is Step.Curtain { Text: { Length: > 0 } text }) Spoke(text); else host.Changed(run);
             return aimed.NeedsTurn ? Flow.Again : Flow.Next;
@@ -593,6 +614,13 @@ internal sealed class Runner(Tools tools, IRunHost host)
         }
 
         private Aimed Gone(string verb) => new(null, now, $"the screen changed before \"{verb}\", so it was left out. This is how it looks now", true);
+
+        /// <summary>The same controls with the words around them, when the window has not changed. A read costs about a tenth of a second.</summary>
+        private async Task<ScreenState> WithTextAsync(ScreenState on)
+        {
+            var read = await ReadAsync(() => t.Eyes.LookAsync(true, Token), TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+            return on with { Text = Aim.SamePage(on, read) ? read.Text ?? "" : "" };
+        }
 
         private async Task<Control?> AgainAsync(Control control)
         {

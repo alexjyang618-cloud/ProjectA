@@ -53,7 +53,7 @@ internal sealed class FakePc : IEyes, IHands, IShell
     private async Task<ScreenState> Read(bool text, CancellationToken ct)
     {
         if (EyesHang) await new TaskCompletionSource().Task.WaitAsync(ct);
-        return Screen with { Text = text ? "the words of the page" : null };
+        return Screen with { Text = text ? Screen.Text ?? "the words of the page" : null };
     }
     public Task<Picture?> SeeAsync(bool whole, CancellationToken ct) { Interlocked.Increment(ref Pictures); return Task.FromResult<Picture?>(new Picture([1, 2, 3], 640, 400, new Box(0, 0, 1920, 1200), whole)); }
 
@@ -161,8 +161,14 @@ internal sealed class FakeBrain(FakePrompt prompt) : IBrain
 internal sealed class FakeSafety : ISafety
 {
     public Func<Step, ScreenState, string, Verdict>? Rule;
+    /// <summary>The real rules instead of the pretended ones.</summary>
+    public Cue.Core.Language.Safety? Real;
     public readonly ConcurrentQueue<Step> Checked = new();
-    public Verdict Check(Step step, ScreenState seen, Picture? picture, string request, Settings settings) { Checked.Enqueue(step); return Rule?.Invoke(step, seen, request) ?? Verdict.Allow; }
+    public Verdict Check(Step step, ScreenState seen, Picture? picture, string request, Settings settings) { Checked.Enqueue(step); return Real?.Check(step, seen, picture, request, settings) ?? Rule?.Invoke(step, seen, request) ?? Verdict.Allow; }
+    public void Begin() => Real?.Begin();
+    public string? Showing(ScreenState seen) => Real?.Showing(seen);
+    public void Gave(string text, bool facts) => Real?.Gave(text, facts);
+    public bool NeedsText(Step step, ScreenState seen) => Real?.NeedsText(step, seen) ?? false;
 }
 
 internal sealed class FakePolicy : ITierPolicy

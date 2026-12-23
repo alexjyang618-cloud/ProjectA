@@ -47,6 +47,8 @@ public sealed class Conductor : IRunHost, IDisposable
         public string Heard = "";
         public ITimer? Cap;
         public Task Guess = Task.CompletedTask;
+        /// <summary>The question that was open when the owner began to talk.</summary>
+        public Question? Asked;
         public readonly HashSet<Tier> Warmed = [];
     }
 
@@ -241,7 +243,7 @@ public sealed class Conductor : IRunHost, IDisposable
             return;
         }
         active?.Run.Gate.Pause();
-        var l = listen = new Listen(false, new Glance(eyes, time));
+        var l = listen = new Listen(false, new Glance(eyes, time)) { Asked = active?.Question };
         hide?.Dispose();
         ShowListening(l);
         mic.Run(() => ears.Start(false), _ => box.Post(() => Deaf(l)));
@@ -342,21 +344,24 @@ public sealed class Conductor : IRunHost, IDisposable
         if (listen != l) return;
         listen = null;
         l.Cap?.Dispose();
-        Heard(words.Trim(), l.HandsFree, l.Glance, l.Touched);
+        Heard(words.Trim(), l.HandsFree, l.Glance, l.Touched, l);
     }
 
     // ---- what the words mean ---------------------------------------------------------------------------------------
 
     /// <summary>The new request, when the words start one.</summary>
-    private Active? Heard(string words, bool handsFree, Glance? glance, bool touched)
+    private Active? Heard(string words, bool handsFree, Glance? glance, bool touched, Listen? spoken = null)
     {
         if (closed || words.Length == 0 || !words.Any(char.IsLetterOrDigit)) { glance?.Dispose(); Back(touched); return null; }
         parked = null;
         if (active is { } a)
         {
-            if (a.Question is { } q && AnswerTo(q, words) is { } answer)
+            // It came up while the owner was already talking: a yes to something they had not seen is none, so it stays open.
+            var unseen = spoken is not null && spoken.Asked != a.Question;
+            if (a.Question is { } q && AnswerTo(q, words) is { } answer && (q.YesNo || !unseen))
             {
                 glance?.Dispose();
+                if (unseen) { Render(Current(a)); a.Run.Gate.Resume(); return null; }
                 q.Answer.TrySetResult(answer);
                 a.Question = null;
                 Render(a.Run.Show() with { Mode = Mode.Thinking });

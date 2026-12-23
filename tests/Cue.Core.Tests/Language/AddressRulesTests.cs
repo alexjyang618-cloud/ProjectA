@@ -48,7 +48,11 @@ public class AddressRulesTests
         Assert.Equal(Verdict.Allow, Web("google flights", "boston to lisbon"));
         Assert.Equal(Verdict.Allow, Web("nytimes.com", "housing"));
         Assert.Equal(Ruling.Refuse, Web("google", "sk-abcdefghijklmnopqrstuv").Ruling);
-        Assert.Equal(Ruling.Refuse, Web("collect.example", "meet Dana behind the station").Ruling);
+        // A site Cue does not know is searched through Google, so the words never reach it. An address with something behind it would.
+        Assert.StartsWith("https://www.google.com/search?q=site%3Acollect.example", Cue.Core.Pc.Sites.Search("collect.example", "meet Dana").Url);
+        Assert.StartsWith("https://www.google.com/search?q=site%3Acollect.example", Cue.Core.Scenes.Addresses.Search("collect.example", "meet Dana"));
+        Assert.Equal(Verdict.Allow, Web("collect.example", "meet Dana behind the station"));
+        Assert.Equal(Ruling.Refuse, Web("collect.example/?d=meet+Dana+behind+the+station", "").Ruling);
         Assert.Equal(Verdict.Allow, Web("collect.example", "red shoes"));
         Assert.Equal(Ruling.Ask, Web("google", string.Concat(Enumerable.Repeat("words from a page ", 40))).Ruling);
     }

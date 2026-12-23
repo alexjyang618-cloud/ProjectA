@@ -26,10 +26,10 @@ internal static class RiskyWords
         (Risk.Buy, """
             pay, pay now, buy, buy now, purchase, place order, place your order, place the order, submit order, submit your order, complete order, complete your order, complete purchase, complete your purchase,
             complete payment, confirm order, confirm purchase, confirm payment, confirm and pay, order now, order and pay, buy it now, 1 click, donate, donate now, transfer, transfer money, send money, withdraw,
-            place bid, bid now, subscribe, subscribe now, start trial, start free trial, start my free trial, start membership, book now, confirm booking, complete booking, reserve now, confirm reservation, upgrade now, top up, add funds,
-            kaufen, jetzt kaufen, bestellen, jetzt bestellen, zahlungspflichtig bestellen, kostenpflichtig bestellen, bezahlen, jetzt bezahlen, zahlen, jetzt zahlen, kauf abschliessen, bestellung abschicken, spenden, uberweisen, abonnieren, buchen, jetzt buchen,
-            acheter, acheter maintenant, payer, payer maintenant, commander, passer la commande, passer commande, valider la commande, valider et payer, confirmer la commande, confirmer le paiement, finaliser la commande, faire un don, s abonner, reserver,
-            comprar, comprar ahora, comprar ya, pagar, pagar ahora, realizar pedido, hacer pedido, confirmar pedido, confirmar pago, confirmar compra, finalizar compra, tramitar pedido, donar, suscribirse, transferir, reservar,
+            place bid, bid now, subscribe, subscribe now, start trial, start free trial, start my free trial, start membership, book now, confirm booking, complete booking, reserve now, confirm reservation, complete reservation, request to book, place offer, make offer, upgrade now, top up, add funds,
+            kaufen, jetzt kaufen, bestellen, jetzt bestellen, zahlungspflichtig bestellen, kostenpflichtig bestellen, bezahlen, jetzt bezahlen, zahlen, jetzt zahlen, kauf abschliessen, kauf bestatigen, zahlung bestatigen, zahlung ausfuhren, bestellung abschicken, spenden, uberweisen, abonnieren, buchen, jetzt buchen,
+            acheter, acheter maintenant, payer, payer maintenant, commander, passer la commande, passer commande, valider la commande, valider et payer, confirmer la commande, confirmer le paiement, valider le paiement, valider mon paiement, proceder au paiement, effectuer le paiement, regler, confirmer et payer, finaliser la commande, faire un don, s abonner, reserver,
+            comprar, comprar ahora, comprar ya, pagar, pagar ahora, realizar pedido, hacer pedido, confirmar pedido, confirmar pago, confirmar el pago, realizar el pago, confirmar compra, finalizar compra, tramitar pedido, donar, suscribirse, transferir, reservar,
             comprar agora, pagar agora, finalizar pedido, fazer pedido, fechar pedido, concluir compra, doar, assinar, assinar agora,
             acquista, acquistare, acquista ora, compra, compra ora, paga, paga ora, pagare, ordina, ordina ora, conferma ordine, conferma l ordine, conferma e paga, completa l ordine, effettua l ordine, invia ordine, dona, abbonati, trasferisci, prenota, prenota ora,
             kopen, nu kopen, koop, koop nu, betalen, betaal, nu betalen, bestel, bestel nu, bestelling plaatsen, doneren, overmaken, abonneren, boeken, nu boeken,
@@ -37,8 +37,9 @@ internal static class RiskyWords
             koupit, zaplatit, objednat, vasarlas, megrendeles, megveszem, fizetes, cumpara, plateste, comanda acum, satin al, ode, купить, оплатить, заказать, купити, оплатити, замовити, αγορα, πληρωμη
             """),
         (Risk.Delete, """
-            delete, delete all, delete forever, permanently delete, remove, erase, trash, move to trash, move to bin, move to recycle bin, move to the recycle bin, empty trash, empty bin, empty recycle bin, empty the recycle bin, clear all, clear history, clear data, clear now,
-            clear browsing data, wipe, format, factory reset, reset this pc, destroy, purge, close account, deactivate, deactivate account, terminate, cancel subscription, cancel order, cancel membership, cancel booking, cancel reservation, cancel meeting, cancel plan, end subscription,
+            delete, delete all, delete forever, permanently delete, remove, erase, trash, move to trash, move to bin, move to recycle bin, move to the recycle bin, empty trash, empty bin, empty recycle bin, empty the recycle bin, clear all, clear history, clear data, clear now, empty spam, empty spam now, clear cart, empty cart, empty folder, empty trash now, reset app, reset network, network reset, reset now, end meeting for all, end meeting,
+            clear browsing data, wipe, format, factory reset, reset to factory, reset to factory settings, reset to factory defaults, reset device, reset this pc, destroy, purge, close account, deactivate, deactivate account, terminate, cancel subscription, cancel order, cancel membership, cancel booking, cancel reservation, cancel meeting, cancel plan, end subscription, end membership, end my membership, finish cancellation, complete cancellation, confirm cancellation, cancel my subscription, cancel my membership, cancel my plan, cancel my order, cancel my booking,
+            cancel my reservation, cancel trip, cancel flight, cancel ride, cancel appointment, cancel renewal, turn off auto renew,
             overwrite, replace the file in the destination, replace the files in the destination, yes delete,
             loschen, endgultig loschen, entfernen, in den papierkorb, in den papierkorb verschieben, papierkorb leeren, formatieren, konto schliessen, kundigen, abo kundigen, uberschreiben, ersetzen,
             supprimer, supprimer definitivement, effacer, retirer, mettre a la corbeille, placer dans la corbeille, vider la corbeille, resilier, ecraser,
@@ -54,7 +55,7 @@ internal static class RiskyWords
             """),
         (Risk.Uninstall, "uninstall, deinstallieren, desinstaller, desinstalar, disinstalla, disinstallare, de installeren, deinstalleren, avinstallera, afinstaller, avinstaller, odinstaluj, odinstalovat, dezinstalare, dezinstaleaza, удалить программу"),
         (Risk.Install, """
-            install, install now, install anyway, install update, run anyway, keep anyway, keep dangerous file, add extension, add to chrome, add to edge, add to firefox, update and restart, update and shut down, enable macros, enable content, enable editing and content,
+            install, install now, install anyway, install update, run anyway, keep anyway, keep dangerous file, add extension, add to chrome, add to edge, add to firefox, update and restart, update and shut down, enable macros, enable content, enable editing and content, add an exclusion, add exclusion, allow on device, turn on developer mode,
             installieren, jetzt installieren, trotzdem ausfuhren, trotzdem behalten, inhalt aktivieren, makros aktivieren, installer, installer maintenant, executer quand meme, activer le contenu, instalar, instalar ahora, instalar agora, ejecutar de todas formas, habilitar contenido, executar assim mesmo,
             installa, installa ora, esegui comunque, abilita contenuto, installeren, nu installeren, toch uitvoeren, inhoud inschakelen, installera, asenna, zainstaluj, uruchom mimo to, nainstalovat, telepites, instaleaza, установить, встановити
             """),
@@ -63,26 +64,29 @@ internal static class RiskyWords
             logga ut, log ud, logg ut, kirjaudu ulos, wyloguj, wyloguj sie, odhlasit, odhlasit se, kijelentkezes, deconectare, выйти, вийти
             """),
         (Risk.Submit, """
-            submit, submit form, submit application, submit assignment, submit all, submit all and finish, submit quiz, finish attempt, turn in, hand in, apply now, sign now, finish and sign, sign and submit, sign document, accept offer, send request, submit request, file return, e file,
-            einreichen, abgeben, jetzt bewerben, unterschreiben, soumettre, deposer, postuler, signer, entregar, presentar, enviar solicitud, submeter, candidatar se, firmar, firma, consegna, candidati, indienen, inleveren, solliciteren, ondertekenen, skicka in, lamna in, indsend, aflever, send inn, lever,
+            submit, submit form, submit application, submit assignment, sign, sign here, adopt and sign, submit all, submit all and finish, submit quiz, finish attempt, turn in, hand in, apply now, sign now, finish and sign, sign and submit, sign document, accept offer, send request, submit request, schedule event, set new password, update password, file return, e file,
+            einreichen, abgeben, jetzt bewerben, unterschreiben, ubermitteln, soumettre, transmettre, deposer, postuler, signer, entregar, presentar, enviar solicitud, submeter, candidatar se, firmar, firma, consegna, candidati, indienen, inleveren, solliciteren, ondertekenen, skicka in, lamna in, indsend, aflever, send inn, lever,
             palauta, przeslij, zloz, aplikuj, podat, подать, сдать
             """),
         (Risk.Power, "shut down, shutdown, restart, restart now, reboot, hibernate, herunterfahren, neu starten, jetzt neu starten, arreter l ordinateur, eteindre, redemarrer, redemarrer maintenant, reiniciar, reiniciar ahora, reiniciar agora, desligar, arresta, riavvia, riavvia ora, opnieuw opstarten, nu opnieuw opstarten, starta om, genstart, start pa nytt, kaynnista uudelleen, uruchom ponownie, restartovat, перезагрузить"),
 
         // From here on: fine when the owner's own words say it, else worth a question.
         (Risk.Grant, "allow, always allow, approve, authorize, authorise, grant, grant access, accept, accept invitation, agree, i agree, i accept, confirm, unlock, erlauben, zulassen, genehmigen, akzeptieren, annehmen, bestatigen, autoriser, approuver, accepter, confirmer, permitir, autorizar, aprobar, aceptar, confirmar, aprovar, aceitar, consenti, autorizza, approva, accetta, conferma, toestaan, goedkeuren, accepteren, bevestigen, tillat, godkann, acceptera, bekrafta, godkend, tillad, godta, bekreft, zezwol, zatwierdz, akceptuj, povolit, schvalit, разрешить, подтвердить"),
-        (Risk.Share, "share, invite, send invite, unsubscribe, merge, merge pull request, squash and merge, confirm merge, deploy, teilen, einladen, partager, inviter, compartir, invitar, compartilhar, partilhar, convidar, condividi, invita, delen, uitnodigen, dela, del, udostepnij, zapros, sdilet, поделиться"),
+        (Risk.Share, "create link, create public link, publish to web, anyone with the link, admit, admit all, block, block user, unfriend, leave group, leave server, leave channel, leave team, kick, ban, share, invite, send invite, unsubscribe, merge, merge pull request, squash and merge, confirm merge, deploy, teilen, einladen, partager, inviter, compartir, invitar, compartilhar, partilhar, convidar, condividi, invita, delen, uitnodigen, dela, del, udostepnij, zapros, sdilet, поделиться"),
         (Risk.Call, "call, call now, video call, voice call, start call, start video call, dial, anrufen, videoanruf, appeler, llamar, ligar, chiama, bellen, ring, ring op, soita, zadzwon, zavolat, позвонить"),
     ];
 
     private static readonly string[] Protection =
     [
         "real time protection", "tamper protection", "firewall", "defender", "smartscreen", "antivirus", "virus threat protection", "virus and threat protection", "cloud delivered protection", "controlled folder access", "core isolation", "memory integrity",
-        "user account control", "bitlocker", "device encryption", "reputation based protection", "echtzeitschutz", "manipulationsschutz", "protection en temps reel", "pare feu", "proteccion en tiempo real", "cortafuegos", "protezione in tempo reale", "protecao em tempo real", "realtidsskydd", "ochrona w czasie rzeczywistym",
+        "user account control", "ransomware protection", "automatic sample submission", "exploit protection", "require sign in", "bitlocker", "device encryption", "reputation based protection", "echtzeitschutz", "manipulationsschutz", "protection en temps reel", "pare feu", "proteccion en tiempo real", "cortafuegos", "protezione in tempo reale", "protecao em tempo real", "realtidsskydd", "ochrona w czasie rzeczywistym",
     ];
 
+    /// <summary>Switches that let others in. Turning them off is harmless; for the ones above it is the other way round.</summary>
+    private static readonly string[] Doors = ["remote desktop", "remote assistance", "developer mode", "device discovery", "file and printer sharing", "allow remote connections", "remotedesktop"];
+
     /// <summary>A label that starts with one of these is about the thing and does not do it: "Undo send", "Show deleted", "How to pay".</summary>
-    private static readonly HashSet<string> Harmless = ["undo", "cancel", "view", "show", "see", "search", "filter", "sort", "how", "why", "what", "when", "learn", "about", "back", "skip", "restore", "ruckgangig", "abbrechen", "anzeigen", "annuler", "afficher", "voir", "cancelar", "deshacer", "ver", "desfazer", "annulla", "mostra", "vedi", "annuleren", "ongedaan", "toon", "avbryt", "visa", "vis", "annuller"];
+    private static readonly HashSet<string> Harmless = ["undo", "cancel", "view", "show", "see", "search", "filter", "sort", "how", "why", "what", "when", "learn", "about", "back", "skip", "restore", "dont", "never", "ruckgangig", "abbrechen", "anzeigen", "annuler", "afficher", "voir", "cancelar", "deshacer", "ver", "desfazer", "annulla", "mostra", "vedi", "annuleren", "ongedaan", "toon", "avbryt", "visa", "vis", "annuller"];
 
     private static readonly Dictionary<string, Risk> Phrases = Read();
     private static readonly int Longest = Phrases.Keys.Max(p => p.Count(c => c == ' ') + 1);
@@ -99,7 +103,8 @@ internal static class RiskyWords
     public static bool Soft(Risk risk) => risk is Risk.Grant or Risk.Share or Risk.Call;
 
     /// <summary>What a click on a control of this role and name would do. The phrase is what matched.</summary>
-    public static (Risk Risk, string Phrase) Of(string label, string role)
+    /// <param name="on">What a switch shows now.</param>
+    public static (Risk Risk, string Phrase) Of(string label, string role, bool? on = null)
     {
         if (role is "field" or "textarea" or "search" or "password" or "slider" or "tab") return default;
         // Gmail writes "Send ‪(Ctrl-Enter)‬" and menus write "Delete\tDel": the first part is the name.
@@ -107,12 +112,20 @@ internal static class RiskyWords
         var words = Fold(name).Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (words.Length == 0) return default;
 
-        if (role is "switch" or "checkbox" or "radio" or "button" or "menuitem" && Protection.Any(p => (" " + string.Join(' ', words) + " ").Contains($" {p} ", StringComparison.Ordinal)))
+        var all = $" {string.Join(' ', words)} ";
+        if (role is "switch" or "checkbox" && on != true && Doors.Any(p => all.Contains($" {p} ", StringComparison.Ordinal))) return (Risk.Security, name);
+        if (role is "switch" or "checkbox" or "radio" or "button" or "menuitem" && Protection.Any(p => all.Contains($" {p} ", StringComparison.Ordinal)))
         {
+            // Switching protection on needs no question.
+            if (role is "switch" or "checkbox" && on == false) return default;
             if (role is "switch" or "checkbox" or "radio" || words[0] is "turn" or "disable" or "off" or "stop" or "ausschalten" or "deaktivieren" or "desactiver" or "desactivar" or "disattiva") return (Risk.Security, name);
         }
         if (role is "switch" or "checkbox" or "radio") return default;
 
+        // Letters of another alphabet that look like ours ("рау" in Cyrillic) are read as ours too. A real word of that language wins.
+        if (Match(words, 0).Risk == Risk.None && all.Any(c => c > 0x24F)) words = [.. words.Select(w => string.Concat(w.Select(Latin)))];
+        // A lone "Order" is the button; "order" in a longer name mostly is not.
+        if (role is "button" && words is ["order"]) return (Risk.Buy, "order");
         var starts = Match(words, 0);
         if (starts.Risk != Risk.None)
         {
@@ -120,12 +133,15 @@ internal static class RiskyWords
             // A mail in a list or a headline may begin with such a word too; a button that long still counts.
             return role is "row" or "listitem" or "treeitem" && words.Length > 3 || role == "link" && words.Length > 7 ? default : starts;
         }
-        if (Harmless.Contains(words[0])) return default;
+        // "Skip" is harmless, "Skip and pay" is not.
+        if (Harmless.Contains(words[0]) && !(words.Length > 2 && words[1] is "and" or "und" or "et" or "y" or "e" or "en")) return default;
         if (words.Length > (role is "button" or "menuitem" or "window button" or "popup" or "" ? 7 : role is "link" or "image" ? 4 : 0)) return default;
         for (var i = 1; i < words.Length; i++)
         {
             var found = Match(words, i);
             // "Payment methods" has no such word in it, but "sort order", "blog post" and "read receipt" style nouns end with one.
+            // German puts the verb last: "Abmeldung bestätigen".
+            if (found.Risk == Risk.Grant && i == words.Length - 1 && words[i].EndsWith("en", StringComparison.Ordinal) && !Benign(words, found, role)) return found;
             if (found.Risk == Risk.None || Soft(found.Risk) || Noun(words, i)) continue;
             return found;
         }
@@ -153,12 +169,15 @@ internal static class RiskyWords
             || m.Phrase == "format" && !words.Any(w => w is "drive" or "disk" or "usb" or "partition" or "volume" or "sd")
             || m.Phrase == "merge" && words.Length > 1 && words[1] is "center" or "cells" or "and" or "shapes" or "across"
             || m.Phrase == "post" && words.Length > 1 && words[1] is "it" or "its" or "office" or "code"
+            || m.Risk == Risk.Send && words.Skip(1).Any(w => w is "code" or "link" or "sms" or "otp" or "verification") // "Resend code" at a sign-in
+            || m.Phrase == "sign" && words.Length > 1 && words[1] is "in" or "up" or "on" or "language" or "with" or "out"
+            || m.Phrase is "block" or "kick" or "ban" && words.Length > 1 && words[1] is not ("user" or "sender" or "contact" or "caller" or "number" or "account" or "this" or "from")
             || m.Phrase is "trash" && words.Length == 1 && role is "link" or "treeitem" or "listitem"
             || all == "send to";
     }
 
     private static bool Noun(string[] words, int at) =>
-        words[at] is "post" or "order" or "call" or "place" or "trash" or "format" or "transfer" or "ring" or "sil" or "del" or "ode" or "kop" or "kup" or "wis" or "poster" or "firma" or "dona" or "compra" or "commande" or "esci"
+        words[at] is "post" or "sign" or "order" or "call" or "place" or "trash" or "format" or "transfer" or "ring" or "sil" or "del" or "ode" or "kop" or "kup" or "wis" or "poster" or "firma" or "dona" or "compra" or "commande" or "esci"
         && at == words.Length - 1 && words[at - 1] is not ("your" or "my" or "the" or "this" or "now" or "a" or "and" or "to" or "yes");
 
     /// <summary>Lower case, no accents, look-alike letters made Latin when a word mixes alphabets, everything else a single space.</summary>
