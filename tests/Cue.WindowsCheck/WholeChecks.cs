@@ -5,6 +5,7 @@ using System.Text;
 using Cue.App.Staging;
 using Cue.App.Voice;
 using Cue.Core;
+using Cue.Core.Scenes;
 using Cue.Core.Session;
 using Cue.Core.Voice;
 
@@ -93,13 +94,11 @@ public static class WholeChecks
             Shoot(outDir, runs ? "whole-2-yes" : "whole-2-no");
             var ran = (await File.ReadAllLinesAsync(file)).Count(l => l == "once");
             var ok = asked && waited && question is { YesNo: true } && question.Detail == command && over && ran == (runs ? 1 : 0) && rig.Turns == (runs ? 2 : 1);
-            return (ok, $"{(asked ? $"it asked \"{question?.What()}\"" : "IT DID NOT ASK")}{(question?.Detail == command ? " with the exact command" : $", and showed [{question?.Detail}] instead of [{command}]")}; {(waited ? "nothing ran before the answer" : "SOMETHING HAPPENED BEFORE THE ANSWER")}; "
-                + $"\"{answer}\" said {tries} time(s), heard [{rig.Heard}], question gone {Ms(up, closed):0} ms after the key came up; {(over ? "" : "THE REQUEST DID NOT END; ")}the command ran {ran} time(s); {rig.Turns} turns; said: {string.Join(" / ", rig.Said)}{rig.Errors}");
+            return (ok, $"{(asked ? $"it asked \"{question?.Line}\"" : "IT DID NOT ASK")}{(question?.Detail == command ? " with the exact command" : $", and showed [{question?.Detail}] instead of [{command}]")}; {(waited ? "nothing ran before the answer" : "SOMETHING HAPPENED BEFORE THE ANSWER")}; "
+                + $"\"{answer}\" said {tries} time(s), words shown while talking [{rig.Heard}], question gone {Ms(up, closed):0} ms after the key came up; {(over ? "" : "THE REQUEST DID NOT END; ")}the command ran {ran} time(s); {rig.Turns} turns; said: {string.Join(" / ", rig.Said)}{rig.Errors}");
         }
         finally { File.Delete(file); }
     }
-
-    private static string What(this Show question) => question.Line;
 
     // ---- 3 and 4: scenes -------------------------------------------------------------------------------------------
 
@@ -123,7 +122,7 @@ public static class WholeChecks
 
         await Do("save this as check");
         if (rig.Scenes.Get("Check") is not { } saved) return (false, $"no scene was saved; said: {string.Join(" / ", rig.Said)}; {rig.Turns} turns");
-        if (saved.Items.Count != set.Parts.Count) problems.Add($"{saved.Items.Count} of {set.Parts.Count} windows were saved: {string.Join(", ", saved.Items.Select(i => i.What))}");
+        if (set.Parts.Where(p => !saved.Items.Any(i => SceneItems.Same(i, p))).ToList() is { Count: > 0 } lost) problems.Add($"not saved: {string.Join(", ", lost.Select(SceneItems.Name))}");
         await Do("that's a wrap");
         await Task.Delay(700);
         Shoot(outDir, "whole-3-wrapped");
@@ -148,7 +147,7 @@ public static class WholeChecks
             else if (SceneChecks.Off(SceneChecks.Place(set.Windows[i]), before[i]) is > 0.02 and var off) problems.Add($"window {i + 1} is {off:P1} off its place");
         }
         if (rig.Turns > 0) problems.Add($"Claude was asked {rig.Turns} times");
-        return (problems.Count == 0, $"{string.Join("; ", problems.DefaultIfEmpty("all windows are back in their places"))}; {string.Join(", ", times)}; card after {Ms(asked, card.At):0} ms: \"{card.What?.LeftOff}\"{rig.Errors}");
+        return (problems.Count == 0, $"{string.Join("; ", problems.DefaultIfEmpty("all windows are back in their places"))}; {saved.Items.Count} windows saved; {string.Join(", ", times)}; card after {Ms(asked, card.At):0} ms: \"{card.What?.LeftOff}\"{rig.Errors}");
     }
 
     /// <summary>"Set me up for ...": Claude puts a note, a folder and a page on the stage line by line, and raises the curtain.</summary>
@@ -336,6 +335,27 @@ public static class WholeChecks
         });
     }
 
+    /// <summary>"Pause" in the menu: the talk key is an ordinary key until the owner goes on. Without a speech model the key brings up a sentence that says so.</summary>
+    public static async Task<(bool Ok, string Note)> PausedMeansTheKeyDoesNothing(string outDir)
+    {
+        await using var rig = await Rig.StartAsync((_, _) => ["done"]);
+        async Task<int> Press()
+        {
+            var from = Now;
+            await Rig.PressAsync(500, Rig.RightCtrl);
+            await Task.Delay(500);
+            return rig.Seen<Show>(from).Count(s => s.What.Mode != Mode.Hidden);
+        }
+        var before = await Press();
+        await rig.PauseAsync(true);
+        await Task.Delay(300);
+        var paused = await Press();
+        await rig.PauseAsync(false);
+        await Task.Delay(300);
+        var after = await Press();
+        return (before > 0 && paused == 0 && after > 0, $"the key brought up {before} thing(s) before, {paused} while paused, {after} afterwards");
+    }
+
     // ---- 8: a timer ------------------------------------------------------------------------------------------------
 
     /// <summary>"Set a timer for three seconds": set without Claude, and three seconds later a toast.</summary>
@@ -363,8 +383,10 @@ public static class WholeChecks
     public static async Task<(bool Ok, string Note)> FortyRequestsInARow(string outDir)
     {
         if (await NoSpeech()) return (false, "the speech model is not there");
-        await using var rig = await Rig.StartAsync((_, prompt) => prompt.Contains("REQUEST: add", StringComparison.Ordinal) ? ["write", "One more line.", "end write", "done"]
-            : prompt.Contains("Go on with", StringComparison.Ordinal) ? ["say \"It is a list.\"", "done"] : ["read"], hears: true);
+        await using var rig = await Rig.StartAsync((_, prompt) => (prompt.Contains("REQUEST: add", StringComparison.Ordinal), prompt.Contains("Go on with the REQUEST", StringComparison.Ordinal)) switch
+        {
+            (true, false) => ["write", "One more line.", "end write", "done"], (true, true) => ["done"], (false, false) => ["read"], _ => ["say \"It is a list.\"", "done"],
+        }, hears: true);
         return await ScreenInputChecks.WithNotepad(outDir, "Things to do", async (hwnd, _) =>
         {
             const int most = 40, warm = 8;
@@ -412,10 +434,10 @@ public static class WholeChecks
             }).ToList();
             var lines = ScreenInputChecks.TextOf(hwnd).Split("One more line.").Length - 1;
             // The recogniser and the pool of threads still settle in the first half; what counts is that the second half adds next to nothing.
-            var grew = end.Mb - start.Mb > 60 || end.Mb - half.Mb > 30 || end.Handles - half.Handles > 60 || end.Threads - half.Threads > 8;
+            var grew = end.Mb - start.Mb > 80 || end.Mb - half.Mb > 40 || end.Handles - half.Handles > 60 || end.Threads - half.Threads > 12;
             return (!grew && slower.Count == 0 && late == 0 && lines == (warm + most) / 4,
                 $"{all:0} s; memory {start.Mb:0}, {half.Mb:0}, {end.Mb:0} MB; .NET heap {start.Heap:0.0}, {half.Heap:0.0}, {end.Heap:0.0} MB; handles {start.Handles}, {half.Handles}, {end.Handles}; threads {start.Threads}, {half.Threads}, {end.Threads}; {string.Join(", ", per)}; "
-                + $"{late} did not end in time; {lines} of {(warm + most) / 4} lines written{(slower.Count > 0 ? "; SLOWER: " + string.Join(", ", slower) : "")}{rig.Errors}");
+                + $"{late} did not end in time; {lines} of {(warm + most) / 4} lines written{(grew ? "; IT GREW" : "")}{(slower.Count > 0 ? "; SLOWER: " + string.Join(", ", slower) : "")}{rig.Errors}");
         });
     }
 

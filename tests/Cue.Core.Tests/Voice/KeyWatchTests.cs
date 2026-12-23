@@ -49,6 +49,15 @@ public class KeyWatchTests
         Assert.Equal(4, b.Passed.Count);        // right Ctrl still works as Ctrl
     }
 
+    /// <summary>"Pause" in the menu gives an empty list. A list that only holds nonsense is a broken settings file.</summary>
+    [Fact]
+    public void Without_keys_nothing_is_heard_but_with_a_wrong_name_right_ctrl_works()
+    {
+        var paused = new Board([], "");
+        Assert.Equal("", paused.Down(RCtrl).Up(RCtrl, 600).Down(LCtrl).Down(Win).Up(Win, 600).Up(LCtrl).Down(LCtrl).Down(LAlt).Down(Space).Got);
+        Assert.Equal("TalkDown TalkUp", new Board(["no such key"]).Down(RCtrl).Up(RCtrl, 600).Got);
+    }
+
     [Fact]
     public void Auto_repeat_is_one_press()
     {

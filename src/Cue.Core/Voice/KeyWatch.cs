@@ -45,12 +45,15 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
     public bool Holding => held is not null;
     public string? Recorded { get; private set; }
 
-    /// <summary>Entries that name no key are left out. With none left, right Ctrl works, so the owner is never locked out.</summary>
-    public void Configure(IEnumerable<string> talkKeys, string typeKey, List<KeySignal> to)
+    /// <summary>
+    /// Entries that name no key are left out. With none left, right Ctrl works, so the owner is never locked out. An empty list is
+    /// something else: Cue is paused, and no key means anything.
+    /// </summary>
+    public void Configure(IReadOnlyCollection<string> talkKeys, string typeKey, List<KeySignal> to)
     {
         Reset(to);
         talks = [.. talkKeys.Select(KeySpec.Parse).OfType<KeySpec>().Distinct()];
-        if (talks.Length == 0) talks = [KeySpec.Parse("rightctrl")!];
+        if (talks.Length == 0 && talkKeys.Count > 0) talks = [KeySpec.Parse("rightctrl")!];
         type = KeySpec.Parse(typeKey);
         if (type is not null && talks.Any(t => t.Main == type.Main && t.Mods == type.Mods)) type = null;
     }

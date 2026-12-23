@@ -96,6 +96,9 @@ internal sealed class CueApp : IDisposable
 
         model = new OwnerModel(this, ui, home, brain, ledger, models, ears, mouth, keys, scenes, conductor, meter, log.Folder);
         home.Changed += OnSettings;
+        // The names of the apps are in Claude's instructions. The process that is waiting was started without the new ones, on the
+        // very first start without any.
+        shell.AppsChanged += () => brain.Warm(Tier.Quick);
         ledger.Changed += Show; brain.HealthChanged += _ => Show(); ears.Changed += Show; models.Changed += Show; keys.HealthChanged += Show; scenes.Changed += Show;
         SystemEvents.SessionSwitch += OnSession;
 
@@ -170,7 +173,7 @@ internal sealed class CueApp : IDisposable
         _ = Task.Run(() => { if (Place.Settle()) stage.Toast("Cue is ready", "You find it in the Start menu and by the clock."); });
     }
 
-    private void Pause(bool on)
+    internal void Pause(bool on)
     {
         paused = on;
         if (on) conductor.Cancel();

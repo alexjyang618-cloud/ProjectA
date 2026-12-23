@@ -64,7 +64,7 @@ internal sealed class Rig : IAsyncDisposable
         Cue.App.Ui.Stage.HideFromCapture = false;
         log = new LogFile(folders.Logs);
         var own = Log.Sink;
-        Log.Sink = line => { own?.Invoke(line); sink?.Invoke(line); if (line.Contains(" 0x", StringComparison.Ordinal)) errors.Enqueue(line); };
+        Log.Sink = line => { own?.Invoke(line); sink?.Invoke(line); if (line.Contains(" 0x", StringComparison.Ordinal)) errors.Enqueue(line[13..]); };
         var pretend = new Pretend((settings, where, rules, ledger) => new ClaudeBrain(settings, where, rules, ledger, world.ForBrain(), new BrainTimes()), mic);
         app = await Ui.Value.InvokeAsync(() => new CueApp(Ui.Value, folders, log, true, pretend)).Task.WaitAsync(TimeSpan.FromSeconds(20));
         app.Stage.Wanted += what => stage.Enqueue((what, Stopwatch.GetTimestamp()));
@@ -81,6 +81,9 @@ internal sealed class Rig : IAsyncDisposable
     public Stage Stage => app.Stage;
     public SceneStore Scenes => app.Scenes;
 
+    /// <summary>"Pause" in the menu of the icon by the clock.</summary>
+    public Task PauseAsync(bool on) => Ui.Value.InvokeAsync(() => app.Pause(on)).Task.WaitAsync(TimeSpan.FromSeconds(5));
+
     /// <summary>Turns that Claude was asked for, without the notes about scenes.</summary>
     public int Turns => Volatile.Read(ref turns);
     public string LastPrompt => prompts.LastOrDefault() ?? "";
@@ -90,8 +93,8 @@ internal sealed class Rig : IAsyncDisposable
     public IReadOnlyList<(T What, long At)> Seen<T>(long since = 0) => [.. stage.Where(s => s.At >= since && s.What is T).Select(s => ((T)s.What, s.At))];
     /// <summary>The requests that started since then, in the words they started with.</summary>
     public IReadOnlyList<(string Words, long At)> Began(long since = 0) => [.. began.Where(b => b.At >= since)];
-    /// <summary>What was heard last, also when it started no request.</summary>
-    public string Heard => Seen<Show>().LastOrDefault(s => s.What is { Mode: Mode.Listening or Mode.Thinking, Heard.Length: > 0 }).What?.Heard ?? "";
+    /// <summary>The words that stood on the stage while the owner talked last. A single short word is mostly recognised only at the end.</summary>
+    public string Heard => Seen<Show>().LastOrDefault(s => s.What is { Mode: Mode.Listening, Heard.Length: > 0 }).What?.Heard ?? "";
     /// <summary>For the note of a check: exceptions that Cue caught and wrote into its log.</summary>
     public string Errors => errors.IsEmpty ? "" : "; errors in the log: " + string.Join(" / ", errors.Distinct().Take(5));
 
@@ -136,10 +139,13 @@ internal sealed class Rig : IAsyncDisposable
         _ = Win32.SendInput((uint)all.Length, all, Marshal.SizeOf<Win32.INPUT>());
     }
 
+    /// <summary>Made once: a voice that is made again and again would show up in the numbers of Cue.</summary>
+    private static readonly ConcurrentDictionary<string, float[]> Spoken = [];
+
     /// <summary>Holds the talk key, says it into the microphone and lets go right after the last word. The times are those of the key.</summary>
     public async Task<(long Down, long Up)> SayAsync(string words)
     {
-        var (speech, _) = await VoiceChecks.Speak(words);
+        if (!Spoken.TryGetValue(words, out var speech)) Spoken[words] = speech = (await VoiceChecks.Speak(words)).Speech;
         var down = Stopwatch.GetTimestamp();
         Win32.Key(RightCtrl, false, 0);
         try
