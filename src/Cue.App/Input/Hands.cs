@@ -545,7 +545,7 @@ public sealed class Hands(Eyes eyes) : IHands
             if (eyes.Uia.Focus() is { Password: false } focus && focus.Value != before && Has(focus.Value) || Has(PageText.InField(field))) return false;
         }
         return true;
-        bool Has(string text) => text.Trim() is { Length: > 0 } t && t.Contains(typed.Trim(), StringComparison.OrdinalIgnoreCase);
+        bool Has(string text) => !before.Contains(typed.Trim(), StringComparison.OrdinalIgnoreCase) && text.Contains(typed.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
