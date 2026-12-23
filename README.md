@@ -32,6 +32,8 @@ Things to say:
 - "Do I need an umbrella tomorrow?" "How much space is left on my disk?" "Open the last thing I downloaded."
 - "Remember that my sister is Anna." "Remind me at five to call the bank."
 
+While you talk, Cue turns the sound of other programs down, and back up when you are done. With a Bluetooth headset it listens through the laptop's own microphone, which is ready at once; to use the headset's, choose it in Settings.
+
 ### Scenes
 
 A scene is a set of windows with their files, pages, places, volume and look.

@@ -60,4 +60,20 @@ public class VoiceGateTests
         Heard(g, 0.3, 30);
         Assert.Equal(0, Heard(g, 0.02, 30));
     }
+
+    [Fact]
+    public void Once_the_owner_is_known_a_television_is_left_out_from_the_first_moment()
+    {
+        var before = new DoubleGate(new Always(true));
+        Heard(before, 0.0005, 20);
+        Heard(before, 0.3, 30);
+        var g = new DoubleGate(new Always(true), before.Owner);
+        g.Reset();
+        Heard(g, 0.0005, 20);
+        Assert.Equal(0, Heard(g, 0.015, 30));
+        Assert.True(Heard(g, 0.1, 30) >= 28);       // softer than last time is still the owner
+        var stranger = new DoubleGate(new Always(true));
+        Heard(stranger, 0.0005, 20);
+        Assert.True(Heard(stranger, 0.015, 30) >= 28);
+    }
 }

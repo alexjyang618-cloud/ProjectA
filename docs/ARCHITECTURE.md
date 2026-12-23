@@ -44,11 +44,12 @@ Lines from Claude run while Claude is still writing. A turn that ends with a ste
 | `src/Cue.Core/Language` | `Cue.Core.Language` | `StepParser`, `StepReader : IStepReader`, `KeyNames`, `Prompt : IPrompt`, `Safety : ISafety` |
 | `src/Cue.Core/Claude` | `Cue.Core.Claude` | `ClaudeBrain : IBrain`, `ClaudeProcess`, `ClaudeLocator`, `UsageLedger`, `TierPolicy : ITierPolicy` |
 | `src/Cue.Core/Session` | `Cue.Core.Session` | `Conductor`, `Runner`, `Router`, `Timers`, `FactBook`, `RecentTalk` |
+| `src/Cue.Core/Voice` | `Cue.Core.Voice` | What needs no Windows: `KeyWatch` (what a key press means), `Listener` (a take, decoded while it comes in), `NameRepair` (misheard app names), `SpokenText` (what a voice should say) |
 | `src/Cue.Core/Scenes` | `Cue.Core.Scenes` | `SceneStore`, `SceneDirector`, `SlotMath` |
 | `src/Cue.App/Screen` | `Cue.App.Screen` | `Eyes : IEyes` (UI Automation, capture) |
 | `src/Cue.App/Input` | `Cue.App.Input` | `Hands : IHands` |
 | `src/Cue.App/Pc` | `Cue.App.Pc` | `Shell : IShell` (apps, windows, files, sound, PowerShell, weather) |
-| `src/Cue.App/Voice` | `Cue.App.Voice` | `Keys : IKeys`, `Ears : IEars`, `Mouth : IVoiceOut`, `SpeechModels` |
+| `src/Cue.App/Voice` | `Cue.App.Voice` | `Keys : IKeys`, `Ears : IEars`, `Mouth : IVoiceOut`, `OtherSound` (turns other programs down meanwhile), `SpeechModels` |
 | `src/Cue.App/Staging` | `Cue.App.Staging` | `SceneHost : ISceneHost` |
 | `src/Cue.App/Ui` | `Cue.App.Ui` | `Stage : IStage, IAsker`, settings, welcome, tray |
 | `src/Cue.App/Start` | `Cue.App.Start` | `CueApp` makes and joins all parts; settings on disk, log file, start with Windows, what the windows show |

@@ -31,6 +31,7 @@ internal sealed class CueApp : IDisposable
     private readonly ClaudeBrain brain;
     private readonly Eyes eyes;
     private readonly SpeechModels models;
+    private readonly OtherSound others;
     private readonly Ears ears;
     private readonly Mouth mouth;
     private readonly Keys keys;
@@ -68,9 +69,10 @@ internal sealed class CueApp : IDisposable
         brain = new ClaudeBrain(Now, folders, () => prompt.System(home.Now, shell.Apps), ledger);
         eyes = new Eyes(home.Now);
         models = new SpeechModels(folders);
-        ears = new Ears(Now, models);
-        mouth = new Mouth(Now, models);
+        others = new OtherSound(folders.Local);
         scenes = new SceneStore(folders);
+        ears = new Ears(Now, models, others) { Apps = () => shell.Apps, Scenes = () => scenes.Names };
+        mouth = new Mouth(Now, models, others);
         host = new SceneHost(folders);
         director = new SceneDirector(scenes, host, stage, clock, Now, BriefAsync);
         conductor = new Conductor(keys, ears, eyes, new Hands(eyes), shell, brain, prompt, new StepReader(), new Safety(), new TierPolicy(Now, ledger),
@@ -228,7 +230,7 @@ internal sealed class CueApp : IDisposable
         SystemEvents.SessionSwitch -= OnSession;
         void Try(Action a) { try { a(); } catch (Exception e) { Log.Error("close", e); } }
         // What the owner notices first: keys, sound and windows.
-        Try(tray.Dispose); Try(conductor.Dispose); Try(keys.Dispose); Try(mouth.Dispose); Try(stage.Dispose);
+        Try(tray.Dispose); Try(conductor.Dispose); Try(keys.Dispose); Try(mouth.Dispose); Try(stage.Dispose); Try(others.Dispose);
         Try(Flush);
         // A driver or a hung program must not keep Cue from leaving.
         var rest = Task.Run(() => { Try(meter.Dispose); Try(ears.Dispose); Try(models.Dispose); Try(brain.Dispose); Try(director.Dispose); Try(host.Dispose); Try(shell.Dispose); Try(eyes.Dispose); });

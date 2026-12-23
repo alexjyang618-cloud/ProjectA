@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using Cue.Core;
 using Cue.Core.Voice;
+using Microsoft.Win32;
 
 namespace Cue.App.Voice;
 
@@ -20,9 +21,10 @@ public sealed class Ears : IEars, IDisposable
     private const string NoRuntime = "Speech recognition does not run on this PC: a part of Cue is missing. Install Cue again.";
     private const string Crashed = "Speech recognition stopped Cue several times, so it is off. Right-click the Cue icon by the clock to set it up again.";
 
-    private sealed class Take(Listener listener)
+    private sealed class Take(Listener listener, DoubleGate? voice)
     {
         public Listener Listener { get; } = listener;
+        public DoubleGate? Voice { get; } = voice;
         private int given;
         /// <summary>True for the first one who asks: the words of a take are given once, by StopAsync or by Finished.</summary>
         public bool Claim() => Interlocked.Exchange(ref given, 1) == 0;
@@ -32,6 +34,7 @@ public sealed class Ears : IEars, IDisposable
     private readonly Func<Settings> settings;
     private readonly SpeechModels models;
     private readonly Mic mic;
+    private readonly OtherSound? others;
     private readonly Lock gate = new();
     private readonly ManualResetEventSlim loaded = new();       // set when loading is over, well or not
     private volatile Parakeet? recognizer;
@@ -40,6 +43,8 @@ public sealed class Ears : IEars, IDisposable
     private string? modelProblem = Loading, takeProblem, chosenMic;
     private Take? current;
     private volatile bool disposed;
+    private long usedAt;
+    private float ownerLevel;           // how loud the owner was in the last request, or 0
 
     public event Action<string>? Partial;
     public event Action<double>? Level;
@@ -47,24 +52,31 @@ public sealed class Ears : IEars, IDisposable
     /// <summary><see cref="Ready"/> or <see cref="Problem"/> changed.</summary>
     public event Action? Changed;
 
-    public Ears(Func<Settings> settings, SpeechModels models)
+    /// <summary>Names the owner is likely to say after "open": apps and scenes. A misheard one is put right.</summary>
+    internal Func<IReadOnlyList<string>> Apps { get; init; } = () => [];
+    internal Func<IReadOnlyList<string>> Scenes { get; init; } = () => [];
+
+    internal Ears(Func<Settings> settings, SpeechModels models, OtherSound? others = null)
     {
-        (this.settings, this.models) = (settings, models);
+        (this.settings, this.models, this.others) = (settings, models, others);
         Win32.FullSpeed();
         chosenMic = settings().Microphone;
         mic = new Mic(() => chosenMic);
         mic.Changed += Tell;
         models.Changed += OnModels;
+        SystemEvents.PowerModeChanged += OnPower;
+        SystemEvents.SessionSwitch += OnSession;
         Load();
     }
 
-    public bool Ready => recognizer is not null && mic.Problem is null;
+    /// <summary>While the recogniser loads the answer is yes: it understands what is recorded meanwhile as soon as it is there.</summary>
+    public bool Ready => (recognizer is not null || Starting) && mic.Problem is null;
 
     /// <summary>
     /// Why not ready. Also set, with Ready still true, after a request that gave no words because the microphone sent
     /// nothing at all: worth showing instead of "I didn't hear anything". The next request clears it.
     /// </summary>
-    public string? Problem => modelProblem ?? mic.Problem ?? takeProblem;
+    public string? Problem => (Starting ? null : modelProblem) ?? mic.Problem ?? takeProblem ?? modelProblem;
 
     /// <summary>The recogniser is still loading, as it does for about two seconds at every start.</summary>
     public bool Starting => modelProblem == Loading;
@@ -83,6 +95,7 @@ public sealed class Ears : IEars, IDisposable
         var now = settings().Microphone;
         if (now == chosenMic) return;
         chosenMic = now;
+        ownerLevel = 0;
         mic.Refresh();
     }
 
@@ -111,14 +124,36 @@ public sealed class Ears : IEars, IDisposable
                 take.Listener.Cancel();
                 if (alone) _ = Task.Run(() => EndByItself(take, ListenEnd.Failed));
             });
+            if (others is not null) others.Listening = true;
         }
+        Wake();
     }
+
+    /// <summary>
+    /// After a while without use Windows moves the 0.9 GB of the recogniser out of memory, and the first decode has to fetch
+    /// them back. That happens now, while the owner speaks the first word, and not after the last one.
+    /// </summary>
+    private void Wake()
+    {
+        if (recognizer is not { } r || Environment.TickCount64 - Interlocked.Read(ref usedAt) < 60_000) return;
+        Interlocked.Exchange(ref usedAt, Environment.TickCount64);
+        _ = Task.Run(() =>
+        {
+            var clock = Stopwatch.StartNew();
+            r.Decode(new float[Sound.Rate]);
+            if (clock.ElapsedMilliseconds > 400) Log.Info("ears", $"woke up in {clock.ElapsedMilliseconds} ms");
+        });
+    }
+
+    // Right after sleep or the lock screen a request is likely, and nobody waits yet.
+    private void OnPower(object sender, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Resume) Wake(); }
+    private void OnSession(object sender, SessionSwitchEventArgs e) { if (e.Reason == SessionSwitchReason.SessionUnlock) Wake(); }
 
     private Take New(bool handsFree)
     {
-        IVoiceGate hearing = voices is { } model ? new DoubleGate(model) : new EnergyGate();
-        var listener = new Listener(Decode, hearing, settings().SilenceMs, handsFree);
-        var take = new Take(listener);
+        var voice = voices is { } model ? new DoubleGate(model, ownerLevel) : null;
+        var listener = new Listener(Decode, voice is null ? new EnergyGate() : voice, settings().SilenceMs, handsFree);
+        var take = new Take(listener, voice);
         listener.Partial += words => { if (IsCurrent(take)) Partial?.Invoke(words); };
         listener.Level += level => { if (IsCurrent(take)) Level?.Invoke(level); };
         listener.Ended += why => { if (listener.HandsFree || why == ListenEnd.TooLong) _ = Task.Run(() => EndByItself(take, why)); };
@@ -139,11 +174,17 @@ public sealed class Ears : IEars, IDisposable
             current?.Claim();
             current?.Listener.Cancel();
             current = null;
-            mic.Stop();
+            StopMic();
         }
     }
 
-    private void StopMic(Take take) { lock (gate) if (ReferenceEquals(current, take)) mic.Stop(); }
+    private void StopMic(Take take) { lock (gate) if (ReferenceEquals(current, take)) StopMic(); }
+
+    private void StopMic()
+    {
+        mic.Stop();
+        if (others is not null) others.Listening = false;
+    }
 
     private bool IsCurrent(Take take) => ReferenceEquals(Volatile.Read(ref current), take);
 
@@ -151,7 +192,7 @@ public sealed class Ears : IEars, IDisposable
     {
         if (!take.Listener.HandsFree)
         {
-            // A minute with the key held: enough sound. The words come when the owner lets go.
+            // Two minutes with the key held: enough sound. The words come when the owner lets go.
             StopMic(take);
             return;
         }
@@ -174,17 +215,22 @@ public sealed class Ears : IEars, IDisposable
             if (!ReferenceEquals(current, take)) return null;
             current = null;
             if (words.Length == 0 && take.Failure is null && take.Listener.Length.TotalSeconds > 0.6 && take.Listener.Loudest < 1e-5) takeProblem = Mic.MutedText;
-            mic.Stop();
+            // Without words the owner may just have been too soft, or have moved away: then nothing is expected next time.
+            ownerLevel = words.Length > 0 ? take.Voice?.Owner ?? 0 : 0;
+            StopMic();
         }
         if (takeProblem is not null) Tell();
-        return words;
+        try { return NameRepair.Fix(words, Apps(), Scenes()); }
+        catch (Exception e) { Log.Error("ears", e); return words; }
     }
 
     /// <summary>On the listener's thread. Waits for the recogniser when the owner was faster than its loading.</summary>
     private string Decode(float[] sound)
     {
         loaded.Wait(TimeSpan.FromSeconds(20));
-        return recognizer?.Decode(sound) ?? "";
+        var words = recognizer?.Decode(sound) ?? "";
+        Interlocked.Exchange(ref usedAt, Environment.TickCount64);
+        return words;
     }
 
     // ---- the recogniser -------------------------------------------------------------------------------------------
@@ -239,9 +285,11 @@ public sealed class Ears : IEars, IDisposable
                 var gateModel = new SileroGate(Path.Combine(models.HearingFolder, ModelFiles.Gate));
                 // A pretend request, so that the first real one finds everything compiled and warm.
                 using (var rehearsal = new Listener(made.Decode, new DoubleGate(gateModel))) rehearsal.Hear(new float[Sound.Rate / 2]);
+                NameRepair.Fix("Open cloud. Open my scene scene.", ["Claude"], ["Scene"]);
                 voices = gateModel;
             }
             catch (Exception e) when (!Native.Missing(e)) { Log.Error("ears", e); }      // loudness alone does as well
+            usedAt = Environment.TickCount64;
             recognizer = made;
             Log.Info("ears", $"ready after {clock.ElapsedMilliseconds} ms");
             Say(null);
@@ -279,6 +327,8 @@ public sealed class Ears : IEars, IDisposable
         if (disposed) return;
         disposed = true;
         models.Changed -= OnModels;
+        SystemEvents.PowerModeChanged -= OnPower;
+        SystemEvents.SessionSwitch -= OnSession;
         Cancel();
         mic.Dispose();
         // A decode or the loading may still run on another thread; Dispose of the engines waits for a decode, not longer.

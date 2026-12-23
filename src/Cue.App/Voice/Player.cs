@@ -11,7 +11,7 @@ namespace Cue.App.Voice;
 
 /// <summary>
 /// Plays one utterance through the default speakers, piece by piece as the pieces are made. The device is opened while the
-/// first piece is still in the making. Other programs keep playing at their volume. Stop silences it within 10 ms.
+/// first piece is still in the making. Stop silences it within 10 ms.
 /// </summary>
 internal sealed class Player : IDisposable
 {

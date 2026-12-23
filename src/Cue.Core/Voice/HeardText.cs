@@ -14,6 +14,7 @@ public static partial class HeardText
         s = Stutter().Replace(s, "$1");
         s = s.Replace("per cent", "percent", StringComparison.OrdinalIgnoreCase);
         s = SplitDay().Replace(s, "$1$2");
+        s = GluedSign().Replace(s, " $0");
         s = DottedTime().Replace(s, "$1:$2");
         s = SpaceBefore().Replace(s, "$1");
         s = Doubled().Replace(s, "$1");
@@ -29,7 +30,10 @@ public static partial class HeardText
         if (a.Length == 0) return b;
         if (b.Length == 0) return a;
         var first = b.Split(' ', 2)[0].Trim(',', '.', '?', '!');
-        if (a[^1] == '.' && GoesOn.Contains(first)) { a = a[..^1]; if (first != "I") b = char.ToLowerInvariant(b[0]) + b[1..]; }
+        var goesOn = GoesOn.Contains(first);
+        if (a[^1] == '.' && goesOn) a = a[..^1];
+        // Every part begins with a capital letter, also in the middle of a sentence. Names keep theirs.
+        if (a[^1] is not ('.' or '!' or '?') && (goesOn || Small.Contains(first))) b = char.ToLowerInvariant(b[0]) + b[1..];
         return a + " " + b;
     }
 
@@ -45,6 +49,12 @@ public static partial class HeardText
     private static readonly HashSet<string> GoesOn = new(StringComparer.OrdinalIgnoreCase)
     {
         "and", "or", "but", "to", "of", "in", "on", "at", "for", "with", "from", "that", "which", "who", "because", "so", "then", "until", "when", "where", "as", "than", "by", "into",
+    };
+
+    /// <summary>These also begin a sentence, so a full stop before them stays.</summary>
+    private static readonly HashSet<string> Small = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "the", "a", "an", "my", "your", "his", "her", "its", "our", "their", "this", "these", "those", "it", "we", "you", "he", "she", "they", "is", "are", "was", "were", "not", "if", "after", "before", "while", "about",
     };
 
     // Not here: words that also end a request, such as "summarize this", "close that" and "please".
@@ -63,6 +73,8 @@ public static partial class HeardText
     // Only small words: "bye bye", "very very" and "Duran Duran" are real.
     [GeneratedRegex(@"\b(the|a|an|to|in|on|and|my|is|i|it|of|for|with|open|can you|what's)(?:,? \1\b)+", RegexOptions.IgnoreCase)] private static partial Regex Stutter();
     [GeneratedRegex(@"\b(to) (morrow|night)\b", RegexOptions.IgnoreCase)] private static partial Regex SplitDay();
+    // "It costs$20" is how the recogniser writes amounts.
+    [GeneratedRegex(@"(?<=\p{L})[$€£](?=\d)")] private static partial Regex GluedSign();
     // "Remind me at 5.30": a time when "at" or "until" stands before it or am/pm behind.
     [GeneratedRegex(@"(?<=\b(?:at|until|till|by|before|after|around|from) )(\d{1,2})\.([0-5]\d)(?![\d%]|\.\d)|(?<![\d.])(?<1>\d{1,2})\.(?<2>[0-5]\d)(?= ?[ap]\.?m\b)", RegexOptions.IgnoreCase)] private static partial Regex DottedTime();
     [GeneratedRegex(@"\s+([,.!?;:])")] private static partial Regex SpaceBefore();

@@ -5,6 +5,8 @@ using System.Windows.Threading;
 using Cue.App.Voice;
 using Cue.Core;
 using Cue.Core.Voice;
+using NAudio.CoreAudioApi;
+using NAudio.CoreAudioApi.Interfaces;
 
 namespace Cue.WindowsCheck;
 
@@ -115,8 +117,91 @@ public static class VoiceChecks
         var tapped = await rig.Got(1200);
         var afterTap = StartIsOpen();
         if (afterHold || afterTap) await Press(30, Escape);
-        var (same, note) = Same("down up | down tap", held + " | " + tapped);
-        return (same && !afterHold && !afterTap, $"{note}; Start opened after the hold: {afterHold}, after the tap: {afterTap} (Win alone opens it here: {opens}), front: {FrontProcess()}");
+        // As a real keyboard does it: the last key repeats for as long as it is held.
+        Down(LeftCtrl);
+        for (var i = 0; i < 20; i++) { Down(LeftWin); await Task.Delay(33); }
+        Up(LeftWin); Up(LeftCtrl);
+        var repeated = await rig.Got(1200);
+        var afterRepeats = StartIsOpen();
+        if (afterRepeats) await Press(30, Escape);
+        var (same, note) = Same("down up | down tap | down up", $"{held} | {tapped} | {repeated}");
+        return (same && !afterHold && !afterTap && !afterRepeats, $"{note}; Start opened after the hold: {afterHold}, after the tap: {afterTap}, after a hold with key repeat: {afterRepeats} (Win alone opens it here: {opens}), front: {FrontProcess()}");
+    }
+
+    /// <summary>Esc with Ctrl held opens Start. Whoever changes their mind while holding the talk key must not get that.</summary>
+    public static async Task<(bool Ok, string Note)> KeysEscapeWhileHolding(string outDir)
+    {
+        await Press(30, RightCtrl, Escape);
+        await Task.Delay(1200);
+        var opens = StartIsOpen();
+        if (opens) { await Press(30, Escape); await Task.Delay(600); }
+        using var rig = new Rig(new Settings());
+        Down(RightCtrl);
+        await Task.Delay(500);
+        await Press(40, Escape);
+        Up(RightCtrl);
+        var got = await rig.Got(1200);
+        var start = StartIsOpen();
+        if (start) await Press(30, Escape);
+        var stuck = (Win32.GetAsyncKeyState((int)RightCtrl) & 0x8000) != 0 || (Win32.GetAsyncKeyState((int)Escape) & 0x8000) != 0;
+        var (same, note) = Same("down esc", got);
+        return (same && !start && !stuck, $"{note}; Start opened: {start} (without Cue: {opens}), a key stuck: {stuck}");
+    }
+
+    /// <summary>The talk key is still a Ctrl key: right Ctrl+C copies, and Cue lets go of the request it had begun.</summary>
+    public static async Task<(bool Ok, string Note)> KeysRightCtrlStillCopies(string outDir)
+    {
+        const string words = "Quokka 4711";
+        using var rig = new Rig(new Settings());
+        var done = new TaskCompletionSource<(bool Front, string Clip)>();
+        var thread = new Thread(() =>
+        {
+            var box = new System.Windows.Controls.TextBox { Text = words };
+            var window = new System.Windows.Window { Title = "Cue copy check", Width = 400, Height = 200, Topmost = true, Content = box, WindowStartupLocation = System.Windows.WindowStartupLocation.CenterScreen };
+            window.Loaded += async (_, _) =>
+            {
+                try
+                {
+                    System.Windows.Clipboard.SetDataObject("before", true);
+                    window.Activate(); box.Focus(); box.SelectAll();
+                    await Task.Delay(500);
+                    var front = window.IsActive && box.IsKeyboardFocused;
+                    await Press(60, RightCtrl, 0x43);
+                    await Task.Delay(400);
+                    done.TrySetResult((front, System.Windows.Clipboard.GetText()));
+                }
+                catch (Exception e) { done.TrySetException(e); }
+                window.Close();
+            };
+            window.Closed += (_, _) => Dispatcher.CurrentDispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
+            window.Show();
+            Dispatcher.Run();
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        var (front, clip) = await done.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        var (same, note) = Same("down abort", await rig.Got());
+        return (same && clip == words, $"{note}; clipboard [{clip}], the window was in front: {front}");
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern nint LoadKeyboardLayoutW(string id, uint flags);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool UnloadKeyboardLayout(nint layout);
+
+    /// <summary>AltGr types characters on most keyboards outside the US. There Ctrl+Alt+Space must not be a registered hotkey, which AltGr+Space would set off.</summary>
+    public static Task<(bool Ok, string Note)> KeysKnowAltGr(string outDir)
+    {
+        var said = new List<string>();
+        var ok = true;
+        foreach (var (name, id, has) in new[] { ("US", "00000409", false), ("German", "00000407", true), ("Polish", "00000415", true), ("US international", "00020409", true) })
+        {
+            var layout = LoadKeyboardLayoutW(id, 0x80);
+            if (layout == 0) { said.Add(name + " is not there"); continue; }
+            var got = Win32.HasAltGr(layout);
+            ok &= got == has;
+            said.Add($"{name}: {got}");
+            if (id != "00000409") UnloadKeyboardLayout(layout);
+        }
+        return Task.FromResult((ok && said.Count(s => s.Contains(':')) >= 2, string.Join(", ", said)));
     }
 
     public static async Task<(bool Ok, string Note)> KeysOwnInputIsIgnored(string outDir)
@@ -324,7 +409,7 @@ public static class VoiceChecks
         var mics = Ears.Microphones();
         using var ears = new Ears(() => new Settings { SilenceMs = 600 }, Models.Value);
         var clock = Stopwatch.StartNew();
-        while ((!ears.Ready && mics.Count > 0 || ears.Problem is { } p && p.Contains("starting")) && clock.Elapsed.TotalSeconds < 40) await Task.Delay(50);
+        while ((ears.Starting || !ears.Ready && mics.Count > 0) && clock.Elapsed.TotalSeconds < 40) await Task.Delay(50);
         var readyMs = clock.ElapsedMilliseconds;
         var finished = new TaskCompletionSource<string>();
         var levels = 0;
@@ -370,6 +455,105 @@ public static class VoiceChecks
         await Task.Delay(2500);
         var balanced = events.Count(e => e.On) == events.Count(e => !e.On);
         return (all is [(true, _), (false, _)] && first < 500 && quiet < 100 && levels > 10 && balanced, $"first sound after {first:0} ms, silent {quiet:0} ms after Stop, {levels} levels, starts and ends match: {balanced}");
+    }
+
+    private static bool HasSpeakers() { using var all = new MMDeviceEnumerator(); return all.HasDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia); }
+
+    /// <summary>The volume of another program's sound on the speakers, or null when it plays nothing.</summary>
+    private static float? VolumeOf(int process, float? set = null)
+    {
+        using var all = new MMDeviceEnumerator();
+        using var device = all.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        var sessions = device.AudioSessionManager.Sessions;
+        for (var i = 0; i < sessions.Count; i++)
+        {
+            using var s = sessions[i];
+            if (s.GetProcessID != process || s.State != AudioSessionState.AudioSessionStateActive) continue;
+            if (set is { } v) s.SimpleAudioVolume.Volume = v;
+            return s.SimpleAudioVolume.Volume;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// A program that plays gets quieter while the owner talks and is as loud as before afterwards, also after a crash of
+    /// Cue. Needs speakers, or a virtual sound card: without one it only shows that nothing goes wrong.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> OtherSoundGoesDownAndComesBack(string outDir)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "cue-other-" + Environment.ProcessId);
+        var file = Path.Combine(folder, "turned-down.txt");
+        if (!HasSpeakers())
+        {
+            using var idle = new OtherSound(folder);
+            idle.Listening = true;
+            await Task.Delay(500);
+            var none = !File.Exists(file);
+            idle.Listening = false;
+            await Task.Delay(200);
+            return (none, "NOT CHECKED, there are no speakers here; nothing went wrong and nothing was written down");
+        }
+        var wav = Path.Combine(outDir, "tone.wav");
+        Save(wav, [.. Enumerable.Range(0, 16000 * 20).Select(i => (float)(0.05 * Math.Sin(i * 0.17)))], 16000);
+        using var player = Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -Command \"(New-Object Media.SoundPlayer '{wav}').PlaySync()\"") { CreateNoWindow = true, UseShellExecute = false })!;
+        try
+        {
+            var clock = Stopwatch.StartNew();
+            while (VolumeOf(player.Id) is null && clock.Elapsed.TotalSeconds < 10) await Task.Delay(50);
+            if (VolumeOf(player.Id, 0.8f) is null) return (false, "the other program makes no sound");
+            float? brief, low, back, crashed, mended;
+            double downMs;
+            using (var others = new OtherSound(folder))
+            {
+                // A shortcut with right Ctrl.
+                others.Listening = true; await Task.Delay(80); others.Listening = false; await Task.Delay(300);
+                brief = VolumeOf(player.Id);
+                clock.Restart();
+                others.Listening = true;
+                while (VolumeOf(player.Id) > 0.7f && clock.Elapsed.TotalSeconds < 5) await Task.Delay(5);
+                downMs = clock.ElapsedMilliseconds;
+                low = VolumeOf(player.Id);
+                // What a crash now would leave behind.
+                File.Copy(file, file + ".crash", true);
+                others.Listening = false; await Task.Delay(500);
+                back = VolumeOf(player.Id);
+            }
+            var clean = !File.Exists(file);
+            crashed = VolumeOf(player.Id, low);
+            File.Move(file + ".crash", file, true);
+            using (new OtherSound(folder)) await Task.Delay(700);
+            mended = VolumeOf(player.Id);
+            bool Is(float? v, float want) => v is { } x && Math.Abs(x - want) < 0.01;
+            return (Is(brief, 0.8f) && Is(low, 0.8f * Lowered.WhileListening) && Is(back, 0.8f) && Is(crashed, 0.8f * Lowered.WhileListening) && Is(mended, 0.8f) && clean,
+                $"0.8 at first, {brief:0.00} after a short press, {low:0.00} while listening (after {downMs:0} ms), {back:0.00} afterwards, {crashed:0.00} after a crash, {mended:0.00} once Cue is back; notes left on disk: {!clean}");
+        }
+        finally { try { player.Kill(); } catch (InvalidOperationException) { } }
+    }
+
+    /// <summary>
+    /// The real way through a sound card: Cue's own voice says a request into a virtual cable, and the microphone at its other
+    /// end hears it. Needs such a cable (its output is then the microphone); without one it says so.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> TheMicrophoneHearsTheSpeakers(string outDir)
+    {
+        var mics = Ears.Microphones();
+        if (mics.Count == 0 || !HasSpeakers()) return (true, $"NOT CHECKED, there is no sound card here: {mics.Count} microphones");
+        if (!mics.Any(m => m.IsDefault && m.Name.Contains("CABLE", StringComparison.OrdinalIgnoreCase))) return (true, "NOT CHECKED, the microphone here is a real one");
+        await Models.Value.InstallAsync(ModelKind.Hearing);
+        using var ears = new Ears(() => new Settings(), Models.Value) { Apps = () => ["Spotify"] };
+        var clock = Stopwatch.StartNew();
+        while (ears.Starting && clock.Elapsed.TotalSeconds < 40) await Task.Delay(50);
+        using var mouth = new Mouth(() => new Settings { Voice = "windows", VoiceSpeed = 1 }, Models.Value);
+        await Task.Delay(1500);
+        var over = new TaskCompletionSource();
+        mouth.Speaking += on => { if (!on) over.TrySetResult(); };
+        ears.Start(false);
+        mouth.Say(Request);
+        await over.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        await Task.Delay(150);
+        clock.Restart();
+        var words = await ears.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        return (words == "Open Spotify and set the volume to 40%.", $"heard [{words}] {clock.ElapsedMilliseconds} ms after the end, problem [{ears.Problem}]");
     }
 
     private static void Save(string path, float[] x, int rate)

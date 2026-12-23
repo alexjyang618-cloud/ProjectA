@@ -10,7 +10,7 @@ public sealed class Conductor : IRunHost, IDisposable
     internal const string TookOverLine = "You took over, so I stopped.";
     internal const string NoEars = "I cannot hear you yet. Type it instead.";
     /// <summary>A key that was never seen going up (a locked screen, an elevated window) must not listen forever.</summary>
-    private static readonly TimeSpan LongestHold = TimeSpan.FromMinutes(2), LongestTap = TimeSpan.FromSeconds(60), NoWordsYet = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan LongestHold = TimeSpan.FromMinutes(2), LongestTap = TimeSpan.FromMinutes(2), NoWordsYet = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan LastWords = TimeSpan.FromSeconds(10), LongestQuestion = TimeSpan.FromMinutes(3);
 
     private readonly IKeys keys; private readonly IEars ears; private readonly IEyes eyes; private readonly IBrain brain; private readonly ITierPolicy policy;
@@ -342,6 +342,8 @@ public sealed class Conductor : IRunHost, IDisposable
         if (listen != l) return;
         listen = null;
         l.Cap?.Dispose();
+        // Not a word because the microphone is muted: saying so is better than going away as if nothing had been said.
+        if (active is null && !words.Any(char.IsLetterOrDigit) && ears.Problem is { } why) { l.Glance.Dispose(); Rest(new Show { Mode = Mode.Error, Line = why }); return; }
         Heard(words.Trim(), l.HandsFree, l.Glance, l.Touched);
     }
 
