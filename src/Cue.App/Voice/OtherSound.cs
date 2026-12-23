@@ -17,13 +17,16 @@ internal sealed class OtherSound : IDisposable
     private const int DelayMs = 150;
 
     private readonly string file;
+    private readonly Func<bool> wanted;
     private readonly Lowered lowered;
     private readonly AutoResetEvent wake = new(false);
     private readonly Thread thread;
     private volatile bool listening, speaking, closed;
 
-    public OtherSound(string folder)
+    /// <param name="wanted">False: the owner wants other programs left alone.</param>
+    public OtherSound(string folder, Func<bool> wanted)
     {
+        this.wanted = wanted;
         file = Path.Combine(folder, "turned-down.txt");
         lowered = Lowered.Read(Saved());
         thread = new Thread(Loop) { IsBackground = true, Name = "Cue other sound" };
@@ -31,9 +34,9 @@ internal sealed class OtherSound : IDisposable
     }
 
     /// <summary>The microphone is on. Returns at once.</summary>
-    public bool Listening { set { if (listening == value) return; listening = value; wake.Set(); } }
+    public bool Listening { set { value &= wanted(); if (listening == value) return; listening = value; wake.Set(); } }
     /// <summary>Cue is speaking. Returns at once.</summary>
-    public bool Speaking { set { if (speaking == value) return; speaking = value; wake.Set(); } }
+    public bool Speaking { set { value &= wanted(); if (speaking == value) return; speaking = value; wake.Set(); } }
 
     private void Loop()
     {

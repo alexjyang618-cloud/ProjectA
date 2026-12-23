@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Text;
 using System.Windows;
 using System.Windows.Automation;
-using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -26,6 +25,12 @@ internal abstract class Act : DockPanel
     public virtual void Update(Show show) { }
     /// <summary>The pointer came or went.</summary>
     public virtual void Near(bool near) { }
+    /// <summary>The owner answers a question by voice: the words so far, or null when they stopped without an answer.</summary>
+    public virtual void Hear(string? words) { }
+    /// <summary>It grows upwards, and its last line stays where it is.</summary>
+    public virtual bool Grounded => false;
+    /// <summary>One frame of whatever moves inside. True while something does.</summary>
+    public virtual bool Step(double dt, bool calm) => false;
 
     protected static Palette Now => Theme.Now;
 
@@ -39,17 +44,15 @@ internal abstract class Act : DockPanel
     /// <summary>The owner's own words, small, above what Cue makes of them.</summary>
     protected static TextBlock Heard(string words) => new()
     {
-        Text = words.Length == 0 ? "" : "\u201C" + words.ReplaceLineEndings(" ") + "\u201D", FontFamily = Theme.Text, FontSize = 13, LineHeight = 18, Foreground = Now.Dust,
+        Text = words.Length == 0 ? "" : "\u201C" + words.ReplaceLineEndings(" ") + "\u201D", FontFamily = Theme.Text, FontSize = 14, LineHeight = 19, Foreground = Now.Dust,
         TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, Margin = new(0, 0, 0, 5), Visibility = words.Length == 0 ? Visibility.Collapsed : Visibility.Visible,
     };
 
+    /// <summary>A hint, or what is less important.</summary>
+    protected static TextBlock Small(string text) => new() { Text = text, FontFamily = Theme.Text, FontSize = 13, LineHeight = 18, Foreground = Now.Dust, TextWrapping = TextWrapping.Wrap };
+
     /// <summary>Has a screen reader say the text of this element, now and when it changes.</summary>
-    protected static void Announce(TextBlock t)
-    {
-        AutomationProperties.SetLiveSetting(t, AutomationLiveSetting.Polite);
-        if (!AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged)) return;
-        (UIElementAutomationPeer.FromElement(t) ?? UIElementAutomationPeer.CreatePeerForElement(t))?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
-    }
+    protected static void Announce(TextBlock t) => Parts.Announce(t);
 
     /// <summary>A scroller whose last lines fade out while there is more below.</summary>
     protected static Grid Scroller(FrameworkElement content, out ScrollViewer scroll, Color ground)
@@ -92,14 +95,53 @@ internal sealed class Tail(double most) : Decorator
     protected override Geometry? GetLayoutClip(Size slot) => new RectangleGeometry(new(0, 0, ActualWidth, ActualHeight));
 }
 
+/// <summary>
+/// Breaks a few lines of text so that they are about equally long: no single word is left alone on the last one. For text
+/// that is complete; live words would jump about.
+/// </summary>
+internal sealed class Even : Decorator
+{
+    private double wide;
+
+    protected override Size MeasureOverride(Size room)
+    {
+        if (Child is not TextBlock text) return default;
+        wide = room.Width;
+        text.Measure(new(room.Width, double.PositiveInfinity));
+        var size = text.DesiredSize;
+        if (size.Height > room.Height) { text.Measure(room); return text.DesiredSize; }     // too long: it fills the room and ends in dots
+        if (double.IsInfinity(room.Width) || size.Height < text.LineHeight * 1.5 || size.Height > text.LineHeight * 5.5) return size;
+        // The narrowest width that needs no line more.
+        double low = room.Width * 0.6, high = room.Width;
+        while (high - low > 6)
+        {
+            var half = (low + high) / 2;
+            text.Measure(new(half, double.PositiveInfinity));
+            if (text.DesiredSize.Height > size.Height + 1) low = half; else high = half;
+        }
+        wide = Math.Min(room.Width, Math.Ceiling(high));
+        text.Measure(new(wide, double.PositiveInfinity));
+        return new(text.HorizontalAlignment == HorizontalAlignment.Center ? wide : text.DesiredSize.Width, size.Height);
+    }
+
+    protected override Size ArrangeOverride(Size size)
+    {
+        Child?.Arrange(new(0, 0, Math.Min(wide, Math.Max(size.Width, Child.DesiredSize.Width)), size.Height));
+        return size;
+    }
+}
+
 /// <summary>Listening, and thinking about what was heard: the words stay where they are and only the light changes.</summary>
 internal sealed class WordsAct : Act
 {
+    private readonly string hint;
     private readonly TextBlock words = Line("");
-    private readonly TextBlock more = new() { FontFamily = Theme.Text, FontSize = 13, LineHeight = 18, Foreground = Now.Dust, Margin = new(0, 5, 0, 0), Visibility = Visibility.Collapsed };
+    private readonly TextBlock more = Small("");
 
-    public WordsAct(Show show)
+    public WordsAct(Show show, string hint = "")
     {
+        this.hint = hint;
+        more.Margin = new(0, 5, 0, 0);
         words.TextWrapping = TextWrapping.Wrap;
         Down(new Tail(words.LineHeight * 4) { Child = words });
         Down(more);
@@ -114,28 +156,41 @@ internal sealed class WordsAct : Act
         var listening = show.Mode is Mode.Listening;
         words.Text = show.Heard.Length > 0 ? show.Heard : listening ? "Listening" : "One moment";
         words.Foreground = show.Heard.Length > 0 && listening ? Now.Limelight : Now.Dimmer;
-        more.Text = listening ? "" : show.Tier switch { Tier.Smart => "Giving this one more thought", Tier.Deep => "Taking the time this one needs", _ => "" };
+        more.Text = listening ? hint : show.Tier switch { Tier.Smart => "The stronger model is on it. This takes a little longer.", Tier.Deep => "The strongest model is on it. This takes longer.", _ => "" };
         more.Visibility = more.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetName(words, listening && show.Heard.Length == 0 ? "Cue is listening" : words.Text);
     }
 }
 
-/// <summary>Doing things: what is happening now, and the last few steps under it.</summary>
+/// <summary>
+/// Doing things: the last few steps, and under them, next to the lamps, what is happening now. The line keeps its place;
+/// what is done rolls up and away from it, as credits do.
+/// </summary>
 internal sealed class DoingAct : Act
 {
     private const int Shown = 3;
+    private const double Row = 21;
     private readonly string heard;
     private readonly TextBlock now = Line("");
-    private readonly StackPanel trail = new() { Margin = new(0, 8, 0, 0) };
+    private readonly StackPanel trail = new() { Margin = new(0, 0, 0, 6), Visibility = Visibility.Collapsed };
+    private readonly TranslateTransform roll = new();
+    private Glide rolling = new(0, 0.085);
+    private UIElement? newest;
     private IReadOnlyList<string> steps = [];
+
+    public override bool Grounded => true;
 
     public DoingAct(Show show)
     {
         heard = show.Heard;
-        Down(Heard(show.Heard));
-        Down(now);
+        var words = Heard(show.Heard);
+        words.RenderTransform = roll;
+        Down(words);
         Down(trail);
+        Down(now);
         Update(show);
+        // What was there from the start does not roll in.
+        Settle();
     }
 
     public override bool Takes(Show show) => (show.Mode is Mode.Acting or Mode.Thinking || (show.Mode is Mode.Asking && !show.YesNo)) && (show.Heard == heard || show.Heard.Length == 0);
@@ -148,18 +203,43 @@ internal sealed class DoingAct : Act
         if (now.Text != line) { now.Text = line; Announce(now); }
         // The step under way is the line itself; the trail holds what came before it.
         IReadOnlyList<string> past = [.. (show.Trail.Count > 0 && show.Trail[^1] == line ? show.Trail.SkipLast(1) : show.Trail).TakeLast(Shown)];
-        if (past.SequenceEqual(steps) && trail.Children.Count == past.Count) return;
+        if (past.SequenceEqual(steps)) return;
         steps = past;
         trail.Children.Clear();
-        for (var i = 0; i < past.Count; i++) trail.Children.Add(Row(past[i], i == past.Count - 1));
+        for (var i = 0; i < past.Count; i++) trail.Children.Add(Done(past[i], i == past.Count - 1));
         trail.Visibility = past.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (past.Count == 0) { Settle(); return; }
+        newest = trail.Children[^1];
+        newest.Opacity = 0;
+        rolling.Jump(0);
+        rolling.Value = Row;
+        roll.Y = Row;
     }
 
-    private static DockPanel Row(string text, bool newest)
+    private void Settle()
     {
-        var lamp = new Ellipse { Width = 5, Height = 5, Fill = Now.Amber, Opacity = newest ? 1 : 0.55, Margin = new(1, 1, 10, 0), VerticalAlignment = VerticalAlignment.Center };
+        rolling.Jump(0);
+        roll.Y = 0;
+        if (newest is not null) newest.Opacity = 1;
+    }
+
+    public override bool Step(double dt, bool calm)
+    {
+        if (!rolling.Moving) return false;
+        if (calm) { Settle(); return true; }
+        rolling.Step(dt);
+        roll.Y = rolling.Value;
+        newest!.Opacity = Ease.Clamp(2.2 * (1 - rolling.Value / Row) - 1.2);     // once the one before has made room
+        return true;
+    }
+
+    private DockPanel Done(string text, bool last)
+    {
+        var lamp = new Ellipse { Width = 5, Height = 5, Fill = Now.Amber, Opacity = last ? 1 : 0.55, Margin = new(1, 1, 10, 0), VerticalAlignment = VerticalAlignment.Center };
         SetDock(lamp, Dock.Left);
-        return new() { Children = { lamp, new TextBlock { Text = text, FontFamily = Theme.Text, FontSize = 13, LineHeight = 21, Foreground = newest ? Now.Dimmer : Now.Dust, TextTrimming = TextTrimming.CharacterEllipsis } } };
+        var row = new DockPanel { Height = Row, Children = { lamp, new TextBlock { Text = text, FontFamily = Theme.Text, FontSize = 14, LineHeight = Row, Foreground = last ? Now.Dimmer : Now.Dust, TextTrimming = TextTrimming.CharacterEllipsis } } };
+        if (!last) row.RenderTransform = roll;
+        return row;
     }
 }
 
@@ -194,7 +274,7 @@ internal sealed class AnswerAct : Act
         if (line.Length > 0)
         {
             var say = Line(line, line.Length switch { <= 60 => 24, <= 180 => 20, _ => 17 });
-            words.Children.Add(say);
+            words.Children.Add(new Even { Child = say });
             Loaded += (_, _) => Announce(say);
         }
         var top = new DockPanel();
@@ -205,10 +285,12 @@ internal sealed class AnswerAct : Act
         if (!card) return;
 
         LastChildFill = true;
-        var body = MarkdownView.Build(Markdown.Read(text), width - 16);
-        body.Margin = new(0, 0, 16, 6);
+        // The scroll bar stands in the margin of the panel, so text, tables and lamps all end on one line.
+        const double bar = 18;
+        var body = MarkdownView.Build(Markdown.Read(text), width);
+        body.Margin = new(0, 0, bar, 6);
         var scroller = Scroller(body, out _, Now.Blackout.Color);
-        scroller.Margin = new(0, line.Length > 0 ? 14 : 2, -10, 0);
+        scroller.Margin = new(0, line.Length > 0 ? 14 : 2, -bar, 0);
         AutomationProperties.SetName(scroller, "Answer");
         Children.Add(scroller);
     }
@@ -240,14 +322,19 @@ internal sealed class ConfirmAct : Act
         LastChildFill = true;
         Down(Heard(show.Heard));
         var question = Line(what.Length > 0 ? what : "Go ahead?", what.Length > 160 ? 17 : 20);
+        // Whoever hears the question instead of seeing it needs the exact thing too, and the keys.
+        if (detail.Length > 0) AutomationProperties.SetName(question, $"{question.Text} {(detail.Length > 600 ? detail[..600] + "..." : detail)} Enter means yes, Escape means no.");
         Loaded += (_, _) => Announce(question);
-        Down(question);
+        Down(new Even { Child = question });
 
         var row = new DockPanel { Margin = new(0, 16, 0, 2) };
         var yes = Choice("Yes", "Enter", true, () => answer(true));
         var no = Choice("No", "Esc", false, () => answer(false));
         no.Margin = new(10, 0, 0, 0);
-        var note = new TextBlock { Text = "No answer means no.", FontFamily = Theme.Text, FontSize = 12.5, Foreground = Now.Dust, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
+        note.VerticalAlignment = VerticalAlignment.Center;
+        note.TextAlignment = TextAlignment.Right;
+        note.Margin = new(20, 0, 0, 0);
+        AutomationProperties.SetLiveSetting(note, AutomationLiveSetting.Polite);
         SetDock(yes, Dock.Left); SetDock(no, Dock.Left);
         row.Children.Add(yes); row.Children.Add(no); row.Children.Add(note);
         SetDock(row, Dock.Bottom);
@@ -255,6 +342,16 @@ internal sealed class ConfirmAct : Act
 
         if (detail.Length > 0) Children.Add(Exact(detail));
         else LastChildFill = false;
+    }
+
+    private const string How = "Or hold the talk key and say yes or no.\nNo answer means no.";
+    private readonly TextBlock note = Small(How);
+
+    public override void Hear(string? words)
+    {
+        note.Text = words switch { null => How, "" => "Listening", _ => "\u201C" + words.ReplaceLineEndings(" ") + "\u201D" };
+        note.Foreground = words is null ? Now.Dust : Now.Limelight;
+        note.FontSize = words is null ? 13 : 16;
     }
 
     public override bool Takes(Show s) => s.Mode is Mode.Asking && s.YesNo && s.Line == what && s.Detail == detail;
@@ -292,9 +389,11 @@ internal sealed class ConfirmAct : Act
         AutomationProperties.SetName(text, "Exactly this: " + shown);
         var scroller = Scroller(text, out var scroll, Now.Wings.Color);
         var box = new Border { Background = Now.Wings, BorderBrush = Now.Edge, BorderThickness = new(prose ? 3 : 1, prose ? 0 : 1, prose ? 0 : 1, prose ? 0 : 1), CornerRadius = new(prose ? 0 : 8), Padding = new(14, 11, 6, 12), Child = scroller };
-        var more = new TextBlock { Text = "Scroll to read all of it.", FontFamily = Theme.Text, FontSize = 12.5, Foreground = Now.Dust, Margin = new(0, 6, 0, 0), Visibility = Visibility.Collapsed };
+        var more = Small("Scroll to read all of it.");
+        more.Margin = new(0, 6, 0, 0);
+        more.Visibility = Visibility.Collapsed;
         scroll.ScrollChanged += (_, _) => more.Visibility = scroll.ScrollableHeight > 2 ? Visibility.Visible : Visibility.Collapsed;
-        scroll.MaxHeight = 240;
+        scroll.MaxHeight = 360;         // less where the screen is lower
         SetDock(more, Dock.Bottom);
         return new DockPanel { Margin = new(0, 12, 0, 0), Children = { more, box } };
     }
@@ -342,9 +441,8 @@ internal sealed class TypeAct : Act
         if (question.Length > 0)
         {
             var ask = Line(question, question.Length > 160 ? 17 : 20);
-            ask.Margin = new(0, 0, 0, 12);
             Loaded += (_, _) => Announce(ask);
-            Down(ask);
+            Down(new Even { Child = ask, Margin = new(0, 0, 0, 12) });
         }
         Box = new()
         {
@@ -353,15 +451,14 @@ internal sealed class TypeAct : Act
         };
         if (Box.Style is null) { Box.Background = Brushes.Transparent; Box.Foreground = Now.Limelight; Box.CaretBrush = Now.Amber; Box.BorderThickness = new(0); }
         AutomationProperties.SetName(Box, question.Length > 0 ? question : "Type a request for Cue");
-        ghost = Line(question.Length > 0 ? "Your answer" : "What should happen?");
+        ghost = Line(Empty);
         ghost.Foreground = Now.Dust;
         ghost.IsHitTestVisible = false;
         Down(new Grid { Children = { ghost, Box } });
-        Down(new TextBlock
-        {
-            Text = question.Length > 0 ? "Enter sends it. Esc skips the question." : past.Count > 0 ? "Enter sends it. The up arrow brings back the last one. Esc closes." : "Enter sends it. Esc closes.",
-            FontFamily = Theme.Text, FontSize = 12.5, Foreground = Now.Dust, Margin = new(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap,
-        });
+        var keys = Small(question.Length > 0 ? "Enter sends it. Esc skips the question. Or hold the talk key and say it."
+            : past.Count > 0 ? "Enter sends it. The up arrow brings back the last one. Esc closes." : "Enter sends it. Esc closes. You can also hold the talk key and say it.");
+        keys.Margin = new(0, 8, 0, 0);
+        Down(keys);
         Box.TextChanged += (_, _) => Ghost();
         Ghost();
         Box.PreviewKeyDown += (_, e) =>
@@ -380,6 +477,10 @@ internal sealed class TypeAct : Act
         };
         Box.CaretIndex = start.Length;
     }
+
+    private string Empty => Question.Length > 0 ? "Your answer" : "What should happen?";
+
+    public override void Hear(string? words) => ghost.Text = words switch { null => Empty, "" => "Listening", _ => words };
 
     private void Ghost() => ghost.Visibility = Box.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden;
 
@@ -408,12 +509,12 @@ internal sealed class ErrorAct : Act
         line = show.Line;
         Down(Heard(show.Heard));
         var tools = new StackPanel { Children = { Sign(Signs.Close, "Close", close) }, VerticalAlignment = VerticalAlignment.Top, Margin = new(8, -4, -8, 0) };
-        var text = Line(line.Length > 0 ? line : "Something went wrong. Please try again.", line.Length > 120 ? 17 : 20);
+        var text = Line(line.Length > 0 ? line : "That did not work. Try again.", line.Length > 120 ? 17 : 20);
         Loaded += (_, _) => Announce(text);
         var row = new DockPanel();
         SetDock(tools, Dock.Right);
         row.Children.Add(tools);
-        row.Children.Add(text);
+        row.Children.Add(new Even { Child = text });
         Down(row);
         if (show.Card.Trim().Length > 0)
             Down(new TextBlock { Text = show.Card.Trim(), FontFamily = Theme.Text, FontSize = 13.5, LineHeight = 20, Foreground = Now.Dimmer, TextWrapping = TextWrapping.Wrap, Margin = new(0, 6, 0, 0), MaxHeight = 200 });

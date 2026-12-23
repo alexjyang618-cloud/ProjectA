@@ -50,6 +50,11 @@ public sealed class Stage : IStage, IAsker, IDisposable
     private double left, total;             // seconds the thing on the stage still has; total is 0 when it stays
     private double noteLeft;
     private bool near, nearNote;
+    private bool kept;                      // it should have gone, but the pointer is on it
+    private long dismissedAt;
+    private UiNative.POINT pointer;
+    private long movedAt, enteredAt, notedAt;   // when the pointer moved last, and since when the act and the toast are there
+    private int listens;                    // since Cue started: the first few times it says how the key works
 
     private bool frames;
     private TimeSpan lastFrame;
@@ -67,7 +72,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
     {
         window = new();
         title = new();
-        clock = new(DispatcherPriority.Input, ui) { Interval = TimeSpan.FromMilliseconds(40) };
+        clock = new(DispatcherPriority.Input, ui) { Interval = TimeSpan.FromMilliseconds(30) };
         clock.Tick += (_, _) => Try("clock", Tick);
         window.View.Moved += Wake;
         window.Activated += (_, _) => hadFocus = typing is not null;
@@ -116,6 +121,11 @@ public sealed class Stage : IStage, IAsker, IDisposable
     /// <summary>Opens the typed box with the cursor in it.</summary>
     public void OpenTypeBox() => Post("type box", OpenBox);
 
+    /// <summary>Esc: what stays only because the pointer is on it goes too.</summary>
+    public void Dismiss() => Post("dismiss", () => { dismissedAt = Stopwatch.GetTimestamp(); if (kept) Clear(); });
+
+    /// <summary>For the checks: no frames are drawn and no timer runs.</summary>
+    internal bool Asleep => !frames && !clock.IsEnabled;
     /// <summary>For the checks.</summary>
     internal StageView View => window.View;
     internal nint Handle => window.Handle;
@@ -157,7 +167,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         if (question is { } q)
         {
             // The question stays until it is answered. Hidden means the request was stopped: that is a no.
-            if (show.Mode is Mode.Hidden) q.End(null);
+            if (show.Mode is Mode.Hidden) q.End(null); else Hear(q, show);
             return;
         }
         if (typing is not null)
@@ -166,6 +176,8 @@ public sealed class Stage : IStage, IAsker, IDisposable
             if (show.Mode is not Mode.Listening) return;
             CloseBox(true);
         }
+        // Whoever reads an answer or reaches for its buttons keeps it. It leaves when the pointer does, or with Esc.
+        if (show.Mode is Mode.Hidden && near && total > 0 && Stopwatch.GetElapsedTime(dismissedAt).TotalSeconds > 0.5) { kept = true; return; }
         Put(show);
     }
 
@@ -174,7 +186,9 @@ public sealed class Stage : IStage, IAsker, IDisposable
         var was = shown.Mode;
         shown = show;
         changedAt = Stopwatch.GetTimestamp();
+        kept = false;
         if (show.Mode is Mode.Hidden) { Clear(); return; }
+        if (show.Mode is Mode.Listening && was is not Mode.Listening) listens++;
         var view = window.View;
         view.Calm = Calm;
         var same = view.Up && view.Act?.Takes(show) == true;
@@ -182,7 +196,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         if (!same || total <= 0) (left, total) = Time(show) is > 0 and var t ? (t, t) : (0, 0);
         view.Share = show.Progress ?? 1;
         if (same) { view.Act!.Update(show); view.Light(StageActs.Light(show)); }
-        else view.Enter(StageActs.For(show, view, hands), StageActs.Light(show));
+        else { enteredAt = changedAt; view.Enter(StageActs.For(show, view, hands, listens <= 3 ? FirstTimes : ""), StageActs.Light(show)); }
         Reveal(was is Mode.Hidden && !view.NoteUp);
         if (was != show.Mode && settings().Sounds)
         {
@@ -192,19 +206,21 @@ public sealed class Stage : IStage, IAsker, IDisposable
         }
     }
 
+    private const string FirstTimes = "Let go when you are done. After a tap, just stop talking.";
+
     /// <summary>Makes sure the window is there. The monitor is chosen when the stage lights up and kept until it goes dark.</summary>
     private void Reveal(bool fresh)
     {
         window.Appear(!fresh && window.IsVisible && window.Where is { } here ? here : Area.OfFront());
         window.View.Opacity = 1;
         Visible = window.View.Up;
-        if (!clock.IsEnabled) { lastTick = Stopwatch.GetTimestamp(); clock.Start(); }
+        if (!clock.IsEnabled) { lastTick = Stopwatch.GetTimestamp(); UiNative.GetCursorPos(out pointer); clock.Start(); }
         Wake();
     }
 
     private void Clear()
     {
-        Visible = false;
+        Visible = kept = false;
         shown = new();
         (left, total) = (0, 0);
         window.View.Leave();
@@ -224,7 +240,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         };
     }
 
-    /// <summary>About 25 times a second while anything is shown: time limits, and where the pointer is.</summary>
+    /// <summary>About 30 times a second while anything is shown: time limits, where the pointer is, and the lamps while nothing else moves.</summary>
     private void Tick()
     {
         var now = Stopwatch.GetTimestamp();
@@ -233,17 +249,20 @@ public sealed class Stage : IStage, IAsker, IDisposable
         var view = window.View;
 
         var (onPanel, onNote) = window.Pointer();
-        onPanel &= view.Act is { Live: true };
+        if (UiNative.GetCursorPos(out var p) && Math.Abs(p.X - pointer.X) + Math.Abs(p.Y - pointer.Y) > 2) { pointer = p; movedAt = now; }
+        // A pointer that only happens to rest where an answer comes up is not reading it: the answer must leave in time, and a
+        // click there is still meant for the app below. The same for one that nobody has touched for a minute.
+        bool Meant(long since) => movedAt > since && Stopwatch.GetElapsedTime(movedAt, now).TotalSeconds < 60;
+        onPanel &= view.Act is { Live: true } && Meant(enteredAt);
         if (onPanel != near) { near = onPanel; view.Act?.Near(near); }
         // While Cue acts, its own clicks may land where a toast is: they belong to the app below.
-        nearNote = onNote && shown.Mode is not Mode.Acting;
+        nearNote = onNote && shown.Mode is not Mode.Acting && Meant(notedAt);
         if (typing is null) window.Through = !(near || nearNote);
 
         if (question is { } q)
         {
-            q.Left -= dt;
+            if (!q.Spoken) q.Left -= dt;         // whoever is saying the answer has time
             view.Share = q.Left / q.Limit;
-            Wake();
             if (q.Left <= 0) q.End(null);
         }
         else if (typing is null && total > 0)
@@ -253,7 +272,6 @@ public sealed class Stage : IStage, IAsker, IDisposable
             else if (speaking) left = Math.Max(left, Math.Min(total, 3));
             else left -= dt;
             view.Share = Math.Clamp(left / total, 0, 1);
-            Wake();
             if (left <= 0) { Clear(); Left?.Invoke(); }
         }
         else if (typing is null && shown.Mode is not Mode.Hidden && Stopwatch.GetElapsedTime(changedAt, now) > Forgotten)
@@ -267,8 +285,13 @@ public sealed class Stage : IStage, IAsker, IDisposable
             noteLeft -= dt;
             if (noteLeft <= 0) NextToast();
         }
-        if (!window.IsVisible) clock.Stop();
+        if (!window.IsVisible) { clock.Stop(); return; }
+        TakeLevel();
+        if (!frames) view.Glow(dt);
     }
+
+    /// <summary>A level that stopped coming is silence, not a lamp that stays lit.</summary>
+    private void TakeLevel() => window.View.Level = Stopwatch.GetElapsedTime(Volatile.Read(ref levelAt)).TotalSeconds < 0.25 ? Volatile.Read(ref level) : 0;
 
     private void NextToast()
     {
@@ -276,6 +299,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         noteLeft = toasts.Count > 0 ? 3.5 : Math.Clamp(4 + (t.Title.Length + t.Text.Length) / 14.0, 6, 15);
         window.View.Calm = Calm;
         window.View.Say(t.Title, t.Text, () => Try("toast", NextToast));
+        notedAt = Stopwatch.GetTimestamp();
         if (settings().Sounds) Sounds.Play("ask");
         Reveal(false);
     }
@@ -290,6 +314,8 @@ public sealed class Stage : IStage, IAsker, IDisposable
         public Show Show { get; } = show;
         public double Limit { get; } = limit;
         public double Left { get; set; } = limit;
+        /// <summary>The owner is answering by voice right now.</summary>
+        public bool Spoken { get; set; }
         public Task<string?> Answer => done.Task;
         public void End(string? answer) => done.TrySetResult(answer);
     }
@@ -321,6 +347,8 @@ public sealed class Stage : IStage, IAsker, IDisposable
         if (q.Answer.IsCompleted) return;
         if (typing is not null) CloseBox(true);
         question = q;
+        kept = false;
+        enteredAt = Stopwatch.GetTimestamp();
         var view = window.View;
         view.Calm = Calm;
         view.Share = 1;
@@ -344,6 +372,15 @@ public sealed class Stage : IStage, IAsker, IDisposable
             typing!.Box.TextChanged += (_, _) => q.Left = q.Limit;       // whoever is typing has time
         }
         if (settings().Sounds) Sounds.Play("ask");
+    }
+
+    /// <summary>The talk key works while a question is up: the lamps follow the voice, and the words show where the hint was.</summary>
+    private void Hear(Question q, Show show)
+    {
+        q.Spoken = show.Mode is Mode.Listening;
+        window.View.Act?.Hear(show.Mode is Mode.Listening or Mode.Thinking ? show.Heard : null);
+        window.View.Light(show.Mode switch { Mode.Listening => Lamps.Voice, Mode.Thinking => Lamps.Search, _ => Lamps.Waiting });
+        Wake();
     }
 
     private void Finish(Question q)
@@ -371,9 +408,10 @@ public sealed class Stage : IStage, IAsker, IDisposable
 
     private void StartTyping(TypeAct act)
     {
-        before = UiNative.GetForegroundWindow();
+        before = Below();
         hadFocus = false;
         typing = act;
+        kept = false;
         (left, total) = (0, 0);
         window.View.Share = 1;
         window.View.Enter(act, Lamps.Waiting);
@@ -382,6 +420,14 @@ public sealed class Stage : IStage, IAsker, IDisposable
         window.TakeFocus();
         act.Box.Focus();
         System.Windows.Input.Keyboard.Focus(act.Box);
+    }
+
+    /// <summary>The app that gets the focus back. After a click on the icon by the clock the taskbar has it, and no request is about the taskbar.</summary>
+    private static nint Below()
+    {
+        var front = UiNative.GetForegroundWindow();
+        var shell = front == 0 || UiNative.ClassName(front) is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "NotifyIconOverflowWindow" or "TopLevelWindowForOverflowXamlIsland";
+        return shell ? Screen.AppWindow.Front(0)?.Hwnd ?? 0 : front;
     }
 
     /// <summary>Ends typing. With giveBack the app that had the focus gets it again.</summary>
@@ -456,8 +502,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         var dt = lastFrame == TimeSpan.Zero ? 1 / 60.0 : (at - lastFrame).TotalSeconds;
         lastFrame = at;
         var view = window.View;
-        // A level that stopped coming is silence, not a lamp that stays lit.
-        view.Level = Stopwatch.GetElapsedTime(Volatile.Read(ref levelAt)).TotalSeconds < 0.25 ? Volatile.Read(ref level) : 0;
+        TakeLevel();
         var busy = title.Step(dt);
         if (window.IsVisible)
         {
@@ -489,7 +534,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
             act.Arrange(new(0, 0, 500, 600));
         }
         view.Opacity = 0;
-        view.Enter(StageActs.For(new() { Mode = Mode.Listening }, view, null), Lamps.Voice);
+        view.Enter(StageActs.For(new() { Mode = Mode.Listening }, view, null, FirstTimes), Lamps.Voice);
         window.Appear(Area.OfFront());
         _ = window.Pointer();
         Wake();

@@ -485,7 +485,7 @@ public static class VoiceChecks
         var file = Path.Combine(folder, "turned-down.txt");
         if (!HasSpeakers())
         {
-            using var idle = new OtherSound(folder);
+            using var idle = new OtherSound(folder, () => true);
             idle.Listening = true;
             await Task.Delay(500);
             var none = !File.Exists(file);
@@ -503,7 +503,7 @@ public static class VoiceChecks
             if (VolumeOf(player.Id, 0.8f) is null) return (false, "the other program makes no sound");
             float? brief, low, back, crashed, mended;
             double downMs;
-            using (var others = new OtherSound(folder))
+            using (var others = new OtherSound(folder, () => true))
             {
                 // A shortcut with right Ctrl.
                 others.Listening = true; await Task.Delay(80); others.Listening = false; await Task.Delay(300);
@@ -521,7 +521,7 @@ public static class VoiceChecks
             var clean = !File.Exists(file);
             crashed = VolumeOf(player.Id, low);
             File.Move(file + ".crash", file, true);
-            using (new OtherSound(folder)) await Task.Delay(700);
+            using (new OtherSound(folder, () => true)) await Task.Delay(700);
             mended = VolumeOf(player.Id);
             bool Is(float? v, float want) => v is { } x && Math.Abs(x - want) < 0.01;
             return (Is(brief, 0.8f) && Is(low, 0.8f * Lowered.WhileListening) && Is(back, 0.8f) && Is(crashed, 0.8f * Lowered.WhileListening) && Is(mended, 0.8f) && clean,

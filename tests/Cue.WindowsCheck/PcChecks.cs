@@ -241,6 +241,14 @@ public static class PcChecks
             if (!shell.Apps.Contains(app)) { absent.Add(app); continue; }
             var clock = Stopwatch.StartNew();
             var r = await Do(shell, new Step.Open(said));
+            // A Cue with administrator rights starts apps through Explorer, which passes no switches on. It has to say so and
+            // must never open a normal window instead. The owner's Cue has no such rights; this test machine has.
+            if (said == "incognito window" && PcNative.SelfElevated)
+            {
+                notes.Add($"{said}: as administrator, {r.Fact}");
+                if (r.Ok) wrong.Add($"{said}: {r.Fact}, although it cannot be private");
+                continue;
+            }
             var took = clock.ElapsedMilliseconds;
             await Desk.UntilAsync(() => !before.Contains(Front()) && !Desk.IsShell(Front()), 1500, None);
             var w = Front();

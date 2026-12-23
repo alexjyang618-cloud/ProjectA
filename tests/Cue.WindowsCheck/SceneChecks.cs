@@ -229,7 +229,8 @@ public static class SceneChecks
         // --no-first-run: a new profile greets the owner otherwise.
         void Edge(params string[] args) => Process.Start(new ProcessStartInfo("msedge.exe", ["--no-first-run", .. args]) { UseShellExecute = true })?.Dispose();
         Edge("--new-window", "about:blank", site.Url("two"), site.Url("three"));
-        await Until(() => TabAddresses.Find("msedge.exe", ["Cue page two", "Cue page three"]).Count == 2, 30);
+        // Earlier checks left pages with these names, at other addresses. The browser writes its list a few seconds late.
+        await Until(() => TabAddresses.Find("msedge.exe", ["Cue page two", "Cue page three"]) is { Count: 2 } known && known["Cue page two"][0] == site.Url("two") && known["Cue page three"][0] == site.Url("three"), 40);
         Edge("--profile-directory=Profile 7", "--new-window", site.Url("school"));
         await Until(() => Desk.Windows().Any(w => w.Title.Contains("Cue page school")), 25);
         await Task.Delay(2000);

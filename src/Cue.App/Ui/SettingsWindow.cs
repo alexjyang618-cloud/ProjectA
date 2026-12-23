@@ -171,7 +171,7 @@ public sealed class SettingsWindow : Window
         test.Unloaded += (_, _) => { model.TalkKey -= OnKey; timer.Stop(); };
         var testRow = new Grid { ColumnDefinitions = { new() { Width = GridLength.Auto }, new() }, Height = 44, ClipToBounds = true };
         test.VerticalAlignment = VerticalAlignment.Bottom;
-        test.Margin = new(0, -60, 18, 10);
+        test.Margin = new(0, -60, 18, 16);
         Grid.SetColumn(testWords, 1);
         testRow.Children.Add(test); testRow.Children.Add(testWords);
 
@@ -183,7 +183,7 @@ public sealed class SettingsWindow : Window
         });
         Fill();
         refresh = () => { if (recorder is null) Problem(); };
-        return Page("Talking", "Hold a talk key while you speak and let go. Or tap it, speak, and stop: Cue notices when you are done.",
+        return Page("Talking", "Hold a talk key while you speak. Or tap it, speak, and stop.",
             Parts.Tall("Talk keys", Parts.Note("Each of these works. A key you add here stops doing its usual job."), keys, hint, testRow),
             Parts.Row("Key for typing instead", Parts.Note("Opens a box for a request in writing."), type),
             Parts.Tall("Microphone", null, mic, meter),
@@ -250,10 +250,11 @@ public sealed class SettingsWindow : Window
         var hear = Parts.Button("Hear it", Hear);
         return Page("Voice", "Short answers are spoken. Longer ones stay on the screen for you to read.",
             Parts.Tall("Speak answers", null, Parts.Segments("Speak answers", [new("always", "Always"), new("tapped", "After a tap"), new("never", "Never")], Now.Speak, v => Change(s => s with { Speak = v })),
-                Parts.Note("After a tap: only when you tapped the talk key and did not hold it, so your hands may be busy.")),
+                Parts.Note("After a tap: only when you tapped the talk key instead of holding it.")),
             Parts.Tall("Voice", null, voice),
             Parts.Tall("Speed", null, speed, hear),
-            Parts.Row("Sounds", Parts.Note("Three quiet cues: listening, done, and a question for you."), Parts.Switch(Now.Sounds, on => { Change(s => s with { Sounds = on }); if (on) Ui.Sounds.Play("done"); })));
+            Parts.Row("Sounds", Parts.Note("Three quiet cues: listening, done, and a question for you."), Parts.Switch(Now.Sounds, on => { Change(s => s with { Sounds = on }); if (on) Ui.Sounds.Play("done"); })),
+            Parts.Row("Turn other sound down", Parts.Note("Music and videos get quieter while you talk, so Cue hears you, and come back right after. Calls get quieter too."), Parts.Switch(Now.QuietOthers, on => Change(s => s with { QuietOthers = on }))));
     }
 
     // ---- Permission ----
@@ -268,7 +269,7 @@ public sealed class SettingsWindow : Window
         return Page("Permission", "What Cue may do without you.",
             Parts.Row("Ask first", ask, Parts.Switch(Now.AskFirst, on => { Change(s => s with { AskFirst = on }); Ask(); })),
             Parts.Row("Pictures of the screen", Parts.Note("Cue reads names and text. When that is not enough, such as in a photo or a map, it may send Claude one picture of the window. A picture uses more of your plan."), Parts.Switch(Now.Pictures, on => Change(s => s with { Pictures = on }))),
-            Parts.Row("Search the web", Parts.Note("For questions about today. An answer with a search takes 6 to 8 seconds. Weather does not need this."), Parts.Switch(Now.WebSearch, on => Change(s => s with { WebSearch = on }))));
+            Parts.Row("Search the web", Parts.Note("For questions about today. A search takes 6 to 8 seconds. Weather works without it."), Parts.Switch(Now.WebSearch, on => Change(s => s with { WebSearch = on }))));
     }
 
     // ---- Power ----
@@ -296,10 +297,12 @@ public sealed class SettingsWindow : Window
         var today = new TextBlock { Text = " ", FontFamily = Theme.Marquee, FontSize = 40, LineHeight = 44, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, Foreground = Theme.Now.Limelight };
         var price = Parts.Note(" ");
         var chart = new Border { MinHeight = 156 };
+        IReadOnlyList<DayUse>? drawn = null;
         void Load() => Parts.Run(async () =>
         {
             var days = await model.UsageAsync();
             var day = DateOnly.FromDateTime(DateTime.Now);
+            if (Same(days, ref drawn)) return;
             var now = days.Where(d => d.Day == day).ToList();
             today.Text = WeekChart.Count(now.Sum(d => d.Requests)) + " today";
             price.Text = $"{WeekChart.Money(now.Sum(d => d.Dollars))} at API prices. Your plan is not billed this. It shows how fast Cue uses up the plan's limits.";
@@ -324,10 +327,11 @@ public sealed class SettingsWindow : Window
         trouble.Visibility = Visibility.Collapsed;
         void Tell(string? problem) { trouble.Text = problem ?? ""; trouble.Visibility = problem is null ? Visibility.Collapsed : Visibility.Visible; }
         var renaming = false;
+        IReadOnlyList<SceneRow>? listed = null;
         void Load() => Parts.Run(async () =>
         {
-            if (renaming) return;
             var scenes = await model.ScenesAsync();
+            if (renaming || Same(scenes, ref listed)) return;
             list.Children.Clear();
             if (scenes.Count == 0)
                 list.Children.Add(Empty("No scenes yet.", "Put your windows where you want them and say \u201Csave this as thesis\u201D. Later, \u201Copen my thesis scene\u201D brings everything back."));
@@ -364,6 +368,7 @@ public sealed class SettingsWindow : Window
                     if (over) return;
                     over = true;
                     renaming = false;
+                    listed = null;              // the box has to go, also when nothing changed
                     var to = box.Text.Trim();
                     Parts.Run(async () => { if (save && to.Length > 0 && to != scene.Name) Tell(await model.RenameSceneAsync(scene.Name, to)); Load(); });
                 }
@@ -379,6 +384,17 @@ public sealed class SettingsWindow : Window
         return Page("Scenes", "A scene is a set of apps, files and pages, each in its place. Cue also remembers where you stopped.", trouble, list);
     }
 
+    /// <summary>
+    /// Whether the page shows this already. The model says "something changed" several times a second while a download runs;
+    /// a list that is built anew each time loses the click, the focus and the "Delete it?" that are under way in it.
+    /// </summary>
+    private static bool Same<T>(IReadOnlyList<T> now, ref IReadOnlyList<T>? shown)
+    {
+        if (shown is not null && now.SequenceEqual(shown)) return true;
+        shown = [.. now];
+        return false;
+    }
+
     private static Border Empty(string head, string text)
     {
         var words = Parts.Note(text);
@@ -391,9 +407,11 @@ public sealed class SettingsWindow : Window
     private StackPanel Memory()
     {
         var list = new StackPanel();
+        IReadOnlyList<FactRow>? listed = null;
         void Load() => Parts.Run(async () =>
         {
             var facts = await model.FactsAsync();
+            if (Same(facts, ref listed)) return;
             list.Children.Clear();
             if (facts.Count == 0) list.Children.Add(Empty("Nothing remembered yet.", "Say \u201Cremember that my car is a blue Golf\u201D, and Cue knows it from then on."));
             foreach (var f in facts)

@@ -30,11 +30,12 @@ internal enum Lamps
 internal sealed class Footlights : FrameworkElement
 {
     public const double Pitch = 14;
-    private const int Shades = 32;
+    private const int Shades = 48;
     private const double Hop = 0.026;   // seconds for the voice to run one lamp further out
 
     private readonly int count;
     private readonly double[] lit, red, heard;
+    private readonly int[] drawn;       // the shades that are on the screen
     private double time, hop, breath;
     private Color gel = Palette.Stage.Amber.Color;
     private SolidColorBrush[] dots = [], redDots = [];
@@ -46,9 +47,9 @@ internal sealed class Footlights : FrameworkElement
     public double Level { get; set; }
     public double Share { get; set; } = 1;
     /// <summary>Width that is in use, around the middle; lamps further out stay hidden.</summary>
-    public double Span { get; set; } = double.PositiveInfinity;
+    public double Span { get; set { if (value == field) return; field = value; InvalidateVisual(); } } = double.PositiveInfinity;
     /// <summary>How high the light reaches at full brightness.</summary>
-    public double Reach { get; init; } = 88;
+    private const double Reach = 66;
     /// <summary>How bright a steady row is; a title card turns it up.</summary>
     public double Power { get; init; } = 1;
     /// <summary>Nothing travels or breathes (reduced motion). Level, progress and time still show.</summary>
@@ -58,7 +59,7 @@ internal sealed class Footlights : FrameworkElement
     public Footlights(int lamps)
     {
         count = Math.Max(3, lamps | 1);
-        lit = new double[count]; red = new double[count]; heard = new double[count / 2 + 1];
+        lit = new double[count]; red = new double[count]; heard = new double[count / 2 + 1]; drawn = new int[count];
         Width = (count - 1) * Pitch + 8;
         Height = 98;
         IsHitTestVisible = false;
@@ -98,7 +99,7 @@ internal sealed class Footlights : FrameworkElement
         var a = Math.Pow((double)k / Shades, 1.2) * 0.62;
         var brush = new RadialGradientBrush { Center = new(0.5, 1), GradientOrigin = new(0.5, 1), RadiusX = 0.5, RadiusY = 1 };
         // Bright right at the lamp and thin by the height of the text, so words above keep their contrast.
-        foreach (var (at, part) in new[] { (0.0, 1.0), (0.07, 0.62), (0.15, 0.32), (0.26, 0.13), (0.45, 0.055), (0.7, 0.018), (1.0, 0.0) })
+        foreach (var (at, part) in new[] { (0.0, 1.0), (0.09, 0.62), (0.2, 0.32), (0.35, 0.13), (0.6, 0.055), (0.85, 0.018), (1.0, 0.0) })
             brush.GradientStops.Add(new(Color.FromArgb((byte)Math.Round(255 * a * part), c.R, c.G, c.B), at));
         brush.Freeze();
         return (Brush)brush;
@@ -123,7 +124,8 @@ internal sealed class Footlights : FrameworkElement
             var (warm, trouble) = Want(i);
             changed |= Towards(ref lit[i], warm, dt) | Towards(ref red[i], trouble, dt);
         }
-        if (changed) InvalidateVisual();
+        // A lamp that goes out over seconds needs a new picture only when it is a shade darker.
+        for (var i = 0; changed && i < count; i++) if (drawn[i] != Look(i)) { InvalidateVisual(); break; }
         // Voice waits for the next sound, so it always wants frames; the loops too, unless nothing may move.
         return changed || Mode is Lamps.Voice || (!Calm && Mode is Lamps.Search or Lamps.Chase or Lamps.Waiting);
     }
@@ -163,7 +165,8 @@ internal sealed class Footlights : FrameworkElement
         switch (Mode)
         {
             case Lamps.Voice:
-                var rest = 0.17 + 0.2 * (1 - out01) * (1 - out01) + 0.05 * breath * (1 - out01);
+                // Lit in the middle before a word is said: the open microphone must be seen.
+                var rest = 0.18 + 0.3 * (1 - out01) * (1 - out01) + 0.06 * breath * (1 - out01);
                 var h = Calm ? Loud(Level) : heard[Math.Min(heard.Length - 1, Math.Abs(i - mid))];
                 return (Math.Min(1, rest + h * (1 - 0.45 * out01)), 0);
             case Lamps.Search:
@@ -192,6 +195,7 @@ internal sealed class Footlights : FrameworkElement
 
     protected override void OnRender(DrawingContext dc)
     {
+        Pictures++;
         if (plain != Theme.Now.HighContrast) Mix();
         var y = ActualHeight - 5;
         var left = (ActualWidth - (count - 1) * Pitch) / 2;
@@ -199,21 +203,30 @@ internal sealed class Footlights : FrameworkElement
         for (var i = 0; i < count; i++)
         {
             var x = left + i * Pitch;
+            drawn[i] = Look(i);
             if (Math.Abs(x - ActualWidth / 2) > reach) continue;
-            if (!plain) { Beam(dc, beams, lit[i], x, y); Beam(dc, redBeams, red[i], x, y); }
+            int warm = Shade(lit[i]), hot = Shade(red[i]);
+            if (!plain) { Beam(dc, beams, warm, x, y); Beam(dc, redBeams, hot, x, y); }
             var r = red[i] > 0.05;
-            var b = r ? red[i] : lit[i];
+            var k = r ? hot : warm;
+            var b = (double)k / Shades;
             var size = plain ? 1.6 + 1.4 * b : 1.5 + 1.2 * b;
-            dc.DrawEllipse((r ? redDots : dots)[Shade(b)], null, new(x, y), size, size);
+            dc.DrawEllipse((r ? redDots : dots)[k], null, new(x, y), size, size);
         }
     }
 
-    private void Beam(DrawingContext dc, Brush[] shades, double b, double x, double y)
+    private static void Beam(DrawingContext dc, Brush[] shades, int k, double x, double y)
     {
-        if (Shade(b) is var k && k < 1) return;
-        double w = 24 + 44 * b, h = 16 + (Reach - 16) * b;
+        if (k < 1) return;
+        var b = (double)k / Shades;
+        double w = 20 + 31 * b, h = 14 + (Reach - 14) * b;
         dc.DrawRectangle(shades[k], null, new(x - w / 2, y - h, w, h));
     }
+
+    /// <summary>For the checks: how often the row was drawn.</summary>
+    internal int Pictures { get; private set; }
+
+    private int Look(int i) => Shade(lit[i]) * (Shades + 1) + Shade(red[i]);
 
     private static int Shade(double b) => (int)Math.Round(Ease.Clamp(b) * Shades);
 }

@@ -69,7 +69,7 @@ internal sealed class CueApp : IDisposable
         brain = new ClaudeBrain(Now, folders, () => prompt.System(home.Now, shell.Apps), ledger);
         eyes = new Eyes(home.Now);
         models = new SpeechModels(folders);
-        others = new OtherSound(folders.Local);
+        others = new OtherSound(folders.Local, () => home.Now.QuietOthers);
         scenes = new SceneStore(folders);
         ears = new Ears(Now, models, others) { Apps = () => shell.Apps, Scenes = () => scenes.Names };
         mouth = new Mouth(Now, models, others);
@@ -82,6 +82,7 @@ internal sealed class CueApp : IDisposable
         stage.Left += () => { if (conductor.Busy) conductor.Cancel(); };
         conductor.TypeBoxWanted += stage.ToggleTypeBox;
         mouth.Level += stage.Level;
+        keys.Escape += stage.Dismiss;
 
         tray = new Tray(ui);
         tray.Talk += conductor.Talk;
@@ -101,14 +102,8 @@ internal sealed class CueApp : IDisposable
         brain.Warm(Tier.Quick);
         if (home.Now.StartWithWindows) _ = Task.Run(Autostart.Refresh);
         if (!home.Now.Onboarded) ShowWelcome();
-        else if (!quiet) stage.Toast("Cue is ready", $"Hold {KeyWords.Say(home.Now.TalkKeys.FirstOrDefault() ?? "")} and speak.");
+        else if (!quiet) stage.Toast("Cue is ready", $"Hold {KeyWords.Either(home.Now.TalkKeys)} and speak.");
         if (home.Now.Onboarded && Place.Temporary && folders == DataFolders.Default) _ = Task.Run(Place.Settle);
-        // The first look at a screen loads a lot of code. Better now than when the owner holds the key.
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(1500);
-            try { await eyes.LookAsync(false, CancellationToken.None); } catch (Exception e) { Log.Error("start", e); }
-        });
         if (home.Now.SpeechWanted && !(models.Installed && models.VoiceInstalled)) model.SetUpSpeech();
         Log.Info("start", "all parts are up");
     }
