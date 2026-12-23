@@ -224,13 +224,20 @@ public class OrbFieldTests
         var pixels = new byte[60 * 60 * 4];
         orb.Step(16);
         OrbPaint.Dots(orb.Dots, pixels, 60, 60, 240, 1, 0xFFFFFFFF);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 300; i++)
+        // The runtime itself now and then takes some bytes on this thread, once, while it compiles a loop anew. What a frame leaves
+        // behind would be there in every round.
+        var least = long.MaxValue;
+        for (var round = 0; round < 5 && least > 0; round++)
         {
-            orb.Step(16);
-            OrbPaint.Dots(orb.Dots, pixels, 60, 60, 240, 1, 0xFFFFFFFF);
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 300; i++)
+            {
+                orb.Step(16);
+                OrbPaint.Dots(orb.Dots, pixels, 60, 60, 240, 1, 0xFFFFFFFF);
+            }
+            least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
         }
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, least);
     }
 
     /// <summary>Limits far above what it takes (0.05 ms a frame, 0.1 ms a change), so that only something of another order fails.</summary>
