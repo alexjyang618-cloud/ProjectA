@@ -44,13 +44,16 @@ public static class WeatherText
 
         var sb = new StringBuilder();
         // The first line answers most questions by itself, short enough to be spoken.
-        sb.Append(Plain, $"In short: {Round(temp)}{deg} and {sky} in {label.Split(',')[0]} now. Today up to {Round(today.High)}{deg}{Chance(today, " with ")}.\n");
+        sb.Append(Plain, $"In short: {Round(temp)}{deg} and {sky} in {label.Split(',')[0]} now. ");
+        // In the evening the day's high has been, and tomorrow is what people ask for.
+        if (at.Hour >= 18 && days.FirstOrDefault(d => d.Date > today.Date) is { } next) sb.Append(Plain, $"Tomorrow {Sky(next.Code)}, up to {Round(next.High)}{deg}{Chance(next, " with ")}.\n");
+        else sb.Append(Plain, $"Today up to {Round(today.High)}{deg}{Chance(today, " with ")}.\n");
         sb.Append(Plain, $"Weather for {label}, {at.ToString("dddd d MMMM HH:mm", Plain)} there.\n");
         sb.Append(Plain, $"Now: {Round(temp)}{deg}, feels like {Round(Number(now, "apparent_temperature") ?? temp)}{deg}, {sky}, wind {Round(Number(now, "wind_speed_10m") ?? 0)} {u.Wind}");
         if (Number(now, "wind_gusts_10m") is { } gust && gust > 1.5 * (Number(now, "wind_speed_10m") ?? 0) && gust > 20) sb.Append(Plain, $" (gusts {Round(gust)})");
         if (Number(now, "relative_humidity_2m") is { } wet) sb.Append(Plain, $", humidity {Round(wet)}%");
         sb.Append('\n');
-        if (Hours(root, at) is { Length: > 0 } hours) sb.Append("Next hours: ").Append(hours).Append('\n');
+        if (Hours(root, at, days) is { Length: > 0 } hours) sb.Append("Next hours: ").Append(hours).Append('\n');
         foreach (var d in days.Where(d => d.Date >= today.Date).Take(8))
         {
             var gone = (d.Date - today.Date).Days;
@@ -85,7 +88,7 @@ public static class WeatherText
     }
 
     /// <summary>Every third hour of the next fifteen: "15:00 38° cloudy 20%".</summary>
-    private static string Hours(JsonElement root, DateTime now)
+    private static string Hours(JsonElement root, DateTime now, List<Daily> days)
     {
         if (!root.TryGetProperty("hourly", out var h) || !h.TryGetProperty("time", out var times) || times.ValueKind != JsonValueKind.Array) return "";
         var parts = new List<string>();
@@ -93,7 +96,8 @@ public static class WeatherText
         {
             if (Time(times[i].GetString()) is not { } at || at <= now || (at - now).TotalHours > 16) continue;
             if (parts.Count > 0 && at.Hour % 3 != 0 || At(h, "temperature_2m", i) is not { } temp) continue;
-            var text = string.Create(Plain, $"{at.ToString("HH:mm", Plain)} {Round(temp)}° {Sky((int)(At(h, "weather_code", i) ?? -1), at.Hour is < 6 or > 19)}");
+            var night = days.FirstOrDefault(d => d.Date == at.Date) is { Sunrise: { } rise, Sunset: { } set } ? at < rise || at >= set : at.Hour is < 6 or > 19;
+            var text = string.Create(Plain, $"{at.ToString("HH:mm", Plain)} {Round(temp)}° {Sky((int)(At(h, "weather_code", i) ?? -1), night)}");
             if (At(h, "precipitation_probability", i) is { } p && p >= 10) text += string.Create(Plain, $" {Round(p)}%");
             parts.Add(text);
         }

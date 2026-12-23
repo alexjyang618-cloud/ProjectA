@@ -31,6 +31,19 @@ public class RunnerTests
     }
 
     [Fact]
+    public async Task What_a_miss_found_out_reaches_claude()
+    {
+        using var rig = new Rig();
+        rig.Pc.OnStep = (s, _) => s is Step.Run ? new(false, "ran the command, and it reported an error", "Errors:\nCannot find path 'C:\\x'") : StepResult.Did("ok");
+        rig.Brain.Then(new Step.Run("Get-Item C:\\x"));
+        rig.Brain.Then(new Step.Say("It is not there."));
+        await rig.Ask("is the x folder there or did i move it somewhere else");
+        var (what, data, trusted) = Assert.Single(rig.Prompt.Turns[1].Results);
+        Assert.Equal(("Running a command", false), (what, trusted));
+        Assert.Contains("Cannot find path", data);
+    }
+
+    [Fact]
     public async Task Steps_run_while_claude_is_still_writing()
     {
         using var rig = new Rig();

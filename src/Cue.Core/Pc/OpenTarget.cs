@@ -32,6 +32,15 @@ public sealed partial record OpenTarget(OpenKind Kind, string What, bool NewWind
         return new(OpenKind.Name, text, fresh, closed);
     }
 
+    /// <summary>"My browser" and "an incognito window": the browser that Windows opens pages with.</summary>
+    public static bool IsBrowser(string name, out bool isPrivate)
+    {
+        var words = Words.Split(name);
+        words.RemoveAll(w => w is "the" or "my" or "a" or "an" or "default");
+        isPrivate = words.Count > 0 && PrivateWords().Match(string.Join(' ', words)) is { Success: true } p && p.Length == string.Join(' ', words).Length;
+        return isPrivate || string.Concat(words) is "browser" or "webbrowser" or "internetbrowser" or "internet";
+    }
+
     private static string Cut(string text, Match m) =>
         string.Join(' ', (text[..m.Index] + " " + text[(m.Index + m.Length)..]).Split(' ', StringSplitOptions.RemoveEmptyEntries)).Trim(' ', ',', '-');
 

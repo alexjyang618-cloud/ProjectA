@@ -56,6 +56,9 @@ public static class NameMatch
     /// <summary>True when the best two fit about equally well.</summary>
     public static bool Tied<T>(IReadOnlyList<Fit<T>> ranked) => ranked.Count > 1 && ranked[0].Score - ranked[1].Score < Tie && ranked[0].Score < 1;
 
+    /// <summary>All that fit about as well as the best one, or none when nothing fits.</summary>
+    public static List<Fit<T>> Best<T>(IReadOnlyList<Fit<T>> ranked, double least = Good) => [.. ranked.Where(r => ranked[0].Score >= least && ranked[0].Score - r.Score < Tie)];
+
     /// <summary>The spoken name as it is, then without "the ... app", then without the maker's name.</summary>
     private static List<(List<string> Words, double Cost)> Readings(string spoken)
     {

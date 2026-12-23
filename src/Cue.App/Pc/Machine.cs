@@ -29,7 +29,25 @@ internal static class Machine
 
     // ---- sleep ----
 
-    [DllImport("powrprof.dll", SetLastError = true)] private static extern bool SetSuspendState(bool hibernate, bool force, bool disableWakeEvents);
+    // Both answer in one byte. Read as four, a no can look like a yes.
+    [DllImport("powrprof.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.U1)]
+    private static extern bool SetSuspendState([MarshalAs(UnmanagedType.U1)] bool hibernate, [MarshalAs(UnmanagedType.U1)] bool force, [MarshalAs(UnmanagedType.U1)] bool disableWakeEvents);
+    [DllImport("powrprof.dll")] [return: MarshalAs(UnmanagedType.U1)] private static extern bool GetPwrCapabilities([Out] byte[] capabilities);
+
+    /// <summary>
+    /// The PC knows the classic sleep: S1, S2 or S3, bytes 3 to 5 of SYSTEM_POWER_CAPABILITIES. New laptops have Modern Standby
+    /// instead; they sleep when the screen goes off.
+    /// </summary>
+    internal static bool SleepsTheOldWay() { var c = new byte[256]; return GetPwrCapabilities(c) && (c[3] | c[4] | c[5]) != 0; }
+
+    /// <summary>Switches the screen off. The message goes to a window of Cue's own: sent to every window, one that wakes up late would switch the screen off again.</summary>
+    private static void ScreenOff()
+    {
+        var own = new System.Windows.Forms.NativeWindow();
+        own.CreateHandle(new System.Windows.Forms.CreateParams());
+        var off = System.Windows.Forms.Message.Create(own.Handle, (int)WM_SYSCOMMAND, SC_MONITORPOWER, 2);
+        try { own.DefWndProc(ref off); } finally { own.DestroyHandle(); }
+    }
 
     /// <summary>The answer comes first and the PC sleeps a second later, or nobody would hear it.</summary>
     private static StepResult Sleep()
@@ -39,8 +57,9 @@ internal static class Machine
             await Task.Delay(1200);
             try
             {
-                // Laptops with Modern Standby know no classic sleep and refuse. They sleep when the screen goes off.
-                if (!SetSuspendState(false, false, false)) PostMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, 2);
+                var old = SleepsTheOldWay();
+                Log.Info("sleep", old ? "classic" : "screen off");
+                if (!old || !SetSuspendState(false, false, false)) await Sta.Run("screen off", () => { ScreenOff(); return true; });
             }
             catch (Exception e) { Log.Error("sleep", e); }
         });

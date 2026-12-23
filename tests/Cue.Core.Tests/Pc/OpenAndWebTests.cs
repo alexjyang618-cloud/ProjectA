@@ -44,6 +44,26 @@ public class OpenAndWebTests
         Assert.Equal((app, isPrivate), (t.What, t.Private));
     }
 
+    [Theory]
+    [InlineData("browser", true, false)]
+    [InlineData("my browser", true, false)]
+    [InlineData("the default web browser", true, false)]
+    [InlineData("incognito window", true, true)]
+    [InlineData("an incognito window", true, true)]
+    [InlineData("private window", true, true)]
+    [InlineData("in private window", true, true)]
+    [InlineData("chrome", false, false)]
+    [InlineData("file browser", false, false)]
+    [InlineData("private notes", false, false)]
+    [InlineData("the", false, false)]
+    public void Knows_when_any_browser_will_do(string said, bool browser, bool hidden)
+    {
+        // As it arrives after the words for a new or private window were taken out.
+        var name = OpenTarget.Parse(said).What;
+        Assert.Equal(browser, OpenTarget.IsBrowser(name, out var isPrivate));
+        Assert.Equal(hidden, isPrivate);
+    }
+
     [Fact]
     public void Private_windows_get_the_right_switch()
     {

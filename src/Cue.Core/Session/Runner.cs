@@ -518,6 +518,8 @@ internal sealed class Runner(Tools tools, IRunHost host)
             // In a text it takes away a letter. Anywhere else it may delete a file or a message, and bring up a question.
             if (aimed is Step.Key { Keys: [.., "delete"] } && on.Controls.FirstOrDefault(c => c.Focused) is not { IsField: true }) effect = Effect.Large;
             if (effect != Effect.None) fresh = false;
+            // The error a command gave, or the files whose names come close: what a miss says is what the next try goes by.
+            if (!result.Ok && result.Data is { } why) results.Add((Words.Doing(aimed, on), why, false));
             if (!result.Ok) { changed |= effect == Effect.Large; return Miss(result.Fact); }
 
             if (hands) { moved = true; approved = null; }
