@@ -74,7 +74,7 @@ internal static class Program
         var prompt = new ScriptedPrompt();
         // Every request of a scenario has its own words, so they tell which part of the solution is next.
         Turn[] Solution(string request) => lazy ? [_ => [new Step.Say("Done."), new Step.Done()]] : s.Solution[Math.Max(0, Array.IndexOf(s.Requests, request))];
-        return new(new ScriptedBrain(prompt, Solution), prompt, new ScriptedReader(), new ScriptedSafety(), new ScriptedPolicy());
+        return new(new ScriptedBrain(prompt, Solution), prompt, new ScriptedReader(), () => new ScriptedSafety(), new ScriptedPolicy());
     }
 
     private static async Task<Attempt> Try(Scenario s, Parts parts, Settings settings, Tier? tier, int warmMs, bool verbose)
@@ -83,7 +83,7 @@ internal static class Program
         var folder = Path.Combine(Path.GetTempPath(), "cue-evals", Guid.NewGuid().ToString("N"));
         var meter = new Meter(parts.Brain);
         var policy = tier is { } t ? new StartsOn(parts.Policy, t) : parts.Policy;
-        using var conductor = new Conductor(new NoKeys(), new NoEars(), world.Pc, world.Pc, world.Pc, meter, parts.Prompt, parts.Reader, parts.Safety, policy, world.Stagehand, world, world, world, world,
+        using var conductor = new Conductor(new NoKeys(), new NoEars(), world.Pc, world.Pc, world.Pc, meter, parts.Prompt, parts.Reader, parts.Safety(), policy, world.Stagehand, world, world, world, world,
             () => settings, new DataFolders(folder, folder));
         world.Conductor = conductor;
         var first = new List<double>(); double total = 0; string? why;

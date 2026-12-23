@@ -1,23 +1,21 @@
 using Cue.Core;
+using Cue.Core.Claude;
+using Cue.Core.Language;
 
 namespace Cue.Evals;
 
-/// <summary>The parts of Cue that think. One set serves all scenarios of a run, as one set serves the app.</summary>
-internal sealed record Parts(IBrain Brain, IPrompt Prompt, IStepReader Reader, ISafety Safety, ITierPolicy Policy);
+/// <summary>The parts of Cue that think. One set serves all scenarios of a run, except Safety, which remembers what was typed and clicked on one desktop.</summary>
+internal sealed record Parts(IBrain Brain, IPrompt Prompt, IStepReader Reader, Func<ISafety> Safety, ITierPolicy Policy);
 
-/// <summary>
-/// Where the real parts go in. Until Real is set, only --scripted and --selftest run. It looks like this:
-/// <code>
-/// public static Func&lt;Settings, IReadOnlyList&lt;string&gt;, DataFolders, Parts&gt;? Real { get; } = (settings, apps, folders) =>
-/// {
-///     var prompt = new Prompt();
-///     var policy = new TierPolicy(...);
-///     var brain = new ClaudeBrain(...);   // with prompt.System(settings, apps) as its rules
-///     return new Parts(brain, prompt, new StepReader(), new Safety(), policy);
-/// };
-/// </code>
-/// </summary>
+/// <summary>The real parts, wired as the app wires them.</summary>
 internal static class Plug
 {
-    public static Func<Settings, IReadOnlyList<string>, DataFolders, Parts>? Real { get; } = null;
+    public static Func<Settings, IReadOnlyList<string>, DataFolders, Parts>? Real { get; } = (settings, apps, folders) =>
+    {
+        var prompt = new Prompt();
+        var rules = prompt.System(settings, apps);
+        var ledger = new UsageLedger(folders, new SystemClock());
+        var brain = new ClaudeBrain(() => settings, folders, () => rules, ledger);
+        return new Parts(brain, prompt, new StepReader(), () => new Safety(), new TierPolicy(() => settings, ledger));
+    };
 }
