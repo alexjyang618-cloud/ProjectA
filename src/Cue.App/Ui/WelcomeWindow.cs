@@ -275,7 +275,7 @@ public sealed class WelcomeWindow : Window
                 stop.Margin = new(0, 12, 0, 0);
                 var beside = new StackPanel { Margin = new(16, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Children = { words, Parts.Note(Meanwhile), stop } };
                 Grid.SetColumn(beside, 1);
-                body.Children.Add(new Grid { ColumnDefinitions = { new() { Width = GridLength.Auto }, new() }, Margin = new(-Orb.Collar, 0, 0, 0), Children = { orb, beside } });
+                body.Children.Add(new Grid { ColumnDefinitions = { new() { Width = GridLength.Auto }, new() }, Margin = new(-2, 0, 0, 0), Children = { orb, beside } });
                 return;
             }
             if (s.Problem is { } p) { var t = Parts.Marked(p, false); t.Margin = new(0, 0, 0, 16); body.Children.Add(t); }

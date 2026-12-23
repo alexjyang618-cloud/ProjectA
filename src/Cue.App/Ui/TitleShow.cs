@@ -202,6 +202,7 @@ internal sealed class TitleShow : IDisposable
         private static readonly Dictionary<nint, nint> Paints = [];
         private static bool registered;
         private readonly nint hwnd;
+        private int thick = -1;
 
         public Veil()
         {
@@ -234,7 +235,11 @@ internal sealed class TitleShow : IDisposable
             InvalidateRect(hwnd, 0, true);
         }
 
-        public void Fade(byte alpha) { if (hwnd != 0) SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA); }
+        public void Fade(byte alpha)
+        {
+            if (hwnd == 0 || alpha == thick) return;            // most frames only hold it
+            if (SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA)) thick = alpha;
+        }
         public void Exclude() { if (hwnd != 0) SetWindowDisplayAffinity(hwnd, Stage.HideFromCapture ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE); }
         public void Hide() { if (hwnd != 0) ShowWindow(hwnd, SW_HIDE); }
 

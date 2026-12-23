@@ -931,12 +931,15 @@ public static class UiChecks
             if (next is null || next == box || next.Text != "Thesis, second" || next.CaretIndex != 6 || !next.IsKeyboardFocused) wrong.Add($"the new name of a scene was lost: {next?.Text ?? "no box"}, cursor {next?.CaretIndex}, focus {next?.IsKeyboardFocused}");
             else
             {
+                Screen(System.IO.Path.Combine(outDir, "theme-rename.png"));
                 next.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, PresentationSource.FromVisual(next)!, 0, System.Windows.Input.Key.Enter) { RoutedEvent = System.Windows.Input.Keyboard.KeyDownEvent });
                 await Task.Delay(150);
                 if (!model.Renamed.SequenceEqual(["Thesis > Thesis, second"])) wrong.Add($"after Enter the scene was renamed {model.Renamed.Count} times");
                 if (Inside<TextBox>(settings).Any()) wrong.Add("the box for the name stays");
             }
             Click(settings, "Delete");
+            await Task.Delay(50);
+            Window(System.IO.Path.Combine(outDir, "theme-delete.png"), settings, 1);
             await Turn(true);
             if (model.Deleted > 0 || Inside<Button>(settings).Any(b => b.Content as string == "Delete it?")) wrong.Add("a question before deleting did not end with its page");
             Window(System.IO.Path.Combine(outDir, "theme-settings.png"), settings, 1);
@@ -978,6 +981,64 @@ public static class UiChecks
             Theme.Changed -= Count;
         }
         return (wrong.Count == 0, wrong.Count == 0 ? "same page, same words, same focus, one microphone" : string.Join("; ", wrong));
+    }
+
+    /// <summary>The settings without a mouse: the arrows go round in a group, Tab leaves it, Space chooses, and Esc closes first what is unfolded and then the window.</summary>
+    public static async Task<(bool Ok, string Note)> SettingsWithTheKeyboard(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var wrong = new List<string>();
+        var model = new PretendSettings();
+        var window = new SettingsWindow(model);
+        var closed = false;
+        window.Closed += (_, _) => closed = true;
+        window.Show();
+        window.Activate();
+        await Task.Delay(300);
+        async Task Press(System.Windows.Input.Key key)
+        {
+            var from = System.Windows.Input.Keyboard.FocusedElement as Visual ?? window;
+            foreach (var what in new[] { System.Windows.Input.Keyboard.PreviewKeyDownEvent, System.Windows.Input.Keyboard.PreviewKeyUpEvent })      // WPF makes the other two from them
+                if (PresentationSource.FromVisual(from) is { } source)
+                    System.Windows.Input.InputManager.Current.ProcessInput(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, source, Environment.TickCount, key) { RoutedEvent = what });
+            await Task.Delay(80);
+        }
+        string At() => System.Windows.Input.Keyboard.FocusedElement is FrameworkElement e ? System.Windows.Automation.AutomationProperties.GetName(e) is { Length: > 0 } n ? n : (e as ContentControl)?.Content as string ?? e.GetType().Name : "nothing";
+        void Expect(string name, string after) { if (At() != name) wrong.Add($"after {after} the focus is on {At()}, not on {name}"); }
+
+        Inside<RadioButton>(window).First().Focus();
+        await Press(System.Windows.Input.Key.Down);
+        Expect("Voice", "the arrow down");
+        await Press(System.Windows.Input.Key.Up);
+        await Press(System.Windows.Input.Key.Up);
+        Expect("This PC", "the arrow up from the first page");
+        await Press(System.Windows.Input.Key.Down);
+        await Press(System.Windows.Input.Key.Down);
+        await Press(System.Windows.Input.Key.Space);
+        if (Inside<TextBlock>(window).All(t => t.Text != "Speak answers")) wrong.Add("Space did not open the page");
+        Screen(System.IO.Path.Combine(outDir, "keyboard-1-page.png"));
+        await Press(System.Windows.Input.Key.Tab);
+        if (At() is not ("Always" or "After a tap" or "Never")) wrong.Add($"Tab went to {At()}");
+        Inside<RadioButton>(window).First(r => r.Content as string == "Always").Focus();
+        await Press(System.Windows.Input.Key.Right);
+        Expect("After a tap", "the arrow right");
+        await Press(System.Windows.Input.Key.Space);
+        if (model.Settings.Speak != "tapped") wrong.Add("Space did not choose");
+        Screen(System.IO.Path.Combine(outDir, "keyboard-2-choice.png"));
+        await Press(System.Windows.Input.Key.Tab);
+        Expect("Voice", "Tab");
+        Screen(System.IO.Path.Combine(outDir, "keyboard-3-list.png"));
+        var list = Inside<ComboBox>(window).First();
+        list.IsDropDownOpen = true;
+        await Task.Delay(200);
+        await Press(System.Windows.Input.Key.Escape);
+        if (closed) wrong.Add("Esc closed the window with a list unfolded in it");
+        else if (list.IsDropDownOpen) wrong.Add("Esc did not fold the list");
+        await Press(System.Windows.Input.Key.Tab);
+        Expect("Speed", "another Tab");
+        if (!closed) await Press(System.Windows.Input.Key.Escape);
+        if (!closed) { wrong.Add("Esc did not close the window"); window.Close(); }
+        return (wrong.Count == 0, wrong.Count == 0 ? "arrows, Tab, Space and Esc do what they should" : string.Join("; ", wrong));
     }
 
     private static void Click(Window w, string name) => Inside<Button>(w).First(b => b.Content as string == name || System.Windows.Automation.AutomationProperties.GetName(b) == name).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
