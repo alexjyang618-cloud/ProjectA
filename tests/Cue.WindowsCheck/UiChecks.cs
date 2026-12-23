@@ -437,6 +437,8 @@ public static class UiChecks
         await Task.Delay(700);
         if (view.Up || !view.NoteUp || view.Opacity != 1 || view.Look is not OrbLook.Rest) wrong.Add($"after the rehearsal: text {view.Up}, message {view.NoteUp}, the orb {view.Look}");
 
+        if (Inside<TextBlock>(view).First(t => t.Text == "Your timer is done.").ActualHeight > 20) wrong.Add("a short message is broken into two lines");
+
         // The owner talks while the message hangs there, and it comes to nothing.
         stage.Render(new() { Mode = Mode.Listening });
         await Task.Delay(500);

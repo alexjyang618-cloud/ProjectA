@@ -73,7 +73,7 @@ internal sealed class PillAct : Act
         var t = Fresh();
         t.Text = line;
         t.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
-        return t.DesiredSize.Width <= 400 - 2 * 16;
+        return t.DesiredSize.Width < 400 - 2 * 16 - 1;
     }
 
     public override bool Takes(Show s) => s.Mode switch
@@ -172,13 +172,13 @@ internal sealed class PillAct : Act
         var most = room - side;
         (words.TextWrapping, words.Width) = (TextWrapping.NoWrap, double.NaN);
         words.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
-        var wide = Math.Ceiling(words.DesiredSize.Width);
+        var wide = Math.Ceiling(words.DesiredSize.Width) + 1;          // sizes come back rounded
         if (wide > most || words.Text.Contains('\n')) { wide = most; (words.TextWrapping, words.Width) = (TextWrapping.Wrap, most); }
         if (more.Visibility == Visibility.Visible)
         {
             more.Width = double.NaN;
             more.Measure(new(most, double.PositiveInfinity));
-            wide = Math.Max(wide, Math.Ceiling(more.DesiredSize.Width));
+            wide = Math.Min(most, Math.Max(wide, Math.Ceiling(more.DesiredSize.Width) + 1));
             more.Width = wide;
         }
         if (steps.Visibility == Visibility.Visible) wide = Math.Max(wide, Math.Min(most, Open - Pad.Left - Pad.Right - side));

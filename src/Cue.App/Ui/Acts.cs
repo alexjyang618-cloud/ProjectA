@@ -50,6 +50,9 @@ internal abstract class Act : DockPanel
         return new(room, DesiredSize.Height);
     }
 
+    /// <summary>The width that was just measured. Sizes come back rounded to whole pixels: without the one more, the longest line may not fit.</summary>
+    protected double Snug(double room) => Math.Min(room, Math.Ceiling(DesiredSize.Width) + 1);
+
     protected static Palette Now => Theme.Now;
 
     protected void Down(UIElement e) { SetDock(e, Dock.Top); Children.Add(e); }
@@ -233,8 +236,7 @@ internal sealed class AnswerAct : Act
         if (card) return base.Want(room);
         Width = double.NaN;
         Measure(new(room, double.PositiveInfinity));
-        // Sizes come back rounded to whole pixels: without the one more, the longest line may not fit.
-        return base.Want(Math.Clamp(Math.Ceiling(DesiredSize.Width) + 1, Math.Min(room, 240), room));
+        return base.Want(Math.Max(Math.Min(room, 240), Snug(room)));
     }
 
     /// <summary>One line, short enough for the pill.</summary>
@@ -529,8 +531,6 @@ internal sealed class NoteAct : Act
     {
         Width = double.NaN;
         Measure(new(room, double.PositiveInfinity));
-        var size = DesiredSize;
-        Width = size.Width;
-        return size;
+        return base.Want(Snug(room));
     }
 }

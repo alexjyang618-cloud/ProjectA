@@ -92,7 +92,8 @@ Sentences, no capitals for effect. Three weights: Regular, Medium, SemiBold.
 The orb is 60 wide and stands 14 under the top edge of the free part of the screen, in the middle, on the monitor with the front window. The text starts 8 under it.
 
 - **Pill**: 36 high, radius 18, as wide as its text up to 400. More text makes it a box of 400 with the same radius.
-- **Card**: radius 22, padding 18; 400 wide for a question, 440 when it shows a command, 480 for an answer.
+- **Card**: radius 22, padding 18; 400 wide for a question, 440 when it shows a command, 520 for more than 600 characters of it, 480 for an answer.
+- A message hangs 8 under the text. A long card gets lower to make room for it, because cards can be scrolled and the message has to be seen.
 - Buttons on cards are capsules of 36. Icon buttons are circles of 28 with a drawing of 16. The stop button is a circle of 20.
 - In windows, controls have a radius of 8 and hairlines stand between rows, not boxes in boxes.
 
@@ -120,9 +121,11 @@ not at all in the dark.
 - The overlay never takes focus. Only the typed box and a question that needs a typed answer do, and they give it back.
 - It lets the pointer through everywhere, except on an answer, a question or a toast while the pointer is on it. While Cue works it lets
   everything through, so Cue's own clicks land on the app below. The stop button works all the same: the keyboard and mouse hook sees your click on it, keeps it from the app
-  below, and stops Cue as Esc does.
+  below, and stops Cue as Esc does. Reaching for it does not open the pill, and where it was in the last half second still counts, so it cannot run away
+  from the pointer. A finger on a touch screen may reach the app below instead: Windows does not always tell the hook. Esc and the talk key always work.
 - An answer stays as long as the pointer is on it, whatever its time says, and leaves with Esc. A pointer that only happened to lie there
-  before the answer came, or that nobody has touched for a minute, does not count.
+  before the answer came, that was just used for the stop button, or that nobody has touched for a minute, does not count.
+- The ring shows the time that is really left before something goes by itself.
 - The talk key answers a question. The orb follows the voice, the words show beside the buttons, and the question's time waits.
 - It is left out of screenshots and recordings (`Stage.HideFromCapture`), so Claude never reads Cue's own words back.
 - Yes is never a slip: Enter counts only when the question has been up for 0.6 s and nothing else was typed just before. No, Esc and
