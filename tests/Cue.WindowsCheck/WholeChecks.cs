@@ -237,11 +237,11 @@ public static class WholeChecks
         }, start, "Register");
     }
 
-    /// <summary>One form, and a page that repeats what was sent.</summary>
+    /// <summary>One form, and a page that repeats what was sent. Its title is the one <see cref="ScreenInputChecks.WithEdge"/> waits for.</summary>
     private sealed class FormSite : IDisposable
     {
         private const string Form = """
-            <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cue test page</title><style>body{font:20px "Segoe UI",sans-serif;margin:24px} p{margin:14px 0} input,select,button{font:inherit}</style></head><body><h1>Reading group</h1>
+            <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cue test page, all of it</title><style>body{font:20px "Segoe UI",sans-serif;margin:24px} p{margin:14px 0} input,select,button{font:inherit}</style></head><body><h1>Reading group</h1>
             <form action="/sent" method="get"><p><label>Full name <input name="name" autocomplete="off"></label></p><p><label>City <input name="city" value="Old town" autocomplete="off"></label></p>
             <p><label><input type="checkbox" name="posted" value="yes"> Keep me posted</label></p>
             <p><select name="size" aria-label="Size"><option>Small</option><option>Medium</option><option>Large</option></select></p><p><button>Register</button></p></form></body></html>
