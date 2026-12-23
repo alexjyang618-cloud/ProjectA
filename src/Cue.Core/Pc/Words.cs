@@ -4,7 +4,7 @@ using System.Text;
 namespace Cue.Core.Pc;
 
 /// <summary>Names as people say them. Speech recognition writes "power point", "chat gpt" or "seven zip" for one and the same thing.</summary>
-internal static class Words
+public static class Words
 {
     private static readonly string[] Digits = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 
