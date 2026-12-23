@@ -428,8 +428,8 @@ public static class ScreenInputChecks
     }
 
     /// <summary>
-    /// A window that is there but takes two seconds until it says anything, as the first Explorer window after a start does: Cue waits
-    /// for its first answer and then finds the button. That nobody waits for a window that hung later is a matter of HungApp.
+    /// A window that is there but takes two seconds until it says anything, answers once and stops again, as the first Explorer window
+    /// after a start does: Cue keeps looking and then finds the button. That nobody waits for a window that hung later is a matter of HungApp.
     /// </summary>
     public static async Task<(bool Ok, string Note)> SlowToSayWhatIsInIt(string outDir)
     {
@@ -443,10 +443,10 @@ public static class ScreenInputChecks
             public class LateButton : Button
             {
                 static readonly EventWaitHandle go = EventWaitHandle.OpenExisting("{{id}}-go"), slept = EventWaitHandle.OpenExisting("{{id}}-slept");
-                static bool done;
+                static int naps;
                 protected override void WndProc(ref Message m)
                 {
-                    if (m.Msg == 0x3D && !done && go.WaitOne(0)) { done = true; slept.Set(); Thread.Sleep(2000); }
+                    if (m.Msg == 0x3D && naps < 2 && go.WaitOne(0)) { if (++naps == 2) slept.Set(); Thread.Sleep(naps == 1 ? 2000 : 1000); }
                     base.WndProc(ref m);
                 }
             }
@@ -466,7 +466,7 @@ public static class ScreenInputChecks
             var state = await Eyes.SettleAsync(true, TimeSpan.FromSeconds(3), default);
             var ms = clock.ElapsedMilliseconds;
             var there = state.Controls.Any(c => c is { Role: "button", Label: "Save the day" });
-            return (state.Handle == hwnd && slept.WaitOne(0) && there && ms > 1700, $"{(slept.WaitOne(0) ? "it was busy" : "IT WAS NEVER BUSY, so this says nothing")}; after {ms} ms {state.Controls.Count} controls, the button is {(there ? "" : "not ")}there");
+            return (state.Handle == hwnd && slept.WaitOne(0) && there && ms is > 2700 and < 6000, $"{(slept.WaitOne(0) ? "it was busy twice" : "IT WAS NOT BUSY TWICE, so this says nothing")}; after {ms} ms {state.Controls.Count} controls, the button is {(there ? "" : "not ")}there");
         }
         finally { Kill(process.Id); }
     }

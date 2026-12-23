@@ -23,7 +23,10 @@ public sealed class Eyes : IEyes, IDisposable
     public const int HardMs = 900, TextMs = 1800;
     /// <summary>An app that does not answer within this time counts as hung. One that is only busy has mostly finished by then.</summary>
     private const int BusyMs = 500;
-    /// <summary>A window that has only just opened gets this long to begin to answer.</summary>
+    /// <summary>
+    /// A window that has only just opened may take this much longer than the time to settle. It has to stay below what the runner
+    /// allows on top (three seconds), or the runner goes on with an empty screen.
+    /// </summary>
     private const int OpeningMs = 2500;
     /// <summary>When the one question for a whole window takes longer than this, the level-by-level walk starts beside it.</summary>
     private const int AskMs = 420;
@@ -85,8 +88,37 @@ public sealed class Eyes : IEyes, IDisposable
         public void Replace(List<Node> nodes) { lock (Nodes) { Nodes.Clear(); Nodes.AddRange(nodes); } }
     }
 
-    /// <param name="patient">Something was just opened or pressed, so an empty window is rather a busy one.</param>
-    private async Task<ScreenState> ReadAsync(bool withText, int limitMs, CancellationToken ct, bool patient = false)
+    private async Task<ScreenState> ReadAsync(bool withText, int limitMs, CancellationToken ct) => (await OnceAsync(withText, limitMs, ct).ConfigureAwait(false)).State;
+
+    /// <summary>
+    /// Reads after something was opened or pressed. The first Explorer window after a start is there, but for some seconds it says
+    /// nothing, or answers once and stops again. Claude would see an empty window and spend a turn on it, so Cue looks until there is
+    /// something in it. Only for a new window: one that was there before and stopped answering has a problem of its own, and nobody
+    /// should wait for that.
+    /// </summary>
+    /// <param name="leftMs">For all of it.</param>
+    private async Task<ScreenState> PatientAsync(bool withText, int limitMs, int leftMs, CancellationToken ct)
+    {
+        var clock = Stopwatch.StartNew();
+        var (state, busy, isNew) = await OnceAsync(withText, limitMs, ct).ConfigureAwait(false);
+        var hwnd = (nint)state.Handle;
+        if (!isNew || !busy) return state;
+        var looks = 1;
+        for (int left; busy && (left = leftMs - (int)clock.ElapsedMilliseconds) > 300 && (nint)state.Handle == hwnd; looks++)
+        {
+            if (!await Worker.Run("Cue eyes wait", () => Answers(hwnd, (uint)left)).WaitAsync(ct).ConfigureAwait(false)) break;
+            left = leftMs - (int)clock.ElapsedMilliseconds;
+            if (left < 300) break;
+            slow.TryRemove(hwnd, out _);
+            (state, busy, _) = await OnceAsync(withText, Math.Min(left, 2500), ct).ConfigureAwait(false);
+            if (busy) await Task.Delay(60, ct).ConfigureAwait(false);
+        }
+        Log.Info("eyes", $"a new window was busy: {looks} looks, {(busy ? "still not all of it" : "then it was there")} after {clock.ElapsedMilliseconds} ms");
+        return state;
+    }
+
+    /// <returns>Busy: the app was too slow to say what is in its window, and next to nothing came. New: this window was not looked at before.</returns>
+    private async Task<(ScreenState State, bool Busy, bool New)> OnceAsync(bool withText, int limitMs, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var draft = new Draft();
@@ -102,23 +134,10 @@ public sealed class Eyes : IEyes, IDisposable
         var state = Finish(draft);
         if (known.Count > 500) known.Clear();
         var isNew = state.Handle != 0 && known.TryAdd((nint)state.Handle, true);
-        // The first Explorer window after a start is there, but takes a second or two until it says anything. Claude would see an empty
-        // window and spend a turn on it, so Cue waits for the first answer and looks once more. Only for a new window: one that was
-        // there before and stopped answering has a problem of its own, and nobody should wait for that.
-        if (patient && isNew && (draft.Way is "walked" or "no root" or "hung") && Empty(state))
-        {
-            var clock = Stopwatch.StartNew();
-            var answers = await Worker.Run("Cue eyes wait", () => Answers((nint)state.Handle, OpeningMs)).WaitAsync(ct).ConfigureAwait(false);
-            Log.Info("eyes", $"nothing there yet, {(answers ? "it answers" : "still no answer")} after {clock.ElapsedMilliseconds} ms");
-            if (!answers) return state;
-            slow.TryRemove((nint)state.Handle, out _);
-            return await ReadAsync(withText, 2500, ct).ConfigureAwait(false);
-        }
-        return state;
+        // The buttons of the frame come from Windows and not from the app.
+        var busy = state is { Partial: true, Blocked: false } && (draft.Way is "walked" or "no root" or "hung") && state.Controls.Count(c => c.Role != "window button") < 5;
+        return (state, busy, isNew);
     }
-
-    /// <summary>It could not see all of the window, and there is nothing in what it saw. The buttons of the frame come from Windows.</summary>
-    private static bool Empty(ScreenState s) => s is { Partial: true, Blocked: false } && s.Controls.All(c => c.Role == "window button");
 
     private ScreenState Finish(Draft d)
     {
@@ -376,7 +395,8 @@ public sealed class Eyes : IEyes, IDisposable
         ct.ThrowIfCancellationRequested();
         Log.Info("eyes", $"settled in {clock.ElapsedMilliseconds} ms");
         // A browser that never showed its page before may take what is left of the time.
-        return await ReadAsync(withText, Math.Clamp(limit - (int)clock.ElapsedMilliseconds, withText ? TextMs : HardMs, 2500), ct, patient: true).ConfigureAwait(false);
+        var spent = (int)clock.ElapsedMilliseconds;
+        return await PatientAsync(withText, Math.Clamp(limit - spent, withText ? TextMs : HardMs, 2500), limit + OpeningMs - spent, ct).ConfigureAwait(false);
     }
 
     private void Settle(int limit, CancellationToken ct)
