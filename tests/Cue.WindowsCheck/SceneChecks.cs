@@ -155,16 +155,21 @@ public static class SceneChecks
         Process.Start(new ProcessStartInfo("msedge.exe", ["--no-first-run", "--new-window", site.Url("secretword"), site.Url("otherword")]) { UseShellExecute = true })?.Dispose();
         Win? Mine() => Desk.Windows().FirstOrDefault(w => w.Exe == "msedge.exe" && !set.Before.Contains(w.Handle) && w.Title.Contains("Cue page"));
         if (!await Until(() => Mine() is not null, 25)) return (false, "Edge did not open");
-        BrowserPage? page = null;
+        BrowserPage? page = null, bare = null;
         using (var reader = new BrowserReader())
-            await Until(() => (page = Mine() is { } w ? reader.Read(w.Handle) : null) is { HasBar: true, InPage: not null, Tabs.Count: 2 }, 15);
+        {
+            await Until(() => (page = Mine() is { } w ? reader.Read(w.Handle) : null) is { HasBar: true, Tabs.Count: 2 }, 15);
+            // A window without an address bar, as a browser that Cue cannot read well looks to it: there the page itself gives the address.
+            Process.Start(new ProcessStartInfo("msedge.exe", ["--no-first-run", "--app=" + site.Url("barelyword")]) { UseShellExecute = true })?.Dispose();
+            await Until(() => (bare = Desk.Windows().FirstOrDefault(w => w.Exe == "msedge.exe" && w.Title.Contains("barelyword")) is { } w ? reader.Read(w.Handle) : null) is { InPage: not null }, 25);
+        }
         var file = Path.Combine(outDir, "outline.txt");
         Cue.App.Start.Outline.Write("msedge.exe", file);
         var text = File.ReadAllText(file);
-        string[] secret = ["secretword", "otherword", "Cue page", "localhost", new Uri(site.Url("x")).Port.ToString(System.Globalization.CultureInfo.InvariantCulture)];
+        string[] secret = ["secretword", "otherword", "barelyword", "Cue page", "localhost", new Uri(site.Url("x")).Port.ToString(System.Globalization.CultureInfo.InvariantCulture)];
         var told = secret.Where(s => text.Contains(s, StringComparison.OrdinalIgnoreCase)).ToList();
         var useful = text.Contains("value:http") && text.Contains("2 tabs") && text.Contains("TabItem");
-        return (told.Count == 0 && useful && page?.InPage == site.Url("secretword"), $"{text.Length} letters{(told.Count > 0 ? "; it tells " + string.Join(", ", told) : "")}{(useful ? "" : "; it says too little")}; the page gives {page?.InPage ?? "no address"}");
+        return (told.Count == 0 && useful && page is { HasBar: true, Tabs.Count: 2 } && bare is { HasBar: false } && bare.InPage == site.Url("barelyword"), $"{text.Length} letters{(told.Count > 0 ? "; it tells " + string.Join(", ", told) : "")}{(useful ? "" : "; it says too little")}; without a bar the page gives {bare?.InPage ?? "no address"}{(bare is { HasBar: true } ? ", but there is a bar" : "")}");
     }
 
     /// <summary>

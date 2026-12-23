@@ -428,8 +428,8 @@ public static class ScreenInputChecks
     }
 
     /// <summary>
-    /// A window that is there but takes two seconds to say what is in it, as the first Explorer window after a start does: Cue looks
-    /// once more and finds the button, and does so only once for a window.
+    /// A window that is there but takes two seconds until it says anything, as the first Explorer window after a start does: Cue waits
+    /// for its first answer and then finds the button. That nobody waits for a window that hung later is a matter of HungApp.
     /// </summary>
     public static async Task<(bool Ok, string Note)> SlowToSayWhatIsInIt(string outDir)
     {

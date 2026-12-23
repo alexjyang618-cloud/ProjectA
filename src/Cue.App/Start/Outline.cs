@@ -74,6 +74,7 @@ internal static partial class Outline
     private static string Safe(string s) => s.Length <= 60 && s.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '!' or ' ' or ':') ? s : $"({s.Length})";
 
     [GeneratedRegex(@"^(?:back|forward|go back|go forward|reload|refresh|stop|new tab|new window|close|close tab|minimi[sz]e|maximi[sz]e|restore|menu|search|search tabs|address and search bar|address bar|url bar|omnibox|tabs|tab strip|sidebar|toolbar|downloads|bookmarks|extensions|settings|profile|chat|ask|split view)$", RegexOptions.IgnoreCase)] private static partial Regex Plain();
-    [GeneratedRegex(@"^[a-z][a-z-]{1,20}(?=:)")] private static partial Regex Scheme();
+    // Only these. "intranet:8080" in an address bar begins like a scheme too, and would tell a name.
+    [GeneratedRegex(@"^(?:https?|file|about|chrome|edge|dia|arc|brave|chrome-extension|view-source)(?=:)")] private static partial Regex Scheme();
     [GeneratedRegex(@"\s[-–—|]\s(?:Dia|Arc|Comet|Google Chrome|Microsoft\W?\s?Edge|Brave|Opera|Vivaldi)$")] private static partial Regex Tail();
 }

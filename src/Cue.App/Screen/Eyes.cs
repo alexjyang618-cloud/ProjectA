@@ -23,6 +23,8 @@ public sealed class Eyes : IEyes, IDisposable
     public const int HardMs = 900, TextMs = 1800;
     /// <summary>An app that does not answer within this time counts as hung. One that is only busy has mostly finished by then.</summary>
     private const int BusyMs = 500;
+    /// <summary>A window that has only just opened gets this long to begin to answer.</summary>
+    private const int OpeningMs = 2500;
     /// <summary>When the one question for a whole window takes longer than this, the level-by-level walk starts beside it.</summary>
     private const int AskMs = 420;
 
@@ -31,8 +33,8 @@ public sealed class Eyes : IEyes, IDisposable
     private readonly ConditionalWeakTable<IReadOnlyList<Control>, Reading> readings = [];
     /// <summary>Windows where the one question took too long lately, with the time to try it again.</summary>
     private readonly ConcurrentDictionary<nint, long> slow = new();
-    /// <summary>Windows that had nothing to show at the first look and got a second one.</summary>
-    private readonly ConcurrentDictionary<nint, bool> second = new();
+    /// <summary>Windows that were looked at before.</summary>
+    private readonly ConcurrentDictionary<nint, bool> known = new();
     private volatile Reading? newest;
     private sealed record Before(Glance Glance, long At);
     private volatile Before? before;
@@ -98,17 +100,25 @@ public sealed class Eyes : IEyes, IDisposable
         ct.ThrowIfCancellationRequested();
         if (work.IsFaulted) Log.Error("eyes", work.Exception!.InnerException!);
         var state = Finish(draft);
-        // The first Explorer window after a start answers, but takes seconds to say what is in it. Claude would see an empty window and
-        // spend a turn on it, so it is looked at once more. Once for a window: some never have anything to say.
-        if (patient && (draft.Way is "walked" or "no root") && state is { Partial: true, Blocked: false, Handle: not 0 } && state.Controls.All(c => c.Role == "window button") && second.TryAdd((nint)state.Handle, true))
+        if (known.Count > 500) known.Clear();
+        var isNew = state.Handle != 0 && known.TryAdd((nint)state.Handle, true);
+        // The first Explorer window after a start is there, but takes a second or two until it says anything. Claude would see an empty
+        // window and spend a turn on it, so Cue waits for the first answer and looks once more. Only for a new window: one that was
+        // there before and stopped answering has a problem of its own, and nobody should wait for that.
+        if (patient && isNew && (draft.Way is "walked" or "no root" or "hung") && Empty(state))
         {
-            if (second.Count > 200) second.Clear();
+            var clock = Stopwatch.StartNew();
+            var answers = await Worker.Run("Cue eyes wait", () => Answers((nint)state.Handle, OpeningMs)).WaitAsync(ct).ConfigureAwait(false);
+            Log.Info("eyes", $"nothing there yet, {(answers ? "it answers" : "still no answer")} after {clock.ElapsedMilliseconds} ms");
+            if (!answers) return state;
             slow.TryRemove((nint)state.Handle, out _);
-            Log.Info("eyes", "nothing there yet, once more");
             return await ReadAsync(withText, 2500, ct).ConfigureAwait(false);
         }
         return state;
     }
+
+    /// <summary>It could not see all of the window, and there is nothing in what it saw. The buttons of the frame come from Windows.</summary>
+    private static bool Empty(ScreenState s) => s is { Partial: true, Blocked: false } && s.Controls.All(c => c.Role == "window button");
 
     private ScreenState Finish(Draft d)
     {
