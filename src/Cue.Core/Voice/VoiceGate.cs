@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Cue.Core.Voice;
 
 /// <summary>Says for each 32 ms of 16 kHz sound whether somebody is speaking in it.</summary>
@@ -30,6 +32,7 @@ public sealed class EnergyGate(bool eager = false) : IVoiceGate
     private int above;
     private bool voiced;
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public bool Hear(ReadOnlySpan<float> frame)
     {
         var level = Sound.Rms(frame);
@@ -62,6 +65,7 @@ public sealed class DoubleGate(IVoiceGate model) : IVoiceGate
     private readonly float[] louder = new float[VoiceGate.Frame];
     private float peak, owner, a, b;
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public bool Hear(ReadOnlySpan<float> frame)
     {
         // Quiet microphones are common, and the model misses faint voices: it hears everything at about the same level.

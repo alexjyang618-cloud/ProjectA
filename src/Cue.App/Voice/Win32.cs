@@ -82,7 +82,10 @@ internal static class Win32
         try
         {
             var info = new PowerThrottling { Version = 1, ControlMask = 1 | 4, StateMask = 0 };      // execution speed, timer resolution
-            SetProcessInformation(GetCurrentProcess(), 4, ref info, (uint)Marshal.SizeOf<PowerThrottling>());
+            var size = (uint)Marshal.SizeOf<PowerThrottling>();
+            if (SetProcessInformation(GetCurrentProcess(), 4, ref info, size)) return;
+            info.ControlMask = 1;       // Windows 10 does not know the second one
+            SetProcessInformation(GetCurrentProcess(), 4, ref info, size);
         }
         catch (Exception e) when (e is EntryPointNotFoundException or DllNotFoundException) { }
     }

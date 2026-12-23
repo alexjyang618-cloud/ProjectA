@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 
 namespace Cue.Core.Voice;
 
@@ -40,6 +41,7 @@ public static class Wav
     }
 
     /// <summary>Cuts the silence at both ends down to what sounds natural, so a voice starts at once.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static float[] Trim(float[] x, int rate, int leadMs = 10, int tailMs = 120, float quiet = 0.004f)
     {
         int first = 0, last = x.Length - 1;
