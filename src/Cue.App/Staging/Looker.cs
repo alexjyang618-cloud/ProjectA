@@ -75,12 +75,15 @@ internal sealed class Looker(AppList apps) : IDisposable
             // The browser does not show its parts to other programs. The page in front can still be found by its name.
             var title = Titles.Page(w.Title);
             var visit = await Limited.Run("tabs", TimeSpan.FromMilliseconds(1200), [], () => TabAddresses.Find(w.Exe, [title]), ct);
+            if (Addresses.Vouched(page?.InPage, visit.GetValueOrDefault(title)) is { } shown) return new(PutKind.Url, shown, w.Exe, title, []) { Profile = profile };
             return visit.TryGetValue(title, out var pages) ? new(PutKind.Url, pages[0], w.Exe, title, [], Sure: false) { MoreTabs = 99, Profile = profile } : app with { Sure = false };
         }
         var front = page.Tabs.FirstOrDefault(t => t.Front).Title is { Length: > 0 } f ? Titles.Tab(f) : Titles.Page(w.Title);
         var names = page.Tabs.Select(t => Titles.Tab(t.Title)).Where(t => t.Length > 0).ToList();
         var visits = await Limited.Run("tabs", TimeSpan.FromMilliseconds(1200), [], () => TabAddresses.Find(w.Exe, [.. names.Prepend(front)]), ct);
-        var address = page.Address;
+        // Without a bar that can be read, the page's own word counts. How Dia marks a private window is not known, so there and here the
+        // list of visited pages has to agree: a private window leaves nothing in it.
+        var address = page.HasBar && w.Exe != "dia.exe" ? page.Address : Addresses.Vouched(page.Address ?? (page.HasBar ? null : page.InPage), visits.GetValueOrDefault(front));
         // The bar hides "https://www."; the visit has it all.
         if (visits.TryGetValue(front, out var same)) address = address is null ? null : same.FirstOrDefault(u => Addresses.Same(u, address)) ?? address;
         var behind = new List<(string Title, string Url)>();

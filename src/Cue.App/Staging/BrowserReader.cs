@@ -13,7 +13,8 @@ namespace Cue.App.Staging;
 
 /// <summary>What a browser window shows. Address is null when there is no address bar (an installed web app) or it holds no address.</summary>
 /// <param name="Tabs">The names of all tabs in order, and which one is in front.</param>
-internal sealed record BrowserPage(string? Address, bool HasBar, IReadOnlyList<(string Title, bool Front)> Tabs, bool Private);
+/// <param name="InPage">The address the page itself gives. An installed web app has one too, so it says nothing about the kind of window.</param>
+internal sealed record BrowserPage(string? Address, bool HasBar, IReadOnlyList<(string Title, bool Front)> Tabs, bool Private, string? InPage = null);
 
 /// <summary>
 /// Reads the address bar and the tab names of a browser window through UI Automation, without touching focus. It walks only
@@ -67,7 +68,7 @@ internal sealed class BrowserReader : IDisposable
 
     private BrowserPage? Walk(UIA3Automation uia, nint hwnd, Stopwatch clock)
     {
-        string? address = null;
+        string? address = null, inPage = null;
         bool bar = false, sure = false, hidden = false;
         var tabs = new List<(string, bool)>();
         try
@@ -88,7 +89,12 @@ internal sealed class BrowserReader : IDisposable
                     {
                         seen++;
                         var type = kid.Properties.ControlType.ValueOrDefault;
-                        if (type == ControlType.Document) continue;
+                        // The page itself knows its address too. That counts where the browser has no bar that can be read.
+                        if (type == ControlType.Document)
+                        {
+                            if (inPage is null && Get(kid, valueId!, "") is var at && (at.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || at.StartsWith("https://", StringComparison.OrdinalIgnoreCase))) inPage = at;
+                            continue;
+                        }
                         if (type == ControlType.TabItem) { tabs.Add((Name(kid), Get(kid, selectedId!, false))); continue; }
                         if (type is ControlType.Edit or ControlType.ComboBox)
                         {
@@ -114,7 +120,7 @@ internal sealed class BrowserReader : IDisposable
             Log.Error("scenes browser", e);
             if (!bar && tabs.Count == 0) return null;
         }
-        return new BrowserPage(address, bar, tabs, hidden);
+        return new BrowserPage(address, bar, tabs, hidden, inPage);
     }
 
     private static bool IsPrivateButton(string name) => name.StartsWith("Incognito", StringComparison.OrdinalIgnoreCase) || name.StartsWith("InPrivate", StringComparison.OrdinalIgnoreCase) || name.Contains("private browsing", StringComparison.OrdinalIgnoreCase);

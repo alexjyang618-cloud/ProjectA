@@ -17,7 +17,7 @@ internal static partial class OpenRules
     private static readonly HashSet<string> Own = new(StringComparer.OrdinalIgnoreCase)
     {
         "notepad.exe", "calc.exe", "mspaint.exe", "explorer.exe", "taskmgr.exe", "snippingtool.exe", "write.exe", "charmap.exe", "magnify.exe", "osk.exe", "control.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "wt.exe",
-        "chrome.exe", "msedge.exe", "firefox.exe", "winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe", "onenote.exe", "spotify.exe", "slack.exe", "discord.exe", "teams.exe", "zoom.exe", "code.exe", "vlc.exe",
+        "chrome.exe", "msedge.exe", "firefox.exe", "dia.exe", "winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe", "onenote.exe", "spotify.exe", "slack.exe", "discord.exe", "teams.exe", "zoom.exe", "code.exe", "vlc.exe",
     };
 
     public static Verdict Check(string what, Given given, string request)

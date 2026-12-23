@@ -58,6 +58,12 @@ public static partial class Addresses
         return slash < 0 ? s.ToLowerInvariant() : s[..slash].ToLowerInvariant() + (address.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ? Uri.UnescapeDataString(s[slash..]).ToLowerInvariant() : s[slash..]);
     }
 
+    /// <summary>
+    /// The address, but only when the browser's list of visited pages has it too; then in the list's full spelling. A private window
+    /// leaves nothing in that list, so this keeps its page out of a scene even where the window does not say that it is private.
+    /// </summary>
+    public static string? Vouched(string? address, IReadOnlyList<string>? visits) => address is null ? null : visits?.FirstOrDefault(v => Same(v, address));
+
     public static bool Same(string a, string b) => Bare(a) == Bare(b);
 
     /// <summary>"docs.google.com" for an address, for people.</summary>

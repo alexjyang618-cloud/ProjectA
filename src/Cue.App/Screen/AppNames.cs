@@ -11,7 +11,7 @@ internal static class AppNames
 {
     private static readonly Dictionary<string, string> Known = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["chrome.exe"] = "Chrome", ["msedge.exe"] = "Edge", ["firefox.exe"] = "Firefox", ["brave.exe"] = "Brave", ["arc.exe"] = "Arc",
+        ["chrome.exe"] = "Chrome", ["msedge.exe"] = "Edge", ["firefox.exe"] = "Firefox", ["brave.exe"] = "Brave", ["arc.exe"] = "Arc", ["dia.exe"] = "Dia",
         ["opera.exe"] = "Opera", ["vivaldi.exe"] = "Vivaldi", ["explorer.exe"] = "File Explorer", ["notepad.exe"] = "Notepad",
         ["winword.exe"] = "Word", ["excel.exe"] = "Excel", ["powerpnt.exe"] = "PowerPoint", ["outlook.exe"] = "Outlook", ["olk.exe"] = "Outlook",
         ["onenote.exe"] = "OneNote", ["ms-teams.exe"] = "Teams", ["teams.exe"] = "Teams", ["code.exe"] = "VS Code", ["cursor.exe"] = "Cursor",

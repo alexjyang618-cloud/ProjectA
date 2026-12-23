@@ -11,7 +11,7 @@ public static partial class Titles
     public static readonly IReadOnlyDictionary<string, string> Browsers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
         ["chrome.exe"] = "Google Chrome", ["msedge.exe"] = "Microsoft Edge", ["brave.exe"] = "Brave", ["firefox.exe"] = "Firefox",
-        ["vivaldi.exe"] = "Vivaldi", ["opera.exe"] = "Opera", ["chromium.exe"] = "Chromium", ["arc.exe"] = "Arc",
+        ["vivaldi.exe"] = "Vivaldi", ["opera.exe"] = "Opera", ["chromium.exe"] = "Chromium", ["arc.exe"] = "Arc", ["dia.exe"] = "Dia",
     };
 
     /// <summary>The last part of a Windows path or address. Path.GetFileName does not split on backslashes where the tests run.</summary>
@@ -137,7 +137,7 @@ public static partial class Titles
     [GeneratedRegex(@"[\p{Cc}\p{Cf}\u2028\u2029]")] private static partial Regex Control();
     // "Page and 3 more pages - Personal - Microsoft Edge": the part before the browser's name is the profile.
     [GeneratedRegex(@"( and \d+ more pages?)?( - (Personal|Work|Guest|Profile \d+|Default))? - Microsoft Edge( Beta| Dev| Canary)?$", RegexOptions.IgnoreCase)] private static partial Regex EdgeTail();
-    [GeneratedRegex(@"( and \d+ more pages?$)|( [-–—] (Google Chrome|Chromium|Brave|Vivaldi|Opera|Arc|Mozilla Firefox|Firefox)( Beta| Dev| Canary| Developer Edition| Nightly)?$)", RegexOptions.IgnoreCase)] private static partial Regex BrowserTail();
+    [GeneratedRegex(@"( and \d+ more pages?$)|( [-–—] (Google Chrome|Chromium|Brave|Vivaldi|Opera|Arc|Dia|Mozilla Firefox|Firefox)( Beta| Dev| Canary| Developer Edition| Nightly)?$)", RegexOptions.IgnoreCase)] private static partial Regex BrowserTail();
     [GeneratedRegex(@" - (Audio playing|Audio muted|Muted|Pinned|Pinned tab|Sleeping|Sleeping tab|Inactive tab|Tab content shared|Camera or microphone recording|Camera recording|Microphone recording|(High )?memory usage - [\d.,]+\s?[KMG]B|Part of (unnamed )?group.*|Unnamed group.*)$", RegexOptions.IgnoreCase)] private static partial Regex TabTail();
     [GeneratedRegex(@"(^\s*[\(\[]\d+\+?[\)\]]\s*)|(\s*[\(\[]\d+[,\d]*\+?[\)\]](?=\s|$))")] private static partial Regex Count();
     [GeneratedRegex(@"\[InPrivate\]|\(InPrivate\)|InPrivate( - |$)|\(Incognito\)|New Incognito tab|\(Private\)|Private Browsing|\(Tor Browser\)", RegexOptions.IgnoreCase)] private static partial Regex PrivateWords();

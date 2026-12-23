@@ -23,6 +23,9 @@ internal static class TabAddresses
             .OrderByDescending(File.GetLastWriteTimeUtc).Take(6);
     }
 
+    /// <summary>The browser's list is where it should be. Does not open it.</summary>
+    public static bool Has(string exe) => Files(exe).Any();
+
     /// <summary>Name to addresses, newest visit first. Blocking: a big history takes some tens of milliseconds.</summary>
     public static Dictionary<string, List<string>> Find(string exe, IReadOnlyCollection<string> titles)
     {

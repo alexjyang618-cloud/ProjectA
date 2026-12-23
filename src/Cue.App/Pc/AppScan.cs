@@ -168,7 +168,7 @@ internal static class AppScan
                 string name = Name(app, 0), id = Name(app, 0x80018001);
                 Marshal.ReleaseComObject(app);
                 if (name.Length == 0 || id.Length == 0) continue;
-                if (id.Contains('!')) { found.Add(new(name, AppKind.Store, id) { AppId = id }); continue; }
+                if (id.Contains('!')) { found.Add(new(name, AppKind.Store, id) { AppId = id, Exe = PackagedBrowsers.ExeOf(id) ?? "" }); continue; }
                 var isPath = id.Contains('\\');
                 var web = Uri.TryCreate(id, UriKind.Absolute, out var u) && u.Scheme is "http" or "https";
                 var manual = isPath && !id.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !id.EndsWith(".msc", StringComparison.OrdinalIgnoreCase);

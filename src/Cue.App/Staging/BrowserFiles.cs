@@ -18,6 +18,8 @@ internal static class BrowserFiles
             "brave.exe" => Path.Combine(local, @"BraveSoftware\Brave-Browser\User Data"),
             "vivaldi.exe" => Path.Combine(local, @"Vivaldi\User Data"),
             "chromium.exe" => Path.Combine(local, @"Chromium\User Data"),
+            // Installed as a package, so its files lie in the package's own copy of the folder.
+            "dia.exe" => new[] { Path.Combine(local, @"Packages\TheBrowserCompany.Dia_ttt1ap7aakyb4\LocalCache\Local\Dia\User Data"), Path.Combine(local, @"Dia\User Data") }.FirstOrDefault(Directory.Exists) ?? "",
             "opera.exe" => Path.Combine(roaming, @"Opera Software\Opera Stable"),
             _ => "",
         };

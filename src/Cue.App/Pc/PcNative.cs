@@ -210,7 +210,8 @@ internal static class PcNative
     {
         uint size = 1024;
         var sb = new StringBuilder((int)size);
-        return AssocQueryStringW(0x1000, 2, scheme, null, sb, ref size) == 0 ? sb.ToString() : "";
+        var program = AssocQueryStringW(0x1000, 2, scheme, null, sb, ref size) == 0 ? sb.ToString() : "";
+        return PackagedAlias.HandlerOf(scheme, program) ?? program;
     }
 
     public static string? KnownFolder(string id)

@@ -4,6 +4,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using Cue.Core;
+using Cue.App.Pc;
 using Cue.Core.Scenes;
 using Microsoft.Win32;
 
@@ -98,6 +99,7 @@ internal sealed class AppList
         if (apps.FirstOrDefault(a => a.Exe.Equals(exe, StringComparison.OrdinalIgnoreCase) && File.Exists(a.Path)) is { } app) return app.Path;
         var windows = Path.Combine(Environment.SystemDirectory, exe);
         if (File.Exists(windows)) return windows;
+        if (Titles.IsBrowser(exe) && PackagedAlias.Of(exe) is { } alias) return alias;
         try
         {
             foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)))
@@ -204,6 +206,7 @@ internal sealed class AppList
         uint size = 1024;
         var sb = new StringBuilder((int)size);
         var flags = StagingNative.ASSOCF_VERIFY | (schemeOrEnding.StartsWith('.') ? 0 : StagingNative.ASSOCF_IS_PROTOCOL);
-        return StagingNative.AssocQueryStringW(flags, StagingNative.ASSOCSTR_EXECUTABLE, schemeOrEnding, null, sb, ref size) == 0 && sb.Length > 0 ? sb.ToString() : null;
+        var program = StagingNative.AssocQueryStringW(flags, StagingNative.ASSOCSTR_EXECUTABLE, schemeOrEnding, null, sb, ref size) == 0 && sb.Length > 0 ? sb.ToString() : null;
+        return (schemeOrEnding.StartsWith('.') ? null : PackagedAlias.HandlerOf(schemeOrEnding, program)) ?? program;
     }
 }

@@ -47,11 +47,11 @@ public sealed partial record OpenTarget(OpenKind Kind, string What, bool NewWind
     /// <summary>The switch that opens a new or private window in a program that is already running, or "" when starting it again does that.</summary>
     public static string WindowSwitch(string exe, bool isPrivate) => (exe, isPrivate) switch
     {
-        ("chrome.exe" or "brave.exe" or "vivaldi.exe" or "chromium.exe", true) => "--incognito",
+        ("chrome.exe" or "brave.exe" or "vivaldi.exe" or "chromium.exe" or "dia.exe", true) => "--incognito",
         ("msedge.exe", true) => "--inprivate",
         ("firefox.exe" or "zen.exe" or "librewolf.exe", true) => "-private-window",
         ("opera.exe", true) => "--private",
-        ("chrome.exe" or "msedge.exe" or "brave.exe" or "vivaldi.exe" or "chromium.exe" or "opera.exe", false) => "--new-window",
+        ("chrome.exe" or "msedge.exe" or "brave.exe" or "vivaldi.exe" or "chromium.exe" or "opera.exe" or "dia.exe", false) => "--new-window",
         ("firefox.exe" or "zen.exe" or "librewolf.exe", false) => "-new-window about:home",
         ("code.exe" or "cursor.exe" or "windsurf.exe" or "code - insiders.exe" or "vscodium.exe", _) => "--new-window",
         _ => "",

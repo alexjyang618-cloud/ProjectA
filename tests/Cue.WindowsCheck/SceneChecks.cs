@@ -147,6 +147,26 @@ public static class SceneChecks
         finally { hung.Kill(true); }
     }
 
+    /// <summary>"--outline" is made to be shown to somebody: it says how a browser's window is built, and nothing about what is open in it.</summary>
+    public static async Task<(bool Ok, string Note)> TheOutlineOfABrowserTellsNothingPrivate(string outDir)
+    {
+        await using var set = await Props.OpenAsync(outDir, open: false);
+        using var site = new Site();
+        Process.Start(new ProcessStartInfo("msedge.exe", ["--no-first-run", "--new-window", site.Url("secretword"), site.Url("otherword")]) { UseShellExecute = true })?.Dispose();
+        Win? Mine() => Desk.Windows().FirstOrDefault(w => w.Exe == "msedge.exe" && !set.Before.Contains(w.Handle) && w.Title.Contains("Cue page"));
+        if (!await Until(() => Mine() is not null, 25)) return (false, "Edge did not open");
+        BrowserPage? page = null;
+        using (var reader = new BrowserReader())
+            await Until(() => (page = Mine() is { } w ? reader.Read(w.Handle) : null) is { HasBar: true, InPage: not null, Tabs.Count: 2 }, 15);
+        var file = Path.Combine(outDir, "outline.txt");
+        Cue.App.Start.Outline.Write("msedge.exe", file);
+        var text = File.ReadAllText(file);
+        string[] secret = ["secretword", "otherword", "Cue page", "localhost", new Uri(site.Url("x")).Port.ToString(System.Globalization.CultureInfo.InvariantCulture)];
+        var told = secret.Where(s => text.Contains(s, StringComparison.OrdinalIgnoreCase)).ToList();
+        var useful = text.Contains("value:http") && text.Contains("2 tabs") && text.Contains("TabItem");
+        return (told.Count == 0 && useful && page?.InPage == site.Url("secretword"), $"{text.Length} letters{(told.Count > 0 ? "; it tells " + string.Join(", ", told) : "")}{(useful ? "" : "; it says too little")}; the page gives {page?.InPage ?? "no address"}");
+    }
+
     /// <summary>
     /// Two Edge windows with several tabs and two folders, while another folder is open already: each comes in a window of its
     /// own, a save finds all tabs, and after everything was closed the saved scene brings the same back.

@@ -2,7 +2,7 @@ name: Windows
 # Private repositories pay Windows minutes double, so this runs only when code changes, and a newer push stops the older run.
 on:
   push:
-    paths: [".github/workflows/windows.yml", "src/**", "tests/**", "ci/**", "*.props", "global.json"]
+    paths: [".github/workflows/windows.yml", "src/**", "tests/**", "*.props", "global.json"]
   workflow_dispatch:
 concurrency:
   group: windows-${{ github.ref }}
@@ -14,6 +14,14 @@ env:
   DOTNET_NOLOGO: "1"
 jobs:
   windows:
+    # Two desktops at the same time: twice as fast for a few minutes more. "rest" takes whatever "apps" does not name, so a new class of checks is never forgotten.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: apps, only: "AppChecks|PcChecks|SafetyChecks|SceneChecks|UiChecks", skip: "nothing" }
+          - { part: rest, only: "", skip: "AppChecks|PcChecks|SafetyChecks|SceneChecks|UiChecks" }
+    name: windows (${{ matrix.part }})
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -28,6 +36,7 @@ jobs:
       - name: Build
         run: dotnet build Cue.slnx -c Release
       - name: Core tests
+        if: matrix.part == 'apps'
         run: dotnet test tests/Cue.Core.Tests -c Release --no-build
       - name: Publish Cue
         # Also after a failed unit test: the run stays red, and the desktop checks still say what they found.
@@ -56,11 +65,11 @@ jobs:
           $env:CUE_CHECK_MODELS = "$env:LOCALAPPDATA\Cue"
           # The runner's own console sits on the desktop and would be the front window.
           (New-Object -ComObject Shell.Application).MinimizeAll()
-          dotnet run --project tests/Cue.WindowsCheck -c Release -r win-x64 --no-self-contained -- --out out/check $(if (Test-Path ci/only.txt) { "--only"; (Get-Content ci/only.txt)[0].Trim(); "--repeat"; (Get-Content ci/only.txt)[1].Trim() })
+          dotnet run --project tests/Cue.WindowsCheck -c Release -r win-x64 --no-self-contained -- --out out/check --only "${{ matrix.only }}" --skip "${{ matrix.skip }}"
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: check, path: out/check, retention-days: 7 }
+        with: { name: "check-${{ matrix.part }}", path: out/check, retention-days: 7 }
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && matrix.part == 'apps'
         with: { name: Cue-win-x64, path: out/Cue, retention-days: 30 }

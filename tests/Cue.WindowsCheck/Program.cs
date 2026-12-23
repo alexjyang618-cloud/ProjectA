@@ -10,7 +10,7 @@ namespace Cue.WindowsCheck;
 /// <summary>
 /// Runs every public static Task&lt;(bool Ok, string Note)&gt; Name(string outDir) of the *Checks classes on a real Windows
 /// desktop, one after another, each with a time limit, and prints PASS or FAIL. Failures leave a screenshot.
-/// Options: --out DIR, --only TEXT (class or method name; several with | between), --skip TEXT, --repeat N.
+/// Options: --out DIR, --only TEXT (class or method name; several with | between), --skip TEXT (likewise), --repeat N.
 /// UiChecks run on an STA thread with a dispatcher; the others run on worker threads.
 /// </summary>
 internal static class Program
@@ -48,7 +48,7 @@ internal static class Program
         foreach (var m in checks.SelectMany(m => Enumerable.Repeat(m, again)))
         {
             var name = $"{m.DeclaringType!.Name}.{m.Name}";
-            if ((only.Length > 0 && !only.Split('|').Any(o => name.Contains(o, StringComparison.OrdinalIgnoreCase))) || name.Contains(skip, StringComparison.OrdinalIgnoreCase)) continue;
+            if ((only.Length > 0 && !only.Split('|').Any(o => name.Contains(o, StringComparison.OrdinalIgnoreCase))) || skip.Split('|').Any(o => name.Contains(o, StringComparison.OrdinalIgnoreCase))) continue;
             var clock = Stopwatch.StartNew();
             bool ok; string note;
             try

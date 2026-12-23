@@ -138,7 +138,7 @@ public sealed partial class Router
               || s.Url?.Contains("meet.google.", StringComparison.OrdinalIgnoreCase) == true || s.Title.StartsWith("Meet", StringComparison.Ordinal)
             : false;
 
-    private static readonly HashSet<string> Browsers = ["chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe", "vivaldi.exe", "arc.exe", "zen.exe", "comet.exe"];
+    private static readonly HashSet<string> Browsers = ["chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe", "vivaldi.exe", "arc.exe", "zen.exe", "comet.exe", "dia.exe", "chromium.exe"];
     internal static bool IsBrowser(ScreenState? s) => s is not null && Browsers.Contains(s.Exe);
     private static bool HasTabs(ScreenState? s) => IsBrowser(s) || s?.Exe is "explorer.exe" or "notepad.exe";
 
@@ -158,7 +158,7 @@ public sealed partial class Router
         Page("zoom out( a bit| a little| more)?", "ctrl", "-");
         Page("reset (the )?zoom|normal zoom|zoom to (100|a hundred|one hundred)( ?%| percent)?", "ctrl", "0");
         Page("(open )?(a )?new (browser )?window", "ctrl", "n");
-        When("(open )?(a |an )?(new )?(private|incognito) (window|tab|browser window)|go incognito", (_, now) => now.Screen?.Exe is "chrome.exe" or "msedge.exe" or "brave.exe" ? new Step.Key(["ctrl", "shift", "n"]) : null);
+        When("(open )?(a |an )?(new )?(private|incognito) (window|tab|browser window)|go incognito", (_, now) => now.Screen?.Exe is "chrome.exe" or "msedge.exe" or "brave.exe" or "dia.exe" ? new Step.Key(["ctrl", "shift", "n"]) : null);
         string[] places = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"];
         When($"(go to |switch to |open |show )(the |my )?(?<n>{string.Join('|', places)}|last) tab", (m, now) => IsBrowser(now.Screen) ? new Step.Key(["ctrl", m.Groups["n"].Value == "last" ? "9" : (Array.IndexOf(places, m.Groups["n"].Value) + 1).ToString(CultureInfo.InvariantCulture)]) : null);
     }

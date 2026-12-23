@@ -120,7 +120,8 @@ internal static class Launcher
     /// <summary>Starts it and gives the process id, or 0 when Windows does not tell.</summary>
     private static Task<int> Start(AppEntry app, string args) => Sta.Run("start", () => app.Kind switch
     {
-        AppKind.Store => Activate(app.Target, args),
+        // "In a new window" is understood by the program itself, not by the way Windows starts a packaged app.
+        AppKind.Store => args.Length > 0 && PackagedAlias.Of(app.Exe) is { } alias ? Execute(alias, args) : Activate(app.Target, args),
         AppKind.Shell => Execute(@"shell:AppsFolder\" + app.Target, ""),
         _ => Execute(app.Target, args),
     });
