@@ -40,7 +40,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         return async (quiet, ct) =>
         {
             using var glance = new Glance(tools.Eyes, tools.Time);
-            return await new Job(tools, quiet, new Run(0, words, true), glance, ct).BesideAsync(instant).ConfigureAwait(false);
+            // With rules of its own: they start over at other words, and would forget what the long request must not give away.
+            return await new Job(tools with { Safety = new Language.Safety() }, quiet, new Run(0, words, true), glance, ct).BesideAsync(instant).ConfigureAwait(false);
         };
     }
 
