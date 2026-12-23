@@ -16,7 +16,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
 {
     private volatile IReadOnlyList<string> trail = [];
     private volatile IReadOnlyList<string> facts = [], hints = [];
-    private volatile string line = "", card = "", said = "", answers = "";
+    private volatile string line = "", card = "", said = "", answers = "", under = "";
     private volatile ScreenState screen = ScreenState.None;
     private int recorded;
 
@@ -36,6 +36,8 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     public string Said { get => said; set => said = value; }
     /// <summary>Where the request works now, for the history.</summary>
     public ScreenState Screen { get => screen; set => screen = value; }
+    /// <summary>The step that is being carried out now ("Opening Word"), or empty.</summary>
+    public string Under { get => under; set => under = value; }
     /// <summary>In plain words, for the owner.</summary>
     public IReadOnlyList<string> Trail => trail;
     /// <summary>In plain words, for Claude: everything done, missed and noted.</summary>
@@ -62,9 +64,10 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         facts = before.facts; hints = before.hints;
         answers = before.answers;
         screen = before.screen;
+        if (before.under is { Length: > 0 } cut) Know($"stopped in the middle of: {cut}; look first how far it came");
     }
 
-    public Show Show() => new() { Mode = Mode, Heard = Request, Line = Line, Card = Card, Trail = Trail, Tier = Tier };
+    public Show Show() => new() { Mode = Mode, Heard = Request, Line = Line, Card = Card, Trail = Trail, Tier = Tier, Unfinished = true };
 
     /// <summary>True for the first caller only: a request is written into the history once.</summary>
     public bool Record() => Interlocked.Exchange(ref recorded, 1) == 0;

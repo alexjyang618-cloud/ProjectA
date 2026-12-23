@@ -598,7 +598,9 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             host.Acting(run, true, owns);
             var target = aimed switch { Step.Click c => on.Find(c.N), Step.Type { N: { } n } => on.Find(n), _ => null };
             var before = now;
+            run.Under = Words.Doing(aimed, on);
             var result = await DoAsync(aimed, on).ConfigureAwait(false);
+            run.Under = "";
             host.Acting(run, false, owns);
             var effect = Effects.Of(aimed, target);
             // In a text it takes away a letter. Anywhere else it may delete a file or a message, and bring up a question.

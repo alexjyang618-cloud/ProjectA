@@ -33,6 +33,7 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
 
     private readonly Dictionary<uint, long> down = [];      // key: time of the last down event
     private readonly HashSet<uint> kept = [];               // downs kept from other programs: their ups are kept too
+    private readonly HashSet<uint> lifted = [];             // held by the owner, but Cue told Windows that they went up
     private KeySpec[] talks = [];
     private KeySpec? type;
     private KeySpec? held;
@@ -45,12 +46,15 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
     public bool Holding => held is not null;
     public string? Recorded { get; private set; }
 
-    /// <summary>Entries that name no key are left out. With none left, right Ctrl works, so the owner is never locked out.</summary>
-    public void Configure(IEnumerable<string> talkKeys, string typeKey, List<KeySignal> to)
+    /// <summary>
+    /// Entries that name no key are left out. With none left, right Ctrl works, so the owner is never locked out. No entries at
+    /// all: Cue is paused, or not set up yet, and no key talks to it.
+    /// </summary>
+    public void Configure(IReadOnlyCollection<string> talkKeys, string typeKey, List<KeySignal> to)
     {
         Reset(to);
         talks = [.. talkKeys.Select(KeySpec.Parse).OfType<KeySpec>().Distinct()];
-        if (talks.Length == 0) talks = [KeySpec.Parse("rightctrl")!];
+        if (talks.Length == 0 && talkKeys.Count > 0) talks = [KeySpec.Parse("rightctrl")!];
         type = KeySpec.Parse(typeKey);
         if (type is not null && talks.Any(t => t.Main == type.Main && t.Mods == type.Mods)) type = null;
     }
@@ -62,7 +66,16 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
         held = null;
         down.Clear();
         kept.Clear();
+        lifted.Clear();
     }
+
+    /// <summary>
+    /// Cue sends input of its own and lets go of the modifiers first, or a click would be a Ctrl+click. For Windows the talk key is up
+    /// from then on, while the owner still holds it and talks.
+    /// </summary>
+    public void Lifted(uint vk) { if (down.ContainsKey(vk)) lifted.Add(vk); }
+
+    private bool Held(uint vk) => isDown(vk) || lifted.Contains(vk);
 
     /// <summary>Waits for the owner to press the key they want. Nothing they press meanwhile reaches other programs.</summary>
     public void Record(bool on)
@@ -84,6 +97,7 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
     {
         var repeat = down.TryGetValue(vk, out var last) && now - last < FreshMs;
         down[vk] = now;
+        lifted.Remove(vk);
         if (recording) { kept.Add(vk); if (!repeat) RecordDown(vk, to); return true; }
         // Windows has a held modifier as pressed already, so its repeats tell nobody anything. And a repeat of Win after the
         // mask could look like Win alone again, which opens Start.
@@ -100,7 +114,7 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
 
         // The key was down all along and goes down again: its up got lost, and with it the end of that talk.
         if (held is not null && Part(held, vk)) End(now, to);
-        else if (held is not null) { held = null; to.Add(KeySignal.TalkAborted); }
+        else if (held is not null && !Elsewhere(vk)) { held = null; to.Add(KeySignal.TalkAborted); }
 
         foreach (var talk in talks)
         {
@@ -119,13 +133,17 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
             return type.Swallow;
         }
         if (vk == KeySpec.Escape) to.Add(KeySignal.Escape);
-        else if (acting && KeySpec.ModOf(vk) == Mods.None) to.Add(KeySignal.TookOver);
+        else if (acting && KeySpec.ModOf(vk) == Mods.None && !Elsewhere(vk)) to.Add(KeySignal.TookOver);
         return false;
     }
+
+    /// <summary>The volume and media keys, and what laptops send for brightness and the like: they change nothing in the app where Cue works.</summary>
+    private static bool Elsewhere(uint vk) => vk is >= 0xAD and <= 0xB3 or 0xFF;
 
     private bool Up(uint vk, long now, List<KeySignal> to)
     {
         down.Remove(vk);
+        lifted.Remove(vk);
         var keep = kept.Remove(vk);
         if (held is not null && Part(held, vk)) End(now, to);
         if (recording && down.Keys.All(k => !kept.Contains(k))) RecordUp(to);
@@ -175,10 +193,10 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
         if (held is { } key && now - heldAt > 150)
         {
             var mods = Mods.None;
-            foreach (var k in down.Keys) if (isDown(k)) mods |= KeySpec.ModOf(k);
+            foreach (var k in down.Keys) if (Held(k)) mods |= KeySpec.ModOf(k);
             // F23 is kept from Windows, but the Win and Shift that the Copilot key presses with it are not.
             var both = (mods & (Mods.Win | Mods.Shift)) == (Mods.Win | Mods.Shift);
-            var gone = key.Copilot ? copilotMods && !both : key.Swallow || key.Chord ? (mods & key.Mods) != key.Mods : !isDown(key.Main);
+            var gone = key.Copilot ? copilotMods && !both : key.Swallow || key.Chord ? (mods & key.Mods) != key.Mods : !Held(key.Main);
             copilotMods |= key.Copilot && both;
             if (gone || now - heldAt > LongestMs) End(now, to);
         }

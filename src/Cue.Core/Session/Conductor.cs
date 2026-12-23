@@ -36,6 +36,10 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private bool visible, closed;
     /// <summary>Cue asked something aloud: once it is silent, listen for what the owner says to that.</summary>
     private bool reply;
+    /// <summary>The newest line can be heard. A silence before that is only the end of an older line.</summary>
+    private bool heard;
+    /// <summary>The typing box is open.</summary>
+    private bool typing;
     private int count;
     /// <summary>The newest request, also when it was given up: two never act at the same time.</summary>
     private Task work = Task.CompletedTask;
@@ -48,6 +52,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
         public bool Finishing;
         /// <summary>The talk key went down once more while hands-free.</summary>
         public bool Again;
+        /// <summary>Cue opened the microphone, after a question, and not the owner.</summary>
+        public bool ByCue;
         /// <summary>The owner used the mouse or keyboard meanwhile.</summary>
         public bool Touched;
         public string Heard = "";
@@ -135,11 +141,26 @@ public sealed partial class Conductor : IRunHost, IDisposable
         {
             if (listen is not null) DropListening();
             var glance = typed; typed = null;
+            // The box has put the words on the stage already: also "thanks" and "?!" must leave it again.
+            typing = false; visible = true;
             if (Heard(text.Trim(), handsFree: false, glance, touched: false) is { } a) a.Finished.Task.ContinueWith(_ => done.TrySetResult(), TaskScheduler.Default);
             else done.TrySetResult();
         });
         return done.Task;
     }
+
+    /// <summary>
+    /// The typing box was opened, or put away without sending. A request that runs holds still meanwhile: its next click would take
+    /// the focus from the box, and the rest of the words would land in the app.
+    /// </summary>
+    public void Typing(bool on) => box.Post(() =>
+    {
+        typing = on;
+        if (on) active?.Run.Gate.Pause(); else if (listen is null) active?.Run.Gate.Resume();
+    });
+
+    /// <summary>How far a scene is, from the part that sets it up. While the owner talks or is asked something, the stage is theirs.</summary>
+    public void Progress(Show show) => box.Post(() => { if (listen is null && active is { Question: null }) Render(show); });
 
     /// <summary>Stops listening, talking and whatever runs, as Esc does. For the tray menu and for a locked screen.</summary>
     public void Cancel() => OnEscape();
@@ -181,7 +202,15 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private void OnTapped() => box.Post(() =>
     {
         if (listen is not { Finishing: false } l) return;
-        if (l.HandsFree) { if (l.Again) { DropListening(); Back(l.Touched); } return; }
+        if (l.HandsFree || l.Again)
+        {
+            if (!l.Again) return;
+            // The owner taps to answer, as always, and Cue was a moment faster: that is no "cancel".
+            if (l is { ByCue: true, Heard.Length: 0 }) { l.ByCue = l.Again = false; Cap(l, NoWordsYet); return; }
+            DropListening();
+            Back(l.Touched);
+            return;
+        }
         HandsFree(l);
     });
 
@@ -198,13 +227,16 @@ public sealed partial class Conductor : IRunHost, IDisposable
     /// </summary>
     private void OnSpeaking(bool on) => box.Post(() =>
     {
-        if (on || !reply) return;
+        if (on) { heard = true; return; }
+        if (!heard || !reply) return;
         reply = false;
-        if (closed || listen is not null || !ears.Ready || active is not null && active.Question is not { YesNo: false }) return;
+        // Whoever is typing the answer keeps the box.
+        if (closed || typing || listen is not null || !ears.Ready || active is not null && active.Question is not { YesNo: false }) return;
         var shown = active is null ? newest : null;
         StartListening(shown?.Line);
         if (listen is not { } l) return;
         parked = shown;
+        l.ByCue = true;
         HandsFree(l, NoReply);
     });
 
@@ -370,7 +402,15 @@ public sealed partial class Conductor : IRunHost, IDisposable
         });
     }
 
-    private void OnFinished(string words) => box.Post(() => { if (listen is { HandsFree: true, Finishing: false } l) GotWords(l, words); });
+    private void OnFinished(string words) => box.Post(() =>
+    {
+        if (listen is not { HandsFree: true, Finishing: false } l) return;
+        GotWords(l, words);
+        // The silence was over just when the owner pressed the key to go on: what they say now is added. A tap adds nothing.
+        if (!l.Again || listen is not null) return;
+        StartListening();
+        if (listen is { } more) more.Again = true;
+    });
 
     private void GotWords(Listen l, string words)
     {
@@ -404,7 +444,9 @@ public sealed partial class Conductor : IRunHost, IDisposable
                 return null;
             }
             // "Okay" and "thanks" while Cue works are no new request, and no reason to give this one up.
-            if (a.Question is null && Router.IsNod(words)) { glance?.Dispose(); Back(false); return null; }
+            // A question before something risky stays open: "great" is no clear yes, and "volume 20" has nothing to do with it.
+            var open = a.Question is null or { YesNo: true };
+            if (open && Router.IsNod(words)) { glance?.Dispose(); Back(false); return null; }
             if (Router.IsStop(words, busy: true))
             {
                 glance?.Dispose();
@@ -412,7 +454,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
                 Rest(new Show { Mode = Mode.Answer, Heard = a.Run.Request, Line = "Stopped.", Trail = a.Run.Trail });
                 return null;
             }
-            if (a.Question is null && !Router.Replaces(words) && runner.Beside(words) is { } beside) { glance?.Dispose(); Back(false); _ = Task.Run(() => BesideAsync(beside)); return null; }
+            if (open && !Router.Replaces(words) && runner.Beside(words) is { } beside) { glance?.Dispose(); Back(false); _ = Task.Run(() => BesideAsync(beside)); return null; }
             // "Tell Mia I'm on my way" and, while that is being typed, "and open my calendar": nobody took the first one back. And "no,
             // tell Sam instead" only makes sense together with it. Claude gets both, with what is done already.
             if (a.Question is null && !a.Run.Settled && a.Run.Request.Length < 600 && !(Router.Replaces(words) && runner.Plain(words, a.Run.Screen)))
@@ -420,7 +462,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
                 Close(a, null);
                 return Begin($"{a.Run.Request.TrimEnd(' ', '.', ',')}. {Spoken.Upper(words)}", handsFree, glance, a.Run);
             }
-            Close(a, a.Question is { } open ? $"was asked \"{Words.Cut(open.What, 80)}\" and said something new instead" : a.Run.Settled ? "" : "the owner said something new, so it stopped there");
+            Close(a, a.Question is { } left ? $"was asked \"{Words.Cut(left.What, 80)}\" and said something new instead" : a.Run.Settled ? "" : "the owner said something new, so it stopped there");
         }
         // After "Shall I open Paint instead?" an "okay" is an answer, and Claude has to hear it.
         else if (Router.IsStop(words) || Router.IsNod(words) && !JustAsked()) { glance?.Dispose(); Hush(); Hide(); return null; }
@@ -491,7 +533,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         LetGo(a);
         Record(a.Run, end.Kind switch { EndKind.Failed => "failed: " + end.Line, EndKind.Declined => "the owner said no", EndKind.Stopped => "stopped", _ => "" });
         var failed = end.Kind == EndKind.Failed;
-        var last = a.Run.Show() with { Mode = failed ? Mode.Error : Mode.Answer, Line = end.Line };
+        var last = a.Run.Show() with { Mode = failed ? Mode.Error : Mode.Answer, Line = end.Line, Unfinished = false };
         // The owner is talking: what they say comes first. If it was nothing, this is still shown.
         if (listen is not null) { parked = last; return; }
         if (failed) Speak(a.Run, end.Line);
@@ -544,7 +586,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private void Speak(Run run, string text)
     {
         // Not while the owner talks: the microphone would hear it.
-        if (run.Aloud && text.Length > 0) box.Post(() => { if (listen is null && !closed && (active is null || active.Run == run)) mouth.Run(() => voice.Say(text)); });
+        if (run.Aloud && text.Length > 0) box.Post(() => { if (listen is null && !closed && (active is null || active.Run == run)) { heard = false; mouth.Run(() => voice.Say(text)); } });
     }
 
     async Task<string?> IRunHost.AskAsync(Run run, string what, string? detail, bool yesNo, CancellationToken ct)
@@ -567,7 +609,12 @@ public sealed partial class Conductor : IRunHost, IDisposable
         {
             // Closes the question on screen when it was answered by voice.
             stop.Cancel();
-            box.Post(() => { if (active is { } a && a.Question == q) a.Question = null; });
+            box.Post(() =>
+            {
+                if (active is { } a && a.Question == q) a.Question = null;
+                // Answered on the stage while the microphone was open for it: nobody is going to say it as well.
+                if (listen is { HandsFree: true, Finishing: false } l && l.Asked == q && (l.ByCue || l.Heard.Length == 0)) { DropListening(); Back(false); }
+            });
         }
     }
 

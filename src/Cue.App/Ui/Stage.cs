@@ -18,8 +18,12 @@ public sealed class Stage : IStage, IAsker, IDisposable
 
     /// <summary>The owner typed a request and pressed Enter. On the UI thread, after the app that had the focus has it back.</summary>
     public event Action<string>? Submitted;
-    /// <summary>The stage went dark by itself: an answer's time was up, or the owner closed it. On the UI thread.</summary>
+    /// <summary>The stage went dark by itself: an answer's time was up, or nothing new came for minutes. On the UI thread.</summary>
     public event Action? Left;
+    /// <summary>The owner put an answer away with its button: whoever still reads it aloud is done too. On the UI thread.</summary>
+    public event Action? Closed;
+    /// <summary>The owner opened the box for a request of their own, or put it away without sending. On the UI thread.</summary>
+    public event Action<bool>? Typing;
 
     private static readonly TimeSpan AskLimit = TimeSpan.FromSeconds(45), TypeLimit = TimeSpan.FromSeconds(120), Forgotten = TimeSpan.FromMinutes(3);
     private const int Remembered = 20;
@@ -233,6 +237,8 @@ public sealed class Stage : IStage, IAsker, IDisposable
         static int Words(string s) => s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
         return show.Mode switch
         {
+            // The words that come before a long card: they stay until it is written.
+            _ when show.Unfinished => 0,
             Mode.Answer when show.Card.Trim().Length > 0 => Math.Clamp(7 + Words(show.Line) * 0.25 + Words(show.Card) * 0.3, 12, 75),
             Mode.Answer => Math.Clamp(2.8 + Words(show.Line) * 0.33, 4, 20),
             Mode.Error => Math.Clamp(5 + Words(show.Line) * 0.4, 8, 20),
@@ -404,6 +410,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         var view = window.View;
         view.Calm = Calm;
         StartTyping(new("", draft, typedBefore, text => Try("submit", () => Send(text)), () => Try("close box", () => CloseBox(true))));
+        Typing?.Invoke(true);
     }
 
     private void StartTyping(TypeAct act)
@@ -448,6 +455,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         StopTyping(giveBack);
         // A request may have gone on behind the box.
         Put(latest.Mode is Mode.Listening or Mode.Asking ? new() : latest);
+        Typing?.Invoke(false);
     }
 
     private async void Send(string text)
@@ -474,7 +482,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
     private sealed class Hands(Stage stage) : IActHands
     {
         public void Answer(bool yes) => stage.question?.End(yes ? Yes : null);
-        public void Close() { stage.Clear(); stage.Left?.Invoke(); }
+        public void Close() { stage.Clear(); stage.Closed?.Invoke(); }
         public void Copy(Show show) => ClipboardText.Put(show.Card.Trim().Length > 0 ? show.Card.Trim() : show.Line, show.Card.Trim().Length > 0);
     }
 

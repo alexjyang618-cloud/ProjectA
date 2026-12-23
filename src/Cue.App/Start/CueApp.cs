@@ -74,12 +74,14 @@ internal sealed class CueApp : IDisposable
         ears = new Ears(Now, models, others) { Apps = () => shell.Apps, Scenes = () => scenes.Names };
         mouth = new Mouth(Now, models, others);
         host = new SceneHost(folders);
-        director = new SceneDirector(scenes, host, stage, clock, Now, BriefAsync);
+        director = new SceneDirector(scenes, host, new SceneStage(stage, show => conductor?.Progress(show)), clock, Now, BriefAsync);
         conductor = new Conductor(keys, ears, eyes, new Hands(eyes), shell, brain, prompt, new StepReader(), new Safety(), new TierPolicy(Now, ledger),
             director, mouth, stage, stage, clock, Now, folders);
 
         stage.Submitted += text => _ = conductor.SubmitAsync(text);
         stage.Left += () => { if (conductor.Busy) conductor.Cancel(); };
+        stage.Closed += conductor.Cancel;
+        stage.Typing += conductor.Typing;
         conductor.TypeBoxWanted += stage.ToggleTypeBox;
         mouth.Level += stage.Level;
         keys.Escape += stage.Dismiss;
@@ -97,6 +99,7 @@ internal sealed class CueApp : IDisposable
         home.Changed += OnSettings;
         ledger.Changed += Show; brain.HealthChanged += _ => Show(); ears.Changed += Show; models.Changed += Show; keys.HealthChanged += Show; scenes.Changed += Show;
         SystemEvents.SessionSwitch += OnSession;
+        SystemEvents.PowerModeChanged += OnPower;
 
         Show();
         brain.Warm(Tier.Quick);
@@ -190,6 +193,18 @@ internal sealed class CueApp : IDisposable
         if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteDisconnect) conductor.Cancel();
     }
 
+    /// <summary>The lid was closed. A request must not go on clicking when the PC wakes up, perhaps the next morning.</summary>
+    private void OnPower(object sender, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Suspend) conductor.Cancel(); }
+
+    /// <summary>The stage as scenes see it. How far they are goes through the conductor, which knows when the owner is talking or being asked.</summary>
+    private sealed class SceneStage(Stage stage, Action<Show> progress) : IStage
+    {
+        public void Render(Show show) => progress(show);
+        public void Level(double level) => stage.Level(level);
+        public void Title(TitleCard card) => stage.Title(card);
+        public void Toast(string title, string text) => stage.Toast(title, text);
+    }
+
     private void Show()
     {
         if (closed) return;
@@ -236,6 +251,7 @@ internal sealed class CueApp : IDisposable
         if (closed) return;
         closed = true;
         SystemEvents.SessionSwitch -= OnSession;
+        SystemEvents.PowerModeChanged -= OnPower;
         void Try(Action a) { try { a(); } catch (Exception e) { Log.Error("close", e); } }
         // What the owner notices first: keys, sound and windows.
         Try(tray.Dispose); Try(conductor.Dispose); Try(keys.Dispose); Try(mouth.Dispose); Try(stage.Dispose); Try(others.Dispose);
