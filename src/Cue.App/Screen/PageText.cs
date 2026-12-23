@@ -120,6 +120,9 @@ internal static class PageText
         catch (Exception e) when (Uia.Known(e)) { return text; }
     }
 
+    /// <summary>The start of what a field holds, asked in the other way: as text and not as a value.</summary>
+    public static string InField(Node field) => field.Password || !field.Texts ? "" : Own(field, 2000);
+
     /// <summary>A document's own text: all of it when it is short, else what is on screen and then what follows.</summary>
     private static string Own(Node node, int most)
     {

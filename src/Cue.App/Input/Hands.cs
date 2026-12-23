@@ -538,8 +538,14 @@ public sealed class Hands(Eyes eyes) : IHands
         // Google Docs, VS Code and terminals on a page draw their text themselves. They take the keys in a tiny or invisible field and empty it at once.
         if (field.Box.W < 40 || field.Box.H < 12 || eyes.PageIn(front) is { } page && AppNames.IsDrawn(page)) return false;
         for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < 1500; Pause(40, ct))
+        {
             if (eyes.Uia.Again(field) is not { } now || now.Value != before) return false;
+            if (clock.ElapsedMilliseconds < 300) continue;
+            // A field with suggestions was seen to keep its old value there. The one with the keyboard and its text know more.
+            if (eyes.Uia.Focus() is { Password: false } focus && focus.Value != before && Has(focus.Value) || Has(PageText.InField(field))) return false;
+        }
         return true;
+        bool Has(string text) => text.Trim() is { Length: > 0 } t && t.Contains(typed.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

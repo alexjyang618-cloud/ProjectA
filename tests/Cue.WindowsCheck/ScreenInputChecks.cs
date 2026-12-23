@@ -397,6 +397,8 @@ public static class ScreenInputChecks
             var hwnd = await Until(() => Windows().FirstOrDefault(w => w.Title == "Cue hung window").Hwnd, 30_000);
             if (hwnd == 0) return (false, "the test window did not open");
             Raise.To(hwnd, default);
+            // It shows itself a moment before it stops answering, and an app that stops in the middle of a read is another case.
+            await Task.Delay(1000);
             var notes = new List<string>();
             var ok = true;
             // Windows itself calls a window hung after five seconds. Before that Cue has to find out alone, and gives an app

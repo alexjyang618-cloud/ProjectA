@@ -133,8 +133,20 @@ public sealed class Shell : IShell, IDisposable
         return await FileAsync(name, nothing, ct) ?? StepResult.Miss(nothing);
     }
 
-    /// <summary>The browser that opens web pages, as an app of the list.</summary>
-    private AppEntry? Browser() => PcNative.HandlerOf("https") is { Length: > 0 } exe ? apps.Catalog.Entries.FirstOrDefault(e => e.Shown && e.Exe == exe && e.Args.Length == 0) : null;
+    /// <summary>
+    /// The browser that opens web pages. Its entry in the list may carry a profile, or no program name at all, so without a
+    /// plain one the program itself is started.
+    /// </summary>
+    private AppEntry? Browser()
+    {
+        var path = PcNative.HandlerPath("https");
+        var exe = Path.GetFileName(path).ToLowerInvariant();
+        if (exe.Length == 0) return null;
+        if (apps.Catalog.Entries.FirstOrDefault(e => e.Shown && e.Exe == exe && e.Args.Length == 0) is { } plain) return plain;
+        if (!File.Exists(path)) return null;
+        var name = System.Diagnostics.FileVersionInfo.GetVersionInfo(path).FileDescription;
+        return new AppEntry(string.IsNullOrWhiteSpace(name) ? "the browser" : name.Trim(), AppKind.Program, path) { Exe = exe };
+    }
 
     private static async Task<StepResult> SettingsAsync(string page, CancellationToken ct)
     {

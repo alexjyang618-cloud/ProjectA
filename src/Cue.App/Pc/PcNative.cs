@@ -203,11 +203,14 @@ internal static class PcNative
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)] private static extern int SHGetKnownFolderPath(ref Guid id, uint flags, nint token, out nint path);
 
     /// <summary>The program that opens addresses of this scheme, such as "msedge.exe" for https, or "".</summary>
-    public static string HandlerOf(string scheme)
+    public static string HandlerOf(string scheme) => System.IO.Path.GetFileName(HandlerPath(scheme)).ToLowerInvariant();
+
+    /// <summary>The same program with its whole path.</summary>
+    public static string HandlerPath(string scheme)
     {
         uint size = 1024;
         var sb = new StringBuilder((int)size);
-        return AssocQueryStringW(0x1000, 2, scheme, null, sb, ref size) == 0 ? System.IO.Path.GetFileName(sb.ToString()).ToLowerInvariant() : "";
+        return AssocQueryStringW(0x1000, 2, scheme, null, sb, ref size) == 0 ? sb.ToString() : "";
     }
 
     public static string? KnownFolder(string id)

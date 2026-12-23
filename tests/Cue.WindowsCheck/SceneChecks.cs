@@ -238,7 +238,7 @@ public static class SceneChecks
         var seen = await set.Host.CaptureAsync(Limit(15));
         var pages = seen.FirstOrDefault(s => s.What == site.Url("two") || s.What == site.Url("three"));
         var school = seen.FirstOrDefault(s => s.What == site.Url("school"));
-        var note = $"behind the empty tab: {pages?.Tabs.Count + 1 ?? 0} of 2 pages, profile \"{pages?.Profile}\"; second profile: \"{school?.Profile}\" (ids {ids})";
+        var note = $"behind the empty tab: {pages?.Tabs.Count + 1 ?? 0} of 2 pages, profile \"{pages?.Profile}\"; second profile: \"{school?.Profile}\" (ids {ids}); seen: {string.Join(", ", seen.Select(s => $"{s.Kind} \"{s.What}\" +{s.Tabs.Count} \"{s.Title}\""))}";
         try
         {
             if (pages is not { Tabs.Count: 1 } || school is null || school.Profile != "Profile 7") return (false, note);

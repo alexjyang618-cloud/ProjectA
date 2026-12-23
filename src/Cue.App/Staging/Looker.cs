@@ -66,7 +66,8 @@ internal sealed class Looker(AppList apps) : IDisposable
         var profile = BrowserFiles.Profile(w.Exe, StagingNative.Aumid(w.Handle));
         // The mark makes sure that a private window is recognised, and dropped, wherever this goes.
         if (page is { Private: true } || Titles.IsPrivate(w.Title)) return new(PutKind.App, Titles.Browsers[w.Exe], w.Exe, "(Incognito)", []);
-        if (page is not { HasBar: true })
+        // Tabs without a readable address bar are still a browser window, not a web app.
+        if (page is null or { HasBar: false, Tabs.Count: 0 })
         {
             // A web app in its own window has no address bar. It opens again under its own name.
             var app = await AppAsync(w, ct);

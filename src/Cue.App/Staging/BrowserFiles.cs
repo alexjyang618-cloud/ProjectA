@@ -33,16 +33,19 @@ internal static class BrowserFiles
         try
         {
             if (aumid.Length == 0 || Root(exe) is not { } root) return "";
-            var all = Profiles(root);
-            if (all.Count < 2) return "";
-            var tail = aumid[(aumid.LastIndexOf('.') + 1)..];
-            return all.FirstOrDefault(p => p != "Default" && string.Concat(p.Where(char.IsAsciiLetterOrDigit)).Equals(tail, StringComparison.OrdinalIgnoreCase)) ?? (aumid.Contains(".UserData.", StringComparison.OrdinalIgnoreCase) ? "" : "Default");
+            // The id names it, so it counts even while its files are still being written.
+            if (aumid.Contains(".UserData.", StringComparison.OrdinalIgnoreCase))
+            {
+                var tail = aumid[(aumid.LastIndexOf('.') + 1)..];
+                return Directory.EnumerateDirectories(root).Select(d => Path.GetFileName(d)!).FirstOrDefault(p => string.Concat(p.Where(char.IsAsciiLetterOrDigit)).Equals(tail, StringComparison.OrdinalIgnoreCase)) ?? "";
+            }
+            return Profiles(root) is { Count: > 1 } all && all.Contains("Default") ? "Default" : "";
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; }
     }
 
     public static bool HasProfile(string exe, string profile) =>
-        profile.Length > 0 && profile.All(c => char.IsAsciiLetterOrDigit(c) || c is ' ' or '-' or '_') && Root(exe) is { } root && File.Exists(Path.Combine(root, profile, "Preferences"));
+        profile.Length > 0 && profile.All(c => char.IsAsciiLetterOrDigit(c) || c is ' ' or '-' or '_') && Root(exe) is { } root && Directory.Exists(Path.Combine(root, profile));
 
     private static List<string> Profiles(string root) => [.. Directory.EnumerateDirectories(root).Where(d => Path.GetFileName(d) is "Default" || Path.GetFileName(d).StartsWith("Profile ", StringComparison.Ordinal)).Where(d => File.Exists(Path.Combine(d, "Preferences"))).Select(d => Path.GetFileName(d)!)];
 
