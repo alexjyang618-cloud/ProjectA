@@ -84,6 +84,9 @@ internal sealed class Rig : IAsyncDisposable
     /// <summary>"Pause" in the menu of the icon by the clock.</summary>
     public Task PauseAsync(bool on) => Ui.Value.InvokeAsync(() => app.Pause(on)).Task.WaitAsync(TimeSpan.FromSeconds(5));
 
+    /// <summary>Between two pieces of a dozen letters. One is about as fast as the quick model writes; the stronger ones take several times as long.</summary>
+    public int PieceMs { get; set; } = 1;
+
     /// <summary>Turns that Claude was asked for, without the notes about scenes.</summary>
     public int Turns => Volatile.Read(ref turns);
     public string LastPrompt => prompts.LastOrDefault() ?? "";
@@ -109,8 +112,7 @@ internal sealed class Rig : IAsyncDisposable
         prompts.Enqueue(text);
         var lines = answers(Interlocked.Increment(ref turns), text);
         await Task.Delay(ThinkMs);
-        // About as fast as the quick model writes.
-        await claude.Say(string.Join('\n', lines) + "\n", 1, 12);
+        await claude.Say(string.Join('\n', lines) + "\n", PieceMs, 12);
     }
 
     // ---- the owner's fingers and voice -----------------------------------------------------------------------------
@@ -143,7 +145,8 @@ internal sealed class Rig : IAsyncDisposable
     private static readonly ConcurrentDictionary<string, float[]> Spoken = [];
 
     /// <summary>Holds the talk key, says it into the microphone and lets go right after the last word. The times are those of the key.</summary>
-    public async Task<(long Down, long Up)> SayAsync(string words)
+    /// <param name="midway">Called on another thread when most of it is said.</param>
+    public async Task<(long Down, long Up)> SayAsync(string words, Action? midway = null)
     {
         if (!Spoken.TryGetValue(words, out var speech)) Spoken[words] = speech = (await VoiceChecks.Speak(words)).Speech;
         var down = Stopwatch.GetTimestamp();
@@ -151,6 +154,7 @@ internal sealed class Rig : IAsyncDisposable
         try
         {
             await Task.Delay(250);
+            if (midway is not null) _ = Task.Delay(speech.Length * 700 / Sound.Rate).ContinueWith(_ => midway(), TaskScheduler.Default);
             await mic.SayAsync(speech);
             await Task.Delay(150);
         }
@@ -159,7 +163,7 @@ internal sealed class Rig : IAsyncDisposable
     }
 
     /// <summary>When the overlay is really there, or 0. Start it before the key goes down.</summary>
-    public Task<long> LitAsync(int seconds = 5) => Task.Factory.StartNew(() =>
+    public Task<long> LitAsync(int seconds = 10) => Task.Factory.StartNew(() =>
     {
         for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < seconds; Thread.Sleep(1)) if (Stage.Visible) return Stopwatch.GetTimestamp();
         return 0L;

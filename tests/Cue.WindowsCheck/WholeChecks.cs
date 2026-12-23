@@ -43,12 +43,10 @@ public static class WholeChecks
         return await ScreenInputChecks.WithNotepad(outDir, "Things to do", async (hwnd, _) =>
         {
             var lit = rig.LitAsync();
-            var picture = Task.Delay(1900).ContinueWith(_ => Shoot(outDir, "whole-1-listening"), TaskScheduler.Default);
-            var (down, up) = await rig.SayAsync("Add a line about the garden to my note.");
+            var (down, up) = await rig.SayAsync("Add a line about the garden to my note.", () => Shoot(outDir, "whole-1-listening"));
             var there = await Rig.UntilAsync(() => ScreenInputChecks.TextOf(hwnd).Contains(line), 15);
             var done = Now;
             var shown = await lit;
-            await picture;
             await Rig.UntilAsync(() => !rig.Conductor.Busy, 5);
             Shoot(outDir, "whole-1-written");
             var (words, heard) = rig.Began(down).FirstOrDefault();
@@ -272,6 +270,24 @@ public static class WholeChecks
         public void Dispose() => listener.Close();
     }
 
+    /// <summary>A short answer first, and then ten seconds until its long half is written: the answer stays on the stage until then, and the request goes on.</summary>
+    public static async Task<(bool Ok, string Note)> ALongCardIsWaitedFor(string outDir)
+    {
+        await using var rig = await Rig.StartAsync((_, _) => ["say \"It moves heat instead of making it.\"", "card", "**How it works**", .. Enumerable.Range(1, 12).Select(i => $"{i}. The pump takes a little warmth from the air outside and gives it to the house."), "end card", "done"]);
+        rig.PieceMs = 100;
+        var asked = Now;
+        var work = rig.Conductor.SubmitAsync("explain how a heat pump works");
+        var said = await Rig.UntilAsync(() => rig.Seen<Show>(asked).Any(s => s.What.Mode == Mode.Answer), 10) ? Now : 0;
+        var dark = 0;
+        for (var clock = Stopwatch.StartNew(); !work.IsCompleted && clock.Elapsed.TotalSeconds < 40; await Task.Delay(100)) if (!rig.Stage.Visible && Ms(said, Now) > 300) dark++;
+        var took = Ms(said, Now);
+        await Task.Delay(600);
+        Shoot(outDir, "whole-5-long-card");
+        var last = rig.Seen<Show>(asked).LastOrDefault().What;
+        return (said != 0 && work.IsCompleted && dark == 0 && last is { Mode: Mode.Answer, Card.Length: > 500 } && took > 5000,
+            $"the card came {took:0} ms after the first line, the stage was {(dark == 0 ? "lit all the time" : $"DARK {dark} times")}; at the end: {last?.Mode} \"{last?.Line}\" with {last?.Card.Length} letters more{rig.Errors}");
+    }
+
     // ---- 6 and 7: the keyboard and the mouse of the owner ----------------------------------------------------------
 
     /// <summary>Ctrl+Alt+Space, words, Enter: the request runs in the app that was in front before the box.</summary>
@@ -307,10 +323,10 @@ public static class WholeChecks
         });
     }
 
-    /// <summary>Cue types sixty lines. The owner clicks into the text after a moment: Cue says that it stopped, and not one more letter comes.</summary>
+    /// <summary>Cue types a hundred lines. The owner clicks into the text after a moment: Cue says that it stopped, and not one more letter comes.</summary>
     public static async Task<(bool Ok, string Note)> AClickOfTheOwnerStopsTheTyping(string outDir)
     {
-        const int rows = 60;
+        const int rows = 100;
         await using var rig = await Rig.StartAsync((_, _) => [.. Enumerable.Range(1, rows).Select(i => $"type \"Row {i} of the list.\\n\""), "say \"All rows are in.\"", "done"]);
         return await ScreenInputChecks.WithNotepad(outDir, "", async (hwnd, _) =>
         {
