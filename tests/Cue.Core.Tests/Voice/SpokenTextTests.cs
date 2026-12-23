@@ -38,6 +38,33 @@ public class SpokenTextTests
     [InlineData("I woke at 5 in the morning", "I woke at five in the morning.")]
     [InlineData("Is it ready?", "Is it ready?")]
     [InlineData("Dr. Smith vs. Mr. Jones", "Doctor Smith versus Mister Jones.")]
+    [InlineData("The deadline is 12/24.", "The deadline is December twenty-fourth.")]
+    [InlineData("Due 12/24/2026", "Due December twenty-fourth, twenty twenty-six.")]
+    [InlineData("It starts on 5/6.", "It starts on May sixth.")]
+    [InlineData("The meeting is Thu, Dec 24 at 9:30 AM.", "The meeting is Thursday, December twenty-fourth at nine thirty A M.")]
+    [InlineData("Open Mon-Fri from 9-5", "Open Monday-Friday from nine to five.")]
+    [InlineData("In Jan 2026, on 24 December", "In January twenty twenty-six, on twenty-fourth December.")]
+    [InlineData("Add 3/4 cup of sugar and 1/2 of the milk", "Add three quarters cup of sugar and a half of the milk.")]
+    [InlineData("Use 1 1/2 cups", "Use one and a half cups.")]
+    [InlineData("I'd say 8/10.", "I'd say eight out of ten.")]
+    [InlineData("They are open 24/7", "They are open around the clock.")]
+    [InlineData("The 1990s and the '80s", "The nineteen nineties and the eighties.")]
+    [InlineData("1 h 30 min left", "one hour thirty minutes left.")]
+    [InlineData("Wait 30 s", "Wait thirty seconds.")]
+    [InlineData("221B Baker St, Apt 4B, Boston, MA 02139", "two hundred twenty-one B Baker Street, Apartment four B, Boston, MA zero two one three nine.")]
+    [InlineData("St. Louis or St Paul", "Saint Louis or Saint Paul.")]
+    [InlineData("Call (617) 555-0123.", "Call six one seven, five five five, zero one two three.")]
+    [InlineData("Your code is 482913.", "Your code is four eight two nine one three.")]
+    [InlineData("Order #48291 has shipped", "Order four eight two nine one has shipped.")]
+    [InlineData("I can order 500 of them", "I can order five hundred of them.")]
+    [InlineData("It costs $5-10 or 20€", "It costs five to ten dollars or twenty euros.")]
+    [InlineData("12 × 7 = 84", "twelve times seven equals eighty-four.")]
+    [InlineData("10 - 4 = 6", "ten minus four equals six.")]
+    [InlineData("A 1920x1200 screen in 4K", "A nineteen twenty by one thousand two hundred screen in four K.")]
+    [InlineData("x^2 and 2^10", "x squared and two to the power of ten.")]
+    [InlineData("Add .5 cups", "Add zero point five cups.")]
+    [InlineData("C# and C++ on Disney+", "C sharp and C plus plus on Disney plus.")]
+    [InlineData("| App | Size |\n|---|---:|\n| Word | 2 GB |", "App, Size, Word, two gigabytes,")]
     [InlineData("🎉", "")]
     [InlineData("", "")]
     public void Reads_naturally(string written, string spoken) => Assert.Equal(spoken, SpokenText.For(written));
@@ -77,6 +104,15 @@ public class SpokenTextTests
         Assert.True(pieces[0].Length <= 75, pieces[0]);
         Assert.All(pieces, p => Assert.True(p.Length <= 275));
         Assert.Equal(text, string.Join(' ', pieces));
+    }
+
+    [Fact]
+    public void A_long_first_sentence_without_a_comma_starts_with_a_part_of_it()
+    {
+        // The natural voice makes a piece in full before the first sound of it is heard.
+        var pieces = SpokenText.Pieces("Your next meeting is the design review with the whole team in the big room on the second floor at half past three.");
+        Assert.Equal("Your next meeting is the design review with the whole team,", pieces[0]);
+        Assert.Equal("in the big room on the second floor at half past three.", pieces[1]);
     }
 
     [Fact]
