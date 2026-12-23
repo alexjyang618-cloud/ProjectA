@@ -1,0 +1,189 @@
+using System.Globalization;
+using System.Text;
+
+namespace Cue.Core.Language;
+
+/// <summary>
+/// What Claude is told. System is the whole step language with its rules and examples, small enough for the quickest model.
+/// Turn is what is on screen and what the owner said. Every token here is paid for on every request, so each one has to earn it.
+/// </summary>
+public sealed class Prompt : IPrompt
+{
+    /// <summary>More app names than this only make every turn slower.</summary>
+    public const int MostApps = 120;
+    internal const int MostControls = 320, MostWindows = 14, MostText = 14_000, MostSelection = 16_000, MostResult = 8_000;
+
+    public string System(Settings settings, IReadOnlyList<string> apps)
+    {
+        var sb = new StringBuilder(8_000);
+        sb.Append(PromptText.Intro).Append(PromptText.Steps);
+        if (settings.Pictures) sb.Append(PromptText.StepsPicture);
+        sb.Append(PromptText.StepsResult);
+        if (settings.Pictures) sb.Append(PromptText.StepsSee);
+        sb.Append(PromptText.StepsRest).Append(PromptText.Rules);
+        sb.Append(settings.WebSearch ? PromptText.FreshSearch : PromptText.FreshBrowser);
+        sb.Append(settings.AskFirst ? PromptText.RiskAsks : PromptText.RiskFree);
+        sb.Append(PromptText.RulesEnd);
+        if (settings.Pictures) sb.Append(PromptText.RulesPicture);
+        sb.Append(PromptText.Examples);
+        sb.Append(settings.WebSearch ? PromptText.ExampleSearch : PromptText.ExampleBrowser);
+        var owner = Clean.Line(settings.OwnerName, 40);
+        var home = Clean.Line(settings.HomePlace, 60);
+        if (owner.Length > 0) sb.Append("\nThe owner's name: ").Append(owner);
+        if (home.Length > 0) sb.Append("\nThe owner's home place: ").Append(home);
+        var names = AppNames(apps);
+        if (names.Count > 0) sb.Append("\nInstalled apps (names only): ").AppendJoin(", ", names);
+        return sb.ToString().ReplaceLineEndings("\n");
+    }
+
+    /// <summary>Anyone can name an app file, so only plain short names get in. Sorted, so the text does not change when the order of use does.</summary>
+    internal static IReadOnlyList<string> AppNames(IReadOnlyList<string> apps)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var names = new List<string>();
+        foreach (var app in apps)
+        {
+            var sb = new StringBuilder();
+            foreach (var r in app.EnumerateRunes())
+                if (Rune.IsLetterOrDigit(r) || r.IsAscii && " .-+&'()".Contains((char)r.Value)) sb.Append(r.ToString());
+            var name = Clean.Line(sb.ToString(), 32).TrimEnd('…');
+            if (name.Length > 1 && seen.Add(name)) names.Add(name);
+            if (names.Count == MostApps) break;
+        }
+        names.Sort(StringComparer.Ordinal);
+        return names;
+    }
+
+    public string Turn(TurnInput input)
+    {
+        var sb = new StringBuilder(4_000);
+        var screen = input.Screen;
+        if (input.First) Background(sb, input);
+        foreach (var (what, data, trusted) in input.Results)
+        {
+            if (trusted) sb.Append("The owner answered: ").Append(Clean.Line(data, 1_000)).Append('\n');
+            else sb.Append("<result of=\"").Append(Clean.Line(what, 80).Replace('"', '\'')).Append("\">\n")
+                   .Append(data.Length == 0 ? "(nothing)" : Clean.Block(data, MostResult, 1_500)).Append("\n</result>\n");
+        }
+
+        sb.Append("app: ").Append(Clean.Line(screen.App, 40)).Append('\n');
+        var title = Title(screen.Title, screen.App, 90);
+        if (title.Length > 0) sb.Append("window: ").Append(title).Append('\n');
+        if (screen.Url is { Length: > 0 } url) sb.Append("page: ").Append(Address(url)).Append('\n');
+        if (screen.Blocked) sb.Append("This app runs as administrator, so Windows hides its controls and blocks clicks and typing here. Other apps still work.\n");
+        else Controls(sb, screen);
+        if (screen.Windows.Count > 0)
+        {
+            sb.Append("windows:\n");
+            foreach (var w in screen.Windows.Take(MostWindows))
+            {
+                sb.Append(w.N).Append(' ').Append(Clean.Line(w.App, 30));
+                var name = w.Front ? "" : Title(w.Title, w.App, 60);
+                if (name.Length > 0) sb.Append(": ").Append(name);
+                sb.Append(w.Front ? " (front)" : w.Minimized ? " (minimized)" : "").Append('\n');
+            }
+        }
+        if (screen.Text is { Length: > 0 } text) sb.Append("<text>\n").Append(Clean.Block(text, MostText)).Append("\n</text>\n");
+        if (screen.Selection is { Length: > 0 } selection)
+        {
+            sb.Append("<selected>\n").Append(Clean.Block(selection, MostSelection)).Append("\n</selected>\n");
+            if (selection.Length > MostSelection) sb.Append("(The selection is longer than this. Do not replace it.)\n");
+        }
+        if (input.Picture is { } picture)
+            sb.Append("picture: ").Append(picture.Whole ? "the whole screen" : "the front window").Append($", {picture.Width} x {picture.Height}\n");
+        if (input.Done.Count > 0) sb.Append("what happened: ").AppendJoin("; ", Recent(input.Done).Select(d => Clean.Line(d, 300))).Append('\n');
+        sb.Append(input.First ? "REQUEST: " : "Go on with the REQUEST: ").Append(Clean.Line(input.Request, 4_000));
+        return sb.ToString();
+    }
+
+    private static void Background(StringBuilder sb, TurnInput input)
+    {
+        if (input.Now != default) sb.Append("now: ").Append(input.Now.ToString("dddd yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)).Append('\n');
+        if (input.Facts.Count > 0) sb.Append("about the owner: ").AppendJoin("; ", input.Facts.TakeLast(40).Select(f => Clean.Line(f, 160))).Append('\n');
+        if (input.SceneNames.Count > 0) sb.Append("scenes: ").AppendJoin(", ", input.SceneNames.Take(30).Select(n => Clean.Line(n, 40))).Append('\n');
+        if (input.CurrentScene is { Length: > 0 } scene) sb.Append("open scene: ").Append(Clean.Line(scene, 40)).Append('\n');
+        foreach (var e in input.Recent.TakeLast(4))
+            sb.Append("earlier (").Append(Ago(input.Now - e.At)).Append(e.App.Length > 0 ? ", in " + Clean.Line(e.App, 30) : "").Append("): \"")
+              .Append(Clean.Line(e.Request, 160).Replace('"', '\'')).Append("\" -> ").Append(Clean.Line(e.Outcome, 200)).Append('\n');
+    }
+
+    private static string Ago(TimeSpan t) => t.TotalMinutes < 1.5 ? "just now" : t.TotalMinutes < 90 ? $"{t.TotalMinutes:0} min ago" : t.TotalHours < 36 ? $"{t.TotalHours:0} h ago" : $"{t.TotalDays:0} days ago";
+
+    /// <summary>The newest steps and every note, so a long request stays quick to read.</summary>
+    internal static IEnumerable<string> Recent(IReadOnlyList<string> done)
+    {
+        const int keep = 25;
+        if (done.Count <= keep) return done;
+        var old = done.Take(done.Count - keep).ToList();
+        var notes = old.Where(d => d.StartsWith("note", StringComparison.OrdinalIgnoreCase)).ToList();
+        return [$"({old.Count - notes.Count} earlier steps)", .. notes, .. done.Skip(done.Count - keep)];
+    }
+
+    /// <summary>A window title without the app name it ends with: the app is on the line already.</summary>
+    private static string Title(string title, string app, int max)
+    {
+        var t = Clean.Line(title, 300);
+        foreach (var dash in (string[])[" - ", " – ", " — ", " | "])
+        {
+            var tail = dash + app;
+            if (app.Length > 0 && t.EndsWith(tail, StringComparison.OrdinalIgnoreCase)) t = t[..^tail.Length];
+        }
+        return t.Equals(app, StringComparison.OrdinalIgnoreCase) ? "" : Clean.Cut(t, max);
+    }
+
+    private static string Address(string url)
+    {
+        var u = Clean.Line(url, 2_000);
+        foreach (var start in (string[])["https://", "http://", "www."]) if (u.StartsWith(start, StringComparison.OrdinalIgnoreCase)) u = u[start.Length..];
+        return Clean.Cut(u.TrimEnd('/'), 120);
+    }
+
+    private static void Controls(StringBuilder sb, ScreenState screen)
+    {
+        if (screen.Controls.Count == 0) { sb.Append("controls: none\n"); return; }
+        sb.Append("controls:\n");
+        var nameless = new SortedDictionary<string, List<int>>(StringComparer.Ordinal);
+        Control? last = null;
+        var lastLabel = "";
+        var shown = 0;
+        foreach (var c in screen.Controls)
+        {
+            var wide = c.Role is "row" or "listitem" or "treeitem" or "link";
+            var label = Clean.Line(c.Label, wide ? 100 : 60);
+            if (label.Length == 0 && !c.IsField && c.Role is not ("password" or "slider") && !c.Focused)
+            {
+                if (c.Role != "image") (nameless.TryGetValue(c.Role, out var list) ? list : nameless[c.Role] = []).Add(c.N);
+                continue;
+            }
+            if (last is not null && Same(last, lastLabel, c, label)) continue;
+            if (++shown > MostControls) continue;
+            last = c; lastLabel = label;
+            sb.Append(c.N).Append(' ').Append(c.Role);
+            if (label.Length > 0) sb.Append(' ').Append(label);
+            // For tabs and rows only the chosen one is news.
+            if (c.On is { } on && (on || c.Role is "checkbox" or "switch" or "button")) sb.Append(on ? " (on)" : " (off)");
+            if (c.Focused) sb.Append(" (focused)");
+            if (c.Role != "password" && c.Value is { } value)
+            {
+                var v = Clean.Line(value, 60);
+                if (v.Length == 0) { if (c.IsField) sb.Append(" (empty)"); }
+                else if (v != label) sb.Append(" = \"").Append(v.Replace('"', '\'')).Append('"');
+            }
+            sb.Append('\n');
+        }
+        foreach (var (role, numbers) in nameless)
+            sb.AppendJoin(",", numbers.Take(12)).Append(numbers.Count > 12 ? ",… " : " ").Append(role).Append(" (no name)\n");
+        if (shown > MostControls) sb.Append($"({shown - MostControls} more controls further down)\n");
+        else if (screen.Partial) sb.Append("(there may be more controls)\n");
+    }
+
+    /// <summary>A link inside a row inside a list item, all with one name, is one thing to click.</summary>
+    private static bool Same(Control a, string la, Control b, string lb)
+    {
+        if (b.IsField || a.IsField || b.On is not null && a.On != b.On || b.Focused || b.Value is { Length: > 0 }) return false;
+        if (!a.Box.Empty && !b.Box.Empty && !a.Box.Hits(b.Box)) return false;
+        if (a.Box.Empty != b.Box.Empty) return false;
+        if (a.Box.Empty && a.Role == b.Role) return false; // no places known: two equal buttons may be two things
+        return la.Equals(lb, StringComparison.OrdinalIgnoreCase) || b.Role is "link" or "image" or "listitem" && lb.Length >= 16 && la.StartsWith(lb.TrimEnd('…'), StringComparison.OrdinalIgnoreCase);
+    }
+}

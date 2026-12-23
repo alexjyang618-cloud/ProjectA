@@ -1,0 +1,159 @@
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Cue.Core.Language;
+
+/// <summary>
+/// Turns Claude's lines into steps as they arrive. A card or write block becomes one step at its end line. Prose is reported to
+/// 'dropped' and never runs; an answer that is nothing but prose becomes a say (and a card when it is long), so the owner still hears it.
+/// </summary>
+public sealed partial class StepReader : IStepReader
+{
+    /// <summary>No honest block is longer. What comes after this many characters is left out.</summary>
+    internal const int MostBlock = 200_000;
+
+    public async IAsyncEnumerable<Step> ReadAsync(IAsyncEnumerable<string> lines, Action<string>? dropped, [EnumeratorCancellation] CancellationToken ct)
+    {
+        Block? block = null;
+        List<string>? open = null; // a step whose quote goes on over several lines
+        var prose = new List<string>();
+        var any = false;
+
+        await foreach (var chunk in lines.WithCancellation(ct).ConfigureAwait(false))
+        {
+            foreach (var line in chunk.Split('\n').Select(l => l.TrimEnd('\r')))
+            {
+                if (block is not null)
+                {
+                    if (block.Ends(line)) { if (block.Finish() is { } step) { any = true; yield return step; } block = null; continue; }
+                    // card "Title" or write "text" on one line is complete unless more text follows it.
+                    if (!block.OneLine || !Complete(line)) { block.Add(line); continue; }
+                    any = true;
+                    yield return block.Finish()!;
+                    block = null;
+                }
+                if (open is not null)
+                {
+                    // type 7 "Dear Dana,  ...  Alex" with real line breaks is one step. A line that is surely a step means the quote was forgotten.
+                    var closes = ClosingQuote().IsMatch(line) && !SureStep().IsMatch(line.Trim());
+                    if (!closes && !(SureStep().IsMatch(line.Trim()) && StepParser.ParseLine(line).Count > 0) && open.Count < 400) { open.Add(line); continue; }
+                    if (closes) open.Add(line);
+                    foreach (var step in Joined(open)) { any = true; yield return step; }
+                    open = null;
+                    if (closes) continue;
+                }
+                if (string.IsNullOrWhiteSpace(line) || Fence().IsMatch(line) || EndLine().IsMatch(line)) continue;
+                if (Block.Start(line) is { } start) { block = start; continue; }
+                if (OpenQuote().IsMatch(line)) { open = [line]; continue; }
+                var steps = StepParser.ParseLine(line);
+                if (steps.Count == 0) { prose.Add(line.Trim()); dropped?.Invoke(line); continue; }
+                foreach (var step in steps) { any = true; yield return step; }
+            }
+        }
+        ct.ThrowIfCancellationRequested();
+
+        if (open is not null) foreach (var step in Joined(open)) { any = true; yield return step; }
+        if (block is not null)
+        {
+            // Never ended: it still counts, but steps after the text are steps and not text.
+            foreach (var step in block.FinishOpen()) { any = true; yield return step; }
+        }
+        if (!any) foreach (var step in FromProse(prose)) yield return step;
+    }
+
+    private static IReadOnlyList<Step> Joined(List<string> lines)
+    {
+        while (lines.Count > 1 && string.IsNullOrWhiteSpace(lines[^1])) lines.RemoveAt(lines.Count - 1);
+        return StepParser.ParseLine(string.Join("\\n", lines));
+    }
+
+    private static bool Complete(string line) => string.IsNullOrWhiteSpace(line) || StepParser.ParseLine(line).Count > 0;
+
+    internal static IEnumerable<Step> FromProse(IReadOnlyList<string> prose)
+    {
+        // Lines that look like broken steps are not an answer.
+        if (prose.Count == 0 || !prose.Any(p => p.Split(' ').Length >= 3) || prose.Any(p => BrokenStep().IsMatch(p))) yield break;
+        var all = string.Join('\n', prose);
+        var plain = Spaces().Replace(Marks().Replace(all, ""), " ").Trim();
+        if (plain.Length == 0) yield break;
+        if (plain.Length <= 220) { yield return new Step.Say(plain); yield break; }
+        var stop = FirstSentence().Match(plain);
+        yield return new Step.Say(stop.Success && stop.Length <= 220 ? stop.Value.Trim() : "Here is what I found.");
+        yield return new Step.Card(all);
+    }
+
+    /// <summary>A card or write block that is being collected.</summary>
+    private sealed class Block(bool card, string? first, bool oneLine)
+    {
+        private readonly List<string> _lines = first is null ? [] : [first];
+        private int _length = first?.Length ?? 0;
+        /// <summary>It began as a complete one-line block; more text may still follow.</summary>
+        public bool OneLine { get; private set; } = oneLine;
+
+        public static Block? Start(string line)
+        {
+            var m = BlockStart().Match(line);
+            if (!m.Success) return null;
+            var card = m.Groups[1].Value.Equals("card", StringComparison.OrdinalIgnoreCase);
+            var rest = m.Groups[2].Value.Trim();
+            if (rest.Length == 0) return new(card, null, false);
+            if (StepParser.ParseLine(line) is [Step.Card c]) return new(card, c.Markdown, true);
+            if (StepParser.ParseLine(line) is [Step.Write w]) return new(card, w.Text, true);
+            // write "Dear Dana, ... with the closing quote on a later line, or no quotes at all.
+            if (Quoted.IsDouble(rest[0])) return StepParser.ParseLine(line).Count > 0 ? null : new(card, rest[1..], false);
+            // A capital and a sentence is prose: "Write the letter yourself."
+            return char.IsUpper(line.TrimStart()[0]) ? null : new(card, rest, false);
+        }
+
+        public bool Ends(string line) => EndLine().IsMatch(line);
+
+        public void Add(string line)
+        {
+            OneLine = false;
+            if (_length > MostBlock) return;
+            _length += line.Length + 1;
+            _lines.Add(line);
+        }
+
+        public Step? Finish() => Make(_lines);
+
+        public IEnumerable<Step> FinishOpen()
+        {
+            var end = _lines.Count;
+            while (end > 0 && (string.IsNullOrWhiteSpace(_lines[end - 1]) || SurelyStep(_lines[end - 1]))) end--;
+            if (end == 0) end = _lines.Count > 0 && first is not null ? 1 : 0;
+            if (Make(_lines.Take(end)) is { } step) yield return step;
+            foreach (var line in _lines.Skip(end)) foreach (var s in StepParser.ParseLine(line)) yield return s;
+        }
+
+        private static bool SurelyStep(string line) => SureStep().IsMatch(line) && StepParser.ParseLine(line).Count > 0;
+
+        private Step? Make(IEnumerable<string> lines)
+        {
+            var body = lines.ToList();
+            while (body.Count > 0 && string.IsNullOrWhiteSpace(body[0])) body.RemoveAt(0);
+            while (body.Count > 0 && string.IsNullOrWhiteSpace(body[^1])) body.RemoveAt(body.Count - 1);
+            // Text wrapped in a code fence goes in without it. A fence inside a card is Markdown and stays.
+            if (!card && body.Count > 2 && Fence().IsMatch(body[0]) && body[^1].Trim() == "```") body = body[1..^1];
+            if (body.Count == 0) return null;
+            var text = string.Join('\n', body);
+            // The opening quote was taken off at the start, so its partner goes too.
+            if (first is not null && body.Count > 1 && text.Count(c => c == '"') % 2 == 1 && text[^1] == '"') text = text[..^1];
+            return card ? new Step.Card(text) : new Step.Write(text);
+        }
+    }
+
+    [GeneratedRegex(@"^\s*(card|write)(?:\s*:\s*$|\s+(?=\S)|\s*$)(.*)$", RegexOptions.IgnoreCase)] private static partial Regex BlockStart();
+    /// <summary>A step that takes text, with a quote that this line does not close.</summary>
+    [GeneratedRegex(@"^\s*(?:type(?:\s+#?\d+)?|say|copy|note|ask|remember|curtain)\s*:?\s*""(?:[^""\\]|\\.)*$", RegexOptions.IgnoreCase)] private static partial Regex OpenQuote();
+    [GeneratedRegex(@"(?:^|[^\\])""\s*\.?\s*$")] private static partial Regex ClosingQuote();
+    [GeneratedRegex(@"^\s*end[\s_-]?(?:card|write)\s*[.""]?\s*$", RegexOptions.IgnoreCase)] private static partial Regex EndLine();
+    [GeneratedRegex(@"^\s*```[\w-]*\s*$")] private static partial Regex Fence();
+    [GeneratedRegex(@"^(?:(?:done|look|read|see|hard)|(?:say|ask|key|click|double|right|type|open|note|copy|remember|web|run|find)\s+(?:\w+\s+)?(?:"".*""|[a-z0-9+]+))$")] private static partial Regex SureStep();
+    /// <summary>A lower-case verb followed by a number or a quote: a step with a mistake in it, not a sentence.</summary>
+    [GeneratedRegex(@"^(?:click|double|right|type|key|press|scroll|drag|point|wait|focus|close|snap|minimize|web|go|volume|media|brightness|system|run|timer|remind|scene|put|open|find)\s+(?:[""“\d(]|\S+$)")] private static partial Regex BrokenStep();
+    [GeneratedRegex(@"(?m)^\s*(?:#{1,6}\s+|[-*•]\s+|>\s+)|\*\*|__|`")] private static partial Regex Marks();
+    [GeneratedRegex(@"\s+")] private static partial Regex Spaces();
+    [GeneratedRegex(@"^.+?[.!?](?=\s|$)")] private static partial Regex FirstSentence();
+}
