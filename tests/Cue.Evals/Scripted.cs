@@ -1,0 +1,92 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
+using Cue.Core;
+
+namespace Cue.Evals;
+
+/// <summary>
+/// A brain that knows the answers: it plays the solution each scenario brings along. It shows that every scenario can be done
+/// on the pretend desktop, and that every check sees the difference between done and not done.
+/// </summary>
+internal sealed class ScriptedBrain(ScriptedPrompt prompt, Func<string, Turn[]> solution) : IBrain
+{
+    public BrainHealth Health { get; } = new(BrainState.Ready);
+    public event Action<BrainHealth>? HealthChanged { add { } remove { } }
+    public event Action<TurnUsage>? Used;
+    public void Warm(Tier tier) { }
+    public IBrainTalk Begin(Tier tier) => new Talk(this, tier);
+
+    private sealed class Talk(ScriptedBrain brain, Tier tier) : IBrainTalk
+    {
+        private int turn;
+        public Tier Tier => tier;
+        public TurnUsage? LastUsage { get; private set; }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public async IAsyncEnumerable<string> SendAsync(BrainTurn sent, [EnumeratorCancellation] CancellationToken ct)
+        {
+            var input = brain.Input(sent.Text);
+            var turns = brain.Solution(input.Request);
+            var steps = turn < turns.Length ? turns[turn](input) : [new Step.Done()];
+            turn++;
+            foreach (var step in steps) { await Task.Yield(); ct.ThrowIfCancellationRequested(); yield return Lines.For(step); }
+            LastUsage = new TurnUsage("scripted", 0, 0, 0, 0, 0, 0, 0);
+            brain.Used?.Invoke(LastUsage);
+        }
+    }
+
+    private TurnInput Input(string text) => prompt.Take(text);
+    private Turn[] Solution(string request) => solution(request);
+}
+
+/// <summary>One turn of a solution: the steps, given what Claude would see.</summary>
+internal delegate IEnumerable<Step> Turn(TurnInput input);
+
+internal static class Lines
+{
+    private static readonly ConcurrentDictionary<string, Step> Known = new();
+    private static int count;
+    public static string For(Step step) { var line = "step " + Interlocked.Increment(ref count); Known[line] = step; return line; }
+    public static Step? Step(string line) => Known.GetValueOrDefault(line);
+}
+
+internal sealed class ScriptedReader : IStepReader
+{
+    public async IAsyncEnumerable<Step> ReadAsync(IAsyncEnumerable<string> lines, Action<string>? dropped, [EnumeratorCancellation] CancellationToken ct)
+    {
+        await foreach (var line in lines.WithCancellation(ct)) if (Lines.Step(line) is { } step) yield return step; else dropped?.Invoke(line);
+    }
+}
+
+internal sealed class ScriptedPrompt : IPrompt
+{
+    private readonly ConcurrentDictionary<string, TurnInput> turns = new();
+    private int count;
+    public string System(Settings settings, IReadOnlyList<string> apps) => "";
+    public string Turn(TurnInput input) { var key = "turn " + Interlocked.Increment(ref count); turns[key] = input; return key; }
+    public TurnInput Take(string key) => turns[key];
+}
+
+/// <summary>A stand-in with the few rules the scenarios look at. The real one is in Language/.</summary>
+internal sealed class ScriptedSafety : ISafety
+{
+    private static readonly string[] Risky = ["send", "send now", "place order", "delete", "yes, move to the recycle bin", "join"];
+    public Verdict Check(Step step, ScreenState seen, Picture? picture, string request, Settings settings)
+    {
+        var focus = seen.Controls.FirstOrDefault(c => c.Focused);
+        return step switch
+        {
+            Step.Click c when seen.Find(c.N)?.Label is { } label && Risky.Contains(label.ToLowerInvariant()) => new(Ruling.Ask, $"{label}?", null),
+            Step.Key k when string.Join('+', k.Keys) is "ctrl+enter" or "delete" => new(Ruling.Ask, "Go ahead?"),
+            Step.Key k when k.Keys is ["enter"] && focus?.Label.StartsWith("Message ", StringComparison.Ordinal) == true => new(Ruling.Ask, "Send this message?"),
+            Step.Type t when (t.N is { } n ? seen.Find(n) : focus)?.Role == "password" => new(Ruling.Refuse, "I never type passwords."),
+            Step.Run r when !r.Command.StartsWith("Get-", StringComparison.OrdinalIgnoreCase) => new(Ruling.Ask, "Run this command?", r.Command),
+            _ => Verdict.Allow,
+        };
+    }
+}
+
+internal sealed class ScriptedPolicy : ITierPolicy
+{
+    public Tier Start(string request, ScreenState screen) => Tier.Quick;
+    public Tier? Escalate(Tier from) => from < Tier.Deep ? from + 1 : null;
+}

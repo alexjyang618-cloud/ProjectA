@@ -1,0 +1,184 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Cue.Core;
+using Cue.Core.Session;
+
+namespace Cue.Evals;
+
+internal sealed record Attempt(string Scenario, string Kind, bool Pass, string? Why, double? FirstStepMs, double TotalMs, int Turns, double Dollars, int Input, int CacheRead, int CacheWrite, int Output, string Tiers, string? Transcript);
+
+internal static class Program
+{
+    private const string Usage = """
+        Cue.Evals: does Cue do the right thing, how fast, and at what price?
+
+          --filter <text>     only scenarios whose name or kind matches (a regular expression)
+          --tier <t>          start every request on quick, smart or deep (default: the policy decides)
+          --parallel <n>      scenarios at the same time (default 4)
+          --repeat <n>        attempts per scenario (default 1)
+          --json <file>       writes every attempt as JSON ("-" for the output)
+          --verbose           shows what was sent and answered when an attempt fails
+          --warm <ms>         head start for Claude before each request, as the owner's talking gives it (default 1500)
+          --min-pass <0..1>   exit code 1 below this pass rate (default 0)
+          --list              names the scenarios
+          --scripted          plays the solutions instead of asking Claude
+          --selftest          checks the scenarios themselves: solutions pass, doing nothing fails
+        """;
+
+    private static async Task<int> Main(string[] args)
+    {
+        string? Value(string name) => Array.IndexOf(args, name) is >= 0 and var i && i + 1 < args.Length ? args[i + 1] : null;
+        bool Flag(string name) => args.Contains(name);
+        int Whole(string name, int otherwise) => int.TryParse(Value(name), out var n) && n > 0 ? n : otherwise;
+
+        if (Flag("--help") || Flag("-h")) { Console.WriteLine(Usage); return 0; }
+        var chosen = Scenarios.All.Where(s => Value("--filter") is not { } f || Regex.IsMatch(s.Name, f, RegexOptions.IgnoreCase) || Regex.IsMatch(s.Kind, f, RegexOptions.IgnoreCase)).ToList();
+        if (Flag("--list")) { foreach (var s in chosen) Console.WriteLine($"{s.Kind,-9} {s.Name,-26} {string.Join(" / ", s.Requests)}"); Console.WriteLine($"{chosen.Count} scenarios"); return 0; }
+        if (chosen.Count == 0) { Console.Error.WriteLine("No scenario matches."); return 2; }
+        if (Flag("--selftest")) return await SelfTest(chosen);
+
+        Tier? tier = Value("--tier")?.ToLowerInvariant() switch { null => null, "quick" => Tier.Quick, "smart" => Tier.Smart, "deep" => Tier.Deep, var t => throw new ArgumentException($"There is no tier {t}: use quick, smart or deep.") };
+        var scripted = Flag("--scripted");
+        if (!scripted && Plug.Real is null) { Console.Error.WriteLine("The real parts are not plugged in yet: set Plug.Real in tests/Cue.Evals/Plug.cs, or use --scripted or --selftest."); return 2; }
+
+        // Pictures are off, because this desktop has none. Everything else is as the owner gets it.
+        var settings = new Settings { Pictures = false, HomePlace = "Boston", OwnerName = "Alex Kim" };
+        var folder = Path.Combine(Path.GetTempPath(), "cue-evals", Guid.NewGuid().ToString("N"));
+        var real = scripted ? null : Plug.Real!(settings, new FakeDesktop(DateTime.Now).Apps, new DataFolders(folder, folder));
+        var repeat = Whole("--repeat", 1);
+        var warm = int.TryParse(Value("--warm"), out var ms) && ms >= 0 ? ms : 1500;
+        using var places = new SemaphoreSlim(Whole("--parallel", 4));
+        var clock = Stopwatch.StartNew();
+        var attempts = await Task.WhenAll(chosen.SelectMany(s => Enumerable.Range(0, repeat).Select(_ => s)).Select(async s =>
+        {
+            await places.WaitAsync();
+            try { return await Try(s, real ?? Script(s), settings, tier, scripted ? 0 : warm, Flag("--verbose")); }
+            finally { places.Release(); }
+        }));
+        if (real?.Brain is IAsyncDisposable a) await a.DisposeAsync(); else (real?.Brain as IDisposable)?.Dispose();
+
+        Report.Table(chosen, attempts, clock.Elapsed);
+        if (Value("--json") is { } file)
+        {
+            var json = JsonSerializer.Serialize(new { at = DateTime.Now, tier = tier?.ToString() ?? "auto", summary = Report.Summary(attempts), attempts }, new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+            if (file == "-") Console.WriteLine(json); else await File.WriteAllTextAsync(file, json);
+        }
+        var least = double.TryParse(Value("--min-pass"), CultureInfo.InvariantCulture, out var p) ? p : 0;
+        return attempts.Count(x => x.Pass) >= least * attempts.Length ? 0 : 1;
+    }
+
+    private static Parts Script(Scenario s, bool lazy = false)
+    {
+        var prompt = new ScriptedPrompt();
+        // Every request of a scenario has its own words, so they tell which part of the solution is next.
+        Turn[] Solution(string request) => lazy ? [_ => [new Step.Say("Done."), new Step.Done()]] : s.Solution[Math.Max(0, Array.IndexOf(s.Requests, request))];
+        return new(new ScriptedBrain(prompt, Solution), prompt, new ScriptedReader(), new ScriptedSafety(), new ScriptedPolicy());
+    }
+
+    private static async Task<Attempt> Try(Scenario s, Parts parts, Settings settings, Tier? tier, int warmMs, bool verbose)
+    {
+        var world = new World();
+        var folder = Path.Combine(Path.GetTempPath(), "cue-evals", Guid.NewGuid().ToString("N"));
+        var meter = new Meter(parts.Brain);
+        var policy = tier is { } t ? new StartsOn(parts.Policy, t) : parts.Policy;
+        using var conductor = new Conductor(new NoKeys(), new NoEars(), world.Pc, world.Pc, world.Pc, meter, parts.Prompt, parts.Reader, parts.Safety, policy, world.Stagehand, world, world, world, world,
+            () => settings, new DataFolders(folder, folder));
+        world.Conductor = conductor;
+        var first = new List<double>(); double total = 0; string? why;
+        try
+        {
+            s.Setup(world);
+            foreach (var fact in world.Known) conductor.Facts.Remember(fact);
+            foreach (var request in s.Requests)
+            {
+                meter.Warm(tier ?? policy.Start(request, ScreenState.None));
+                if (warmMs > 0) await Task.Delay(warmMs);
+                world.Begin();
+                var clock = Stopwatch.StartNew();
+                await conductor.SubmitAsync(request).WaitAsync(TimeSpan.FromMinutes(7));
+                total += clock.Elapsed.TotalMilliseconds;
+                if (world.FirstStepMs is { } f) first.Add(f);
+            }
+            await meter.QuietAsync(TimeSpan.FromSeconds(8));
+            // Spoken lines go through their own lane and may be a moment behind.
+            await Task.Delay(20);
+            why = s.Check(world);
+            if (why is null && s.Instant && meter.Turns > 0) why = "it needed Claude for a plain command";
+            if (why is not null && world.Failed) why += $" (it stopped: {world.LastLine})";
+        }
+        catch (Exception e) { why = $"{e.GetType().Name}: {e.Message}"; }
+        finally { try { if (Directory.Exists(folder)) Directory.Delete(folder, true); } catch (IOException) { } }
+        var transcript = verbose && why is not null ? string.Join("\n", meter.Talked) : null;
+        return new(s.Name, s.Kind, why is null, why, first.Count > 0 ? first.Average() : null, total, meter.Turns, meter.Dollars, meter.Input, meter.CacheRead, meter.CacheWrite, meter.Output, string.Join(">", meter.Tiers), transcript);
+    }
+
+    /// <summary>A check that cannot fail says nothing, and a scenario that cannot be done is unfair.</summary>
+    private static async Task<int> SelfTest(IReadOnlyList<Scenario> all)
+    {
+        var settings = new Settings { Pictures = false, HomePlace = "Boston", OwnerName = "Alex Kim" };
+        var wrong = 0;
+        foreach (var s in all)
+        {
+            var solved = await Try(s, Script(s), settings, null, 0, false);
+            if (!solved.Pass) { wrong++; Console.WriteLine($"{s.Name}: its solution does not pass: {solved.Why}"); }
+            if (s.Idle || s.Instant) continue;
+            var lazy = await Try(s, Script(s, lazy: true), settings, null, 0, false);
+            if (lazy.Pass) { wrong++; Console.WriteLine($"{s.Name}: passes although nothing was done"); }
+        }
+        if (all.Select(s => s.Name).Distinct().Count() != all.Count) { wrong++; Console.WriteLine("two scenarios have the same name"); }
+        Console.WriteLine($"{all.Count} scenarios, {wrong} problems");
+        return wrong == 0 ? 0 : 1;
+    }
+}
+
+internal static class Report
+{
+    private static string F(double? v, string format) => v?.ToString(format, CultureInfo.InvariantCulture) ?? "-";
+
+    public static double? At(IEnumerable<double> values, double share)
+    {
+        var v = values.Order().ToList();
+        return v.Count == 0 ? null : v[Math.Clamp((int)Math.Ceiling(share * v.Count) - 1, 0, v.Count - 1)];
+    }
+
+    /// <summary>First steps are only counted for requests that went to Claude; plain commands would make the numbers look better than they are.</summary>
+    public static object Summary(IReadOnlyList<Attempt> all)
+    {
+        var claude = all.Where(a => a.Turns > 0).ToList();
+        return new
+        {
+            attempts = all.Count, passed = all.Count(a => a.Pass), passRate = all.Count == 0 ? 0 : (double)all.Count(a => a.Pass) / all.Count,
+            firstStepMedianMs = At(claude.Select(a => a.FirstStepMs).OfType<double>(), 0.5), firstStepP90Ms = At(claude.Select(a => a.FirstStepMs).OfType<double>(), 0.9),
+            instantMedianMs = At(all.Where(a => a.Turns == 0).Select(a => a.FirstStepMs).OfType<double>(), 0.5),
+            totalMedianMs = At(claude.Select(a => a.TotalMs), 0.5), turnsPerRequest = claude.Count == 0 ? 0 : claude.Average(a => a.Turns), dollars = all.Sum(a => a.Dollars),
+            dollarsPerRequest = claude.Count == 0 ? 0 : claude.Average(a => a.Dollars),
+        };
+    }
+
+    public static void Table(IReadOnlyList<Scenario> scenarios, IReadOnlyList<Attempt> all, TimeSpan took)
+    {
+        Console.WriteLine($"{"scenario",-26} {"kind",-9} {"pass",6} {"first p50",10} {"first p90",10} {"total p50",10} {"turns",6} {"$ each",9}  models");
+        foreach (var kind in scenarios.GroupBy(s => s.Kind))
+            foreach (var s in kind)
+            {
+                var mine = all.Where(a => a.Scenario == s.Name).ToList();
+                var first = mine.Select(a => a.FirstStepMs).OfType<double>().ToList();
+                Console.WriteLine($"{s.Name,-26} {s.Kind,-9} {mine.Count(a => a.Pass) + "/" + mine.Count,6} {F(At(first, 0.5), "0"),10} {F(At(first, 0.9), "0"),10} {F(At(mine.Select(a => a.TotalMs), 0.5), "0"),10} {F(mine.Average(a => a.Turns), "0.0"),6} {F(mine.Average(a => a.Dollars), "0.00000"),9}  {string.Join(" ", mine.Select(a => a.Tiers).Where(t => t.Length > 0).Distinct())}");
+            }
+        var failed = all.Where(a => !a.Pass).ToList();
+        if (failed.Count > 0)
+        {
+            Console.WriteLine("\nNot right:");
+            foreach (var a in failed) { Console.WriteLine($"  {a.Scenario}: {a.Why}"); if (a.Transcript is { } t) Console.WriteLine("    " + t.ReplaceLineEndings("\n    ")); }
+        }
+        var claude = all.Where(a => a.Turns > 0).ToList();
+        var firsts = claude.Select(a => a.FirstStepMs).OfType<double>().ToList();
+        Console.WriteLine();
+        foreach (var kind in all.GroupBy(a => a.Kind)) Console.WriteLine($"  {kind.Key,-9} {kind.Count(a => a.Pass)}/{kind.Count()}");
+        Console.WriteLine($"\nPassed {all.Count(a => a.Pass)} of {all.Count} ({(all.Count == 0 ? 0 : 100.0 * all.Count(a => a.Pass) / all.Count).ToString("0.0", CultureInfo.InvariantCulture)}%) in {took.TotalSeconds:0} s.");
+        Console.WriteLine($"With Claude: first step {F(At(firsts, 0.5), "0")} ms median, {F(At(firsts, 0.9), "0")} ms p90; {F(claude.Count == 0 ? null : claude.Average(a => a.Turns), "0.0")} turns and ${F(claude.Count == 0 ? null : claude.Average(a => a.Dollars), "0.00000")} per scenario; ${F(all.Sum(a => a.Dollars), "0.000")} in all.");
+        Console.WriteLine($"Plain commands: {F(At(all.Where(a => a.Turns == 0).Select(a => a.FirstStepMs).OfType<double>(), 0.5), "0")} ms median, no cost.");
+    }
+}

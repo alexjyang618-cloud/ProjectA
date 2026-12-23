@@ -1,0 +1,78 @@
+namespace Cue.Core.Session;
+
+internal enum EndKind { Done, Failed, Declined, Stopped }
+
+/// <summary>How a request ended. Line is the last thing the owner reads.</summary>
+internal sealed record RunEnd(EndKind Kind, string Line)
+{
+    public static RunEnd Fail(string line) => new(EndKind.Failed, line);
+}
+
+/// <summary>
+/// One request, from the owner's words to its end: what is shown of it and what was done. The runner writes it; the conductor
+/// reads it from other threads, so its lists are replaced and never changed.
+/// </summary>
+internal sealed class Run(int id, string request, bool aloud)
+{
+    private volatile IReadOnlyList<string> trail = [];
+    private volatile IReadOnlyList<string> facts = [];
+    private volatile string line = "", card = "", said = "", answers = "";
+    private volatile ScreenState screen = ScreenState.None;
+    private int recorded;
+
+    public int Id { get; } = id;
+    public string Request { get; } = request;
+    /// <summary>Answers of this request are spoken.</summary>
+    public bool Aloud { get; } = aloud;
+    public Gate Gate { get; } = new();
+
+    public Mode Mode { get; set; } = Mode.Thinking;
+    public Tier? Tier { get; set; }
+    public string Line { get => line; set => line = value; }
+    public string Card { get => card; set => card = value; }
+    /// <summary>The last thing Claude said, or empty.</summary>
+    public string Said { get => said; set => said = value; }
+    /// <summary>Where the request works now, for the history.</summary>
+    public ScreenState Screen { get => screen; set => screen = value; }
+    /// <summary>In plain words, for the owner.</summary>
+    public IReadOnlyList<string> Trail => trail;
+    /// <summary>In plain words, for Claude: everything done, missed and noted.</summary>
+    public IReadOnlyList<string> Facts => facts;
+    /// <summary>Cue has clicked, typed or moved something, so the owner's own mouse and keyboard now mean "stop".</summary>
+    public bool Acting { get; set; }
+
+    /// <summary>The owner's own words: the request and the answers to Cue's questions. The only text safety rules trust.</summary>
+    public string OwnersWords => answers.Length == 0 ? Request : Request + "\n" + answers;
+
+    public void Did(string what) => trail = [.. trail.TakeLast(39), what];
+    public void Know(string fact) => facts = [.. facts, Words.Cut(fact, 700)];
+    public void Answered(string answer) => answers = answers.Length == 0 ? answer : answers + "\n" + answer;
+
+    public Show Show() => new() { Mode = Mode, Heard = Request, Line = Line, Card = Card, Trail = Trail, Tier = Tier };
+
+    /// <summary>True for the first caller only: a request is written into the history once.</summary>
+    public bool Record() => Interlocked.Exchange(ref recorded, 1) == 0;
+
+    /// <summary>One line for later requests: what was done, what was said, how it ended.</summary>
+    public string Outcome(string ending)
+    {
+        var parts = facts.Where(f => !f.StartsWith("note:", StringComparison.Ordinal)).TakeLast(5).ToList();
+        if (Said.Length > 0) parts.Add("said: " + Words.Cut(Said, 140));
+        else if (Card.Length > 0) parts.Add("wrote an answer: " + Words.Cut(Card.ReplaceLineEndings(" "), 140));
+        if (ending.Length > 0) parts.Add(ending);
+        return parts.Count == 0 ? "nothing was done" : string.Join("; ", parts.Select(p => Words.Cut(p, 150)));
+    }
+}
+
+/// <summary>What the runner needs from the conductor.</summary>
+internal interface IRunHost
+{
+    /// <summary>Something that is shown has changed.</summary>
+    void Changed(Run run);
+    /// <param name="sending">Cue is sending input right now, so what the keyboard hook sees is not the owner's.</param>
+    /// <param name="owns">Cue is using the desktop, so the owner's own mouse or keyboard means "let me".</param>
+    void Acting(Run run, bool sending, bool owns);
+    void Speak(Run run, string text);
+    /// <summary>Shows a question and waits for a click, typed words or the owner's voice. "yes" or "no" when yesNo; null: dismissed.</summary>
+    Task<string?> AskAsync(Run run, string what, string? detail, bool yesNo, CancellationToken ct);
+}

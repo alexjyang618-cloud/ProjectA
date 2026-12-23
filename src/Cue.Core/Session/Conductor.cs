@@ -1,0 +1,534 @@
+namespace Cue.Core.Session;
+
+/// <summary>
+/// Ties everything together: keys, listening, the running request, questions, timers and what the overlay shows. One request
+/// runs at a time. Everything that changes state goes through one mailbox, so events from the keyboard hook, the microphone and
+/// the runner never get in each other's way, and nothing here ever waits.
+/// </summary>
+public sealed class Conductor : IRunHost, IDisposable
+{
+    internal const string TookOverLine = "You took over, so I stopped.";
+    internal const string NoEars = "I cannot hear you yet. Type it instead.";
+    /// <summary>A key that was never seen going up (a locked screen, an elevated window) must not listen forever.</summary>
+    private static readonly TimeSpan LongestHold = TimeSpan.FromMinutes(2), LongestTap = TimeSpan.FromSeconds(60), NoWordsYet = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan LastWords = TimeSpan.FromSeconds(10), LongestQuestion = TimeSpan.FromMinutes(3);
+
+    private readonly IKeys keys; private readonly IEars ears; private readonly IEyes eyes; private readonly IBrain brain; private readonly ITierPolicy policy;
+    private readonly IVoiceOut voice; private readonly IStage stage; private readonly IAsker asker; private readonly IClock clock; private readonly Func<Settings> settings;
+    private readonly TimeProvider time;
+    private readonly Runner runner;
+
+    private readonly Mailbox box = new("conductor");
+    private readonly Lane mic = new("ears"), mouth = new("voice");
+    private readonly object acting = new();
+
+    // Only touched from inside the mailbox.
+    private Listen? listen;
+    private Active? active;
+    private Glance? typed;
+    /// <summary>The end of a request that finished while the owner was talking.</summary>
+    private Show? parked;
+    private ITimer? hide;
+    private bool visible, closed;
+    private int count;
+    /// <summary>The newest request, also when it was given up: two never act at the same time.</summary>
+    private Task work = Task.CompletedTask;
+
+    private sealed class Listen(bool handsFree, Glance glance)
+    {
+        public bool HandsFree = handsFree;
+        public readonly Glance Glance = glance;
+        /// <summary>The key is up and the last words are on their way.</summary>
+        public bool Finishing;
+        /// <summary>The talk key went down once more while hands-free.</summary>
+        public bool Again;
+        /// <summary>The owner used the mouse or keyboard meanwhile.</summary>
+        public bool Touched;
+        public string Heard = "";
+        public ITimer? Cap;
+        public Task Guess = Task.CompletedTask;
+        public readonly HashSet<Tier> Warmed = [];
+    }
+
+    private sealed class Question(string what, string detail, bool yesNo)
+    {
+        public string What { get; } = what;
+        public string Detail { get; } = detail;
+        public bool YesNo { get; } = yesNo;
+        public TaskCompletionSource<string?> Answer { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private sealed class Active(Run run)
+    {
+        public Run Run { get; } = run;
+        public CancellationTokenSource Stop { get; } = new();
+        public Question? Question;
+        public bool Over;
+        public readonly TaskCompletionSource Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    public Conductor(IKeys keys, IEars ears, IEyes eyes, IHands hands, IShell shell, IBrain brain, IPrompt prompt, IStepReader reader, ISafety safety,
+        ITierPolicy policy, ISceneRunner? scenes, IVoiceOut voice, IStage stage, IAsker asker, IClock clock, Func<Settings> settings, DataFolders folders)
+        : this(keys, ears, eyes, hands, shell, brain, prompt, reader, safety, policy, scenes, voice, stage, asker, clock, settings, folders, TimeProvider.System) { }
+
+    internal Conductor(IKeys keys, IEars ears, IEyes eyes, IHands hands, IShell shell, IBrain brain, IPrompt prompt, IStepReader reader, ISafety safety,
+        ITierPolicy policy, ISceneRunner? scenes, IVoiceOut voice, IStage stage, IAsker asker, IClock clock, Func<Settings> settings, DataFolders folders, TimeProvider time)
+    {
+        this.keys = keys; this.ears = ears; this.eyes = eyes; this.brain = brain; this.policy = policy; this.voice = voice; this.stage = stage;
+        this.asker = asker; this.clock = clock; this.settings = settings; this.time = time;
+        Recent = new RecentTalk(clock);
+        Facts = new FactBook(folders, clock);
+        Timers = new Timers(folders, clock, time);
+        var router = new Router(() => shell.Apps, scenes, Recent, clock);
+        runner = new Runner(new Tools(eyes, hands, shell, brain, prompt, reader, safety, policy, scenes, clock, settings, router, Timers, Facts, Recent, time), this);
+
+        keys.TalkDown += OnTalkDown; keys.TalkUp += OnTalkUp; keys.TalkTapped += OnTapped; keys.TalkAborted += OnAborted;
+        keys.TypeBox += OnTypeBox; keys.Escape += OnEscape; keys.TookOver += OnTookOver;
+        ears.Partial += OnPartial; ears.Level += OnLevel; ears.Finished += OnFinished;
+        Timers.Rang += OnRang;
+        // Late timers ring once the windows are up.
+        Timers.Start(TimeSpan.FromSeconds(3));
+    }
+
+    /// <summary>For the settings window: running timers and what Cue was asked to remember.</summary>
+    public Timers Timers { get; }
+    public FactBook Facts { get; }
+    public RecentTalk Recent { get; }
+
+    /// <summary>A request is running. From any thread.</summary>
+    public bool Busy => Volatile.Read(ref active) is not null;
+
+    /// <summary>The type key was pressed and the screen behind it is being read: show the typing box now. Raised on the thread the key came on.</summary>
+    public event Action? TypeBoxWanted;
+
+    /// <summary>What the typing box calls with the owner's text. It ends when the request has ended; the box need not wait for that.</summary>
+    public Task SubmitAsync(string text)
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        box.Post(() =>
+        {
+            if (listen is not null) DropListening();
+            var glance = typed; typed = null;
+            if (Heard(text.Trim(), handsFree: false, glance, touched: false) is { } a) a.Finished.Task.ContinueWith(_ => done.TrySetResult(), TaskScheduler.Default);
+            else done.TrySetResult();
+        });
+        return done.Task;
+    }
+
+    /// <summary>Stops listening, talking and whatever runs, as Esc does. For the tray menu and for a locked screen.</summary>
+    public void Cancel() => OnEscape();
+
+    /// <summary>Ends once everything that was going on inside is finished. For tests.</summary>
+    internal Task SettledAsync() { var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); box.Post(done.SetResult); return done.Task; }
+
+    public void Dispose()
+    {
+        keys.TalkDown -= OnTalkDown; keys.TalkUp -= OnTalkUp; keys.TalkTapped -= OnTapped; keys.TalkAborted -= OnAborted;
+        keys.TypeBox -= OnTypeBox; keys.Escape -= OnEscape; keys.TookOver -= OnTookOver;
+        ears.Partial -= OnPartial; ears.Level -= OnLevel; ears.Finished -= OnFinished;
+        Timers.Rang -= OnRang;
+        box.Post(() =>
+        {
+            closed = true;
+            if (listen is not null) DropListening();
+            if (active is { } a) Close(a, "Cue was closed");
+            hide?.Dispose();
+        });
+        Timers.Dispose();
+    }
+
+    // ---- keys ------------------------------------------------------------------------------------------------------
+
+    private void OnTalkDown() => box.Post(() =>
+    {
+        // While hands-free: a tap will mean "cancel", a hold "I am done when I let go". Which one is not known yet.
+        if (listen is { HandsFree: true, Finishing: false } l) { l.Again = true; return; }
+        StartListening();
+    });
+
+    private void OnTalkUp() => box.Post(() =>
+    {
+        if (listen is { Finishing: false } l && (!l.HandsFree || l.Again)) FinishListening(l);
+    });
+
+    private void OnTapped() => box.Post(() =>
+    {
+        if (listen is not { Finishing: false } l) return;
+        if (l.HandsFree) { if (l.Again) { DropListening(); Back(l.Touched); } return; }
+        l.HandsFree = true;
+        Cap(l, NoWordsYet);
+        mic.Run(() => ears.Start(true), _ => box.Post(() => Deaf(l)));
+    });
+
+    private void OnAborted() => box.Post(() =>
+    {
+        if (listen is not { Finishing: false } l) return;
+        if (l.HandsFree) { l.Again = false; return; }
+        // The talk key was part of a shortcut. For a request that is clicking and typing, that is the owner taking over.
+        DropListening();
+        Back(touched: true);
+    });
+
+    private void OnTypeBox()
+    {
+        box.Post(() =>
+        {
+            if (listen is not null) { DropListening(); Back(false); }
+            // Read the app in front now, before the box covers it.
+            typed?.Dispose();
+            typed = new Glance(eyes, time);
+            typed.Start(again: false);
+            _ = Task.Run(() => brain.Warm(FirstTier()));
+        });
+        TypeBoxWanted?.Invoke();
+    }
+
+    private void OnEscape() => box.Post(() =>
+    {
+        if (listen is not null) DropListening();
+        parked = null;
+        Hush();
+        if (active is { } a) { Close(a, "the owner stopped it"); Rest(new Show { Mode = Mode.Answer, Heard = a.Run.Request, Line = "Stopped.", Trail = a.Run.Trail }); }
+        else Hide();
+    });
+
+    private void OnTookOver() => box.Post(() =>
+    {
+        // While the owner talks, their words decide. Without words, this counts.
+        if (listen is not null) { listen.Touched = true; return; }
+        if (active is { Question: null } a && a.Run.Acting) TakeOver(a);
+    });
+
+    private void TakeOver(Active a)
+    {
+        Close(a, "the owner took over with mouse or keyboard, so it stopped there");
+        Rest(new Show { Mode = Mode.Answer, Heard = a.Run.Request, Line = TookOverLine, Trail = a.Run.Trail });
+    }
+
+    // ---- listening -------------------------------------------------------------------------------------------------
+
+    private Tier FirstTier() => settings().Power == "best" ? Tier.Smart : Tier.Quick;
+
+    private void StartListening()
+    {
+        if (closed) return;
+        if (listen is not null) DropListening();
+        parked = null;
+        Hush();
+        if (!ears.Ready)
+        {
+            var why = ears.Problem ?? NoEars;
+            if (active is null) Rest(new Show { Mode = Mode.Error, Line = why }); else stage.Toast("Cue", why);
+            return;
+        }
+        active?.Run.Gate.Pause();
+        var l = listen = new Listen(false, new Glance(eyes, time));
+        hide?.Dispose();
+        ShowListening(l);
+        mic.Run(() => ears.Start(false), _ => box.Post(() => Deaf(l)));
+        l.Glance.Start(again: true);
+        _ = Task.Run(() => Warm(l, FirstTier()));
+        Cap(l, LongestHold);
+    }
+
+    private void Warm(Listen l, Tier tier)
+    {
+        lock (l.Warmed) if (!l.Warmed.Add(tier)) return;
+        try { brain.Warm(tier); }
+        catch (Exception e) { Log.Error("warm", e); }
+    }
+
+    private void Cap(Listen l, TimeSpan after)
+    {
+        l.Cap?.Dispose();
+        l.Cap = time.CreateTimer(_ => box.Post(() => { if (listen == l && !l.Finishing) FinishListening(l); }), null, after, Timeout.InfiniteTimeSpan);
+    }
+
+    /// <summary>The microphone did not start.</summary>
+    private void Deaf(Listen l)
+    {
+        if (listen != l) return;
+        DropListening();
+        var why = ears.Problem ?? "The microphone did not start. Check it in Windows sound settings, or type instead.";
+        if (active is { } a) { a.Run.Gate.Resume(); stage.Toast("Cue", why); Render(Current(a)); }
+        else Rest(new Show { Mode = Mode.Error, Line = why });
+    }
+
+    private void DropListening()
+    {
+        if (listen is not { } l) return;
+        listen = null;
+        l.Cap?.Dispose(); l.Glance.Dispose();
+        mic.Run(ears.Cancel);
+    }
+
+    /// <summary>After listening ended without words: go on with what was there before.</summary>
+    private void Back(bool touched)
+    {
+        if (active is { } a)
+        {
+            if (touched && a.Run.Acting && a.Question is null) { TakeOver(a); return; }
+            Render(Current(a));
+            a.Run.Gate.Resume();
+        }
+        else if (parked is { } p) Rest(p);
+        else Hide();
+        parked = null;
+    }
+
+    private void OnPartial(string words) => box.Post(() =>
+    {
+        if (listen is not { } l || words == l.Heard) return;
+        if (l.HandsFree && l.Heard.Length == 0 && words.Length > 0) Cap(l, LongestTap);
+        l.Heard = words;
+        ShowListening(l);
+        // An involved request can start its stronger model while the owner still talks.
+        if (l.Guess.IsCompleted && words.Count(c => c == ' ') >= 3)
+            l.Guess = Task.Run(() =>
+            {
+                try { Warm(l, policy.Start(words, l.Glance.Latest ?? ScreenState.None)); }
+                catch (Exception e) { Log.Error("warm", e); }
+            });
+    });
+
+    private void OnLevel(double level) { if (Volatile.Read(ref listen) is { Finishing: false }) stage.Level(level); }
+
+    private void FinishListening(Listen l)
+    {
+        l.Finishing = true;
+        l.Cap?.Dispose();
+        ShowListening(l);
+        Task<string>? words = null;
+        // Started in line with the other calls to the microphone, but waited for outside of it.
+        var begun = mic.Run(() => words = ears.StopAsync());
+        _ = Task.Run(async () =>
+        {
+            string final;
+            try { await begun.WaitAsync(LastWords, time).ConfigureAwait(false); final = words is null ? l.Heard : await words.WaitAsync(LastWords, time).ConfigureAwait(false); }
+            catch (Exception e)
+            {
+                // The words shown so far are better than none.
+                Log.Error("ears", e);
+                final = l.Heard;
+                _ = mic.Run(ears.Cancel);
+            }
+            box.Post(() => GotWords(l, final));
+        });
+    }
+
+    private void OnFinished(string words) => box.Post(() => { if (listen is { HandsFree: true, Finishing: false } l) GotWords(l, words); });
+
+    private void GotWords(Listen l, string words)
+    {
+        if (listen != l) return;
+        listen = null;
+        l.Cap?.Dispose();
+        Heard(words.Trim(), l.HandsFree, l.Glance, l.Touched);
+    }
+
+    // ---- what the words mean ---------------------------------------------------------------------------------------
+
+    /// <summary>The new request, when the words start one.</summary>
+    private Active? Heard(string words, bool handsFree, Glance? glance, bool touched)
+    {
+        if (closed || words.Length == 0 || !words.Any(char.IsLetterOrDigit)) { glance?.Dispose(); Back(touched); return null; }
+        parked = null;
+        if (active is { } a)
+        {
+            if (a.Question is { } q && AnswerTo(q, words) is { } answer)
+            {
+                glance?.Dispose();
+                q.Answer.TrySetResult(answer);
+                a.Question = null;
+                Render(a.Run.Show() with { Mode = Mode.Thinking });
+                a.Run.Gate.Resume();
+                return null;
+            }
+            if (Router.IsStop(words))
+            {
+                glance?.Dispose();
+                Close(a, "the owner stopped it");
+                Rest(new Show { Mode = Mode.Answer, Heard = a.Run.Request, Line = "Stopped.", Trail = a.Run.Trail });
+                return null;
+            }
+            Close(a, a.Question is { } open ? $"was asked \"{Words.Cut(open.What, 80)}\" and said something new instead" : "the owner said something new, so it stopped there");
+        }
+        else if (Router.IsStop(words)) { glance?.Dispose(); Hush(); Hide(); return null; }
+        return Begin(words, handsFree, glance);
+    }
+
+    /// <summary>What the words say to a question, or null when they are something else.</summary>
+    private static string? AnswerTo(Question q, string words)
+    {
+        if (q.YesNo) return Router.YesOrNo(words) switch { true => "yes", false => "no", null => null };
+        return Router.IsStop(words) ? null : words;
+    }
+
+    // ---- requests --------------------------------------------------------------------------------------------------
+
+    private Active Begin(string words, bool handsFree, Glance? glance)
+    {
+        var speak = settings().Speak;
+        var run = new Run(++count, words, speak == "always" || (speak == "tapped" && handsFree));
+        var a = active = new Active(run);
+        if (glance is null) { glance = new Glance(eyes, time); glance.Start(again: false); }
+        Render(run.Show());
+        var before = work;
+        work = Task.Run(() => WorkAsync(a, glance, before));
+        return a;
+    }
+
+    private async Task WorkAsync(Active a, Glance glance, Task before)
+    {
+        RunEnd end;
+        try
+        {
+            // The request before this one was told to stop. It gets a moment to let go of the mouse and keyboard.
+            if (!before.IsCompleted) await Task.WhenAny(before, Task.Delay(TimeSpan.FromSeconds(1.5), time, a.Stop.Token)).ConfigureAwait(false);
+            end = await runner.RunAsync(a.Run, glance, a.Stop.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (a.Stop.IsCancellationRequested) { end = new(EndKind.Stopped, ""); }
+        catch (Exception e) { Log.Error("run", e); end = RunEnd.Fail(Runner.TookWrong); }
+        glance.Dispose();
+        box.Post(() => Ended(a, end));
+        a.Finished.TrySetResult();
+    }
+
+    private void Ended(Active a, RunEnd end)
+    {
+        if (active != a) return;
+        LetGo(a);
+        Record(a.Run, end.Kind switch { EndKind.Failed => "failed: " + end.Line, EndKind.Declined => "the owner said no", EndKind.Stopped => "stopped", _ => "" });
+        var failed = end.Kind == EndKind.Failed;
+        var last = a.Run.Show() with { Mode = failed ? Mode.Error : Mode.Answer, Line = end.Line };
+        // The owner is talking: what they say comes first. If it was nothing, this is still shown.
+        if (listen is not null) { parked = last; return; }
+        if (failed) Speak(a.Run, end.Line);
+        Rest(last, answer: a.Run.Said.Length > 0);
+    }
+
+    /// <summary>Ends a request before it is done. It is told to stop at once; nothing here waits for it.</summary>
+    private void Close(Active a, string why)
+    {
+        LetGo(a);
+        Hush();
+        Record(a.Run, why);
+        _ = a.Stop.CancelAsync();
+        a.Run.Gate.Resume();
+    }
+
+    private void LetGo(Active a)
+    {
+        active = null;
+        lock (acting) { a.Over = true; a.Run.Acting = false; keys.Acting = false; }
+    }
+
+    private void Record(Run run, string ending)
+    {
+        if (run.Record()) Recent.Add(run.Request, run.Outcome(ending), run.Screen.App, run.Screen.Title);
+    }
+
+    // ---- what the runner asks for ----------------------------------------------------------------------------------
+
+    void IRunHost.Changed(Run run) => box.Post(() =>
+    {
+        if (active is { Question: null } a && a.Run == run && listen is null) Render(run.Show());
+    });
+
+    void IRunHost.Acting(Run run, bool sending, bool owns)
+    {
+        lock (acting)
+        {
+            if (Volatile.Read(ref active) is not { Over: false } a || a.Run != run) return;
+            run.Acting = owns;
+            keys.Acting = sending || owns;
+        }
+    }
+
+    void IRunHost.Speak(Run run, string text) => Speak(run, text);
+
+    private void Speak(Run run, string text)
+    {
+        // Not while the owner talks: the microphone would hear it.
+        if (run.Aloud && text.Length > 0) box.Post(() => { if (listen is null && !closed && (active is null || active.Run == run)) mouth.Run(() => voice.Say(text)); });
+    }
+
+    async Task<string?> IRunHost.AskAsync(Run run, string what, string? detail, bool yesNo, CancellationToken ct)
+    {
+        var q = new Question(what, detail ?? "", yesNo);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var token = stop.Token;
+        box.Post(() =>
+        {
+            if (active is not { } a || a.Run != run) { q.Answer.TrySetResult(null); return; }
+            a.Question = q;
+            if (listen is null) Render(Current(a));
+            _ = Task.Run(() => OnStage(q, token));
+        });
+        Speak(run, what);
+        try { return await q.Answer.Task.WaitAsync(LongestQuestion, time, ct).ConfigureAwait(false); }
+        catch (TimeoutException) { return null; }
+        finally
+        {
+            // Closes the question on screen when it was answered by voice.
+            stop.Cancel();
+            box.Post(() => { if (active is { } a && a.Question == q) a.Question = null; });
+        }
+    }
+
+    private async Task OnStage(Question q, CancellationToken ct)
+    {
+        try
+        {
+            q.Answer.TrySetResult(q.YesNo
+                ? await asker.ConfirmAsync(q.What, q.Detail.Length > 0 ? q.Detail : null, ct).ConfigureAwait(false) ? "yes" : "no"
+                : await asker.AskAsync(q.What, ct).ConfigureAwait(false) is { } words && words.Trim().Length > 0 ? words.Trim() : null);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e) { Log.Error("ask", e); q.Answer.TrySetResult(null); }
+    }
+
+    // ---- showing ---------------------------------------------------------------------------------------------------
+
+    private static Show Current(Active a) => a.Question is { } q
+        ? a.Run.Show() with { Mode = Mode.Asking, Line = q.What, Detail = q.Detail, YesNo = q.YesNo }
+        : a.Run.Show();
+
+    private void ShowListening(Listen l) => Render(new Show { Mode = l.Finishing ? Mode.Thinking : Mode.Listening, Heard = l.Heard, Line = active?.Question?.What ?? "" });
+
+    private void Render(Show show)
+    {
+        hide?.Dispose(); hide = null;
+        visible = show.Mode != Mode.Hidden;
+        stage.Render(show);
+    }
+
+    /// <summary>Shows the end of something and hides it after a time that is long enough to read it.</summary>
+    private void Rest(Show show, bool answer = false)
+    {
+        if (closed) return;
+        Render(show);
+        var reading = TimeSpan.FromMilliseconds(show.Line.Length * 75);
+        var stay = show.Card.Length > 0 ? TimeSpan.FromMinutes(3)
+            : show.Mode == Mode.Error ? TimeSpan.FromSeconds(4) + reading
+            : answer ? TimeSpan.FromSeconds(3) + reading
+            : TimeSpan.FromMilliseconds(1200) + reading / 2;
+        ITimer? mine = null;
+        mine = hide = time.CreateTimer(_ => box.Post(() => { if (hide is not null && hide == mine) Hide(); }), null, stay, Timeout.InfiniteTimeSpan);
+    }
+
+    private void Hide() { if (visible) Render(new Show { Mode = Mode.Hidden }); }
+
+    private void Hush() => mouth.Run(voice.Stop);
+
+    private void OnRang(TimerItem item, bool late) => box.Post(() =>
+    {
+        if (closed) return;
+        var title = item.Reminder ? (item.Label is "Alarm" ? "Alarm" : "Reminder") : "Timer";
+        var text = item.Label.Length > 0 && item.Label != "Alarm" ? item.Label : item.Length is { } length ? $"Your timer for {Spoken.Say(length)} is done." : "It is time.";
+        if (late) text += $" (This was due {Spoken.Say(item.At, clock.Now)}, while Cue was off or the PC slept.)";
+        stage.Toast(title, text);
+        if (listen is null && settings().Speak != "never")
+            mouth.Run(() => voice.Say(late ? $"{title}, a little late: {item.Label}" : item.Label.Length > 0 && item.Label != "Alarm" ? $"{title}: {item.Label}" : text));
+    });
+}
