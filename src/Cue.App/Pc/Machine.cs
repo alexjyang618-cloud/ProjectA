@@ -139,11 +139,22 @@ internal static class Machine
 
     // ---- brightness ----
 
-    public static StepResult Brightness(int level)
+    public static StepResult Brightness(Step.Brightness step)
     {
-        var to = Math.Clamp(level, 0, 100);
+        var to = Math.Clamp(step.Level, 0, 100);
         try
         {
+            if (step.By != 0)
+            {
+                using var ask = new ManagementObjectSearcher(new ManagementScope(@"\\.\root\wmi"), new ObjectQuery("SELECT * FROM WmiMonitorBrightness WHERE Active = TRUE"));
+                ask.Options.Timeout = TimeSpan.FromSeconds(3);
+                using var now = ask.Get();
+                int? level = null;
+                foreach (var o in now) using (o) level ??= Convert.ToInt32(o["CurrentBrightness"], System.Globalization.CultureInfo.InvariantCulture);
+                if (level is null) return StepResult.Miss(NoBrightness);
+                // Below 5 a screen can look as if it were off, and only a number asks for that.
+                to = Math.Clamp(level.Value + step.By, Math.Min(5, level.Value), 100);
+            }
             using var search = new ManagementObjectSearcher(new ManagementScope(@"\\.\root\wmi"), new ObjectQuery("SELECT * FROM WmiMonitorBrightnessMethods"));
             search.Options.Timeout = TimeSpan.FromSeconds(3);
             search.Options.ReturnImmediately = false;
@@ -156,6 +167,8 @@ internal static class Machine
         }
         // "Not supported" is how Windows says that no connected screen can do this.
         catch (Exception e) when (e is ManagementException or COMException or UnauthorizedAccessException) { Log.Error("brightness", e); }
-        return StepResult.Miss("Windows cannot change this screen's brightness; external monitors have buttons for it");
+        return StepResult.Miss(NoBrightness);
     }
+
+    private const string NoBrightness = "Windows cannot change this screen's brightness; external monitors have buttons for it";
 }

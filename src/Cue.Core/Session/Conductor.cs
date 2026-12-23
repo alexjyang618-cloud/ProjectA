@@ -13,7 +13,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     internal const string NoEars = "I cannot hear you yet. Type it instead.";
     /// <summary>A key that was never seen going up (a locked screen, an elevated window) must not listen forever.</summary>
     private static readonly TimeSpan LongestHold = TimeSpan.FromMinutes(2), LongestTap = TimeSpan.FromMinutes(2), NoWordsYet = TimeSpan.FromSeconds(20), NoReply = TimeSpan.FromSeconds(7);
-    private static readonly TimeSpan LastWords = TimeSpan.FromSeconds(10), LongestQuestion = TimeSpan.FromMinutes(3);
+    private static readonly TimeSpan LastWords = TimeSpan.FromSeconds(10), LongestQuestion = TimeSpan.FromMinutes(10);
 
     private readonly IKeys keys; private readonly IEars ears; private readonly IEyes eyes; private readonly IBrain brain; private readonly ITierPolicy policy;
     private readonly IVoiceOut voice; private readonly IStage stage; private readonly IAsker asker; private readonly IClock clock; private readonly Func<Settings> settings;
@@ -605,7 +605,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         Render(show);
         var reading = TimeSpan.FromMilliseconds(show.Line.Length * 75);
         var stay = show.Card.Length > 0 ? TimeSpan.FromMinutes(3)
-            : show.Mode == Mode.Error ? TimeSpan.FromSeconds(4) + reading
+            : show.Mode == Mode.Error ? TimeSpan.FromSeconds(8) + reading
             : answer ? TimeSpan.FromSeconds(3) + reading
             : TimeSpan.FromMilliseconds(1200) + reading / 2;
         ITimer? mine = null;

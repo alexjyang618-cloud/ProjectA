@@ -58,7 +58,6 @@ public class RouterTests
     [InlineData("turn the volume up by ten")]
     [InlineData("volume two hundred")]
     [InlineData("volume for tea")]
-    [InlineData("turn up the brightness")]
     [InlineData("turn it up in spotify")]
     [InlineData("mute the third tab")]
     [InlineData("mute sam")]
@@ -317,7 +316,12 @@ public class RouterTests
         Assert.Null(One("restart the computer"));
         Assert.Null(One("open youtube settings"));
         Assert.Null(One("brighter"));
-        Assert.Null(One("brightness up 10"));
+        Assert.Equal(new Step.Brightness(0, 10), One("brightness up 10"));
+        Assert.Equal(new Step.Brightness(0, 20), One("turn up the brightness"));
+        Assert.Equal(new Step.Brightness(0, 20), One("make the screen a bit brighter"));
+        Assert.Equal(new Step.Brightness(0, -20), One("dim the screen"));
+        Assert.Equal(new Step.Brightness(0, -20), One("turn the brightness down a little"));
+        Assert.Equal(new Step.Open("browser"), One("open my browser"));
     }
 
     [Theory]

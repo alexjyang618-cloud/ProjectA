@@ -84,7 +84,7 @@ public sealed class Shell : IShell, IDisposable
         Step.Go s => await GoAsync(s.Url, ct),
         Step.Volume s => Sound.Volume(s.Level, s.Move),
         Step.Media s => await NowPlaying.DoAsync(s.What, ct),
-        Step.Brightness s => Machine.Brightness(s.Level),
+        Step.Brightness s => Machine.Brightness(s),
         Step.System s => await Machine.DoAsync(s.What, ct),
         Step.Find s => await Finder.DoAsync(s.Query, ct),
         Step.Run s => await CommandRun.DoAsync(s.Command, ct),

@@ -143,7 +143,7 @@ public static partial class StepParser
 
             case "volume": return Volume(Word(rest));
             case "media": return Media(Word(rest)) is { } key ? new Step.Media(key) : null;
-            case "brightness": return Percent(Word(rest)) is { } level ? new Step.Brightness(level) : null;
+            case "brightness": return Brightness(Word(rest));
             case "system": return System(Word(rest)) is { } what ? new Step.System(what) : OwnVerb().IsMatch(rest) ? One(rest) : null; // system volume up
             case "find": return Words(rest) is { } query ? new Step.Find(query) : null;
             case "search": return Search(rest);
@@ -312,6 +312,15 @@ public static partial class StepParser
         var by = Percent(words[^1]);
         if (words.Length > 3 || words.Length == 3 && words[1] != "by" || by is null) return null;
         return move is VolumeMove.Up or VolumeMove.Down ? new Step.Volume(by, move) : words is ["set" or "to", _] ? new Step.Volume(by) : null;
+    }
+
+    private static Step? Brightness(string rest)
+    {
+        if (Percent(rest) is { } level) return new Step.Brightness(level);
+        var words = rest.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words is not [("up" or "down") and var way, ..] || words.Length > 2) return null;
+        var by = words.Length == 2 ? Percent(words[1]) : Step.Brightness.Some;
+        return by is > 0 ? new Step.Brightness(0, way == "up" ? by.Value : -by.Value) : null;
     }
 
     private static MediaKey? Media(string rest) => rest switch

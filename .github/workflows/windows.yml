@@ -15,7 +15,7 @@ env:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -38,7 +38,7 @@ jobs:
           key: cue-models-${{ hashFiles('src/Cue.App/Voice/SpeechModels.cs') }}
       - name: Checks on the real desktop
         shell: pwsh
-        timeout-minutes: 32
+        timeout-minutes: 45
         run: |
           # A browser that was never started shows its welcome pages over everything. The owner's PC is past that.
           foreach ($p in "Microsoft\Edge", "Google\Chrome") {

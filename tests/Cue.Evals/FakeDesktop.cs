@@ -229,7 +229,7 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
                 Step.Go x => Go(x.Url),
                 Step.Volume v => SetVolume(v),
                 Step.Media m => Music.Media(m.What),
-                Step.Brightness b => Did(() => Brightness = Math.Clamp(b.Level, 0, 100), $"set the brightness to {b.Level}%"),
+                Step.Brightness b => Did(() => Brightness = Math.Clamp(b.By == 0 ? b.Level : Brightness + b.By, 0, 100), "set the brightness"),
                 Step.System s => System(s.What),
                 Step.Find x => Find(x.Query),
                 Step.Run r => Run(r.Command),

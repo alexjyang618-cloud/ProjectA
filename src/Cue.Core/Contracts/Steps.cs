@@ -57,7 +57,8 @@ public abstract record Step
     // ---- the PC itself ----
     public sealed record Volume(int? Level, VolumeMove Move = VolumeMove.Set) : Step;
     public sealed record Media(MediaKey What) : Step;
-    public sealed record Brightness(int Level) : Step;
+    /// <summary>brightness 60 | brightness up | brightness down 10. By is not 0 when it is meant from where it is now.</summary>
+    public sealed record Brightness(int Level, int By = 0) : Step { public const int Some = 20; }
     /// <summary>system lock | sleep | screenshot | darkmode | lightmode | emptybin | showdesktop</summary>
     public sealed record System(string What) : Step;
     /// <summary>find "tax pdf 2025": looks for files; the next turn holds the best matches with their paths.</summary>

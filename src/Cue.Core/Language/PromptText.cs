@@ -23,7 +23,7 @@ internal static class PromptText
         open "Spotify" | open "C:\full\path.pdf" | open "downloads" | open "settings:bluetooth"
         focus 2 | snap 2 left | minimize 2 | minimize all | close 2 (numbers from the windows list; 1 is in front. A browser tab is a control: click it, then key ctrl+w closes it)
         web youtube "jazz" (searches google, youtube, maps, amazon, wikipedia, spotify, gmail or another site) | go "example.com"
-        volume 40 | volume up | volume mute | volume unmute | media pause | media next | brightness 60
+        volume 40 | volume up | volume mute | volume unmute | media pause | media next | brightness 60 | brightness down
         system darkmode | system lightmode | system screenshot | system lock | system sleep | system emptybin | system showdesktop
         timer 10m | timer 8m "pasta" | remind "2030-01-31 17:30" "call mom" | remind "2030-01-31 09:00" "stretch" every weekday (or day, week, month; Cue's own reminders, not the calendar) | cancel "pasta" (a timer or reminder)
         copy "text" | remember "lasting fact about the owner" | forget "fact"

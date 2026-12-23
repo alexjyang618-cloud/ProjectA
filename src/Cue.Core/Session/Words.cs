@@ -117,7 +117,7 @@ internal static class Words
         Step.Volume { Move: VolumeMove.Down } => "Volume down",
         Step.Volume v => $"Volume {v.Level}%",
         Step.Media m => m.What switch { MediaKey.Next => "Next track", MediaKey.Previous => "Previous track", MediaKey.Pause => "Paused", MediaKey.Play => "Playing", _ => "Play or pause" },
-        Step.Brightness b => $"Brightness {b.Level}%",
+        Step.Brightness b => b.By == 0 ? $"Brightness {b.Level}%" : b.By > 0 ? "Brighter" : "Dimmer",
         Step.System s => s.What switch
         {
             "lock" => "Locked", "sleep" => "Going to sleep", "screenshot" => "Took a screenshot", "darkmode" => "Dark mode is on", "lightmode" => "Light mode is on",

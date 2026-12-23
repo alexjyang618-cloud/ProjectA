@@ -312,6 +312,12 @@ public sealed partial class Router
         const string light = "(the |my )?((screen )?brightness|screen)( level)?";
         When($"(set |put |turn |change )?{light}(( up| down)? to| at)? {N}", (m, now) => now.Low.Contains("brightness") && Percent(m.Groups["n"].Value) is { } n ? new Step.Brightness(n) : null);
         When("(set |turn )?(the |my )?(screen )?brightness (to |all the way )?(max|maximum|full|up all the way)|(max|maximum|full) brightness", new Step.Brightness(100));
+        const string some = "( a (little|bit|little bit|lot))?";
+        When($"(turn |bring )?(up|raise|increase) (the |my )?(screen )?brightness{some}|(turn |bring )?(the |my )?(screen )?brightness up{some}|(make )?(the |my )?screen{some} brighter|make (the |my )?screen{some} brighter|brighten (the |my )?screen{some}", new Step.Brightness(0, Step.Brightness.Some));
+        When($"(turn |bring )?(down|lower|reduce|decrease) (the |my )?(screen )?brightness{some}|(turn |bring )?(the |my )?(screen )?brightness down{some}|(make )?(the |my )?screen{some} (dimmer|darker)|make (the |my )?screen{some} (dimmer|darker)|dim (the |my )?screen{some}", new Step.Brightness(0, -Step.Brightness.Some));
+        When($"(turn )?(the |my )?(screen )?brightness (?<way>up|down) (by )?{N}", (m, _) => Percent(m.Groups["n"].Value) is { } n and > 0 ? new Step.Brightness(0, m.Groups["way"].Value == "up" ? n : -n) : null);
+        // Shell knows which browser Windows opens pages with.
+        When("(open|start|launch|open up|go to|switch to) (the |my |a |the default |my default )?(web |internet )?browser", new Step.Open("browser"));
         When("(open |show |show me |go to )(the |my )?(?<p>[a-z ]+?) settings", (m, _) => Pages.TryGetValue(m.Groups["p"].Value, out var page) ? new Step.Open("settings:" + page) : null);
         When("(open|show|show me|go to) (the |my )?(?<f>downloads|documents|pictures|desktop|videos|music) folder|(open|show me) (the |my )?(?<f>downloads)", (m, _) => new Step.Open(m.Groups["f"].Value));
     }
