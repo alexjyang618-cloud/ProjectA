@@ -349,7 +349,8 @@ public sealed class ClaudeBrainTests : IDisposable
     [Fact]
     public async Task An_answer_without_end_is_stopped()
     {
-        var b = Brain(new() { Limits = (_, _) => Fast });
+        // Only the limit for a whole answer may end it, also where the test machine itself pauses for a moment.
+        var b = Brain(new() { Limits = (_, _) => Fast with { First = TimeSpan.FromSeconds(30), Silence = TimeSpan.FromSeconds(30) } });
         world.Turns.Enqueue(f => f.Say(string.Concat(Enumerable.Repeat("say \"on\"\n", 5000)), pieceMs: 20));
         var e = await Assert.ThrowsAsync<BrainException>(() => Once(b, "x"));
         Assert.Contains("too long", e.Message);
