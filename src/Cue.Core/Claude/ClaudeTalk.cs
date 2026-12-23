@@ -54,7 +54,7 @@ internal sealed class ClaudeTalk(ClaudeBrain brain, Tier tier, Task<ClaudeProces
                 finally
                 {
                     // Also when the caller was cancelled or read enough: Claude stops, and nobody waits for that.
-                    _ = with!.SettleAsync(live);
+                    _ = with!.SettleAsync(live, ct.IsCancellationRequested || why is not null ? 0 : 120);
                     if (why is null || live.AnyLine) past.Add((turn.Text, live.Said));
                 }
             }

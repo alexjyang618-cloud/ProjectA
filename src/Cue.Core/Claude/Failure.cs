@@ -31,7 +31,7 @@ internal sealed record Failure(BrainState State, string Message, bool Again = fa
     public static Failure From(string error, string api, int? status, string words, string model, DateTimeOffset? resets, string limit, DateTimeOffset now)
     {
         bool Says(string s) => words.Contains(s, StringComparison.OrdinalIgnoreCase);
-        if (api == "usage_limit_reached" || Says("hit your") && Says("limit") || Says("usage limit reached")) return Limit(resets, limit, model, now);
+        if (api == "usage_limit_reached" || Says("hit your") && Says("limit") || Says("usage limit reached") || Says("out of extra usage") || Says("out of usage")) return Limit(resets, limit, now);
         if (error == "oauth_org_not_allowed" || error == "billing_error" || Says("credit balance")) return NoPlan;
         if (error == "authentication_failed" || status == 401 || Says("not logged in") || Says("/login")) return SignedOut;
         if (api == "connection_failed" || Says("connection error") || Says("ENOTFOUND") || Says("ECONNREFUSED") || Says("ETIMEDOUT")) return Offline;
@@ -41,10 +41,10 @@ internal sealed record Failure(BrainState State, string Message, bool Again = fa
         return new(BrainState.Broken, "Claude could not answer that. Try again.");
     }
 
-    public static Failure Limit(DateTimeOffset? resets, string limit, string model, DateTimeOffset now)
+    public static Failure Limit(DateTimeOffset? resets, string limit, DateTimeOffset now)
     {
         var one = limit.StartsWith("seven_day_", StringComparison.Ordinal);
-        var which = limit switch { "five_hour" => "5-hour limit", "seven_day" => "weekly limit", _ when one => $"weekly limit for {model}", _ => "usage limit" };
+        var which = limit switch { "five_hour" => "5-hour limit", "seven_day" => "weekly limit", _ when one => $"weekly limit for {limit[10..].Replace('_', ' ')}", _ => "usage limit" };
         var when = resets is { } r && r > now ? $" It resets {When(r, now)}." : " Try again later.";
         return new(BrainState.LimitReached, $"You have reached your Claude plan's {which}.{when}", Resets: resets > now ? resets : null, OneModel: one);
     }

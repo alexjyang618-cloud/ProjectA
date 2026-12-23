@@ -51,7 +51,7 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
     private long lastUse = Environment.TickCount64, lastFall;
     private DateTime lastTick = DateTime.UtcNow;
     private string? exe;
-    private (string Text, string Path) prompt = ("", "");
+    private (string Text, string Path, string Rules) files = ("", "", "");
     private int falls;
     private bool canClear = true, asked, ticking, disposed;
 
@@ -70,6 +70,9 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
     public event Action<BrainActivity>? Activity;
 
     public BrainHealth Health { get { lock (gate) return health; } }
+
+    /// <summary>For tests.</summary>
+    internal void PretendSleep() { lock (gate) lastTick = DateTime.UtcNow - Times.Tick * 10; }
 
     // ---- Lending ----
 
@@ -145,30 +148,40 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
         return Task.Run(() => TakeAsync(tier));
     }
 
-    internal void Return(Tier tier, Task<ClaudeProcess> process, LiveTurn? last) => _ = Task.Run(() => Safely(async () =>
+    /// <summary>
+    /// Puts a process back in the pool. When it is there already this happens before Return ends: a request that follows right
+    /// away gets the same process and only waits the few milliseconds of its cleaning, instead of starting another one.
+    /// </summary>
+    internal void Return(Tier tier, Task<ClaudeProcess> process, LiveTurn? last)
     {
-        ClaudeProcess with;
-        try { with = await process.ConfigureAwait(false); }
-        catch (Exception e) when (e is TurnFailed or ObjectDisposedException) { return; }
+        if (process.IsCompletedSuccessfully) TakeBack(tier, process.Result, last);
+        else _ = Task.Run(() => Safely(async () => TakeBack(tier, await process.ConfigureAwait(false), last)));
+    }
+
+    private void TakeBack(Tier tier, ClaudeProcess with, LiveTurn? last)
+    {
         Touch();
         if (last is not null)
         {
             with.Requests++;
-            with.Clean = CleanAsync(with, last);
+            with.Clean = Task.Run(() => CleanAsync(with, last));
         }
+        bool closing;
         lock (gate)
         {
-            // Back in the pool at once: a request that follows right away waits the few milliseconds of the cleaning.
             lent[tier]--;
-            if (with.Alive && !disposed) pool[tier].Add(with);
+            closing = disposed;
+            if (with.Alive && !closing) pool[tier].Add(with);
         }
-        if (disposed) { Forget(with); return; }
-        var good = await with.Clean.ConfigureAwait(false);
-        if (!good) Forget(with);
-        else if (Worn(with)) with.Retiring = true;
-        if (tier == Tier.Deep || tier == Tier.Smart && settings().Power == "saver") Trim(tier);
-        else KeepWarm(tier);
-    }));
+        _ = Task.Run(() => Safely(async () =>
+        {
+            if (closing || !await with.Clean.ConfigureAwait(false)) Forget(with);
+            if (closing) return;
+            if (Worn(with)) with.Retiring = true;
+            if (tier == Tier.Deep || tier == Tier.Smart && settings().Power == "saver") Trim(tier);
+            else KeepWarm(tier);
+        }));
+    }
 
     private async Task<bool> CleanAsync(ClaudeProcess with, LiveTurn last)
     {
@@ -234,7 +247,7 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
         var idle = pool[tier];
         idle.RemoveAll(p => !p.Alive);
         if (idle.Count < 2) return;
-        var keep = idle.Where(p => !p.Retiring).MaxBy(p => p.Born) ?? idle.MaxBy(p => p.Born)!;
+        var keep = idle.Where(p => !p.Retiring).MaxBy(p => p.Number) ?? idle.MaxBy(p => p.Number)!;
         foreach (var p in idle.Where(p => p != keep).ToList()) { idle.Remove(p); all.Remove(p); p.Close(); }
     }
 
@@ -250,20 +263,21 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
             throw new TurnFailed(Failure.NoStart);
         }
         var p = new ClaudeProcess(child, spec);
-        p.PlanSeen += info => ledger.NotePlan(PlanWindow.Read(info));
-        p.Ended += OnEnded;
+        p.PlanSeen += info => ledger.NotePlan(PlanWindow.Read(info), info.Is("isUsingOverage"));
         lock (gate)
         {
             if (disposed) { p.Kill(Failure.Stopped); throw new ObjectDisposedException(nameof(ClaudeBrain)); }
             all.Add(p);
             if (!ticking) { ticking = true; lastTick = DateTime.UtcNow; timer.Change(Times.Tick, Times.Tick); }
         }
+        // As tasks, not events: a program can be gone before anybody could listen.
+        _ = p.Gone.ContinueWith(t => OnEnded(p, t.Result), TaskScheduler.Default);
         _ = p.Ready.ContinueWith(t =>
         {
             if (t.Result is { } why) { Log.Info("claude", $"{spec.Tier} did not load: {why.State}"); return; }
             Log.Info("claude", $"{spec.Tier} loaded in {Environment.TickCount64 - p.Born} ms");
             falls = 0;
-            if (Health.State == BrainState.Starting) SetHealth(new BrainHealth(BrainState.Ready));
+            if (Health.State is BrainState.Starting or BrainState.Broken) SetHealth(new BrainHealth(BrainState.Ready));
         }, TaskScheduler.Default);
         AskOnce();
         return p;
@@ -302,6 +316,9 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
 
     private void Touch() => Volatile.Write(ref lastUse, Environment.TickCount64);
 
+    /// <summary>The PC was asleep: connections are dead without either side knowing, and the first request would hang on one.</summary>
+    private bool Slept(DateTime now) => ticking && now - lastTick > Times.Tick * 3;
+
     /// <summary>Every 30 s while a process is loaded; no turns, no network. Stops by itself when everything has gone cold.</summary>
     private Task Tick()
     {
@@ -311,8 +328,7 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
         lock (gate)
         {
             var now = DateTime.UtcNow;
-            // The PC was asleep: connections are dead without either side knowing, and the first request would hang on one.
-            slept = now - lastTick > Times.Tick * 3;
+            slept = Slept(now);
             lastTick = now;
             quick = pool[Tier.Quick].Count > 0;
             foreach (var (tier, list) in pool)
@@ -345,21 +361,17 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
             throw new TurnFailed(why);
         }
         var folder = Path.Combine(folders.Local, "brain");
-        return new(path, tier, model, effort, s.WebSearch, PromptFile(folder), Path.Combine(folder, "empty"));
+        var (_, prompt, rules) = Files(folder);
+        return new(path, tier, model, effort, s.WebSearch, prompt, rules, Path.Combine(folder, "empty"));
     }
 
-    private string PromptFile(string folder)
+    private (string Text, string Path, string Rules) Files(string folder)
     {
-        var text = prompt.Text;
+        var now = files;
+        var text = now.Text;
         try { text = systemPrompt(); } catch (Exception e) { Log.Error("claude prompt", e); }
-        var now = prompt;
-        if (now.Path.Length > 0 && now.Text == text && File.Exists(now.Path)) return now.Path;
-        try
-        {
-            var path = PromptFiles.Write(folder, text);
-            prompt = (text, path);
-            return path;
-        }
+        if (now.Path.Length > 0 && now.Text == text && File.Exists(now.Path) && File.Exists(now.Rules)) return now;
+        try { return files = (text, SmallFiles.Write(folder, "prompt", text), SmallFiles.Write(folder, "rules", LaunchSpec.Rules)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             Log.Error("claude prompt file", e);
@@ -385,12 +397,17 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
     /// <summary>Forgets a trouble that may have passed, at the moment the owner wants something.</summary>
     private async Task RecoverAsync()
     {
+        bool slept;
+        lock (gate) slept = Slept(DateTime.UtcNow);
+        // The owner opened the lid and pressed the key before the timer came round.
+        if (slept) await Tick().ConfigureAwait(false);
         var now = Health;
         switch (now.State)
         {
             case BrainState.NotInstalled or BrainState.SignedOut: await CheckAsync().ConfigureAwait(false); break;
             case BrainState.Offline when Network.Up:
-            case BrainState.Broken:
+            // A program that will not even load stays broken until it does.
+            case BrainState.Broken when Volatile.Read(ref falls) == 0:
             case BrainState.LimitReached when now.LimitResets is null || now.LimitResets <= DateTimeOffset.Now: SetHealth(new BrainHealth(BrainState.Ready)); break;
         }
     }

@@ -13,10 +13,12 @@ internal sealed class ClaudeProcess
 {
     private static readonly JsonWriterOptions Plain = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
+    private static int numbers;
     private readonly Lock gate = new();
     private readonly IChild child;
     private readonly SemaphoreSlim writing = new(1, 1);
     private readonly TaskCompletionSource<Failure?> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<Failure> gone = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Dictionary<string, TaskCompletionSource> asked = [];
     private readonly Queue<string> errors = new();
     private readonly Thread errorThread;
@@ -37,6 +39,8 @@ internal sealed class ClaudeProcess
 
     public LaunchSpec Spec { get; }
     public long Born { get; } = Environment.TickCount64;
+    /// <summary>Counts up, so the newest is known even when two start within one tick of the clock.</summary>
+    public int Number { get; } = Interlocked.Increment(ref numbers);
     /// <summary>Completes with null when the process is loaded, or with the reason why it never will be.</summary>
     public Task<Failure?> Ready => ready.Task;
     public bool Alive => Volatile.Read(ref over) == 0;
@@ -48,8 +52,8 @@ internal sealed class ClaudeProcess
     /// <summary>A newer one is on its way; use this only when that is not ready.</summary>
     public bool Retiring { get; set; }
 
-    /// <summary>The process is gone, for whatever reason. Once.</summary>
-    public event Action<ClaudeProcess, Failure>? Ended;
+    /// <summary>Completes when the process is gone, with the reason.</summary>
+    public Task<Failure> Gone => gone.Task;
     /// <summary>The rate_limit_info of each event.</summary>
     public event Action<JsonElement>? PlanSeen;
 
@@ -62,14 +66,18 @@ internal sealed class ClaudeProcess
         return live;
     }
 
-    /// <summary>Waits until the turn is over; stops it first when Claude is still busy with it. False: it had to be ended with its process.</summary>
-    public Task<bool> SettleAsync(LiveTurn live)
+    /// <summary>
+    /// Waits until the turn is over; stops it when Claude is still busy with it. False: it had to be ended with its process.
+    /// Grace: when the caller has only read enough, Claude is usually at its last word, and finishing is cleaner than being interrupted.
+    /// </summary>
+    public Task<bool> SettleAsync(LiveTurn live, int graceMs = 0)
     {
-        lock (gate) return live.Settling ??= Task.Run(() => SettleOnceAsync(live));
+        lock (gate) return live.Settling ??= Task.Run(() => SettleOnceAsync(live, graceMs));
     }
 
-    private async Task<bool> SettleOnceAsync(LiveTurn live)
+    private async Task<bool> SettleOnceAsync(LiveTurn live, int graceMs)
     {
+        if (graceMs > 0 && !live.Over.IsCompleted) await Task.WhenAny(live.Over, Task.Delay(graceMs)).ConfigureAwait(false);
         if (live.Over.IsCompleted) return Alive;
         // Normally 5 ms for either: the result follows Claude's last word, and an interrupt is answered at once.
         var limit = Task.Delay(TimeSpan.FromSeconds(live.Answered ? 5 : 1.5));
@@ -280,7 +288,7 @@ internal sealed class ClaudeProcess
         turn?.Break(why);
         foreach (var o in open) o.TrySetResult();
         ready.TrySetResult(why);
-        Ended?.Invoke(this, why);
+        gone.TrySetResult(why);
         return true;
     }
 }

@@ -132,7 +132,7 @@ public class TurnReaderTests
         Assert.StartsWith("at ", Failure.When(now.AddHours(3), now));
         Assert.StartsWith("tomorrow at ", Failure.When(now.AddHours(20), now));
         Assert.StartsWith("on Sunday at ", Failure.When(now.AddDays(4), now));
-        var opus = Failure.Limit(now.AddDays(4), "seven_day_opus", "opus", now);
+        var opus = Failure.Limit(now.AddDays(4), "seven_day_opus", now);
         Assert.True(opus.OneModel);
         Assert.Contains("weekly limit for opus", opus.Message);
     }

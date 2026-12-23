@@ -15,7 +15,7 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
     public Tier Start(string request, ScreenState screen)
     {
         var s = settings();
-        if (s.Power == "saver" || ledger.OverSoftLimit(s.DailySoftLimit)) return Tier.Quick;
+        if (Saving(s)) return Tier.Quick;
         if (s.Power != "best" && ledger.PlanNearlyUsed(PlanNearlyUsed)) return Tier.Quick;
         var want = Judge(request, screen);
         if (s.Power == "best" && want == Tier.Quick) want = Tier.Smart;
@@ -26,11 +26,13 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
     public Tier? Escalate(Tier from)
     {
         var s = settings();
-        if (s.Power == "saver" || ledger.OverSoftLimit(s.DailySoftLimit)) return null;
+        if (Saving(s)) return null;
         for (var next = from + 1; next <= Tier.Deep; next++)
             if (!ledger.Limited(next)) return next;
         return null;
     }
+
+    private bool Saving(Settings s) => s.Power == "saver" || ledger.PaysExtra || ledger.OverSoftLimit(s.DailySoftLimit);
 
     internal static Tier Judge(string request, ScreenState screen)
     {

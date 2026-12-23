@@ -55,7 +55,7 @@ public sealed class UsageLedger
     private readonly Dictionary<Tier, DateTimeOffset> limits = [];
     private IReadOnlyList<PlanWindow> plan = [];
     private DateOnly timesDay;
-    private bool dirty, saving;
+    private bool dirty, saving, extra;
 
     public UsageLedger(DataFolders folders, IClock clock)
     {
@@ -125,7 +125,7 @@ public sealed class UsageLedger
         return (some.Sum(d => d.Requests), some.Sum(d => d.Dollars));
     }
 
-    /// <summary>One sentence: "Today: 14 requests, 0.9 s to the first word, about $0.04 at API prices (your plan is not billed)."</summary>
+    /// <summary>One sentence: "Today: 14 requests, 0.9 s to the first word, about $0.04 at API prices. Your plan is not billed this."</summary>
     public string Summary()
     {
         var day = Today;
@@ -133,7 +133,8 @@ public sealed class UsageLedger
         var timed = day.Lines.Where(l => l.FirstTextMs > 0).ToList();
         var first = timed.Count == 0 ? "" : string.Create(CultureInfo.InvariantCulture, $" {timed.Sum(l => l.FirstTextMs * l.Turns) / timed.Sum(l => l.Turns) / 1000:0.0} s to the first word,");
         var money = day.Dollars < 0.01 ? "less than $0.01" : string.Create(CultureInfo.InvariantCulture, $"about ${day.Dollars:0.00}");
-        return $"Today: {day.Requests} request{(day.Requests == 1 ? "" : "s")},{first} {money} at API prices (your plan is not billed).";
+        var billed = PaysExtra ? "Your plan is used up, so Claude bills this as extra usage." : "Your plan is not billed this.";
+        return $"Today: {day.Requests} request{(day.Requests == 1 ? "" : "s")},{first} {money} at API prices. {billed}";
     }
 
     /// <summary>The plan's own windows as of the newest turn; empty until the first one, or when Claude does not tell.</summary>
@@ -147,10 +148,17 @@ public sealed class UsageLedger
 
     internal bool PlanNearlyUsed(double from) => Plan.Any(w => w.Kind is "five_hour" or "seven_day" && w.Used >= from);
 
-    internal void NotePlan(IReadOnlyList<PlanWindow> windows)
+    /// <summary>The plan is used up and Claude bills extra usage, which the owner has turned on there, with real money. Cue then stays on the quick model.</summary>
+    public bool PaysExtra { get { lock (gate) return extra; } }
+
+    internal void NotePlan(IReadOnlyList<PlanWindow> windows, bool paysExtra = false)
     {
-        if (windows.Count == 0) return;
-        lock (gate) { if (plan.SequenceEqual(windows)) return; plan = windows; }
+        lock (gate)
+        {
+            if (windows.Count == 0) windows = plan;
+            if (extra == paysExtra && plan.SequenceEqual(windows)) return;
+            (plan, extra) = (windows, paysExtra);
+        }
         Raise();
     }
 

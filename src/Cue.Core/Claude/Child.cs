@@ -18,7 +18,7 @@ internal interface IChild : IDisposable
 }
 
 /// <summary>How to start one claude process. Two processes with the same Kind are interchangeable; with the same PromptFile too, they are equal.</summary>
-internal sealed record LaunchSpec(string Exe, Tier Tier, string Model, string Effort, bool Web, string PromptFile, string Folder)
+internal sealed record LaunchSpec(string Exe, Tier Tier, string Model, string Effort, bool Web, string PromptFile, string RulesFile, string Folder)
 {
     public (string, string, bool) Kind => (Model, Effort, Web);
 
@@ -26,7 +26,7 @@ internal sealed record LaunchSpec(string Exe, Tier Tier, string Model, string Ef
     /// Denies everything that could touch the PC. The tools list already leaves these out, but Claude Code's own @file mentions
     /// only listen to rules.
     /// </summary>
-    private const string Rules = """{"permissions":{"deny":["Read","Glob","Grep","Edit","Write","Bash","PowerShell"]}}""";
+    public const string Rules = """{"permissions":{"deny":["Read","Glob","Grep","Edit","Write","Bash","PowerShell"]}}""";
 
     public IReadOnlyList<string> Arguments
     {
@@ -41,7 +41,7 @@ internal sealed record LaunchSpec(string Exe, Tier Tier, string Model, string Ef
             ];
             if (Web) list.AddRange(["--allowedTools", tools]);
             // Not --disable-slash-commands: "/clear" is what gives each request a clean conversation in the same warm process.
-            list.AddRange(["--strict-mcp-config", "--setting-sources", "", "--settings", Rules, "--no-session-persistence", "--system-prompt-file", PromptFile]);
+            list.AddRange(["--strict-mcp-config", "--setting-sources", "", "--settings", RulesFile, "--no-session-persistence", "--system-prompt-file", PromptFile]);
             return list;
         }
     }
@@ -87,16 +87,16 @@ internal sealed class RealChild : IChild
     public void Dispose() => process.Dispose();
 }
 
-/// <summary>The system prompt goes in a file: command lines have a length limit, and the file keeps quotes and line breaks exact.</summary>
-internal static class PromptFiles
+/// <summary>The system prompt and the rules go in files: command lines have a length limit, and some launchers spoil quotes in them.</summary>
+internal static class SmallFiles
 {
     private static readonly Lock Gate = new();
 
     /// <summary>One file per text, so a process that is starting never sees it change. Files unused for a week are removed.</summary>
-    public static string Write(string folder, string text)
+    public static string Write(string folder, string kind, string text)
     {
         var bytes = new UTF8Encoding(false).GetBytes(text);
-        var path = Path.Combine(folder, $"prompt-{Convert.ToHexStringLower(SHA256.HashData(bytes))[..16]}.txt");
+        var path = Path.Combine(folder, $"{kind}-{Convert.ToHexStringLower(SHA256.HashData(bytes))[..16]}.txt");
         lock (Gate)
         {
             if (File.Exists(path) && new FileInfo(path).Length == bytes.Length)
@@ -105,7 +105,7 @@ internal static class PromptFiles
                 return path;
             }
             Directory.CreateDirectory(folder);
-            foreach (var old in Directory.GetFiles(folder, "prompt-*"))
+            foreach (var old in Directory.GetFiles(folder, kind + "-*"))
             {
                 try { if (File.GetLastWriteTimeUtc(old) < DateTime.UtcNow.AddDays(-7)) File.Delete(old); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
