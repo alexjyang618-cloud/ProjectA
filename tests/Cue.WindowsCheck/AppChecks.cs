@@ -72,12 +72,13 @@ public static class AppChecks
             var exe = Path.Combine(to, "Cue.exe");
             static bool Marked(string file) { try { return File.ReadAllText(file + ":Zone.Identifier").Length > 0; } catch (IOException) { return false; } }
             var kept = Marked(Path.Combine(from, "Cue.exe")) && Marked(exe);
+            File.WriteAllText(Path.Combine(to, "unins000.exe"), "of the installer");
             File.WriteAllText(Path.Combine(from, "Cue.exe"), "two"); File.Delete(Path.Combine(from, "runtimes", "a.dll"));
             // The older Cue is still on its way out, or a virus scanner is looking.
             var held = File.Open(exe, FileMode.Open, FileAccess.Read, FileShare.Read);
             _ = Task.Delay(1500).ContinueWith(_ => held.Dispose(), TaskScheduler.Default);
             Place.Copy(from, to);
-            var whole = File.ReadAllText(exe) == "two" && !File.Exists(Path.Combine(to, "runtimes", "a.dll")) && !Directory.Exists(to + ".old") && !Directory.Exists(to + ".new");
+            var whole = File.ReadAllText(exe) == "two" && File.Exists(Path.Combine(to, "unins000.exe")) && !File.Exists(Path.Combine(to, "runtimes", "a.dll")) && !Directory.Exists(to + ".old") && !Directory.Exists(to + ".new");
             Place.Link(link, exe);
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
             string target = shell.CreateShortcut(link).TargetPath;

@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using Cue.App.Input;
+using Cue.App.Pc;
 using Cue.App.Screen;
 using Cue.Core;
 using FlaUI.Core.Definitions;
@@ -260,6 +261,7 @@ public static class ScreenInputChecks
         var ok = true;
         async Task Do(string want, Func<ScreenState, Step> plan)
         {
+            await Awake(hwnd);
             var state = await Eyes.LookAsync(false, default);
             var clock = Stopwatch.StartNew();
             var result = await Hands.DoAsync(plan(state), state, null, default);
@@ -545,6 +547,7 @@ public static class ScreenInputChecks
         var ok = true;
         async Task Do(string want, Func<ScreenState, Step> plan)
         {
+            await Awake(hwnd);
             var state = await Eyes.LookAsync(false, default);
             var clock = Stopwatch.StartNew();
             var result = await Hands.DoAsync(plan(state), state, null, default);
@@ -807,6 +810,7 @@ public static class ScreenInputChecks
             while (clock.ElapsedMilliseconds < 15_000 && !(await Eyes.LookAsync(false, default)).Controls.Any(c => c.Label == ready)) await Task.Delay(100);
             var waited = clock.ElapsedMilliseconds;
             await Eyes.SettleAsync(false, TimeSpan.FromSeconds(2), default);
+            await Awake(hwnd);
             return await check(hwnd, waited);
         }
         catch (Exception e) when (e is not OperationCanceledException) { return (false, $"{e.GetType().Name}: {e.Message} {e.StackTrace?.Split('\n').FirstOrDefault(l => l.Contains("ScreenInputChecks"))?.Trim()}"); }
@@ -868,9 +872,21 @@ public static class ScreenInputChecks
 
     private static async Task<string> TitleUntil(nint hwnd, string want)
     {
+        // Five seconds in which the program answers. One that Windows itself calls hung has not had its chance yet.
         var clock = Stopwatch.StartNew();
-        while (clock.ElapsedMilliseconds < 5000 && !TitleOf(hwnd).Contains(want, StringComparison.Ordinal)) await Task.Delay(40);
+        for (var answered = 0; answered < 5000 && clock.ElapsedMilliseconds < 40_000 && !TitleOf(hwnd).Contains(want, StringComparison.Ordinal); await Task.Delay(40))
+            if (!PcNative.IsHungAppWindow(hwnd)) answered += 40;
         return TitleOf(hwnd);
+    }
+
+    /// <summary>
+    /// Waits while the program stands still. A browser on a busy server does that for seconds at a time. What Cue makes of a program
+    /// that hangs has a check of its own (<see cref="HungApp"/>); the others are about programs that work.
+    /// </summary>
+    private static async Task Awake(nint hwnd)
+    {
+        var clock = Stopwatch.StartNew();
+        for (var calm = 0; calm < 3 && clock.ElapsedMilliseconds < 30_000; await Task.Delay(50)) calm = PcNative.IsHungAppWindow(hwnd) ? 0 : calm + 1;
     }
 
     /// <summary>The editor's text through a second UI Automation client, read again until it matches or two seconds pass.</summary>

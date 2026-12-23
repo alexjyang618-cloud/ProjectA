@@ -1,8 +1,9 @@
 name: Windows
 # Private repositories pay Windows minutes double, so this runs only when code changes, and a newer push stops the older run.
+# On main, a run that passes ends in a new version on the releases page.
 on:
   push:
-    paths: [".github/workflows/windows.yml", "src/**", "tests/**", "*.props", "global.json"]
+    paths: [".github/workflows/windows.yml", "src/**", "tests/**", "setup/**", "*.props", "global.json"]
   workflow_dispatch:
 concurrency:
   group: windows-${{ github.ref }}
@@ -33,6 +34,12 @@ jobs:
           path: ~/.nuget/packages
           key: nuget-${{ hashFiles('**/*.csproj') }}
           restore-keys: nuget-
+      - name: Version
+        # "0.2" from Directory.Build.props, then the number of this run: it only ever grows.
+        run: |
+          $version = ([xml](Get-Content Directory.Build.props)).Project.PropertyGroup.Version -replace '\d+$', $env:GITHUB_RUN_NUMBER
+          "VERSION=$version" >> $env:GITHUB_ENV
+          $version
       - name: Build
         run: dotnet build Cue.slnx -c Release
       - name: Core tests
@@ -41,7 +48,7 @@ jobs:
       - name: Publish Cue
         # Also after a failed unit test: the run stays red, and the desktop checks still say what they found.
         if: ${{ !cancelled() }}
-        run: dotnet publish src/Cue.App -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -o out/Cue
+        run: dotnet publish src/Cue.App -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:Version=$env:VERSION -o out/Cue
       - name: Speech model cache
         if: ${{ !cancelled() }}
         uses: actions/cache@v4
@@ -67,9 +74,41 @@ jobs:
           (New-Object -ComObject Shell.Application).MinimizeAll()
           dotnet run --project tests/Cue.WindowsCheck -c Release -r win-x64 --no-self-contained -- --out out/check --only "${{ matrix.only }}" --skip "${{ matrix.skip }}"
           exit $LASTEXITCODE
+      # After the checks: the installer starts Cue, and that would hold the keys and the microphone they need.
+      - name: Installer
+        if: ${{ !cancelled() && matrix.part == 'apps' }}
+        run: setup/build.ps1 -Version $env:VERSION -Files out/Cue -Out out/setup
+      - name: Installer, used as an owner would
+        if: ${{ !cancelled() && matrix.part == 'apps' }}
+        timeout-minutes: 10
+        run: setup/check.ps1 -Setup out/setup/CueSetup.exe -Version $env:VERSION -Loose out/Cue
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "check-${{ matrix.part }}", path: out/check, retention-days: 7 }
       - uses: actions/upload-artifact@v4
         if: always() && matrix.part == 'apps'
-        with: { name: Cue-win-x64, path: out/Cue, retention-days: 30 }
+        with: { name: CueSetup, path: out/setup, retention-days: 30 }
+
+  release:
+    # Only from main, and only when both desktops passed. It takes the very file that was tried above.
+    if: github.ref == 'refs/heads/main'
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: CueSetup }
+      - name: New version on the releases page
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HOW: |
+            **To install or update:** download `CueSetup.exe` below and open it. Your scenes and settings stay.
+            Windows may warn about an unknown publisher, because Cue is not signed: choose **More info**, then **Run anyway**.
+        run: |
+          version=$(cat version.txt)
+          # A run that is started again has made its release already.
+          if gh release view "v$version" > /dev/null 2>&1; then echo "v$version is there already"; exit 0; fi
+          gh release create "v$version" CueSetup.exe --target "$GITHUB_SHA" --title "Cue $version" --notes "$HOW" --generate-notes
