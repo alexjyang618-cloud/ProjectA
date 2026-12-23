@@ -8,6 +8,8 @@ public interface ISceneRunner
     Task<StepResult> OpenAsync(string name, CancellationToken ct);
     Task<StepResult> SaveAsync(string name, CancellationToken ct);
     Task<StepResult> WrapAsync(string name, CancellationToken ct);
+    /// <param name="close">The owner said "close" and yes to it: the scene's own windows are asked to close, not only minimised.</param>
+    Task<StepResult> WrapAsync(string name, bool close, CancellationToken ct) => WrapAsync(name, ct);
     Task<StepResult> DeleteAsync(string name, CancellationToken ct);
     void Stage(string name);
     void Put(Step.Put put);

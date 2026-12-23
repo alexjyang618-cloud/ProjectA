@@ -209,18 +209,17 @@ public sealed class SceneDirectorTests : IDisposable
     {
         Thesis();
         using var d = Director();
-        d.CloseOnWrap = true;
         await d.OpenAsync("thesis", None);
         var other = Make.App("Steam", "steam.exe", min: true);
         host.Desktop = [Make.Word(), other];
-        await d.WrapAsync("", None);
+        Assert.Equal("closed the scene \"Thesis\"", (await d.WrapAsync("", true, None)).Fact);
         var clear = host.Cleared.Last();
         Assert.True(clear.Close);
         Assert.Equal([other], clear.Keep);
         // When the desktop could not be read, nothing is closed.
         await d.OpenAsync("thesis", None);
         host.OnCapture = _ => throw new InvalidOperationException();
-        await d.WrapAsync("", None);
+        await d.WrapAsync("", true, None);
         Assert.False(host.Cleared.Last().Close);
         Assert.Single(store.Get("Thesis")!.Items);
     }

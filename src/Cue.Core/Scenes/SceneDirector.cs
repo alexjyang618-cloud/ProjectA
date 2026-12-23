@@ -61,8 +61,6 @@ public sealed partial class SceneDirector(SceneStore store, ISceneHost host, ISt
     }
 
     internal Limits Within { get; init; } = new();
-    /// <summary>Close the windows at "that's a wrap" instead of minimising them. Windows with unsaved work still ask.</summary>
-    public bool CloseOnWrap { get; set; }
     internal void TickNow() => Here()?.Tick(clock.Now);
     /// <summary>The newest work that goes on after an answer (Claude's note). Tests wait for it.</summary>
     internal Task Background { get; private set; } = Task.CompletedTask;
@@ -225,7 +223,10 @@ public sealed partial class SceneDirector(SceneStore store, ISceneHost host, ISt
 
     public const string NoScene = "No scene is open. To keep this desktop as one, say \"save this as\" and a name.";
 
-    public Task<StepResult> WrapAsync(string name, CancellationToken ct)
+    public Task<StepResult> WrapAsync(string name, CancellationToken ct) => WrapAsync(name, false, ct);
+
+    /// <param name="close">Close the scene's windows instead of minimising them. Windows with unsaved work still ask.</param>
+    public Task<StepResult> WrapAsync(string name, bool close, CancellationToken ct)
     {
         Scene? scene;
         if (name.Trim().Length == 0)
@@ -250,12 +251,12 @@ public sealed partial class SceneDirector(SceneStore store, ISceneHost host, ISt
             if (here is not null) Enter(null);
             // Closing is only for the scene's own windows. Minimising can take everything: that is what a clean desktop is.
             // Without a list of what is whose, nothing is closed.
-            var close = CloseOnWrap && seen is not null;
-            await Guard(() => host.ClearAsync(close ? others : [], close, ct), Within.Clear, "clear", ct);
+            var closing = close && seen is not null;
+            await Guard(() => host.ClearAsync(closing ? others : [], closing, ct), Within.Clear, "clear", ct);
             BriefLater(saved, note);
             Log.Info("scenes", $"wrapped, {saved.Items.Count} parts");
             var spent = note.ThisTime < TimeSpan.FromMinutes(1) ? "" : $" after {LeftOff.Span(note.ThisTime)}";
-            return StepResult.Did($"put away the scene \"{Titles.Short(scene.Name)}\"{spent}");
+            return StepResult.Did($"{(closing ? "closed" : "put away")} the scene \"{Titles.Short(scene.Name)}\"{spent}");
         }, ct);
     }
 

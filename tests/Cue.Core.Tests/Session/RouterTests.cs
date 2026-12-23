@@ -436,6 +436,8 @@ public class RouterTests
         Assert.Null(One("wrap this up"));
         Assert.Equal(new Step.Scene(SceneAct.Wrap, "Thesis"), One("wrap up my thesis"));
         Assert.Null(One("wrap up the email"));
+        Assert.Equal(new Step.Scene(SceneAct.Wrap, "Thesis"), One("close my thesis scene"));
+        Assert.Equal(new Step.Say(SceneDirector.NoScene), One("close the scene"));
         scenes.Current = "Thesis";
         Assert.Equal(new Step.Scene(SceneAct.Wrap, "Thesis"), One("Okay, that's a wrap for today"));
         Assert.Equal(new Step.Scene(SceneAct.Wrap, "Thesis"), One("And that's a wrap!"));

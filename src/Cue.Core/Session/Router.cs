@@ -195,7 +195,8 @@ public sealed partial class Router
         });
         When("((and )?(that's|that is|thats|it's|its) a wrap|wrap up (this |the )?scene)( for (today|tonight|this))?", (_, _) => scenes!.Current is { } c ? new Step.Scene(SceneAct.Wrap, c) : new Step.Say(SceneDirector.NoScene));
         When("wrap (it|this) up( for (today|tonight))?", (_, _) => scenes!.Current is { } c ? new Step.Scene(SceneAct.Wrap, c) : null);
-        When("(wrap up|put away) (the |my )?(?<s>.+?)( scene)?", (m, _) => Named(m.Groups["s"].Value) is { } name ? new Step.Scene(SceneAct.Wrap, name) : null);
+        When("(close|quit|exit) (this|the|my) scene", (_, _) => scenes!.Current is { } c ? new Step.Scene(SceneAct.Wrap, c) : new Step.Say(SceneDirector.NoScene));
+        When("(wrap up|put away) (the |my )?(?<s>.+?)( scene)?|(close|quit|exit) (the |my )?(?<s>.+?) scene", (m, _) => Named(m.Groups["s"].Value) is { } name ? new Step.Scene(SceneAct.Wrap, name) : null);
         When("(what|which) scenes (do i have|are there|have i got|did i save)|(list|show)( me)? (all )?(my |the )?scenes|what are my scenes", (_, _) =>
         {
             if (scenes!.Names is not { Count: > 0 } names) return new Step.Say("You have no scenes yet. Arrange your windows, then say: save this as deep work.");

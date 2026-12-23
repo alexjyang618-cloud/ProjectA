@@ -188,6 +188,7 @@ internal sealed class FakeScenes : ISceneRunner
     public Task<StepResult> OpenAsync(string name, CancellationToken ct) => Call("open " + name);
     public Task<StepResult> SaveAsync(string name, CancellationToken ct) => Call("save " + name);
     public Task<StepResult> WrapAsync(string name, CancellationToken ct) => Call("wrap " + name);
+    public Task<StepResult> WrapAsync(string name, bool close, CancellationToken ct) => Call((close ? "close " : "wrap ") + name);
     public Task<StepResult> DeleteAsync(string name, CancellationToken ct) => Call("delete " + name);
     public void Stage(string name) => Calls.Enqueue("stage " + name);
     public void Put(Step.Put put) => Calls.Enqueue("put " + put.What);

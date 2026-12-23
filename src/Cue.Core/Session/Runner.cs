@@ -723,7 +723,8 @@ internal sealed class Runner(Tools tools, IRunHost host)
                         SceneAct.List => new StepResult(true, "listed the scenes", scenes.Names.Count == 0 ? "there are no saved scenes" : scenes.RecallAll() is { Length: > 0 } notes ? notes : string.Join("\n", scenes.Names)),
                         SceneAct.Open => await LimitedAsync(ct => scenes.OpenAsync(name, ct), limit).ConfigureAwait(false),
                         SceneAct.Save => await LimitedAsync(ct => scenes.SaveAsync(name, ct), limit).ConfigureAwait(false),
-                        SceneAct.Wrap => await LimitedAsync(ct => scenes.WrapAsync(name, ct), limit).ConfigureAwait(false),
+                        // Asked and answered with yes by now.
+                        SceneAct.Wrap => await LimitedAsync(ct => scenes.WrapAsync(name, Language.Safety.MeansClose(run.OwnersWords), ct), limit).ConfigureAwait(false),
                         _ => await LimitedAsync(ct => scenes.DeleteAsync(name, ct), limit).ConfigureAwait(false),
                     };
                 default: return StepResult.Miss("that is not a scene step");

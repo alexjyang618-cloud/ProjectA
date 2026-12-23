@@ -742,6 +742,21 @@ public class RunnerTests
     }
 
     [Fact]
+    public async Task Close_a_scene_closes_it_after_a_yes()
+    {
+        using var rig = new Rig();
+        rig.Safety.Rule = (step, seen, request) => new Cue.Core.Language.Safety().Check(step, seen, null, request, new Settings());
+        rig.Stage.Yes.SetResult(true);
+        await rig.Ask("close my thesis scene");
+        Assert.Equal("Wrap up “Thesis” and close its windows?", rig.Stage.Questions.Single());
+        Assert.Equal("close Thesis", rig.Scenes.Calls.Single());
+        rig.Scenes.Current = "Thesis";
+        await rig.Ask("that's a wrap");
+        Assert.Equal("wrap Thesis", rig.Scenes.Calls.Last());
+        Assert.Single(rig.Stage.Questions);
+    }
+
+    [Fact]
     public async Task Where_the_owner_left_off_is_answered_without_claude()
     {
         using var rig = new Rig();
