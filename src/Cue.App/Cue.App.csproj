@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Ui/Assets/cue.ico</ApplicationIcon>
+    <RootNamespace>Cue.App</RootNamespace>
+    <AssemblyName>Cue</AssemblyName>
+    <StartupObject>Cue.App.Program</StartupObject>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- With it, a busy loop stood still for 1.5 s the first time it ran hot (measured). -->
+    <TieredPGO>false</TieredPGO>
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- WPF and WinForms share type names. WPF wins; WinForms is only for the tray icon and is named in full. -->
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+    <Using Include="System.IO" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FlaUI.UIA3" Version="5.0.0" />
+    <PackageReference Include="NAudio.Wasapi" Version="3.4.0" />
+    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.4" />
+    <PackageReference Include="SharpCompress" Version="1.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Cue.WindowsCheck" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Cue.Core/Cue.Core.csproj" />
+  </ItemGroup>
+</Project>

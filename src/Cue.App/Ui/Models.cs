@@ -1,0 +1,117 @@
+using Cue.Core;
+
+namespace Cue.App.Ui;
+
+// What the settings and welcome windows need from the rest of Cue. The integrator implements these over Voice, Claude,
+// Session and Scenes. The windows call every method from the UI thread; anything slow is a Task and must not block that
+// thread. Events may come from any thread. A method that can fail returns a sentence for the owner, or null when it went well.
+
+/// <summary>One entry of a list to pick from. Id is what is saved ("" for the Windows default), Name is what is shown.</summary>
+public sealed record Choice(string Id, string Name);
+
+/// <summary>The microphone, for a level meter. Both windows use it.</summary>
+public interface IMicrophoneModel
+{
+    /// <summary>Microphones there are now, without the "Windows default" entry; the window adds that itself.</summary>
+    Task<IReadOnlyList<Choice>> MicrophonesAsync();
+    /// <summary>Starts sending <see cref="Level"/> from this microphone (null: Windows default), instead of any before.
+    /// Called when the page with the meter is shown or another microphone is picked. Null when it works, else why not.</summary>
+    Task<string?> StartMeterAsync(string? microphone);
+    /// <summary>The page is gone. Must let the microphone go, so Windows' own microphone sign goes out.</summary>
+    void StopMeter();
+    /// <summary>0 to 1, about 30 times a second while the meter runs.</summary>
+    event Action<double>? Level;
+}
+
+/// <summary>One day of use. Dollars are what the same use would cost at API prices; a plan is not billed them.</summary>
+public sealed record DayUse(DateOnly Day, int Requests, double Dollars);
+
+/// <summary>A scene as the list shows it. About is one short line, such as "5 things, opened 12 times, last on Friday".</summary>
+public sealed record SceneRow(string Name, string About, string Accent = "");
+
+/// <summary>What Cue remembers about the owner. Id is any text that finds it again.</summary>
+public sealed record FactRow(string Id, string Text);
+
+public interface ISettingsModel : IMicrophoneModel
+{
+    /// <summary>The settings in force.</summary>
+    Settings Settings { get; }
+    /// <summary>Applies a change at once and saves it (away from the UI thread). <see cref="Settings"/> has it when this returns.</summary>
+    void Change(Func<Settings, Settings> change);
+    /// <summary>Settings, Claude's state or use changed somewhere else; the window reads what it shows again.</summary>
+    event Action? Changed;
+
+    /// <summary>The talk key went down (true) or up (false), as the hotkey code sees it. Drives the live test.</summary>
+    event Action<bool>? TalkKey;
+    /// <summary>Why a key does not work ("Another program uses Ctrl+Alt+Space."), or null.</summary>
+    string? KeyProblem { get; }
+    /// <summary>While true the window records a new key: the talk key and the typed-box key must do nothing.</summary>
+    bool KeysPaused { set; }
+
+    /// <summary>Voices of this PC, best first. Id is what goes into Settings.Voice.</summary>
+    Task<IReadOnlyList<Choice>> VoicesAsync();
+    /// <summary>Speaks the text with a voice that is not saved yet. Interrupts itself.</summary>
+    void Preview(string voice, double speed, string text);
+
+    /// <summary>The last 7 days, oldest first, today last. Days without use may be left out.</summary>
+    Task<IReadOnlyList<DayUse>> UsageAsync();
+
+    Task<IReadOnlyList<SceneRow>> ScenesAsync();
+    void OpenScene(string name);
+    Task<string?> RenameSceneAsync(string from, string to);
+    Task<string?> DeleteSceneAsync(string name);
+
+    Task<IReadOnlyList<FactRow>> FactsAsync();
+    Task<string?> ForgetAsync(string id);
+
+    /// <summary>Turns starting with Windows on or off in Windows itself, and in the settings. Null when it worked, else why not.</summary>
+    Task<string?> StartWithWindowsAsync(bool on);
+
+    BrainHealth Claude { get; }
+    /// <summary>Looks at Claude Code again; <see cref="Changed"/> follows.</summary>
+    Task CheckClaudeAsync();
+    void OpenLogs();
+    string Version { get; }
+}
+
+/// <summary>How far the speech model is. Fraction is 0 to 1 while Busy, or null when only "working" is known.</summary>
+public sealed record SpeechSetup(bool Ready, bool Busy = false, double? Fraction = null, string Doing = "", string? Problem = null);
+
+public interface IWelcomeModel : IMicrophoneModel
+{
+    /// <summary>Claude, speech or the microphone changed; the window reads what it shows again. From any thread.</summary>
+    event Action? Changed;
+
+    BrainHealth Claude { get; }
+    Task CheckClaudeAsync();
+    /// <summary>The line to paste into PowerShell to install Claude Code.</summary>
+    string InstallCommand { get; }
+    /// <summary>Opens a terminal in which the owner signs in to Claude Code. Null when it opened, else what to do instead.</summary>
+    Task<string?> OpenSignInAsync();
+
+    /// <summary>The microphone in use (null: Windows default), and choosing another.</summary>
+    string? Microphone { get; set; }
+    void OpenMicrophonePrivacy();
+
+    SpeechSetup Speech { get; }
+    /// <summary>For example "482 MB".</summary>
+    string SpeechSize { get; }
+    /// <summary>Starts the download and setup, or goes on with one that stopped. Progress comes through <see cref="Speech"/>.</summary>
+    void SetUpSpeech();
+    void CancelSpeech();
+
+    /// <summary>The talk key as a person says it, such as "right Ctrl".</summary>
+    string TalkKeyName { get; }
+    /// <summary>The other talk keys, such as "The Copilot key and Ctrl+Windows work too.", or empty.</summary>
+    string MoreTalkKeys { get; }
+    /// <summary>The first page of the last step is shown: from now on the real talk key works, with the real stage.</summary>
+    void BeginTryOut();
+    /// <summary>The final words of a request the owner spoke during the try-out.</summary>
+    event Action<string>? Heard;
+
+    /// <summary>The owner is done (or closed the window). Saves Settings.Onboarded when true.</summary>
+    void Finish(bool completed);
+}
+
+/// <summary>What the tray menu shows. Problem is a sentence such as "Claude Code is signed out", or null. Waiting: the keys do nothing before the last page of the welcome window.</summary>
+public sealed record TrayState(IReadOnlyList<string> Scenes, string UsageToday, bool Paused = false, string? Problem = null, string TalkKey = "right Ctrl", string TypeKey = "Ctrl+Alt+Space", bool Waiting = false);

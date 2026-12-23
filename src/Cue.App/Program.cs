@@ -1,0 +1,79 @@
+using System.Windows;
+using System.Windows.Threading;
+using Cue.App.Start;
+using Cue.Core;
+
+namespace Cue.App;
+
+/// <summary>
+/// The start. One Cue runs at a time: starting it again asks the running one to open its typing box, so a pinned icon is
+/// one more way in. "--startup" starts it quietly, "--quit" ends the running one, "--data DIR" keeps everything in DIR.
+/// </summary>
+internal static class Program
+{
+    private const string Single = @"Local\Cue.OneAtATime", Knock = @"Local\Cue.Knock", Leave = @"Local\Cue.Leave";
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        if (args is ["--outline", var program, var file]) return Outline.Write(program, file);
+        var quiet = args.Contains(Autostart.Switch);
+        using var one = new Mutex(false, Single);
+        using var knock = new EventWaitHandle(false, EventResetMode.AutoReset, Knock);
+        using var leave = new EventWaitHandle(false, EventResetMode.AutoReset, Leave);
+        var first = Take(one, TimeSpan.Zero);
+        if (args.Contains("--quit"))
+        {
+            if (first) { one.ReleaseMutex(); return 0; }
+            leave.Set();
+            // The caller may want to replace the files, so it waits until the other Cue is gone.
+            if (Take(one, TimeSpan.FromSeconds(10))) { one.ReleaseMutex(); return 0; }
+            return 1;
+        }
+        // Started from a fresh download while an older Cue runs: that is an update.
+        if (!first && Place.Temporary && !args.Contains("--data")) { leave.Set(); first = Take(one, TimeSpan.FromSeconds(10)); }
+        if (!first) { if (!quiet) knock.Set(); return 0; }
+        // An old wish to leave is not for this Cue.
+        leave.Reset(); knock.Reset();
+
+        var folders = Array.IndexOf(args, "--data") is >= 0 and var i && i + 1 < args.Length
+            ? new DataFolders(Path.Combine(Path.GetFullPath(args[i + 1]), "roaming"), Path.Combine(Path.GetFullPath(args[i + 1]), "local")) : DataFolders.Default;
+        using var log = new LogFile(folders.Logs);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => { if (e.ExceptionObject is Exception x) Log.Error("crash", x); log.Dispose(); };
+        TaskScheduler.UnobservedTaskException += (_, e) => { Log.Error("task", e.Exception.InnerException ?? e.Exception); e.SetObserved(); };
+        try
+        {
+            // Programs that Cue opens may inherit this folder and hold on to it. Cue's own could then not be replaced by an update.
+            if (Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) is { Length: > 0 } profile) Environment.CurrentDirectory = profile;
+            // Set first: everything made on this thread afterwards posts its events here.
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            // One broken window must not end a Cue that is in the middle of something.
+            app.DispatcherUnhandledException += (_, e) => { Log.Error("window", e.Exception); e.Handled = true; };
+            using var cue = new CueApp(app.Dispatcher, folders, log, quiet);
+            cue.Quit += app.Shutdown;
+            var waits = new[]
+            {
+                ThreadPool.RegisterWaitForSingleObject(knock, (_, _) => app.Dispatcher.BeginInvoke(cue.Knocked), null, -1, false),
+                ThreadPool.RegisterWaitForSingleObject(leave, (_, _) => app.Dispatcher.BeginInvoke(app.Shutdown), null, -1, false),
+            };
+            app.SessionEnding += (_, _) => cue.Flush();
+            app.Run();
+            foreach (var w in waits) w.Unregister(null);
+        }
+        catch (Exception e)
+        {
+            Log.Error("start", e);
+            MessageBox.Show($"Cue could not start: {e.Message}\n\nThe log is in {log.Folder}.", "Cue", MessageBoxButton.OK, MessageBoxImage.Error);
+            return 1;
+        }
+        finally { one.ReleaseMutex(); }
+        return 0;
+    }
+
+    /// <summary>Also when the last owner of the mutex crashed: then it is free, and Windows says so with an exception.</summary>
+    private static bool Take(Mutex m, TimeSpan wait)
+    {
+        try { return m.WaitOne(wait); } catch (AbandonedMutexException) { return true; }
+    }
+}

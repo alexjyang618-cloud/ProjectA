@@ -1,0 +1,747 @@
+// Adapted from OsmoDive (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Cue.Core.Language;
+
+/// <summary>
+/// The rules in code. Whoever writes a web page or a mail can try to talk Claude into something; nothing here depends on
+/// what Claude thinks of it. Refuse is final. Ask becomes Allow when the owner switched questions off.
+/// <para>
+/// Call it for every step right before it runs, in order, from one place: it remembers what was typed for this request, because the
+/// screen a step was planned from does not show that yet. So "Send" can show the exact text, and a command typed in pieces is read whole.
+/// </para>
+/// </summary>
+public sealed partial class Safety : ISafety
+{
+    private readonly Lock gate = new();
+    private string request = "";
+    private ScreenState? last;
+    private DateTime at;
+    /// <summary>The control the keyboard is in after the steps so far. Unknown after a Tab or a click on something else.</summary>
+    private int? focus;
+    private bool focusLost, copied, replacing;
+    /// <summary>Rows and boxes clicked since the last look: they are what a Delete now means, not what was chosen before.</summary>
+    private readonly List<Control> picked = [];
+    /// <summary>Where a shortcut put the keyboard: Ctrl+L in the address bar, the Windows key in Start, F12 in the console.</summary>
+    private Place? moved;
+    /// <summary>Over: it replaced what the field held. Into: the name of that field.</summary>
+    private readonly List<(int? N, string Text, ScreenState Seen, bool Over, string Into)> typed = [];
+    private readonly Given given = new();
+    /// <summary>What is in the browser's address bar after the steps so far, whether it came by way of the clipboard, and where Ctrl+C was pressed.</summary>
+    private string bar = "", copiedAt = "";
+    private bool pasted;
+    /// <summary>What Cue put on the clipboard itself, when that is known.</summary>
+    private string? board;
+    /// <summary>Tab was pressed: any control may have the keyboard now.</summary>
+    private bool tabbed;
+    /// <summary>Keys such as the up arrow have changed the line in a terminal since it was typed.</summary>
+    private bool muddled;
+    /// <summary>A message went out: what is typed from now on belongs to the next one.</summary>
+    private bool sent;
+    /// <summary>The last step was asked about: what kind of thing it was, and on which screen. The runner goes on only after a yes.</summary>
+    private (Risk Risk, ScreenState On)? asked;
+    private Risk asking;
+    /// <summary>Unknown pages that the owner has agreed to give text to, for this request.</summary>
+    private readonly HashSet<string> handed = [];
+
+    public void Begin() { lock (gate) Reset(); }
+
+    private void Reset()
+    {
+        typed.Clear(); given.Clear(); handed.Clear(); picked.Clear();
+        request = bar = copiedAt = ""; last = null; asked = null; board = null; tabbed = copied = pasted = sent = muddled = false;
+    }
+
+    public string? Showing(ScreenState seen)
+    {
+        if (Surface.Vault(seen)) return $"{Name(seen)} keeps passwords, so its content is not shown to you";
+        lock (gate) given.Add(seen);
+        return null;
+    }
+
+    public void Gave(string text, bool facts = false) { lock (gate) given.Add(text, facts); }
+
+    public bool NeedsText(Step step, ScreenState seen)
+    {
+        if (seen.Text is not null || seen.Blocked || Surface.Vault(seen)) return false;
+        var asks = Dialogs.Asks(seen);
+        switch (step)
+        {
+            case Step.Click { Kind: not ClickKind.Right } c when seen.Find(c.N) is { IsField: false } at:
+                return Unclear(at.Label.Length > 0 ? at.Label : c.Label ?? "", at.Role) || asks && at.Role == "button" || c.Kind == ClickKind.Double && Listed(at);
+            case Step.Point p: return asks || Unclear(p.Name, "button");
+            case Step.Key k when KeyNames.Combine(k.Keys) is { } keys && (keys[^1] is "enter" or "space" || Letter(keys) is not null):
+                Control? focused;
+                lock (gate) focused = Same(seen, last) ? Focused(seen) : seen.Controls.FirstOrDefault(c => c.Focused);
+                return focused is not { IsField: true } && (asks || focused is not null && (Unclear(focused.Label, focused.Role) || Listed(focused)));
+            default: return false;
+        }
+
+        bool Unclear(string label, string role) => Dialogs.Vague(label) || Dialogs.Off(label) || RiskyWords.Of(label, role).Risk is var risk and not Risk.None && (risk == Risk.Grant || risk == asked?.Risk);
+        bool Listed(Control c) => Surface.Explorer(seen) && c.Role is "listitem" or "row";
+    }
+
+    public Verdict Check(Step step, ScreenState seen, Picture? picture, string request, Settings settings)
+    {
+        lock (gate)
+        {
+            // The owner's answer to a question is added to the words of the same request.
+            var same = request == this.request || this.request.Length == 0 || request.StartsWith(this.request + "\n", StringComparison.Ordinal);
+            if (!same || step is Step.Done) Reset();
+            if (DateTime.UtcNow - at > TimeSpan.FromMinutes(3)) { typed.Clear(); copied = false; last = null; }
+            this.request = request;
+            at = DateTime.UtcNow;
+            if (!Same(seen, last)) { focus = null; focusLost = replacing = tabbed = false; moved = null; picked.Clear(); }
+            last = seen;
+            if (!Surface.Vault(seen)) given.Add(seen);
+            asking = Risk.None;
+            var verdict = Rule(step, seen, picture, settings);
+            if (verdict.Ruling != Ruling.Refuse) Remember(step, seen);
+            if (step is Step.Click or Step.Point or Step.Key or Step.Drag or Step.Open or Step.Go or Step.Web or Step.Run) asked = verdict.Ruling == Ruling.Ask ? (asking, seen) : null;
+            return verdict.Ruling == Ruling.Ask && !settings.AskFirst ? Verdict.Allow : verdict;
+        }
+    }
+
+    /// <summary>One read of the window, perhaps with its text added later.</summary>
+    private static bool Same(ScreenState a, ScreenState? b) => ReferenceEquals(a, b) || b is not null && a.Controls.Count > 0 && ReferenceEquals(a.Controls, b.Controls);
+
+    private static Verdict Refuse(string why, string? detail = null) => new(Ruling.Refuse, why, detail);
+    private static Verdict Ask(string what, string? detail = null) => new(Ruling.Ask, what, detail);
+
+    private Verdict Rule(Step step, ScreenState seen, Picture? picture, Settings settings)
+    {
+        if (seen.Blocked && step is Step.Click or Step.Type or Step.Key or Step.Scroll or Step.Drag or Step.Point or Step.Write)
+            return Refuse($"{Name(seen)} runs as administrator, so Windows doesn't let me use it. Please do that part yourself.");
+        switch (step)
+        {
+            case Step.Click c: return Click(c.N, c.Label, c.Kind, seen);
+            case Step.Point p: return Point(p, seen, picture);
+            case Step.Type t: return Type(t.N, t.Text, seen);
+            case Step.Write w: return Type(null, w.Text, seen, block: true);
+            case Step.Key k: return Key(k, seen);
+            case Step.Drag d: return Drag(d, seen);
+            case Step.See or Step.Read when Surface.Vault(seen): return Refuse("I don't look into apps that keep passwords.");
+            case Step.See when !settings.Pictures: return Refuse("Pictures of the screen are switched off in Cue's settings.");
+
+            case Step.Open o: return OpenRules.Check(o.What, given, request);
+            case Step.Go g: return AddressRules.Check(g.Url, given, request);
+            case Step.Web w: return AddressRules.CheckSearch(w.Site, w.Query, given, request);
+            case Step.Search s: return AddressRules.CheckSearch("the web", s.Words, given, request);
+            case Step.Put { Kind: PutKind.Url } p: return AddressRules.Check(p.What, given, request);
+            case Step.Put { Kind: PutKind.Web } p: return AddressRules.CheckSearch(p.What, p.Query ?? "", given, request);
+            case Step.Put { Kind: PutKind.App or PutKind.File } p: return OpenRules.Check(p.What, given, request);
+
+            case Step.Close c: return seen.Windows.FirstOrDefault(w => w.N == c.Window) is { } window && Unsaved(window.Title) ? CloseUnsaved(window.Title) : Verdict.Allow;
+            case Step.Run r: return Run(r.Command);
+            case Step.System { What: "emptybin" }: return Ask("Empty the Recycle Bin? Everything in it is gone for good.");
+            case Step.Scene { Act: SceneAct.Delete } s: return Ask($"Delete the scene “{Clean.Line(s.Name, 60)}”? The windows and files stay.");
+            // Wrapping up only minimises, unless the owner says "close". What looks unsaved is named; each of those windows asks for itself too.
+            case Step.Scene { Act: SceneAct.Wrap } s when MeansClose(request):
+                return Ask($"Wrap up {(s.Name.Length > 0 ? $"“{Shown(s.Name)}”" : "this scene")} and close its windows?", seen.Windows.Where(w => Unsaved(w.Title)).Select(w => Shown(w.Title)).ToList() is { Count: > 0 } open ? "This looks like it is not saved:\n" + string.Join('\n', open) : null);
+
+            case Step.Clipboard when !copied && !ClipboardWords().IsMatch(request): return Ask("Let Claude read what you copied last?");
+            case Step.Copy c when ShellRules.Refuse(c.Text) is not null: return Ask("Put this command on the clipboard? It could do harm when it is run.", Clean.Shown(c.Text));
+            // Facts come back in every later request, so nothing on a page may write one.
+            case Step.Remember r when AddressRules.SecretLike(r.Fact): return Refuse("That looks like a password or key, so I didn't keep it.");
+            case Step.Remember r when AddressRules.SaidShare(r.Fact, request) < 0.4: return Ask("Remember this about you?", Clean.Shown(r.Fact, 400));
+            case Step.Forget f when !ForgetWords().IsMatch(request): return Ask($"Forget what I know about “{Shown(f.About)}”?");
+            // It speaks up later, when nobody remembers where it came from.
+            case Step.Remind r when !RemindWords().IsMatch(request) && AddressRules.SaidShare(r.Label, request) < 0.4: return Ask($"Remind you of this at {r.At:HH:mm} on {r.At:MMMM d}?", Clean.Shown(r.Label, 400));
+            default: return Verdict.Allow;
+        }
+    }
+
+    // ---- mouse ----
+
+    private Verdict Click(int n, string? said, ClickKind kind, ScreenState seen)
+    {
+        if (seen.Find(n) is not { } c) return Refuse("What I wanted to click is not there any more.");
+        if (Surface.Vault(seen)) return Ask($"Click “{Shown(c.Label)}” in {Name(seen)}?");
+        // The right-click menu does nothing by itself.
+        if (kind == ClickKind.Right) return Verdict.Allow;
+        // One click in Explorer only selects. Everywhere else a program's name is a link or a finished download.
+        if ((kind == ClickKind.Double || !Surface.Explorer(seen)) && c.Role is not ("tab" or "textarea" or "field" or "search") && Program(c, seen) is { } program) return program;
+        if (Upload(c, kind, seen) is { } upload) return upload;
+        if (c.Role == "window button" && CloseName().IsMatch(RiskyWords.Fold(c.Label)) && Unsaved(seen.Title)) return CloseUnsaved(seen.Title);
+        if (seen.Title.StartsWith("Format ", StringComparison.OrdinalIgnoreCase) && Surface.Explorer(seen) && c.Role == "button" && RiskyWords.Fold(c.Label) == "start") return Ask("Format this drive? Everything on it is gone for good.", Title(seen));
+        var by = RiskyWords.Of(c.Label, c.Role, c.On);
+        // Claude named it too. When the two differ, the more careful reading counts.
+        if (by.Risk == Risk.None && said is { Length: > 0 }) by = RiskyWords.Of(said, "button") is { Risk: not (Risk.None or Risk.Grant or Risk.Share or Risk.Call) } other && c.Role is not ("row" or "listitem" or "treeitem" or "link" or "tab" or "checkbox" or "radio" or "switch") && !c.IsField ? other : by;
+        return Press(by, c, c.Label.Length > 0 ? c.Label : said ?? "", seen);
+    }
+
+    /// <summary>The question for a control that starts a program, or null.</summary>
+    private static Verdict? Program(Control c, ScreenState seen)
+    {
+        var beside = Surface.Explorer(seen) && c.Role is "listitem" or "row" ? Dialogs.Beside(c.Label, seen) : null;
+        if (OpenRules.Program(c.Label) || beside is not null && Dialogs.Starts(beside)) return Ask($"Open “{Shown(c.Label)}”? It is a program.", Join(beside is null ? "" : Clean.Line(beside, 120), Title(seen)));
+        if (beside is null && seen.Text is not null && Surface.Explorer(seen) && c.Role is "listitem" or "row" && seen.Title.StartsWith("Downloads", StringComparison.OrdinalIgnoreCase) && !c.Label.Contains('.'))
+            return Ask($"Open “{Shown(c.Label)}”? I can't see what kind of file it is.", Title(seen));
+        // "Open file" in the browser's list of downloads: the name stands beside it.
+        if (Surface.Browser(seen) && OpenIt().IsMatch(RiskyWords.Fold(c.Label)) && seen.Controls.FirstOrDefault(o => o.N != c.N && OpenRules.Program(o.Label)) is { } download)
+            return Ask($"{(RiskyWords.Fold(c.Label).StartsWith("keep", StringComparison.Ordinal) ? "Keep" : "Open")} “{Shown(download.Label)}”? It is a program.", $"{Shown(c.Label)}, in {Name(seen)}");
+        return null;
+    }
+
+    /// <summary>A file chosen in the Open box of a browser, a mail or a chat goes out, some pages take it at once.</summary>
+    private Verdict? Upload(Control c, ClickKind kind, ScreenState seen)
+    {
+        if (!Surface.Outgoing(seen) || Dialogs.Picker(seen) is not { } field) return null;
+        var file = kind == ClickKind.Double && c.Role is "listitem" or "row" ? c.Label : c.Role == "button" && Dialogs.Picks(c.Label) ? Value(field, seen) is { Length: > 0 } typed ? typed : Chosen(seen).FirstOrDefault() ?? "" : null;
+        return file is null ? null : Upload(file, seen);
+    }
+
+    private Verdict? Upload(string file, ScreenState seen)
+    {
+        var beside = Dialogs.Beside(file, seen);
+        var name = file.Trim().Trim('"').TrimEnd('\\', '/').Split('\\', '/')[^1];
+        // Opening a folder in that box gives nothing away.
+        if (beside is not null ? Dialogs.Folder(beside) : name.LastIndexOf('.') is <= 0) return null;
+        // "Attach my resume" and resume.pdf: that is the one that was meant.
+        if (HandOver().IsMatch(request) && RiskyWords.Fold(name).Split(' ').SkipLast(1).Any(w => w.Length > 2 && AddressRules.Words(request).Contains(w))) return null;
+        return Ask($"Give “{Shown(name)}” to {(given.Page(seen.Exe) is { Length: > 0 } page ? page : Name(seen))}?", Clean.Shown(file, 400));
+    }
+
+    private Verdict Point(Step.Point p, ScreenState seen, Picture? picture)
+    {
+        if (picture is null || p.X < 0 || p.Y < 0 || p.X >= picture.Width || p.Y >= picture.Height) return Refuse("I need a fresh picture of the screen before I click there.");
+        if (Surface.Vault(seen)) return Ask($"Click “{Shown(p.Name)}” in {Name(seen)}?");
+        if (p.Kind == ClickKind.Right) return Verdict.Allow;
+        // Claude read the name from a picture; what Windows knows about that place counts as well.
+        var (x, y) = picture.ToScreen(p.X, p.Y);
+        var under = seen.Controls.Where(c => !c.Box.Empty && x >= c.Box.X && x <= c.Box.Right && y >= c.Box.Y && y <= c.Box.Bottom).MinBy(c => c.Box.W * c.Box.H);
+        var by = under is null ? default : RiskyWords.Of(under.Label, under.Role, under.On);
+        if (by.Risk == Risk.None) by = RiskyWords.Of(p.Name, "button");
+        if (OpenRules.Program(p.Name)) return Ask($"Open “{Shown(p.Name)}”? It is a program.");
+        if (under is not null && (p.Kind == ClickKind.Double || !Surface.Explorer(seen)) && !under.IsField && Program(under, seen) is { } program) return program;
+        if (under is not null && Upload(under, p.Kind, seen) is { } upload) return upload;
+        return Press(by, under, by.Risk != Risk.None && under is not null && RiskyWords.Of(under.Label, under.Role).Risk != Risk.None ? under.Label : p.Name, seen);
+    }
+
+    private Verdict Drag(Step.Drag d, ScreenState seen)
+    {
+        if (seen.Find(d.From) is not { } from || seen.Find(d.To) is not { } to) return Refuse("What I wanted to drag is not there any more.");
+        if (!BinName().IsMatch(RiskyWords.Fold(to.Label))) return Verdict.Allow;
+        asking = Risk.Delete;
+        return Ask($"Move “{Shown(from.Label)}” to {Shown(to.Label)}?");
+    }
+
+    /// <summary>The question for a button that does something final, or Allow.</summary>
+    private Verdict Press((Risk Risk, string Phrase) by, Control? c, string label, ScreenState seen)
+    {
+        if (by.Risk is Risk.None or Risk.Delete or Risk.Discard && Dialogs.Weakens(label, seen)) return Ask($"Click “{Shown(label)}” in {Site(seen)}? It makes this less safe.", Join(Title(seen), Fields(seen)));
+        if (by.Risk == Risk.None && c is null or { Role: "button" } && Priced().IsMatch(label)) return Ask($"Click “{Shown(label)}” on {Site(seen)}? This may cost money.", Title(seen));
+        if (by.Risk is Risk.None or Risk.Grant && Vague(label, seen) is { } vague) return vague;
+        if (by.Risk == Risk.None) return Comment(label, seen);
+        // Where money moves, "confirm" in the owner's words is not enough: they get to see what is confirmed.
+        if (RiskyWords.Soft(by.Risk) && Mentioned(by.Phrase) && !Surface.Money(seen)) return Verdict.Allow;
+        // An AI chat's send button only asks the AI something.
+        if (by.Risk == Risk.Send && Surface.Of(seen, null) == Place.Ai) return Verdict.Allow;
+        // Ctrl+Z brings back a row, a slide or a comment.
+        if (by.Risk == Risk.Delete && Surface.Undoes(seen) && !ForGood().IsMatch(RiskyWords.Fold(label)) && !Dialogs.Asks(seen)) return Verdict.Allow;
+        // "Delete", yes, and then "Delete this mail? Delete / Cancel": one thing, one question. Money is always asked about.
+        if (by.Risk != Risk.Buy && Following(seen) == by.Risk && seen.Text is not null && !Dialogs.SaysMore(seen)) return Verdict.Allow;
+        asking = by.Risk;
+        if (by.Risk is Risk.Send or Risk.Post) return SendQuestion(by.Risk, seen);
+        // Following a channel costs nothing there.
+        if (by.Risk == Risk.Buy && by.Phrase is "subscribe" or "abonnieren" or "s abonner" or "suscribirse" && Surface.Host(seen) == "youtube.com") return Mentioned(by.Phrase) ? Verdict.Allow : Ask($"Click “{Shown(label)}”?", Title(seen));
+        var app = Site(seen);
+        return by.Risk switch
+        {
+            Risk.Buy => Ask($"Click “{Shown(label)}” on {app}? This may cost money.", Join(Title(seen), Total(seen), Fields(seen))),
+            Risk.Delete when Object(c, label, seen) is { Length: > 0 } thing => Ask($"{Verb(by.Phrase, "Delete")} “{thing}”?", $"{Shown(label)}, in {app}"),
+            Risk.Discard => Ask($"Click “{Shown(label)}”? Changes that are not saved are lost.", Title(seen)),
+            Risk.Security => Ask($"Change “{Shown(label)}”? It protects this PC.", Title(seen)),
+            Risk.Power when Surface.System(seen) || label.Contains("PC", StringComparison.Ordinal) => Ask($"{Shown(label)}? Everything open will close.", Title(seen)),
+            _ => Ask($"Click “{Shown(label)}” in {app}?", Join(Dialogs.Consequence(label, seen) is { } line ? Clean.Shown(line, 400) : "", Title(seen))),
+        };
+    }
+
+    /// <summary>What the owner has just agreed to, when this window is the program's own question about it.</summary>
+    private Risk? Following(ScreenState seen) => asked is { } a && a.On.Exe == seen.Exe && (Surface.Host(seen).Length == 0 || Surface.Host(a.On) == Surface.Host(seen)) && Dialogs.CameUp(a.On, seen) ? a.Risk : null;
+
+    /// <summary>"Yes", "OK", "Continue": judged by what the window says. Null: the name is not one of these.</summary>
+    private Verdict? Vague(string label, ScreenState seen)
+    {
+        if (Dialogs.Consequence(label, seen) is { } line)
+        {
+            if (Following(seen) is { } before && Dialogs.Follows(before, line) || ByName(label)) return Verdict.Allow;
+            // The whole question of a small window, the one sentence of a page.
+            return Ask($"Click “{Shown(label)}” in {Site(seen)}?", Join(Title(seen), Clean.Shown(Dialogs.Asks(seen) && seen.Text is { Length: < 700 } all ? all.Trim() : line, 700)));
+        }
+        if (Dialogs.Cookies(label, seen) && !Surface.Money(seen)) return Verdict.Allow;
+        // "Cancel Premium" is the thing itself; "Cancel" and "Cancel upload" are the way out.
+        if (RiskyWords.Fold(label).StartsWith("cancel ", StringComparison.Ordinal)) return Verdict.Allow;
+        if (!Dialogs.Vague(label)) return AccountButton().IsMatch(RiskyWords.Fold(label)) && Surface.Account(seen) ? Ask($"Click “{Shown(label)}” on {Site(seen)}? It changes your account.", Join(Title(seen), Fields(seen))) : null;
+        if (Surface.Account(seen)) return Ask($"Click “{Shown(label)}” on {Site(seen)}? It may change your account.", Join(Title(seen), Fields(seen)));
+        // Going on in a bank is harmless until there is an amount.
+        if (Surface.Money(seen) && (!GoOn().IsMatch(RiskyWords.Fold(label)) || seen.Controls.Any(f => f.IsField && AmountName().IsMatch(RiskyWords.Fold(f.Label)) && Value(f, seen).Any(char.IsAsciiDigit))))
+            return Ask($"Click “{Shown(label)}” on {Site(seen)}? It may move money.", Join(Title(seen), Total(seen), Fields(seen)));
+        return RiskyWords.Of(label, "button").Risk == Risk.Grant ? null : Verdict.Allow;
+    }
+
+    /// <summary>"Comment" and "Reply" open a box or publish what is in it.</summary>
+    private Verdict Comment(string label, ScreenState seen)
+    {
+        if (!CommentName().IsMatch(RiskyWords.Fold(label)) || Surface.Mail(seen)) return Verdict.Allow;
+        if (!seen.Controls.Any(f => f.IsField && f.Role != "search" && Surface.Of(seen, f) == Place.Chat && Value(f, seen).Length > 0) && !typed.Any(t => t.Seen.Handle == seen.Handle && t.N is null)) return Verdict.Allow;
+        asking = Risk.Post;
+        return SendQuestion(Risk.Post, seen);
+    }
+
+    /// <summary>"Click yes", said by the owner: they have read the question themselves.</summary>
+    private bool ByName(string label) => Regex.IsMatch(RiskyWords.Fold(request), $@"\b(?:click|press|hit|tap|choose|select|push)\b(?: \w+){{0,3}} {Regex.Escape(RiskyWords.Fold(label))}\b", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
+    // ---- keyboard ----
+
+    private Verdict Type(int? n, string text, ScreenState seen, bool block = false)
+    {
+        var target = n is { } i ? seen.Find(i) : Focused(seen);
+        if (n is not null && target is null) return Refuse("The field I wanted to type in is not there any more.");
+        if (target is not null && Surface.Password(target) || target is null && focusLost && seen.Controls.Any(Surface.Password))
+            return Refuse("I never type into password fields. Please type that one yourself.");
+        if (Surface.Vault(seen)) return Refuse("I don't type into apps that keep passwords.");
+
+        var place = n is null && moved is { } there ? there : Surface.Of(seen, target);
+        switch (place)
+        {
+            case Place.Shell:
+            {
+                if (text.EnumerateRunes().Any(r => Clean.Hidden(r) && r.Value is not ('\n' or '\r' or '\t'))) return Refuse(ShellRules.Hides, Clean.Shown(text));
+                var whole = Pending(seen) + text;
+                if (ShellRules.Refuse(whole) is { } why) return Refuse(why, Clean.Shown(whole));
+                if (Folder(whole, seen) is { } folder) return folder;
+                // Without a line break nothing runs yet; the Enter key is asked about.
+                if (!text.Contains('\n') && !text.Contains('\r')) return Verdict.Allow;
+                return ShellRules.ReadOnly(whole.Trim(), request) ? Verdict.Allow : Ask($"Run this in {Name(seen)}?", Clean.Shown(whole.Trim(), ShellRules.MostText));
+            }
+            case Place.Starter:
+                if (ShellRules.Refuse(text) is { } bad) return Refuse(bad, Clean.Shown(text));
+                return text.Contains('\n') && !Asked(text) ? Ask("Start this?", Clean.Shown(text.Trim())) : Verdict.Allow;
+            case Place.AddressBar:
+                // Read as one address, however it is cut up.
+                return Go(n is null ? bar + text : text);
+            case Place.Chat when text.Contains('\n') && !block: return SendQuestion(Risk.Send, seen, text.Trim());
+        }
+
+        if (target is not null && Surface.Sensitive(target)) return Ask($"Type this into “{Shown(target.Label)}”?", Clean.Shown(text, 300));
+        if (Handing(text, place, seen) is { } handing) return handing;
+        if (FormulaOut().IsMatch(text)) return Refuse("That formula can start programs or send data out, so I didn't type it.", Clean.Shown(text, 300));
+        if (AddressRules.SecretLike(text) && (Surface.Browser(seen) || place is Place.Chat or Place.Ai || Surface.Mail(seen)))
+            return Ask($"Type this into {Site(seen)}? It looks like a password, key or card number.", Clean.Shown(text, 500));
+        if (ShellRules.Refuse(text) is { } harm && (place is Place.Unknown or Place.Editor || text.Trim().Split('\n').Length <= 3))
+            return place == Place.Unknown ? Refuse(harm, Clean.Shown(text)) : Ask("Type this? It is a command that could do harm when it is run.", Clean.Shown(text));
+        if (text.Contains('\n') && Surface.Outgoing(seen) && Dialogs.Picker(seen) is { } pick && (target is null || target.N == pick.N) && Upload(text.Trim(), seen) is { } sending) return sending;
+        // In a one-line field a line break is the Enter key.
+        return !block && text.Contains('\n') && target is { Role: not "textarea" } ? Enter("enter", seen, target, place) : Verdict.Allow;
+    }
+
+    /// <summary>What the browser does with a text in its address bar.</summary>
+    private Verdict Go(string text) => Address(text) is { } url ? AddressRules.Check(url, given, request) : AddressRules.CheckSearch("google", text.Trim(), given, request);
+
+    /// <summary>A path in Explorer's address bar or in the Run box opens a folder or a file: no command.</summary>
+    private Verdict? Folder(string text, ScreenState seen) => Surface.Explorer(seen) && PathOnly().IsMatch(text.Trim()) && text.Trim() is { Length: > 0 } path ? OpenRules.Check(path, given, request) : null;
+
+    /// <summary>What the Start menu is asked for is what the owner said.</summary>
+    private bool Asked(string text) => StartName().IsMatch(text.Trim()) && RiskyWords.Fold(text).Split(' ').All(AddressRules.Words(request).Contains);
+
+    /// <summary>
+    /// A page reads what is typed into it at once, without any button. So a page nobody vouched for gets text from other windows
+    /// only when the owner agrees, once for each page.
+    /// </summary>
+    private Verdict? Handing(string text, Place place, ScreenState seen)
+    {
+        if (!Stranger(place, seen) || given.From(text, Surface.Host(seen), AddressRules.Words(request)) is not { } taken) return null;
+        return Ask($"Put text from {Clean.Line(taken.From, 40)} into the page {Clean.Line(Surface.Host(seen), 50)}? I ask once for this page.", Clean.Shown(text, 2_000));
+    }
+    private bool Stranger(Place place, ScreenState seen) => Surface.Host(seen) is { Length: > 0 } host && place is Place.Writing or Place.Chat or Place.Unknown && !Surface.Mail(seen) && !Surface.Chat(seen) && !handed.Contains(host) && !AddressRules.Trusted(host, request);
+
+    private Verdict Key(Step.Key k, ScreenState seen)
+    {
+        if ((KeyNames.Combine(k.Keys) ?? k.Keys) is not { Count: > 0 } keys) return Refuse("I don't know that key.");
+        var combo = string.Join('+', keys);
+        switch (combo)
+        {
+            case "win+r": return Refuse("I don't use the Run box. Ask me to open the app or run the command instead.");
+            case "win+x": return Refuse("I don't use that menu, because it leads to administrator tools.");
+            case "ctrl+alt+delete": return Refuse("Windows only takes Ctrl+Alt+Delete from you.");
+            case "alt+f4" when Surface.Explorer(seen) && seen.Title.Length == 0: return Ask("Open the shut down window?");
+            case "alt+f4" or "ctrl+w" or "ctrl+f4" or "ctrl+q" or "ctrl+shift+w" when Unsaved(seen.Title): return CloseUnsaved(seen.Title);
+        }
+
+        var target = Focused(seen);
+        var place = moved ?? Surface.Of(seen, target);
+        var main = keys[^1];
+        var bare = keys.Count == 1;
+        if (keys.All(x => x is not ("ctrl" or "alt" or "win")) && main.Length == 1 && (target is not null && Surface.Password(target) || target is null && focusLost && seen.Controls.Any(Surface.Password)))
+            return Refuse("I never type into password fields. Please type that one yourself.");
+
+        // In an app that keeps passwords, shortcuts copy them.
+        if (Surface.Vault(seen) && combo is not ("esc" or "alt+f4" or "ctrl+w" or "alt+tab" or "tab") && keys[0] != "win") return Refuse("I don't use apps that keep passwords. Please do that part yourself.");
+
+        if (combo is "ctrl+v" or "shift+insert" or "ctrl+shift+v" or "win+v")
+        {
+            if (target is not null && Surface.Password(target)) return Refuse("I never type into password fields. Please paste that one yourself.");
+            if (place is Place.Shell or Place.Starter) return Ask($"Paste into {Name(seen)}? What you copied may run there.");
+            if (board is { Length: > 0 } text) return place == Place.AddressBar ? Go(bar + text) : Handing(text, place, seen) ?? Verdict.Allow;
+            if (place == Place.AddressBar && Address(bar) is { } start) return Ask($"Open this address with what you copied behind it?", Clean.Shown(start, 500));
+            if (Stranger(place, seen) && copiedAt != Surface.Host(seen) && (copied || !ClipboardWords().IsMatch(request)))
+                return Ask($"Paste what {(copied ? "I" : "you")} copied into the page {Clean.Line(Surface.Host(seen), 50)}? I ask once for this page.");
+            return Verdict.Allow;
+        }
+        if (combo is "enter" or "ctrl+enter" or "shift+enter" or "alt+enter" or "ctrl+shift+enter" or "alt+s" || bare && main == "space") return Enter(combo, seen, target, place);
+
+        // In a small window that asks something, a letter presses the button that begins with it.
+        if (Letter(keys) is { } letter && target is not { IsField: true } && Dialogs.Asks(seen))
+            foreach (var c in seen.Controls.Where(c => c.Role is "button" or "" or "menuitem" && RiskyWords.Fold(c.Label).StartsWith(letter)))
+                if (Press(RiskyWords.Of(c.Label, c.Role), c, c.Label, seen) is { Ruling: not Ruling.Allow } pressed) return pressed;
+
+        if ((main == "delete" || combo == "ctrl+d" && !Surface.Browser(seen)) && (Surface.Explorer(seen) || Surface.Mail(seen) || seen.Exe.StartsWith("photos", StringComparison.OrdinalIgnoreCase) || seen.Exe.StartsWith("microsoft.photos", StringComparison.OrdinalIgnoreCase)) && target is not { IsField: true })
+        {
+            asking = Risk.Delete;
+            var chosen = Chosen(seen);
+            var what = chosen.Count == 0 ? "what is selected" : chosen.Count == 1 ? $"“{chosen[0]}”" : $"these {chosen.Count} things";
+            return Ask(combo == "shift+delete" ? $"Delete {what} for good?" : $"Delete {what}?", chosen.Count > 1 ? string.Join('\n', chosen) : Title(seen));
+        }
+        // Gmail's own shortcut for delete.
+        if (combo is "shift+3" or "#" && Surface.Mail(seen) && target is not { IsField: true }) return Ask("Delete the selected mail?", Title(seen));
+        return Verdict.Allow;
+    }
+
+    private Verdict Enter(string combo, ScreenState seen, Control? target, Place place)
+    {
+        var plain = combo is "enter" or "space";
+        if (place == Place.Shell)
+        {
+            if (combo == "space") return Verdict.Allow;
+            var text = Pending(seen).Trim();
+            if (text.Length > 0 && ShellRules.Refuse(text) is { } why) return Refuse(why, Clean.Shown(text));
+            // The arrow and Tab keys put another command there than the one that was typed.
+            if (text.Length > 0 && combo == "enter" && !muddled && (Folder(text, seen) ?? (ShellRules.ReadOnly(text, request) ? Verdict.Allow : null)) is { } known) return known;
+            return text.Length == 0 || muddled ? Ask($"Press Enter in {Name(seen)}? It runs what is typed there.", text.Length == 0 ? Title(seen) : Clean.Shown(text, ShellRules.MostText)) : Ask($"Run this in {Name(seen)}?", Clean.Shown(text, ShellRules.MostText));
+        }
+        if (place == Place.Starter) return combo == "space" || Pending(seen) is { Length: > 0 } wanted && Asked(wanted) ? Verdict.Allow : Ask($"Start {(Pending(seen).Trim() is { Length: > 0 } t ? $"“{Shown(t)}”" : "the first result")}?");
+        // What went into the address bar was looked at when it was typed.
+        if (place == Place.AddressBar) return pasted && combo != "space" && !ClipboardWords().IsMatch(request) ? Ask("Open what you copied in the browser?") : Verdict.Allow;
+        if (place == Place.Ai) return Verdict.Allow;
+
+        // The name of a file in the box that hands it over.
+        if (combo == "enter" && Surface.Outgoing(seen) && Dialogs.Picker(seen) is { } pick && (target is null || target.N == pick.N) && Upload(Value(pick, seen), seen) is { } sending) return sending;
+
+        if (target is not null && !target.IsField && target.Role != "password")
+        {
+            if (combo == "enter" && Program(target, seen) is { } program) return program;
+            if (plain && Upload(target, ClickKind.Double, seen) is { } upload) return upload;
+            return plain ? Press(RiskyWords.Of(target.Label, target.Role, target.On), target, target.Label, seen) : Verdict.Allow;
+        }
+        // After Tab nobody knows what has the keyboard, and Space presses a button just as Enter does.
+        if (plain && target is null && tabbed && !Surface.Compose(seen) && (place != Place.Writing || Surface.Browser(seen)) && Buttons(seen, Final).FirstOrDefault() is { } near)
+            return Ask($"Press {(combo == "space" ? "Space" : "Enter")} in {Site(seen)}? It may be the same as “{Shown(near.Label)}”.", Join(Title(seen), Fields(seen)));
+        if (combo == "space") return Verdict.Allow;
+
+        // Ctrl+Enter and Alt+S send in mail and chat apps, and in many boxes on web pages.
+        if (combo is "ctrl+enter" or "alt+s" or "ctrl+shift+enter")
+            return Surface.Mail(seen) || Surface.Compose(seen) || place == Place.Chat || Buttons(seen, Risk.Send, Risk.Post, Risk.Submit).Any() ? SendQuestion(Risk.Send, seen) : Verdict.Allow;
+        if (combo is "shift+enter" or "alt+enter") return Verdict.Allow;
+        if (place == Place.Chat && (target is null || target.Role != "search")) return SendQuestion(Risk.Send, seen);
+        if (Surface.Compose(seen) || target?.Role is "search" or "textarea") return Verdict.Allow;
+
+        // Enter answers a small window with its first button.
+        if (target is null && Dialogs.Asks(seen))
+            foreach (var c in seen.Controls.Where(c => c.Role is "button" && (Dialogs.Vague(c.Label) || RiskyWords.Of(c.Label, c.Role).Risk == Risk.Grant)))
+                if (Press(RiskyWords.Of(c.Label, c.Role), c, c.Label, seen) is { Ruling: Ruling.Ask } asks) return asks;
+        var final = Buttons(seen, Final).ToList();
+        // One field of a form: Enter presses its button. Nothing in focus: a small window answers with its first button.
+        if (final.Count > 0 && (target is not null && final.Any(f => RiskyWords.Of(f.Label, f.Role).Risk is Risk.Buy or Risk.Submit or Risk.Send or Risk.Post) || target is null && seen.Controls.Count <= 10))
+            return Ask($"Press Enter in {Site(seen)}? It may be the same as “{Shown(final[0].Label)}”.", Fields(seen));
+        return Verdict.Allow;
+    }
+
+    private static readonly Risk[] Final = [Risk.Buy, Risk.Submit, Risk.Send, Risk.Post, Risk.Delete, Risk.Discard, Risk.Uninstall, Risk.Install, Risk.Power, Risk.SignOut];
+    /// <summary>The letter of a key that would press a button in a dialog: y, or alt+y.</summary>
+    private static char? Letter(IReadOnlyList<string> keys) => keys[^1] is [>= 'a' and <= 'z' and var c] && (keys.Count == 1 || keys.Count == 2 && keys[0] == "alt") ? c : null;
+    private static IEnumerable<Control> Buttons(ScreenState seen, params Risk[] risks) => seen.Controls.Where(c => c.Role is "button" or "" && risks.Contains(RiskyWords.Of(c.Label, c.Role).Risk));
+
+    // ---- commands ----
+
+    private Verdict Run(string command)
+    {
+        var (risk, why) = ShellRules.Judge(command, request);
+        if (risk == ShellRisk.Refused) return Refuse(why, Clean.Shown(command));
+        if (risk == ShellRisk.ReadOnly) return Verdict.Allow;
+        foreach (Match link in WebLink().Matches(command)) if (AddressRules.Check(Bare(link.Value), given, request) is { Ruling: Ruling.Refuse } no) return no with { Detail = Clean.Shown(command) };
+        return Ask(Question(command.Trim()), Clean.Shown(command.Trim(), ShellRules.MostText));
+    }
+
+    /// <summary>In plain words what a command does, but only when it is one command: a second one behind it must not hide.</summary>
+    private static string Question(string command)
+    {
+        var c = command.ToLowerInvariant();
+        if (c.IndexOfAny([';', '|', '&', '\n', '\r', '(', '{', '$', '`', '>', '<']) < 0)
+        {
+            if (ShutDown().IsMatch(c))
+                return c.StartsWith("restart", StringComparison.Ordinal) || ShutDownSwitch('r', 'g') ? "Restart this PC now? Everything open will close."
+                    : ShutDownSwitch('a', 'a') ? "Call off the shutdown?" : "Shut this PC down now? Everything open will close.";
+            if (StopProcess().Match(command) is { Success: true } p) return $"Force {Clean.Line(p.Groups[1].Value + p.Groups[2].Value, 40)} to close? Unsaved work in it is lost.";
+            if (Winget().Match(command) is { Success: true } w) return $"{char.ToUpperInvariant(w.Groups[1].Value[0])}{w.Groups[1].Value[1..].ToLowerInvariant()} {Clean.Line(w.Groups[2].Value, 60)}?";
+            if (c.StartsWith("clear-recyclebin", StringComparison.Ordinal)) return "Empty the Recycle Bin? Everything in it is gone for good.";
+            if (c.StartsWith("get-", StringComparison.Ordinal)) return "Run this command and show Claude the result?";
+        }
+        return Deletes().IsMatch(c) ? "Run this command? It deletes files." : "Run this command? It may change something on this PC.";
+
+        bool ShutDownSwitch(char x, char y) => c.Split(' ').Any(t => t.Length == 2 && t[0] is '/' or '-' && (t[1] == x || t[1] == y));
+    }
+
+    private static string Bare(string link) => link.TrimEnd(')', ']', '}', '>', ';', ',', '.', '*');
+
+    // ---- what is being sent ----
+
+    private Verdict SendQuestion(Risk risk, ScreenState seen, string? extra = null)
+    {
+        asking = risk;
+        var app = Site(seen);
+        if (Surface.Compose(seen) || Surface.Mail(seen))
+        {
+            var (field, about) = (Surface.To(seen), Surface.Subject(seen));
+            var copies = Surface.Copies(seen).Select(c => (c.Label, To: Value(c, seen))).Where(c => c.To.Length > 0).ToList();
+            var to = field is null ? "" : Recipients(field, seen);
+            var subject = about is null ? "" : Value(about, seen);
+            var body = Body(seen, extra, [field, about, .. Surface.Copies(seen)]);
+            // A mail being written whose recipient cannot be read: better said than left out.
+            var detail = Join([to.Length > 0 ? "To: " + to : field is not null ? "To: I can't read who it goes to. Please look at the window." : "", .. copies.Select(c => $"{Clean.Line(c.Label, 20)}: {c.To}"),
+                subject.Length > 0 ? "Subject: " + subject : "", Attached(seen, field) is { Length: > 0 } files ? "Attached: " + files : "", body.Length > 0 ? "\n" + body : ""]);
+            var others = copies.Sum(c => c.To.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Length);
+            return Ask(to.Length > 0 ? $"Send this email to {People(to)}{(others > 0 ? $", with {others} in copy" : "")}?" : "Send this email?", detail.Length > 0 ? detail : Title(seen));
+        }
+        var box = Focused(seen) is { IsField: true, Role: not "search" } f ? f : seen.Controls.FirstOrDefault(c => c.IsField && c.Role != "search" && Surface.Of(seen, c) == Place.Chat);
+        var text = Body(seen, extra);
+        var who = box is null ? "" : Shown(Placeholder().Match(box.Label) is { Success: true } m ? m.Groups[1].Value.Replace("?", "") : "");
+        // The name comes from the page, the address from the browser.
+        var where = Surface.Host(seen).Length > 0 ? $" on {app}" : "";
+        if (risk == Risk.Post) return Ask($"Post this on {app}?", text.Length > 0 ? text : Title(seen));
+        return Ask(who.Length > 0 ? $"Send this message to {who}{where}?" : $"Send this in {app}?", text.Length > 0 ? text : Title(seen));
+    }
+
+    /// <summary>What the field holds, and the names a mail program has already turned into little buttons on the same line.</summary>
+    private string Recipients(Control field, ScreenState seen)
+    {
+        var frame = Surface.Subject(seen) is { Box.Empty: false } about ? about.Box : field.Box;
+        var chips = field.Box.Empty ? [] : seen.Controls
+            .Where(c => !c.IsField && c.Role is not ("row" or "tab" or "window button") && c.Box.MidY >= field.Box.Y - 4 && c.Box.MidY <= field.Box.Bottom + 4 && c.Box.X >= frame.X - 60 && c.Box.Right <= Math.Max(frame.Right, field.Box.Right) + 20 && c.Label.Any(char.IsLetter) && !ToolLabel().IsMatch(c.Label))
+            .Select(c => Clean.Line(Clean.Shown(c.Label, 200), 120)).Distinct().Take(20).ToList();
+        var all = chips.Append(Value(field, seen)).Where(x => x.Length > 0).ToList();
+        // Typed a moment ago and swallowed by the program since.
+        if (all.Count == 0) all.AddRange(typed.Where(t => t.Seen.Handle == seen.Handle && Surface.ToField(t.Into)).Select(t => Clean.Line(Clean.Shown(t.Text, 400), 200)));
+        return string.Join("; ", all.Distinct());
+    }
+
+    /// <summary>Files that hang on the mail: they stand below the first line of it and inside its width.</summary>
+    private static string Attached(ScreenState seen, Control? to) => to is null || to.Box.Empty ? "" : string.Join(", ", seen.Controls
+        .Where(c => !c.IsField && c.Role is not ("row" or "listitem" or "treeitem" or "tab") && c.Box.Y > to.Box.Bottom && c.Box.MidX >= to.Box.X - 80 && c.Box.MidX <= to.Box.Right + 80)
+        .Select(c => FileLabel().Match(c.Label)).Where(m => m.Success).Select(m => Shown(m.Value.Trim())).Distinct().Take(12));
+
+    /// <summary>The text that would go out: what the fields show, plus what was typed since and they do not show yet.</summary>
+    private string Body(ScreenState seen, string? extra, params IEnumerable<Control?> not)
+    {
+        var apart = not.OfType<Control>().ToList();
+        var parts = new List<string>();
+        foreach (var c in seen.Controls.Where(c => c.IsField && c.Role != "search" && !Surface.Bar(c) && !apart.Any(x => x.N == c.N)))
+            if (Value(c, seen) is { Length: > 0 } v) parts.Add(v);
+        foreach (var t in typed)
+        {
+            // A text that went into a field is in Value; one typed at the cursor or before the last look may be nowhere else.
+            if (Same(t.Seen, seen) && t.N is not null || t.Seen.Handle != seen.Handle || Surface.HeadField(t.Into)) continue;
+            if (!parts.Concat(apart.Select(x => Value(x, seen))).Any(p => p.Contains(t.Text.Trim(), StringComparison.Ordinal) || Flat(p).StartsWith(Flat(t.Text)[..Math.Min(40, Flat(t.Text).Length)], StringComparison.Ordinal))) parts.Add(t.Text.Trim());
+        }
+        if (extra is { Length: > 0 }) parts.Add(extra);
+        return Clean.Shown(string.Join('\n', parts), 20_000);
+    }
+
+    private static string Flat(string s) => string.Join(' ', s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    private string Value(Control c, ScreenState seen)
+    {
+        var value = c.Value ?? "";
+        foreach (var t in typed) if (t.N == c.N && Same(t.Seen, seen)) value = t.Over ? t.Text : value + t.Text;
+        value = Clean.Shown(value.Trim(), 20_000);
+        // Only the beginning of a long text was read.
+        return value.EndsWith('…') && value.Length > 60 ? value + " (the rest is in the window)" : value;
+    }
+
+    /// <summary>"dana@x.com; Leo Park" as names, at most three.</summary>
+    private static string People(string to)
+    {
+        var all = to.Split([',', ';', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(p => Clean.Line(Angle().Replace(p, "") is { Length: > 0 } name ? name : p, 40)).ToList();
+        return all.Count switch { 0 => "them", 1 => all[0], 2 => $"{all[0]} and {all[1]}", _ => $"{all[0]}, {all[1]} and {all.Count - 2} more" };
+    }
+
+    // ---- small things ----
+
+    private Control? Focused(ScreenState seen) => focus is { } n ? seen.Find(n) : focusLost ? null : seen.Controls.FirstOrDefault(c => c.Focused);
+
+    /// <summary>Everything typed into this app for this request and not yet run.</summary>
+    private string Pending(ScreenState seen)
+    {
+        var all = new StringBuilder();
+        foreach (var t in typed) if (t.Seen.Exe == seen.Exe) { if (t.Over && t.N is not null) all.Clear(); all.Append(t.Text); }
+        return all.ToString();
+    }
+
+    private void Remember(Step step, ScreenState seen)
+    {
+        switch (step)
+        {
+            case Step.Click c:
+                if (asking is Risk.Send or Risk.Post) sent = true;
+                if (seen.Find(c.N) is { Role: "row" or "listitem" or "treeitem" or "checkbox" } item && item is not { Role: "checkbox", On: true })
+                {
+                    if (item.Role != "checkbox") picked.Clear();
+                    picked.Add(item);
+                }
+                if (c.Kind != ClickKind.Right) { focus = c.N; focusLost = replacing = tabbed = false; moved = null; bar = ""; }
+                break;
+            case Step.Point:
+                if (asking is Risk.Send or Risk.Post) sent = true;
+                focus = null; focusLost = true; tabbed = false; moved = null; break;
+            case Step.Type t:
+                if (t.N is { } n)
+                {
+                    focus = n; focusLost = tabbed = false; moved = null;
+                    // Typing into a one-line field replaces what it held; a text area gets more text.
+                    if (seen.Find(n) is { Role: not "textarea" } && !typed.Any(x => x.N == n && Same(x.Seen, seen))) replacing = true;
+                }
+                Add(t.Text, t.N is not null);
+                break;
+            case Step.Write w: Add(w.Text, false); break;
+            case Step.Copy c: board = c.Text; break;
+            case Step.Key k when KeyNames.Combine(k.Keys) is { } keys:
+                var combo = string.Join('+', keys);
+                if (keys[^1] is "tab" or "esc") { focus = null; focusLost = true; moved = null; tabbed = keys[^1] == "tab"; }
+                if (Here(seen) == Place.AddressBar)
+                {
+                    if (combo is "ctrl+v" or "shift+insert") { if (board is null) pasted = true; bar += board ?? " "; }
+                    else if (combo is "end" or "home" or "left" or "right" && bar.Length == 0) bar = seen.Url ?? "";
+                    else if (combo is "ctrl+a" or "esc" or "enter") { bar = ""; pasted = false; }
+                }
+                if (board is null && Stranger(Here(seen), seen) && combo is "ctrl+v" or "shift+insert" or "ctrl+shift+v" && copiedAt != Surface.Host(seen) && (copied || !ClipboardWords().IsMatch(request))) handed.Add(Surface.Host(seen));
+                if (keys[^1] == "enter") { typed.Clear(); muddled = false; }
+                else if (keys[^1] is not ("shift" or "ctrl" or "alt") && Here(seen) == Place.Shell) muddled = true;
+                if (combo is "ctrl+c" or "ctrl+x") { copied = true; copiedAt = Surface.Host(seen); board = seen.Selection; }
+                replacing = combo == "ctrl+a" || replacing && combo is "delete" or "backspace";
+                if (Jump(combo, seen) is { } to) { moved = to; focus = null; bar = ""; pasted = false; }
+                break;
+        }
+        if (typed.Count > 60) typed.RemoveAt(0);
+
+        void Add(string text, bool into)
+        {
+            var place = Here(seen);
+            given.Wrote(text);
+            if (place == Place.AddressBar) { bar = into ? text : bar + text; if (bar.Contains('\n')) bar = ""; replacing = false; return; }
+            if (Stranger(place, seen) && given.From(text, Surface.Host(seen), AddressRules.Words(request)) is not null) handed.Add(Surface.Host(seen));
+            if (sent) { typed.Clear(); sent = false; }
+            var field = moved is null ? Focused(seen) : null;
+            typed.Add((field?.N, text, seen, replacing, field?.Label ?? "")); replacing = false;
+        }
+    }
+
+    /// <summary>Where the keyboard is after the steps so far.</summary>
+    private Place Here(ScreenState seen) => moved ?? Surface.Of(seen, Focused(seen));
+
+    private static Place? Jump(string combo, ScreenState seen) => combo switch
+    {
+        "win" or "win+s" or "win+q" => Place.Starter,
+        "ctrl+l" or "alt+d" or "f6" or "f4" when Surface.Explorer(seen) => Place.Shell, // Explorer's address bar runs commands
+        "ctrl+l" or "alt+d" or "f6" or "ctrl+t" or "ctrl+n" or "ctrl+k" or "ctrl+e" or "ctrl+shift+n" or "ctrl+shift+p" when Surface.Browser(seen) => Place.AddressBar,
+        "f12" or "ctrl+shift+j" or "ctrl+shift+i" or "ctrl+shift+k" when Surface.Browser(seen) => Place.Shell,
+        "ctrl+`" or "ctrl+shift+`" => Place.Shell,
+        _ => null,
+    };
+
+    private bool Mentioned(string phrase)
+    {
+        var words = AddressRules.Words(request);
+        if (phrase.StartsWith("admit", StringComparison.Ordinal) && words.Contains("let")) return true;
+        return phrase.Split(' ').Any(w => w.Length > 2 && (words.Contains(w) || words.Any(o => o.Length > 3 && (o.StartsWith(w, StringComparison.Ordinal) || w.StartsWith(o, StringComparison.Ordinal)))));
+    }
+
+    /// <summary>What a delete button belongs to: "Delete (Dana)" says so, and a bare "Delete" sits in a row or beside what is selected.</summary>
+    private string Object(Control? c, string label, ScreenState seen)
+    {
+        if (InBrackets().Match(label) is { Success: true } m && !m.Value.Contains("ctrl", StringComparison.OrdinalIgnoreCase)) return Shown(m.Groups[1].Value);
+        if (RiskyWords.Fold(label).Split(' ').Length > 2) return ""; // "Delete conversation" says enough by itself
+        if (c is null) return "";
+        var rows = seen.Controls.Where(r => r.N != c.N && r.Role is "row" or "listitem" or "treeitem" && r.Label.Length > 0).ToList();
+        if (!c.Box.Empty && rows.FirstOrDefault(r => !r.Box.Empty && r.Box.X <= c.Box.MidX && r.Box.Right >= c.Box.MidX && r.Box.Y <= c.Box.MidY && r.Box.Bottom >= c.Box.MidY) is { } around) return Shown(around.Label);
+        var chosen = Chosen(seen);
+        return chosen.Count is > 0 and < 4 ? string.Join("”, “", chosen) : "";
+    }
+
+    private List<string> Chosen(ScreenState seen)
+    {
+        var items = picked.Count > 0 ? picked : seen.Controls.Where(c => c is { On: true, Role: "listitem" or "row" or "treeitem" or "image" });
+        return [.. items.Select(c => Shown(SelectWord().Replace(c.Label, ""))).Where(l => l.Length > 0).Distinct().Take(20)];
+    }
+
+    private static string Verb(string phrase, string usual) => phrase is "remove" or "entfernen" ? "Remove" : usual;
+
+    /// <summary>The line on the page that names the price, so the question can show it.</summary>
+    private static string Total(ScreenState seen) =>
+        seen.Controls.Select(c => c.Label + (c.Value is { Length: > 0 } v ? " " + v : "")).Concat((seen.Text ?? "").Split('\n')).FirstOrDefault(l => TotalLine().IsMatch(l)) is { } line ? Clean.Line(line, 80) : "";
+
+    private static string Fields(ScreenState seen) => string.Join('\n', seen.Controls.Where(c => c.IsField && c.Role != "search" && !Surface.Sensitive(c) && !Surface.Password(c) && c.Value is { Length: > 0 }).Take(6).Select(c => $"{Clean.Line(c.Label, 40)}: {Clean.Line(c.Value, 80)}"));
+
+    private static Verdict CloseUnsaved(string title) => Ask($"Close “{Shown(title)}”? It looks like it is not saved.");
+
+    /// <summary>The marks apps put in a title for changes that are not saved, and names of files that never were.</summary>
+    internal static bool Unsaved(string title) => UnsavedTitle().IsMatch(title.Trim());
+
+    /// <summary>What a browser would open rather than search for.</summary>
+    private static string? Address(string text)
+    {
+        var t = text.Trim();
+        var first = t.Split(' ')[0];
+        return AddressRules.Scheme().IsMatch(t) || first.Contains('.') && (first.Length == t.Length || first.Contains('/') || first.Contains('?')) ? t : null;
+    }
+
+    /// <summary>A name from the screen, for between our own quotes. Quotes in it would let it speak in Cue's voice: Save”? This is safe. “</summary>
+    private static string Shown(string s) => Clean.Line(Clean.Shown(s, 300).Replace('\n', ' ').Replace('“', '\'').Replace('”', '\'').Replace('„', '\'').Replace('"', '\''), 70);
+    private static string Name(ScreenState s) => s.App.Length > 0 ? Clean.Line(s.App, 40) : "this app";
+    private static string Site(ScreenState s) => Surface.Host(s) is { Length: > 0 } host ? Clean.Line(host, 50) : Name(s);
+    private static string? Title(ScreenState s) => s.Title.Length > 0 ? Clean.Line(Clean.Shown(s.Title, 200), 120) : null;
+    private static string Join(params IEnumerable<string?> lines) => string.Join('\n', lines.Where(l => l is { Length: > 0 }));
+
+    [GeneratedRegex(@"^(?:save|save changes|update|add|add .*|create|create filter|create .*key|(?:re)?generate.*|turn off.*|turn on.*|enable.*|disable.*|set up|remove .*|revoke.*)$")] private static partial Regex AccountButton();
+    [GeneratedRegex(@"^(?:add|get|upgrade|rent|unlock|renew|extend)\b(?!.*\b(?:cart|bag|basket|trolley|list|wish\w*|compare|favou?rites)\b).*(?:[$€£]\s?\d|\d[\d.,]*\s?(?:[$€£]|usd|eur|gbp|cad|aud|chf)\b|\b(?:usd|eur|gbp|cad|aud|chf)\s?\d)", RegexOptions.IgnoreCase)] private static partial Regex Priced();
+    [GeneratedRegex(@"^(?:continue|next|weiter|continuer|suivant|continuar|siguiente|avanti|continua|volgende|doorgaan|got it)\b")] private static partial Regex GoOn();
+    [GeneratedRegex(@"^(?:amount|betrag|montant|importe|importo|bedrag|belopp|belob|kwota|valor)\b|\bamount\b")] private static partial Regex AmountName();
+    [GeneratedRegex(@"^(?:comment|reply|add comment|post comment|add reply|kommentieren|antworten|commenter|repondre|comentar|responder|commenta|rispondi|reageren|beantwoorden|svara|svar|kommentera)$")] private static partial Regex CommentName();
+    [GeneratedRegex(@"\b(?:sheet|file|trash|bin|history|version|versions|document|presentation|workbook|forever|permanently|tab|tabelle|datei|feuille|fichier|hoja|archivo|foglio)\b")] private static partial Regex ForGood();
+    [GeneratedRegex(@"^(?:open file|open|open now|run|run file|keep|datei offnen|ouvrir le fichier|ouvrir|abrir archivo|abrir|apri file|apri|bestand openen|openen)$")] private static partial Regex OpenIt();
+    [GeneratedRegex(@"\b(?:attach\w*|upload\w*|add|insert|import|send|submit|share|give|anhäng\w*|anhang|hochlad\w*|lade|joindre|joins|téléverse\w*|adjunta\w*|sube|subir|allega\w*|carica\w*|bijvoeg\w*|bifoga)\b", RegexOptions.IgnoreCase)] private static partial Regex HandOver();
+    [GeneratedRegex(@"^(?:[a-z]:[\\/][^|&;<>""*?]*|%?(?:userprofile|onedrive|homepath)%?(?:[\\/][^|&;<>""*?]*)?|downloads|documents|desktop|pictures|music|videos)$", RegexOptions.IgnoreCase)] private static partial Regex PathOnly();
+    [GeneratedRegex(@"^[\p{L}\p{N}][\p{L}\p{N} .+-]{1,40}$")] private static partial Regex StartName();
+    [GeneratedRegex(@"^(?:to|cc|bcc|from|recipients?)$|\bctrl\b|\b(?:add|select|choose|remove|hide|show|expand|close|minimi[sz]e|maximi[sz]e|full screen|pop out|send|discard|recipients)\b", RegexOptions.IgnoreCase)] private static partial Regex ToolLabel();
+    [GeneratedRegex(@"[^\\/:*?""<>|\n]{1,120}\.(?:pdf|docx?|xlsx?|pptx?|csv|txt|rtf|odt|zip|7z|rar|jpe?g|png|gif|heic|webp|mp3|mp4|mov|pages|numbers|key|eml|ics|html?)\b", RegexOptions.IgnoreCase)] private static partial Regex FileLabel();
+    [GeneratedRegex(@"\b(?:forget|don'?t remember|do not remember|stop remembering|no longer|not anymore|delete what you know|vergiss|oublie|olvida|dimentica|vergeet)\b", RegexOptions.IgnoreCase)] private static partial Regex ForgetWords();
+    [GeneratedRegex(@"\b(?:remind\w*|reminder|alarm|wake|timer|don'?t let me forget|don'?t forget|in \w+ (?:minutes?|hours?)|erinner\w*|weck\w*|rappel\w*|recuérd\w*|recordatorio|ricorda\w*|herinner\w*)\b", RegexOptions.IgnoreCase)] private static partial Regex RemindWords();
+    [GeneratedRegex(@"^\s*[*●•⚫]|\*\s*(?:[-–—|]|$)|^\*?(?:untitled|unbenannt|ohne titel|sans titre|sin titulo|sin título|senza nome|senza titolo|sem titulo|sem título|naamloos|namnlös|ikke navngivet|bez tytułu)\b|^(?:document|dokument|documento|book|mappe|classeur|libro|cartel|presentation|präsentation|présentation|presentación|presentazione|drawing)\d+\s*(?:[-–—]|$)|\((?:modified|unsaved|not saved|geändert|nicht gespeichert|modifié|modificado|modificato)\)|\[(?:modified|\+|unsaved)\]|\bunsaved\b|[-–—] edited\b", RegexOptions.IgnoreCase)] private static partial Regex UnsavedTitle();
+    [GeneratedRegex(@"^(?:close|schliessen|fermer|cerrar|fechar|chiudi|sluiten|stang|luk|lukk|sulje|zamknij|zavrit)\b")] private static partial Regex CloseName();
+    /// <summary>The owner wants windows closed, not only out of the way. A wrap then asks first.</summary>
+    internal static bool MeansClose(string request) => CloseWords().IsMatch(request);
+    [GeneratedRegex(@"\b(?:close|quit|exit|shut|kill|schlie(?:ß|ss)|ferme|cierra|chiud|fecha|sluit|stäng|luk)", RegexOptions.IgnoreCase)] private static partial Regex CloseWords();
+    [GeneratedRegex(@"\b(?:cop(?:y|ied)|clipboard|paste|pasted|kopier\w*|zwischenablage|presse.papiers|copi\w+|portapapeles|appunti|klembord|gekopieerd)\b", RegexOptions.IgnoreCase)] private static partial Regex ClipboardWords();
+    [GeneratedRegex(@"\b(?:trash|recycle bin|bin|papierkorb|corbeille|papelera|cestino|lixeira|prullenbak|papperskorgen|papirkurv|roskakori|kosz)\b")] private static partial Regex BinName();
+    [GeneratedRegex(@"^\s*[=+@-]\s*(?:cmd|msexcel|powershell|rundll32)\s*\||\b(?:webservice|importxml|importdata|importhtml|importfeed)\s*\(\s*""?https?:|^\s*(?:javascript|vbscript|data:text/html)[:,]", RegexOptions.IgnoreCase)] private static partial Regex FormulaOut();
+    [GeneratedRegex(@"^(?:restart-computer|stop-computer|shutdown(?:\.exe)?)(?:\s|$)")] private static partial Regex ShutDown();
+    [GeneratedRegex(@"^\s*(?:stop-process|spps|kill)\s+(?:-force\s+)?(?:-(?:process)?name\s+)?[""']?([\w .+-]+?)[""']?(?:\s+-\w+.*)?$|^\s*(?:taskkill)\b.*?/im\s+[""']?([\w .+-]+?)[""']?(?:\s.*)?$", RegexOptions.IgnoreCase)] private static partial Regex StopProcess();
+    [GeneratedRegex(@"^\s*winget\s+(install|uninstall|upgrade)\s+(?:--?\w[\w-]*\s+)*[""']?([^""'-][^""']*?)[""']?(?:\s+-.*)?$", RegexOptions.IgnoreCase)] private static partial Regex Winget();
+    [GeneratedRegex(@"(?:^|[\n;|&({\s])(?:remove-item|ri|rm|del|erase|rd|rmdir)(?=\s|$)")] private static partial Regex Deletes();
+    [GeneratedRegex(@"https?://[^\s""']+", RegexOptions.IgnoreCase)] private static partial Regex WebLink();
+    [GeneratedRegex(@"^(?:type a |write a |send a |new )?(?:message|nachricht|mensaje|mensagem|messaggio|bericht|meddelande|besked|reply|comment|antwort)\s+(?:to |an |für |à |a |para |aan |till |til )?(.+?)\s*(?:…|\.\.\.)?$", RegexOptions.IgnoreCase)] private static partial Regex Placeholder();
+    [GeneratedRegex(@"^(?:select|auswählen:?|sélectionner|seleccionar)\s+", RegexOptions.IgnoreCase)] private static partial Regex SelectWord();
+    [GeneratedRegex(@"\s*<[^>]*>")] private static partial Regex Angle();
+    [GeneratedRegex(@"[(“""]([^)”""]{2,})[)”""]\s*$")] private static partial Regex InBrackets();
+    [GeneratedRegex(@"\b(?:order |grand )?(?:total|summe|gesamt|totale|importe|amount due|to pay|zu zahlen)\b.{0,30}?(?:[$€£]\s?\d|\d[\d.,]*\s?(?:[$€£]|usd|eur|gbp|kr|zł|chf))", RegexOptions.IgnoreCase)] private static partial Regex TotalLine();
+}

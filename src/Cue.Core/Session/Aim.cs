@@ -1,0 +1,158 @@
+using System.Text.RegularExpressions;
+
+namespace Cue.Core.Session;
+
+/// <summary>
+/// Control numbers belong to the screen Claude saw. This finds the same control on a newer screen, or says that it is not
+/// there. Never a guess: a wrong click is worse than another look.
+/// </summary>
+internal static partial class Aim
+{
+    /// <summary>Finds the control again by role and name. When several look the same, their neighbours in the list decide.</summary>
+    public static Control? Again(Control was, ScreenState then, ScreenState now)
+    {
+        if (ReferenceEquals(then, now)) return was;
+        if (!SamePage(then, now)) return null;
+        var same = now.Controls.Where(c => c.Role == was.Role && c.Label == was.Label).ToList();
+        if (was.Label.Length == 0) return same.Where(c => c.N == was.N && Near(c.Box, now.Bounds, was.Box, then.Bounds)).FirstOrDefault();
+        var before = then.Controls.Count(c => c.Role == was.Role && c.Label == was.Label);
+        if (same.Count == 1 && before == 1) return same[0];
+        same = [.. same.Where(c => Beside(was, then, -1) == Beside(c, now, -1) && Beside(was, then, 1) == Beside(c, now, 1))];
+        return same.Count == 1 ? same[0] : null;
+    }
+
+    /// <summary>The same window, still on the same page.</summary>
+    public static bool SamePage(ScreenState a, ScreenState b)
+    {
+        if (a.Handle != b.Handle || a.Blocked != b.Blocked) return false;
+        if (a.Url is not null || b.Url is not null) return Page(a.Url) == Page(b.Url);
+        return !Router.IsBrowser(a) || a.Title == b.Title;
+    }
+
+    private static string Page(string? url) => (url ?? "").Split('#')[0].TrimEnd('/');
+
+    private static (string, string) Beside(Control c, ScreenState s, int step) => s.Find(c.N + step) is { } n ? (n.Role, n.Label) : ("", "");
+
+    private static bool Near(Box a, Box windowA, Box b, Box windowB) =>
+        Math.Abs(a.X - windowA.X - (b.X - windowB.X)) < 6 && Math.Abs(a.Y - windowA.Y - (b.Y - windowB.Y)) < 6;
+
+    /// <summary>
+    /// A click names its control. When the number and the name disagree, the name wins if exactly one control has it; otherwise
+    /// nothing is clicked.
+    /// </summary>
+    public static (Control? Control, string? Why) Named(int n, string? label, ScreenState seen)
+    {
+        var at = seen.Find(n);
+        var wanted = Spoken.Compact(label ?? "");
+        if (wanted.Length == 0) return at is null ? (null, $"control {n} is not on the list") : (at, null);
+        if (at is not null && Spoken.Compact(at.Label) == wanted) return (at, null);
+        var exact = seen.Controls.Where(c => Spoken.Compact(c.Label) == wanted).Take(2).ToList();
+        if (exact.Count == 1) return (exact[0], null);
+        if (at is null) return (null, $"control {n} is not on the list");
+        var has = Spoken.Compact(at.Label);
+        // Long names are cut short, and a control without a name can be called anything.
+        if (has.Length == 0 || has.StartsWith(wanted, StringComparison.Ordinal) || wanted == has + Spoken.Compact(at.Role) || wanted == Spoken.Compact(at.Role) + has || (wanted.Length >= 4 && has.Contains(wanted, StringComparison.Ordinal))) return (at, null);
+        // A cell called by what it holds: 9 "1850" for the field B3 = "1850".
+        if (at.IsField && Spoken.Compact(at.Value ?? "") is { Length: > 0 } held && (held == wanted || wanted.Length >= 4 && held.StartsWith(wanted, StringComparison.Ordinal))) return (at, null);
+        return (null, $"control {n} is called \"{Words.Cut(at.Label, 60)}\", not \"{Words.Cut(label, 60)}\", so it was not clicked");
+    }
+
+    /// <summary>
+    /// "Tell Mia ...", and the box on screen says "Message general": the name of the person the owner said, when the list shows them
+    /// as somebody else. Null: nothing speaks against writing there.
+    /// </summary>
+    public static string? SomebodyElse(Control box, ScreenState seen, string request)
+    {
+        if (!box.IsField || Writes().Match(box.Label) is not { Success: true } m) return null;
+        var said = Spoken.Tokens(request).ToHashSet();
+        int Said(string name) => Spoken.Tokens(name).TakeWhile(said.Contains).Count();
+        var best = seen.Controls.Where(c => c.Role is "treeitem" or "listitem" or "row" && c.Label.Length > 2 && char.IsUpper(c.Label[0])).MaxBy(c => Said(c.Label));
+        if (best is null || Said(best.Label) <= Said(m.Groups[1].Value)) return null;
+        // Sam Miller for Sam Ortiz. When both were named ("tell Sam. No, tell Mia"), Claude knows better who is meant.
+        return Said(m.Groups[1].Value) == 0 || Spoken.Tokens(best.Label)[0] == Spoken.Tokens(m.Groups[1].Value)[0] ? best.Label : null;
+    }
+
+    [GeneratedRegex(@"^(?:message|write to|send (?:a )?message to|type a message to|chat with)\s+(.+)$", RegexOptions.IgnoreCase)] private static partial Regex Writes();
+
+    /// <summary>Whether the window in front is the one a step was meant to bring there.</summary>
+    public static bool Arrived(Step step, ScreenState planned, ScreenState before, ScreenState now)
+    {
+        switch (step)
+        {
+            case Step.Focus f:
+                return planned.Windows.FirstOrDefault(w => w.N == f.Window)?.Handle is { } handle && handle == now.Handle;
+            case Step.Open o:
+                return now.Handle != before.Handle || Mentions(now, o.What);
+            case Step.Web or Step.Go:
+                return now.Handle != before.Handle || now.Url is not null || Router.IsBrowser(now);
+            case Step.Close or Step.Minimize or Step.Snap or Step.System or Step.Scene or Step.Curtain or Step.Run:
+                return now.Handle == before.Handle;
+            // A click or a key may open a dialog of the same app. Another app that pops up in between is not the plan.
+            default:
+                return now.Handle == before.Handle || now.Exe == before.Exe || now.Exe.Length == 0 || before.Exe.Length == 0;
+        }
+    }
+
+    private static bool Mentions(ScreenState s, string what)
+    {
+        var name = Spoken.Compact(Words.Thing(what));
+        if (name.Length < 2) return false;
+        return Spoken.Compact(s.App).Contains(name, StringComparison.Ordinal) || Spoken.Compact(s.Title).Contains(name, StringComparison.Ordinal)
+            || (s.App.Length > 2 && name.Contains(Spoken.Compact(s.App), StringComparison.Ordinal));
+    }
+
+    private static readonly HashSet<string> Refusing = ["cancel", "no", "dontsave", "notnow", "dontallow", "keep", "goback", "abort"];
+
+    /// <summary>A question came up that was not there before: a way to say no, and beside it another button.</summary>
+    public static bool Asks(ScreenState before, ScreenState now)
+    {
+        static IEnumerable<string> Ways(ScreenState s) => s.Controls.Where(c => c.Role == "button").Select(c => Spoken.Compact(c.Label)).Where(Refusing.Contains);
+        var known = now.Handle == before.Handle ? Ways(before).ToHashSet() : [];
+        return Ways(now).Any(w => !known.Contains(w)) && now.Controls.Count(c => c.Role == "button") > 1;
+    }
+
+    /// <summary>Claude would be told the very same list again.</summary>
+    public static bool Same(ScreenState a, ScreenState b) =>
+        ReferenceEquals(a, b) || a.Handle == b.Handle && a.App == b.App && a.Title == b.Title && a.Url == b.Url && a.Selection == b.Selection && a.Blocked == b.Blocked && a.Partial == b.Partial
+        && a.Controls.SequenceEqual(b.Controls) && a.Windows.SequenceEqual(b.Windows);
+
+    /// <summary>One number for how a screen looks, to notice when nothing changes.</summary>
+    public static int Looks(ScreenState s)
+    {
+        var h = new HashCode();
+        h.Add(s.Handle); h.Add(s.Title); h.Add(s.Url); h.Add(s.Text);
+        foreach (var c in s.Controls) { h.Add(c.Role); h.Add(c.Label); h.Add(c.Value); h.Add(c.On); h.Add(c.Focused); h.Add((int)c.Box.Y); }
+        return h.ToHashCode();
+    }
+}
+
+internal enum Effect
+{
+    /// <summary>The window in front is as it was.</summary>
+    None,
+    /// <summary>Text in a field or a box ticked: the controls stay where they are.</summary>
+    Small,
+    /// <summary>The window may look different now, or another one is in front.</summary>
+    Large,
+}
+
+internal static class Effects
+{
+    public static Effect Of(Step step, Control? target) => step switch
+    {
+        Step.Type t => t.Text.Contains('\n') ? Effect.Large : Effect.Small,
+        Step.Write => Effect.Small,
+        Step.Click { Kind: ClickKind.Single } when target is not null && (target.IsField || target.Role is "checkbox" or "radio" or "switch") => Effect.Small,
+        Step.Key k when Harmless(k.Keys) => Effect.Small,
+        Step.Volume or Step.Media or Step.Brightness or Step.Copy or Step.Clipboard or Step.Find or Step.Search or Step.Calc or Step.Weather or Step.Timer or Step.Remind or Step.Cancel
+            or Step.Stage or Step.Put or Step.System { What: "screenshot" } or Step.Scene { Act: SceneAct.Save or SceneAct.Delete or SceneAct.List } => Effect.None,
+        _ => Effect.Large,
+    };
+
+    private static bool Harmless(IReadOnlyList<string> keys) => string.Join('+', keys) is "ctrl+a" or "ctrl+c" or "home" or "end" or "shift+home" or "shift+end" or "ctrl+home" or "ctrl+end" or "backspace" or "delete" or "left" or "right";
+
+    /// <summary>Steps that take over the owner's desktop, so touching the mouse or keyboard means "let me".</summary>
+    public static bool Hands(Step step) => step is Step.Click or Step.Type or Step.Key or Step.Scroll or Step.Drag or Step.Point or Step.Write
+        or Step.Open or Step.Focus or Step.Close or Step.Snap or Step.Minimize or Step.Web or Step.Go or Step.Curtain
+        or Step.Scene { Act: SceneAct.Open or SceneAct.Wrap } or Step.System { What: "showdesktop" };
+}

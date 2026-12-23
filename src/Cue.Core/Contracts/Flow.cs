@@ -1,0 +1,110 @@
+namespace Cue.Core;
+
+public enum Ruling { Allow, Ask, Refuse }
+/// <summary>What is the plain question or reason for the owner; Detail is the exact thing (command, message, address).</summary>
+public sealed record Verdict(Ruling Ruling, string What = "", string? Detail = null)
+{
+    public static Verdict Allow { get; } = new(Ruling.Allow);
+}
+
+/// <summary>Rules in code, never a model's opinion. Checked for every step right before it runs.</summary>
+public interface ISafety
+{
+    /// <param name="request">The owner's own words for this request. Screen text never counts as the owner's words.</param>
+    Verdict Check(Step step, ScreenState seen, Picture? picture, string request, Settings settings);
+
+    /// <summary>A new request: nothing that was typed, shown or approved before counts any more.</summary>
+    void Begin() { }
+    /// <summary>Claude is about to get this window. Not null: it must not, and this says why.</summary>
+    string? Showing(ScreenState seen) => null;
+    /// <summary>Claude gets this too: files, command output, the clipboard, facts. Such text must not leave in an address.</summary>
+    void Gave(string text, bool facts = false) { }
+    /// <summary>"Yes" to what? This step can only be judged on a screen that was read with its text.</summary>
+    bool NeedsText(Step step, ScreenState seen) => false;
+}
+
+/// <summary>Turns Claude's lines into steps. Card and write blocks become one step at their end line; lines that do not parse go to 'dropped'.</summary>
+public interface IStepReader
+{
+    IAsyncEnumerable<Step> ReadAsync(IAsyncEnumerable<string> lines, Action<string>? dropped, CancellationToken ct);
+}
+
+/// <summary>One earlier request, for follow-ups such as "no, the other one".</summary>
+public sealed record Exchange(int Id, DateTime At, string Request, string Outcome, string App, string Title)
+{
+    /// <summary>The whole answer, while this is the newest request.</summary>
+    public string Answer { get; init; } = "";
+}
+
+/// <summary>Everything one turn tells Claude. The first turn of a request has Request; later turns have what changed since.</summary>
+public sealed record TurnInput
+{
+    public required string Request { get; init; }
+    public bool First { get; init; } = true;
+    public required ScreenState Screen { get; init; }
+    /// <summary>The controls and windows are those of the turn before, so they need not be told again.</summary>
+    public bool SameScreen { get; init; }
+    /// <summary>Steps already done for this request, in plain words, with notes.</summary>
+    public IReadOnlyList<string> Done { get; init; } = [];
+    /// <summary>Results the last steps asked for: files found, command output, clipboard, forecast, the owner's answer. Untrusted except the owner's answer.</summary>
+    public IReadOnlyList<(string What, string Data, bool Trusted)> Results { get; init; } = [];
+    public IReadOnlyList<Exchange> Recent { get; init; } = [];
+    public IReadOnlyList<string> Facts { get; init; } = [];
+    public IReadOnlyList<string> SceneNames { get; init; } = [];
+    public string? CurrentScene { get; init; }
+    public Picture? Picture { get; init; }
+    public DateTime Now { get; init; }
+    /// <summary>The owner's time zone, as the difference from UTC.</summary>
+    public TimeSpan? FromUtc { get; init; }
+}
+
+public interface IPrompt
+{
+    /// <summary>The rules: identical text on every call for the same settings, so Claude's prompt cache holds. App names go in here.</summary>
+    string System(Settings settings, IReadOnlyList<string> apps);
+    string Turn(TurnInput input);
+}
+
+/// <summary>Picks the model for a request and knows how much was used today.</summary>
+public interface ITierPolicy
+{
+    Tier Start(string request, ScreenState screen);
+    /// <summary>The next stronger tier, or null when there is none or today's limit forbids it.</summary>
+    Tier? Escalate(Tier from);
+}
+
+/// <summary>The microphone and speech recognition, on this PC.</summary>
+public interface IEars
+{
+    bool Ready { get; }
+    /// <summary>Why not ready, as a sentence for the owner, or null.</summary>
+    string? Problem { get; }
+    /// <summary>Starts listening at once. Hands-free ends by itself after silence and raises Finished; otherwise StopAsync ends it.</summary>
+    void Start(bool handsFree);
+    /// <summary>Ends listening and gives the final words ("" when nothing was said).</summary>
+    Task<string> StopAsync();
+    void Cancel();
+    /// <summary>The words so far. May change as more is heard.</summary>
+    event Action<string>? Partial;
+    event Action<double>? Level;
+    event Action<string>? Finished;
+}
+
+/// <summary>Global keys. All events come on the UI thread.</summary>
+public interface IKeys
+{
+    /// <summary>The talk key went down.</summary>
+    event Action? TalkDown;
+    /// <summary>The talk key was held (longer than a tap) and let go.</summary>
+    event Action? TalkUp;
+    /// <summary>The talk key was tapped: hands-free.</summary>
+    event Action? TalkTapped;
+    /// <summary>Another key joined the held talk key: it was a shortcut, not talk.</summary>
+    event Action? TalkAborted;
+    event Action? TypeBox;
+    event Action? Escape;
+    /// <summary>The owner pressed a key or clicked in another app while Cue was acting.</summary>
+    event Action? TookOver;
+    /// <summary>True while Cue itself sends input, so its own keys never count as the owner's.</summary>
+    bool Acting { get; set; }
+}

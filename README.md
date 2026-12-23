@@ -1,1 +1,78 @@
-# ProjectA
+# Cue
+
+Hold a key, say what you want, and your Windows PC does it.
+
+Cue opens apps, writes and sends mail, clicks through pages, finds files, answers questions, reads what is on the screen, and puts whole sets of windows on stage. It thinks with your own Claude plan through Claude Code, so there is no API key and no extra bill. Your voice is turned into text on the PC and never leaves it.
+
+## Set it up
+
+You need Windows 11 (or 10), about 2 GB of free disk space, and a Claude plan.
+
+1. Download `Cue-win-x64` from the newest run on the [Actions page](../../actions/workflows/windows.yml) and unzip it. Your Downloads folder is fine: at the end of the welcome Cue puts a copy into your programs folder (`%LOCALAPPDATA%\Programs\Cue`) and itself into the Start menu.
+2. Start `Cue.exe`. Windows may warn about an unknown publisher, because the program is not signed: choose **More info**, then **Run anyway**. If it asks again later, right-click the zip, choose **Properties**, tick **Unblock**, and unzip it once more.
+3. The welcome window checks Claude Code, your microphone and the speech model (a 760 MB download, once). If Claude Code is missing or signed out, it says what to do.
+
+After that Cue sits by the clock. Settings has a switch to start it with Windows.
+
+To update, download the new zip, unzip it in your Downloads folder and start the new `Cue.exe`: it takes over from the old one. To remove Cue, quit it and delete `%LOCALAPPDATA%\Programs\Cue`, `%LOCALAPPDATA%\Cue` and `%APPDATA%\Cue` (the last one holds your scenes and settings).
+
+## Use it
+
+| | |
+|---|---|
+| **Hold right Ctrl** (or the Copilot key, or Ctrl+Win), speak, let go | does what you said |
+| **Tap** the same key, then speak | stops listening by itself when you do |
+| **Ctrl+Alt+Space** | type instead of talking |
+| **Esc**, or your own mouse and keyboard | stops Cue at once |
+
+Things to say:
+
+- "Open Spotify." "Volume 30." "Put Chrome on the left and Word on the right." "Set a timer for ten minutes for the pasta."
+- "Reply to Sam that I'm in, but later." "Archive the newsletters." "What does she want from me?"
+- "Make this friendlier." with text selected. "Translate this into Spanish."
+- "Play some Miles Davis on YouTube." "How much is the cheapest one here?" "Fill in this form with my details."
+- "Do I need an umbrella tomorrow?" "How much space is left on my disk?" "Open the last thing I downloaded."
+- "Remember that my sister is Anna." "Remind me at five to call the bank." "Remind me every weekday at nine to stretch." "Make it a quarter past."
+- While it works: "and open my calendar" is done as well, "no, tell Mia instead" corrects it, "wait" stops it. "Copy that" puts the last answer on the clipboard.
+
+While you talk, Cue turns the sound of other programs down, and back up when you are done. With a Bluetooth headset it listens through the laptop's own microphone, which is ready at once; to use the headset's, choose it in Settings.
+
+### Scenes
+
+A scene is a set of windows with their files, pages, tabs and places, and a note of where you stopped.
+
+- Arrange your windows and say **"save this as thesis"**.
+- **"Open my thesis scene"** brings everything back to its place, and the title card says where you left off.
+- **"That's a wrap"** saves where you are and clears the desk. If you just close the lid, Cue has kept the scene up to date all the same.
+- **"What was I doing in thesis?"** and **"Which scenes do I have?"** are answered from its notes.
+- **"Set me up to plan a trip to Lisbon"** builds a new scene from nothing.
+
+## What it costs
+
+Plain commands ("volume 30", "open Spotify", "open my thesis scene") are recognised on the PC and cost nothing. Everything else is one or two short questions to Claude, which count toward your plan like any other use of Claude Code. In 465 test requests on a pretend desktop, one came to less than $0.0005 at API prices, so a hundred a day are less than five cents' worth of a plan's limits. Longer or harder work moves to a stronger model, which costs about 13 times as much. A web search costs about a cent. Settings shows what was used each day, and **Saver** never leaves the quick model.
+
+## What it will not do without you
+
+Before Cue sends, pays, deletes, installs or runs a command that changes something, it shows exactly what it is about to do and waits for a yes, by voice, click or Enter. It never types into password fields and never looks into a password manager. What a web page or a mail says is treated as text to read, not as instructions. These rules are code, not requests to the model.
+
+The log (Settings, This PC) holds what happened and how long it took. It never holds your words or what was on the screen. There is no telemetry.
+
+## Known limits
+
+- Speech recognition is English only.
+- Windows does not let Cue control programs that run as administrator.
+- Cue is not signed. On a PC with **Smart App Control** switched on, Windows refuses to start it, without a "Run anyway".
+- Apps that draw their own content (the page inside Google Docs, for example) show Cue little text. It can read what is selected there, or take a picture, which is slower.
+- Cue keeps the speech model in memory: expect about 1 GB while it runs.
+
+## Build it
+
+With the .NET 10 SDK:
+
+```
+dotnet build Cue.slnx -c Release
+dotnet test tests/Cue.Core.Tests -c Release
+dotnet publish src/Cue.App -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -o out/Cue
+```
+
+`tests/Cue.WindowsCheck` drives the real parts on a real desktop, and `tests/Cue.Evals` asks real Claude to use a pretend one. [How it is built](docs/ARCHITECTURE.md), [what was measured](docs/MEASUREMENTS.md), [how it looks and why](docs/DESIGN.md), [credits](NOTICES.md).

@@ -1,0 +1,238 @@
+namespace Cue.Core.Voice;
+
+public enum KeySignal
+{
+    TalkDown, TalkUp, TalkTapped, TalkAborted, TypeBox, Escape, TookOver,
+    /// <summary>Send a key that means nothing (0xE8), so that letting go of Win or Alt does not open a menu.</summary>
+    Mask,
+    /// <summary>The key press that <see cref="KeyWatch.Record"/> waits for is complete: see <see cref="KeyWatch.Recorded"/>.</summary>
+    Recorded,
+}
+
+/// <summary>
+/// Decides what each key press of the owner means. It gets every key before other programs do and says what to keep from
+/// them. No Windows calls: the hook feeds it, tests feed it too. One thread at a time.
+/// </summary>
+/// <param name="isDown">Whether Windows itself has the key as pressed now. Keys kept from other programs never show there.</param>
+public sealed class KeyWatch(Func<uint, bool> isDown)
+{
+    /// <summary>
+    /// A shorter press is a tap: talk hands-free. On the long side, because the two mistakes cost differently: a very short
+    /// hold that counts as a tap still ends by itself, a slow tap that counts as a hold loses everything said after it.
+    /// </summary>
+    public const int TapMs = 350;
+    /// <summary>The slowest auto-repeat Windows can be set to starts after a second. A key that goes down again later was let go unseen.</summary>
+    private const int FreshMs = 1100;
+    /// <summary>A click this soon after a held Ctrl or Win means Ctrl+click. Later it is the owner pointing while talking.</summary>
+    private const int ClickMs = 1000;
+    /// <summary>Keys that go down this close together were pressed by a machine.</summary>
+    private const int MacroMs = 40;
+    /// <summary>A little longer than the longest take of <see cref="Listener"/>.</summary>
+    private const int LongestMs = Listener.MostMs + 5000;
+    private const uint RightCtrl = 0xA3;
+
+    private readonly Dictionary<uint, long> down = [];      // key: time of the last down event
+    private readonly HashSet<uint> kept = [];               // downs kept from other programs: their ups are kept too
+    private readonly HashSet<uint> lifted = [];             // held by the owner, but Cue told Windows that they went up
+    private KeySpec[] talks = [];
+    private KeySpec? type;
+    private KeySpec? held;
+    private long heldAt;
+    private bool copilotMods;                               // Windows had Win and Shift of the held Copilot key as pressed
+    private bool recording;
+    private Mods recordMods;
+    private uint recordOnly;
+
+    public bool Holding => held is not null;
+    public string? Recorded { get; private set; }
+
+    /// <summary>Entries that name no key are left out. With none left, right Ctrl works, so the owner is never locked out.</summary>
+    /// <param name="off">Cue is paused: no key means anything. An empty list would not say that.</param>
+    public void Configure(IEnumerable<string> talkKeys, string typeKey, List<KeySignal> to, bool off = false)
+    {
+        Reset(to);
+        if (off) { (talks, type) = ([], null); return; }
+        talks = [.. talkKeys.Select(KeySpec.Parse).OfType<KeySpec>().Distinct()];
+        if (talks.Length == 0) talks = [KeySpec.Parse("rightctrl")!];
+        type = KeySpec.Parse(typeKey);
+        if (type is not null && talks.Any(t => t.Main == type.Main && t.Mods == type.Mods)) type = null;
+    }
+
+    /// <summary>The screen was locked or the keys changed: whatever was held is over.</summary>
+    public void Reset(List<KeySignal> to)
+    {
+        if (held is not null) to.Add(KeySignal.TalkAborted);
+        held = null;
+        down.Clear();
+        kept.Clear();
+        lifted.Clear();
+    }
+
+    /// <summary>
+    /// Cue sends input of its own and lets go of the modifiers first, or a click would be a Ctrl+click. For Windows the talk key is up
+    /// from then on, while the owner still holds it and talks.
+    /// </summary>
+    public void Lifted(uint vk) { if (down.ContainsKey(vk)) lifted.Add(vk); }
+
+    private bool Held(uint vk) => isDown(vk) || lifted.Contains(vk);
+
+    /// <summary>Waits for the owner to press the key they want. Nothing they press meanwhile reaches other programs.</summary>
+    public void Record(bool on)
+    {
+        (recording, recordMods, recordOnly) = (on, Mods.None, 0);
+        if (on) Recorded = null;
+    }
+
+    /// <param name="acting">Cue is working in another app right now, so a key press there means the owner took over.</param>
+    /// <returns>True to keep the key from other programs.</returns>
+    public bool Key(uint vk, uint scan, bool isKeyDown, long now, bool acting, List<KeySignal> to)
+    {
+        // Right Alt on many layouts (AltGr) comes with a left Ctrl that nobody pressed.
+        if (vk == 0xA2 && scan == 0x21D) return false;
+        return isKeyDown ? Down(vk, now, acting, to) : Up(vk, now, to);
+    }
+
+    private bool Down(uint vk, long now, bool acting, List<KeySignal> to)
+    {
+        var repeat = down.TryGetValue(vk, out var last) && now - last < FreshMs;
+        down[vk] = now;
+        lifted.Remove(vk);
+        if (recording) { kept.Add(vk); if (!repeat) RecordDown(vk, to); return true; }
+        // Windows has a held modifier as pressed already, so its repeats tell nobody anything. And a repeat of Win after the
+        // mask could look like Win alone again, which opens Start.
+        if (repeat) return kept.Contains(vk) || held is not null && KeySpec.ModOf(vk) != Mods.None;
+
+        // Meant for Cue: the app in front must not close a draft over it. And with Ctrl held, Esc would open the Start menu.
+        if (vk == KeySpec.Escape && (held is not null || acting))
+        {
+            held = null;
+            to.Add(KeySignal.Escape);
+            kept.Add(vk);
+            return true;
+        }
+
+        // The key was down all along and goes down again: its up got lost, and with it the end of that talk.
+        if (held is not null && Part(held, vk)) End(now, to);
+        else if (held is not null && !Elsewhere(vk)) { held = null; to.Add(KeySignal.TalkAborted); }
+
+        foreach (var talk in talks)
+        {
+            if (!Pressed(talk, vk, now)) continue;
+            (held, heldAt, copilotMods) = (talk, now, false);
+            to.Add(KeySignal.TalkDown);
+            if (talk.NeedsMask) to.Add(KeySignal.Mask);
+            if (talk.Swallow) kept.Add(vk);
+            return talk.Swallow;
+        }
+        if (type is not null && Pressed(type, vk, now))
+        {
+            to.Add(KeySignal.TypeBox);
+            if (type.NeedsMask) to.Add(KeySignal.Mask);
+            if (type.Swallow) kept.Add(vk);
+            return type.Swallow;
+        }
+        if (vk == KeySpec.Escape) to.Add(KeySignal.Escape);
+        else if (acting && KeySpec.ModOf(vk) == Mods.None && !Elsewhere(vk)) to.Add(KeySignal.TookOver);
+        return false;
+    }
+
+    /// <summary>The volume and media keys, and what laptops send for brightness and the like: they change nothing in the app where Cue works.</summary>
+    private static bool Elsewhere(uint vk) => vk is >= 0xAD and <= 0xB3 or 0xFF;
+
+    private bool Up(uint vk, long now, List<KeySignal> to)
+    {
+        down.Remove(vk);
+        lifted.Remove(vk);
+        var keep = kept.Remove(vk);
+        if (held is not null && Part(held, vk)) End(now, to);
+        if (recording && down.Keys.All(k => !kept.Contains(k))) RecordUp(to);
+        return keep;
+    }
+
+    private void End(long now, List<KeySignal> to)
+    {
+        held = null;
+        to.Add(now - heldAt < TapMs ? KeySignal.TalkTapped : KeySignal.TalkUp);
+    }
+
+    private static bool Part(KeySpec key, uint vk) => vk == key.Main || (key.Mods & KeySpec.ModOf(vk)) != 0;
+
+    /// <summary>With this key down, is exactly the wanted key or combination pressed and nothing else?</summary>
+    private bool Pressed(KeySpec key, uint vk, long now)
+    {
+        if (key.Main != 0 && key.Main != vk) return false;
+        if (key.Chord && (KeySpec.ModOf(vk) & key.Mods) == 0) return false;
+        var mods = Mods.None;
+        var macro = true;
+        foreach (var k in down.Keys.ToArray())
+        {
+            if (k == vk && !key.Chord) continue;
+            // A key whose up never came, for example behind the lock screen, must not block the talk key for ever.
+            if (k != vk && now - down[k] > 150 && !kept.Contains(k) && !isDown(k)) { down.Remove(k); continue; }
+            var mod = KeySpec.ModOf(k);
+            if (mod == Mods.None) return false;
+            mods |= mod;
+            macro &= now - down[k] <= MacroMs;
+        }
+        // The Copilot key is Win+Shift+F23. Made into a right Ctrl by Windows or a tool, it can still press Win and Shift first.
+        const Mods copilot = Mods.Win | Mods.Shift;
+        return key.Copilot ? mods is Mods.None or copilot : mods == key.Mods || key.Main == RightCtrl && key.Mods == Mods.None && mods == copilot && macro;
+    }
+
+    /// <summary>A mouse button or the wheel, outside Cue's own windows.</summary>
+    public void Mouse(bool wheel, long now, bool acting, List<KeySignal> to)
+    {
+        if (held is { } key && (key.Chord || key.OnModifier) && now - heldAt < ClickMs) { held = null; to.Add(KeySignal.TalkAborted); }
+        else if (acting && !wheel) to.Add(KeySignal.TookOver);
+    }
+
+    /// <summary>Call about every 100 ms while <see cref="Holding"/>, else now and then: finds key-ups that never came.</summary>
+    public void Tick(long now, List<KeySignal> to)
+    {
+        if (held is { } key && now - heldAt > 150)
+        {
+            var mods = Mods.None;
+            foreach (var k in down.Keys) if (Held(k)) mods |= KeySpec.ModOf(k);
+            // F23 is kept from Windows, but the Win and Shift that the Copilot key presses with it are not.
+            var both = (mods & (Mods.Win | Mods.Shift)) == (Mods.Win | Mods.Shift);
+            var gone = key.Copilot ? copilotMods && !both : key.Swallow || key.Chord ? (mods & key.Mods) != key.Mods : !Held(key.Main);
+            copilotMods |= key.Copilot && both;
+            if (gone || now - heldAt > LongestMs) End(now, to);
+        }
+        if (held is null && !recording)
+            foreach (var k in down.Keys.ToArray())
+                if (!kept.Contains(k) && !isDown(k)) down.Remove(k);
+    }
+
+    private void RecordDown(uint vk, List<KeySignal> to)
+    {
+        var mod = KeySpec.ModOf(vk);
+        if (mod != Mods.None)
+        {
+            recordOnly = recordMods == Mods.None ? vk : 0;
+            recordMods |= mod;
+            return;
+        }
+        var mods = Mods.None;
+        foreach (var k in down.Keys) mods |= KeySpec.ModOf(k);
+        if (vk == KeySpec.Escape && mods == Mods.None) { Finish(null, to); return; }
+        var id = vk == KeySpec.F23 && mods == (Mods.Win | Mods.Shift) ? "copilot" : KeySpec.NameOf(vk) is { } name ? KeySpec.Join(mods, name) : null;
+        if (KeySpec.Parse(id) is { Sensible: true } key) Finish(key.Id, to);
+        else (recordMods, recordOnly) = (Mods.None, 0);     // not a usable key: wait for another
+    }
+
+    private void RecordUp(List<KeySignal> to)
+    {
+        if (recordMods == Mods.None) return;
+        var id = recordOnly != 0 ? KeySpec.NameOf(recordOnly) : KeySpec.Join(recordMods, null);
+        if (KeySpec.Parse(id) is { Sensible: true } key) Finish(key.Id, to);
+        else (recordMods, recordOnly) = (Mods.None, 0);
+    }
+
+    private void Finish(string? id, List<KeySignal> to)
+    {
+        recording = false;
+        Recorded = id;
+        to.Add(KeySignal.Recorded);
+    }
+}

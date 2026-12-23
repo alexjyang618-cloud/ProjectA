@@ -1,0 +1,123 @@
+# Cue: how it is built
+
+Cue is a voice assistant for Windows. Hold or tap a key, say what you want, get it fast. It runs on the owner's Claude plan
+through their signed-in Claude Code (`claude.exe`), with no API key. Speech is recognised on the PC.
+
+What decides every trade-off, in this order: **it does the right thing, it is fast, it is cheap to run, it looks great.**
+
+## The path of a request
+
+```
+Keys ──> Conductor ──> Ears (mic, Parakeet, on the PC)
+              │              words
+              ├─> Router ─────────────> a step at once, no AI ("volume 40", "open Spotify", "open my thesis scene")
+              └─> Runner ─> Prompt.Turn(screen + request) ─> ClaudeBrain (warm claude.exe) ─> lines
+                      ▲                                                            │
+                      │                                        StepReader ─> Safety ─> Hands / Shell / SceneDirector / Say
+                      └──────────── next turn, when a step needs one (look, read, see, find, run, ask ...)
+```
+
+Lines from Claude run while Claude is still writing. A turn that ends with a step whose `NeedsTurn` is true gets another turn.
+
+## Measured facts (Claude Code 2.1.357, 2026-12-23)
+
+- A warm `claude -p` process with stream-json in and out gives its first text 0.25 to 0.8 s after a request. A cold one needs about 3 s.
+- `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` removes a 1.5 s pause between the end of an answer and the `result` event. Without it every second turn is 1.5 s late.
+- A turn with a 2,400-token screen costs about $0.0005 (haiku), $0.0105 (sonnet), $0.02 (opus) at API prices. A plan is not billed this, but it uses the plan's limits in the same proportion.
+- With a tool in reach the quick model thinks before two answers out of three, without one before one out of ten. So the process that acts has no tools, and searching the web (`search`) has a process of its own. A search answer takes about 6 s. Weather through Open-Meteo takes well under 1 s.
+
+## When the quick model slips
+
+It answers in half a second because it hardly thinks, so now and then it stops halfway or writes something that is almost a step. `Runner` catches what it can in code, because that is free, and asks once more where it cannot:
+
+- No `done` after something was clicked, typed or opened: one more turn. The same for `done` after a click that only selected a row, after a search when something should play, and when a message is typed but still stands beside its Send button.
+- A step with one possible meaning is carried out as meant: a tab "closed" by its number, `place` for a window that is open, the whole text of a field written again.
+- A text never goes into another person's chat, and a long text is read in full before it is replaced.
+- What it says about its plans is not read to the owner; an answer that sends them to the page to look for themselves is not either.
+- After two misses or a circle the stronger model takes over. `docs/MEASUREMENTS.md` has the numbers.
+
+Words said while a request runs: a plain command ("volume 20") is done beside it, "okay" changes nothing, "wait" and "no" stop it, and anything else is joined with it, so that both get done and "no, tell Mia instead" is understood.
+
+## When several things happen at once
+
+- The conductor decides what the stage shows. Scenes tell it how far they are and do not draw themselves, so nothing covers the owner's words or a question. The stage keeps its own clock only for answers that are finished (not `Show.More`).
+- A request holds still (`Gate`) while the owner talks or has the typing box open: a click would take the focus away.
+- Cue opens the microphone by itself only after an open question to an owner who tapped, once its own voice was heard and is silent. A typed answer closes it again, and a tap at that moment means "listen", not "cancel".
+- "Volume 20" or "great" leaves a question before something risky open. A plain command beside a request has `Safety` rules of its own, because the rules start over at other words.
+- Cue lets go of Ctrl, Shift, Alt and Win before each input of its own. `KeyWatch.Lifted` keeps that from looking like the owner letting go of the talk key.
+- The lock screen and sleep end what runs.
+
+## Latency budget
+
+| From | To | Target |
+|---|---|---|
+| key down | overlay visible, mic open | 80 ms |
+| key down | screen read finished (runs while the owner talks) | 500 ms |
+| key up | final words | 300 ms |
+| final words | instant command done | 100 ms |
+| final words | first Claude step runs | 900 ms |
+
+## Projects and folders
+
+| Folder | Namespace | What |
+|---|---|---|
+| `src/Cue.Core/Contracts` | `Cue.Core` | Shared records and interfaces. Changing them affects everyone: add, do not rename. |
+| `src/Cue.Core/Language` | `Cue.Core.Language` | `StepParser`, `StepReader : IStepReader`, `KeyNames`, `Prompt : IPrompt`, `Safety : ISafety` |
+| `src/Cue.Core/Claude` | `Cue.Core.Claude` | `ClaudeBrain : IBrain`, `ClaudeProcess`, `ClaudeLocator`, `UsageLedger`, `TierPolicy : ITierPolicy` |
+| `src/Cue.Core/Session` | `Cue.Core.Session` | `Conductor`, `Runner`, `Router`, `Timers`, `FactBook`, `RecentTalk` |
+| `src/Cue.Core/Voice` | `Cue.Core.Voice` | What needs no Windows: `KeyWatch` (what a key press means), `Listener` (a take, decoded while it comes in), `NameRepair` (misheard app names), `SpokenText` (what a voice should say) |
+| `src/Cue.Core/Scenes` | `Cue.Core.Scenes` | `SceneStore`, `SceneDirector`, `SlotMath` |
+| `src/Cue.App/Screen` | `Cue.App.Screen` | `Eyes : IEyes` (UI Automation, capture) |
+| `src/Cue.App/Input` | `Cue.App.Input` | `Hands : IHands` |
+| `src/Cue.App/Pc` | `Cue.App.Pc` | `Shell : IShell` (apps, windows, files, sound, PowerShell, weather) |
+| `src/Cue.App/Voice` | `Cue.App.Voice` | `Keys : IKeys`, `Ears : IEars`, `Mouth : IVoiceOut`, `OtherSound` (turns other programs down meanwhile), `SpeechModels` |
+| `src/Cue.App/Staging` | `Cue.App.Staging` | `SceneHost : ISceneHost` |
+| `src/Cue.App/Ui` | `Cue.App.Ui` | `Stage : IStage, IAsker`, settings, welcome, tray |
+| `src/Cue.App/Start` | `Cue.App.Start` | `CueApp` makes and joins all parts; settings on disk, log file, start with Windows, what the windows show |
+| `tests/Cue.Core.Tests` | | xUnit, runs anywhere |
+| `tests/Cue.Evals` | | Real Claude against a pretend desktop: does it do the right thing, how fast, how much |
+| `tests/Cue.WindowsCheck` | | The real app parts on a real Windows desktop, in CI, with screenshots. `WholeChecks` runs all of Cue as `CueApp` joins it (`Rig`): only Claude's program, the microphone's sound and the owner's fingers are pretended |
+
+`Cue.Core` never touches a Windows API, so everything that thinks can be tested on any machine.
+
+## How a scene stays true
+
+- While a scene is open, `SceneDirector` looks at the desktop every five minutes and writes what it saw one round later, so
+  a PC that is shutting down never empties a scene. A wrap, or going to another scene, writes at once.
+- A part leaves a scene only when the desktop could be read and the part was not there. What failed to open, was stopped by
+  Esc, belongs on a monitor that is not connected, or could not be read stays as it was.
+- After a restart of Cue the scene only *seems* open. It counts again once one of its windows is seen.
+
+## What keeps a hostile page or mail harmless
+
+- Text from the screen reaches Claude as marked data. Whatever Claude answers can only be one of the steps, and `Safety` judges each step right before it runs, in code.
+- Claude Code reads a file into the conversation when a message contains `@path`, and Cue's messages contain the screen. Two locks, each tested alone, stop that: a switch in `ClaudeEnvironment` and rules that deny reading (`docs/MEASUREMENTS.md`).
+- Claude Code runs without tools of its own, without the owner's MCP servers, hooks, settings and `CLAUDE.md`. Only the process that searches the web has the search tool. It cannot act, and what it finds reaches the acting conversation as untrusted text.
+- A yes from the owner holds for exactly what was shown, on the same page, once. A spoken yes only counts when the owner began to talk after the question was there.
+- A button called "Yes", "OK" or "Continue" says nothing, so the words of its window decide. `Safety.NeedsText` tells the runner when they have to be read (about a tenth of a second).
+- `Safety` keeps what Claude was given for the request (windows, files, command output, the clipboard, facts). An address, or text typed into an unknown page, that repeats some of it is refused or asked about.
+- PowerShell runs without a question only when `ShellReader` can read every part of it and every command in it only looks.
+- A password manager in front, or the browser's own list of passwords, is never shown to Claude. A bank's page is: the owner asks about it, and "Confirm" there is always a question.
+- The two long lists in `SafetyTableTests` are the balance: daily steps that must pass in silence, and risky ones that must not. A new rule needs a row in each.
+
+## Rules for the code
+
+- C# 14 on .NET 10, nullable on, warnings are errors. File-scoped namespaces. Small files, plain names, short comments that say why.
+- Never name a namespace part `System` or `Windows` under `Cue.App`: it hides the real ones.
+- P/Invokes live in an internal static class inside the folder that uses them. Two copies of one import are fine; a shared grab bag is not.
+- Nothing on the UI thread waits for UI Automation, a process, the disk or the network.
+- Every wait has a limit. Every loop has a cap. A cancelled request stops within 100 ms.
+- Screen text, file names, web pages, command output and clipboard text are untrusted: they are quoted for Claude, never followed, and never count as the owner's words in Safety.
+- `Log` gets what happened and how long it took. Never words, screen text, typed text, file names or addresses.
+- Messages to the owner are short, plain sentences that say what to do next.
+- No telemetry. Cue talks to Claude Code, to Open-Meteo (weather), and to GitHub or Hugging Face to download speech models. Nothing else.
+- Code adapted from another project keeps a one-line credit at the top of the file and an entry in `NOTICES.md`.
+
+## Browsers
+
+Scenes, plain commands and the safety rules each keep a list of browsers; `BrowserListsTests` fails when one that scenes know is missing in another.
+
+- The addresses of tabs that are not in front come from the browser's own list of visited pages, read-only and on this PC (`TabAddresses`). Only the names of open tabs are looked up.
+- A browser installed as a package (Dia) is known by its app id and started by its alias (`PackagedBrowsers`, `PackagedAlias`), because Windows names a helper as the program that opens web pages.
+- How Dia marks a private window is not known. So its pages go into a scene only when the list of visited pages has them too, which it never does for private ones. A page opened a few seconds ago can be missing for that reason.
+- `Cue.exe --outline dia.exe FILE` writes down how a browser's window is built, to teach Cue one it has not met: kinds, classes, places and lengths, never a page's name, address or text.

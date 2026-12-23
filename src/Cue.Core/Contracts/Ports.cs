@@ -1,0 +1,73 @@
+namespace Cue.Core;
+
+/// <summary>What a step did. Fact is one short past-tense line for the history Claude sees ("clicked Save"). Data goes into the next turn as untrusted text.</summary>
+public sealed record StepResult(bool Ok, string Fact, string? Data = null)
+{
+    public static StepResult Did(string fact, string? data = null) => new(true, fact, data);
+    public static StepResult Miss(string why) => new(false, why);
+}
+
+/// <summary>Reads the screen. Calls are safe from any thread and never throw for a missing or hung window: they return what they have.</summary>
+public interface IEyes
+{
+    Task<ScreenState> LookAsync(bool withText, CancellationToken ct);
+    /// <summary>Waits until the front window stops changing after an action (or the time is up), then reads it.</summary>
+    Task<ScreenState> SettleAsync(bool withText, TimeSpan atMost, CancellationToken ct);
+    Task<Picture?> SeeAsync(bool whole, CancellationToken ct);
+}
+
+/// <summary>Acts on the front window with real mouse and keyboard input or UI Automation. Refuses to act when the window behind 'seen' is no longer in front.</summary>
+public interface IHands
+{
+    /// <summary>Click, Type, Key, Scroll, Drag, Point, Write.</summary>
+    Task<StepResult> DoAsync(Step step, ScreenState seen, Picture? picture, CancellationToken ct);
+}
+
+/// <summary>Apps, windows, files, sound and the rest of Windows.</summary>
+public interface IShell
+{
+    /// <summary>Installed app names, most used first. Empty until the first scan is done.</summary>
+    IReadOnlyList<string> Apps { get; }
+    /// <summary>Every step that is not for IHands, scenes or talking: Open, Focus, Close, Snap, Minimize, Web, Go, Volume, Media, Brightness, System, Find, Run, Copy, Clipboard, Weather.</summary>
+    Task<StepResult> DoAsync(Step step, ScreenState seen, CancellationToken ct);
+}
+
+/// <summary>The hands behind scenes: what is open now, and putting things in places.</summary>
+public interface ISceneHost
+{
+    /// <summary>What is on the desktop now: apps with their files, folders, pages and places.</summary>
+    Task<IReadOnlyList<SceneItem>> CaptureAsync(CancellationToken ct);
+    /// <summary>Opens one item (or reuses a window that already shows it) and glides it to its place. Safe to call for several items at once.</summary>
+    Task<StepResult> PlaceAsync(SceneItem item, CancellationToken ct);
+    /// <summary>Clears windows that are not part of the scene (minimize, never close, unless close is set: then they are asked to close and may prompt to save).</summary>
+    Task ClearAsync(IReadOnlyList<SceneItem> keep, bool close, CancellationToken ct);
+    /// <summary>Sound, dark mode and so on that belong to the scene.</summary>
+    Task SetMoodAsync(SceneMood mood, CancellationToken ct);
+}
+
+/// <summary>Speaks. A new line interrupts the old one. Never throws; silence is the fallback.</summary>
+public interface IVoiceOut
+{
+    void Say(string text);
+    void Stop();
+}
+
+/// <summary>A voice that tells when it is heard: true at the first sound of each line, false when it falls silent, also when it was stopped.</summary>
+public interface ISpeaks
+{
+    event Action<bool>? Speaking;
+}
+
+/// <summary>What the owner did to a question: the answer in words, or null when it was dismissed.</summary>
+public interface IAsker
+{
+    /// <summary>Yes or no before something risky. The words say exactly what will happen. False on timeout, Esc or no.</summary>
+    Task<bool> ConfirmAsync(string what, string? detail, CancellationToken ct);
+    Task<string?> AskAsync(string question, CancellationToken ct);
+}
+
+public interface IClock
+{
+    DateTime Now { get; }
+}
+public sealed class SystemClock : IClock { public DateTime Now => DateTime.Now; }

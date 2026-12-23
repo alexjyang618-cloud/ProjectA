@@ -1,0 +1,134 @@
+// Adapted from OsmoDive (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
+using System.Diagnostics;
+using Cue.Core;
+using Cue.Core.Scenes;
+using FlaUI.Core;
+using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Conditions;
+using FlaUI.Core.Definitions;
+using FlaUI.Core.Identifiers;
+using FlaUI.UIA3;
+
+namespace Cue.App.Staging;
+
+/// <summary>What a browser window shows. Address is null when there is no address bar (an installed web app) or it holds no address.</summary>
+/// <param name="Tabs">The names of all tabs in order, and which one is in front.</param>
+/// <param name="InPage">The address the page itself gives. An installed web app has one too, so it says nothing about the kind of window.</param>
+internal sealed record BrowserPage(string? Address, bool HasBar, IReadOnlyList<(string Title, bool Front)> Tabs, bool Private, string? InPage = null);
+
+/// <summary>
+/// Reads the address bar and the tab names of a browser window through UI Automation, without touching focus. It walks only
+/// the browser's own frame and never goes into the page, so a heavy page does not slow it down. Blocking: call it on a worker.
+/// </summary>
+internal sealed class BrowserReader : IDisposable
+{
+    private const int BudgetMs = 1200, MostNodes = 500, MostDepth = 18;
+
+    private readonly Lock making = new();
+    private UIA3Automation? automation;
+    private CacheRequest? cache;
+    private ConditionBase? controls;
+    private PropertyId? valueId, selectedId;
+
+    /// <summary>Made on the first worker thread that needs it; it loads COM parts and takes a moment.</summary>
+    private UIA3Automation Automation()
+    {
+        lock (making)
+        {
+            if (automation is not null) return automation;
+            var a = new UIA3Automation { ConnectionTimeout = TimeSpan.FromMilliseconds(500), TransactionTimeout = TimeSpan.FromMilliseconds(400) };
+            var e = a.PropertyLibrary.Element;
+            valueId = a.PropertyLibrary.Value.Value;
+            selectedId = a.PropertyLibrary.SelectionItem.IsSelected;
+            controls = new PropertyCondition(e.IsControlElement, true);
+            // One call to the browser brings an element's children with all that is read below.
+            cache = new CacheRequest { TreeScope = TreeScope.Element, AutomationElementMode = AutomationElementMode.Full, TreeFilter = controls };
+            foreach (var p in new[] { e.ControlType, e.Name, e.ClassName, e.AutomationId, valueId, selectedId }) cache.Add(p);
+            return automation = a;
+        }
+    }
+
+    public BrowserPage? Read(nint hwnd)
+    {
+        var uia = Automation();
+        var clock = Stopwatch.StartNew();
+        BrowserPage? best = null;
+        // A browser builds this tree when somebody first asks, so the first look can come back almost empty.
+        for (int n = 0; n < 5 && clock.ElapsedMilliseconds < BudgetMs; n++)
+        {
+            if (n > 0) Thread.Sleep(120);
+            if (StagingNative.IsHungAppWindow(hwnd)) break;
+            var page = Walk(uia, hwnd, clock);
+            if (page is null) continue;
+            best = page;
+            if (page.HasBar || n >= 2 && page.Tabs.Count == 0) break;
+        }
+        return best;
+    }
+
+    private BrowserPage? Walk(UIA3Automation uia, nint hwnd, Stopwatch clock)
+    {
+        string? address = null, inPage = null;
+        bool bar = false, sure = false, hidden = false;
+        var tabs = new List<(string, bool)>();
+        try
+        {
+            using (cache!.Activate())
+            {
+                var root = uia.FromHandle(hwnd);
+                hidden = Titles.IsPrivate(Name(root));
+                var queue = new Queue<(AutomationElement El, int Depth)>();
+                queue.Enqueue((root, 0));
+                for (int seen = 0; queue.Count > 0 && seen < MostNodes && clock.ElapsedMilliseconds < BudgetMs;)
+                {
+                    var (node, depth) = queue.Dequeue();
+                    AutomationElement[] kids;
+                    try { kids = node.FindAllChildren(controls!); }
+                    catch (Exception e) when (e is not OutOfMemoryException) { continue; }
+                    foreach (var kid in kids)
+                    {
+                        seen++;
+                        var type = kid.Properties.ControlType.ValueOrDefault;
+                        // The page itself knows its address too. That counts where the browser has no bar that can be read.
+                        if (type == ControlType.Document)
+                        {
+                            if (inPage is null && Get(kid, valueId!, "") is var at && (at.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || at.StartsWith("https://", StringComparison.OrdinalIgnoreCase))) inPage = at;
+                            continue;
+                        }
+                        if (type == ControlType.TabItem) { tabs.Add((Name(kid), Get(kid, selectedId!, false))); continue; }
+                        if (type is ControlType.Edit or ControlType.ComboBox)
+                        {
+                            var cls = kid.Properties.ClassName.ValueOrDefault ?? "";
+                            var id = kid.Properties.AutomationId.ValueOrDefault ?? "";
+                            var isBar = cls.Contains("Omnibox", StringComparison.Ordinal) || id == "urlbar-input" || Name(kid).Contains("Address and search", StringComparison.OrdinalIgnoreCase);
+                            var shown = Addresses.FromBar(Get(kid, valueId!, ""));
+                            if (isBar || !sure && shown is not null) { address = shown; bar = true; sure = isBar; }
+                            if (type == ControlType.Edit) continue;
+                        }
+                        // The profile button of a private window says so in every browser.
+                        if (type == ControlType.Button) { hidden |= IsPrivateButton(Name(kid)); continue; }
+                        if (type is ControlType.Text or ControlType.Image or ControlType.MenuItem or ControlType.ScrollBar or ControlType.TitleBar) continue;
+                        if (depth < MostDepth) queue.Enqueue((kid, depth + 1));
+                    }
+                    // The address bar lies deepest: when it is found, the profile button was seen before it.
+                    if (sure && tabs.Count > 0) break;
+                }
+            }
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            Log.Error("scenes browser", e);
+            if (!bar && tabs.Count == 0) return null;
+        }
+        return new BrowserPage(address, bar, tabs, hidden, inPage);
+    }
+
+    private static bool IsPrivateButton(string name) => name.StartsWith("Incognito", StringComparison.OrdinalIgnoreCase) || name.StartsWith("InPrivate", StringComparison.OrdinalIgnoreCase) || name.Contains("private browsing", StringComparison.OrdinalIgnoreCase);
+
+    private static string Name(AutomationElement el) => el.Properties.Name.ValueOrDefault ?? "";
+
+    private static T Get<T>(AutomationElement el, PropertyId id, T other) =>
+        el.FrameworkAutomationElement.TryGetPropertyValue<T>(id, out var v) && v is not null ? v : other;
+
+    public void Dispose() { lock (making) { automation?.Dispose(); automation = null; } }
+}
