@@ -730,6 +730,22 @@ public class RunnerTests
     }
 
     [Fact]
+    public async Task A_click_into_the_first_window_does_not_throw_the_scene_away()
+    {
+        using var rig = new Rig();
+        rig.Scenes.Hold = new();
+        rig.Brain.Then(new Step.Stage("Laptops"), new Step.Put(Slot.Left, PutKind.App, "Notion"), new Step.Curtain("Everything is up."));
+        var asked = rig.Ask("set me up for laptop shopping");
+        await rig.Until(() => rig.Scenes.Calls.Contains("curtain Everything is up."));
+        rig.Keys.Touch();
+        await Task.Delay(50);
+        rig.Scenes.Hold.SetResult();
+        await asked;
+        Assert.Equal("Everything is up.", rig.Stage.Now.Line);
+        Assert.DoesNotContain("abandon", rig.Scenes.Calls);
+    }
+
+    [Fact]
     public async Task What_a_scene_could_not_open_is_said()
     {
         using var rig = new Rig();

@@ -463,6 +463,23 @@ public sealed class SceneDirectorTests : IDisposable
     }
 
     [Fact]
+    public async Task ABrowserThatCouldNotBeReadDoesNotEmptyTheScene()
+    {
+        Thesis(Make.Word(), Make.Page("https://a.example/", "A", "https://b.example/"));
+        using var d = Director();
+        await d.OpenAsync("thesis", None);
+        host.Desktop = [Make.Word(), new() { Kind = PutKind.App, What = "Google Chrome", Exe = "chrome.exe", Title = "Some other page - Google Chrome", Place = Make.LeftHalf }];
+        await d.WrapAsync("", None);
+        var page = store.Get("Thesis")!.Items[1];
+        Assert.Equal(("https://a.example/", Make.LeftHalf, 1), (page.What, page.Place!.Value, page.Tabs.Count));
+        // An empty window is no page of the scene, and closing the browser is the owner's word.
+        await d.OpenAsync("thesis", None);
+        host.Desktop = [Make.Word(), new() { Kind = PutKind.App, What = "Google Chrome", Exe = "chrome.exe", Title = "New Tab - Google Chrome", Place = Make.LeftHalf }];
+        await d.WrapAsync("", None);
+        Assert.Single(store.Get("Thesis")!.Items);
+    }
+
+    [Fact]
     public async Task TabsThatTheOwnerClosedStayClosed()
     {
         Thesis(Make.Page("https://a.example/", "A", "https://b.example/", "https://c.example/"));

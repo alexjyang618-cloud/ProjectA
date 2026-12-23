@@ -52,6 +52,7 @@ public static class SceneChecks
         var note = new SceneStore(set.Folders).Get("Check")!.LeftOff;
 
         var clock = Stopwatch.StartNew();
+        stage.Begin();
         var opened = await director.OpenAsync("check", Limit(40));
         var ms = clock.ElapsedMilliseconds;
         await Task.Delay(1800);
@@ -126,7 +127,8 @@ public static class SceneChecks
     {
         await using var set = await Props.OpenAsync(outDir);
         if (set.Problem is { } p) return (false, p);
-        const string script = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = 'Cue hung window'; $f.Show(); [Windows.Forms.Application]::DoEvents(); Start-Sleep 60";
+        // Not Start-Sleep: that one goes on answering messages while it waits, so the window never hangs.
+        const string script = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = 'Cue hung window'; $f.Show(); [Windows.Forms.Application]::DoEvents(); [Threading.Thread]::Sleep(60000)";
         using var hung = Process.Start(new ProcessStartInfo("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", script]) { UseShellExecute = false, CreateNoWindow = true })!;
         try
         {
@@ -145,12 +147,192 @@ public static class SceneChecks
         finally { hung.Kill(true); }
     }
 
+    /// <summary>
+    /// Two Edge windows with several tabs and two folders, while another folder is open already: each comes in a window of its
+    /// own, a save finds all tabs, and after everything was closed the saved scene brings the same back.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> TwoWindowsOfOneAppAndTheirTabs(string outDir)
+    {
+        await using var set = await Props.OpenAsync(outDir, open: false);
+        using var site = new Site();
+        string One(string name) { var d = Path.Combine(set.Folder, name); Directory.CreateDirectory(d); return d; }
+        Process.Start(new ProcessStartInfo(One("Cue other folder")) { UseShellExecute = true })?.Dispose();
+        await Until(() => Desk.Windows().Any(w => w.Title.Contains("Cue other folder")), 15);
+        IReadOnlyList<SceneItem> parts =
+        [
+            new() { Kind = PutKind.File, What = One("Cue folder A"), Exe = "explorer.exe", Place = new(0, 0, 0.5, 0.55) },
+            new() { Kind = PutKind.File, What = One("Cue folder B"), Exe = "explorer.exe", Place = new(0.5, 0, 0.5, 0.55) },
+            new() { Kind = PutKind.Url, What = site.Url("one"), Exe = "msedge.exe", Place = new(0, 0.4, 0.55, 0.6), Tabs = [site.Url("two"), site.Url("three")] },
+            new() { Kind = PutKind.Url, What = site.Url("four"), Exe = "msedge.exe", Place = new(0.42, 0.45, 0.55, 0.55), Tabs = [site.Url("five")] },
+        ];
+        var store = new SceneStore(set.Folders);
+        store.Save(new Scene { Name = "Double", Items = parts });
+        using var director = new SceneDirector(store, set.Host, new QuietStage(), new SystemClock(), () => new Settings());
+        var problems = new List<string>();
+        async Task<string> OpenAndLook(string shot)
+        {
+            var clock = Stopwatch.StartNew();
+            var opened = await director.OpenAsync("double", Limit(50));
+            var ms = clock.ElapsedMilliseconds;
+            if (!opened.Ok || opened.Fact.Contains(", but ")) problems.Add($"{shot}: {opened.Fact}");
+            await Task.Delay(1800);
+            Screenshot(Path.Combine(outDir, shot + ".png"));
+            // The browser writes its list of visited pages about ten seconds later.
+            string[] names = ["Cue page two", "Cue page three", "Cue page five"];
+            await Until(() => TabAddresses.Find("msedge.exe", names).Count == names.Length, 25);
+            var listed = clock.ElapsedMilliseconds;
+            var seen = await set.Host.CaptureAsync(Limit(15));
+            foreach (var part in parts)
+            {
+                if (seen.FirstOrDefault(s => SceneItems.Key(s) == SceneItems.Key(part)) is not { } found) { problems.Add($"{shot}: {SceneItems.Name(part)} has no window of its own; seen: {string.Join(", ", seen.Select(s => $"{s.What} +{s.Tabs.Count}"))}"); continue; }
+                if (Off(found.Place, part.Place) is var off && off > 0.02) problems.Add($"{shot}: {SceneItems.Name(part)} is {off:P1} off its place");
+                if (!part.Tabs.Order().SequenceEqual(found.Tabs.Order())) problems.Add($"{shot}: {SceneItems.Name(part)} has {found.Tabs.Count} of {part.Tabs.Count} further tabs, {found.MoreTabs} unknown");
+            }
+            var up = Desk.Windows().Where(w => !set.Before.Contains(w.Handle) && !w.Minimized).ToList();
+            if (up.Count != parts.Count) problems.Add($"{shot}: {up.Count} windows are up instead of {parts.Count}: {string.Join(", ", up.Select(w => w.Title))}");
+            return $"open {ms} ms, tabs known after {listed} ms";
+        }
+        var first = await OpenAndLook("scene-6-double");
+        var saved = await director.SaveAsync("double", Limit(20));
+        var closed = await director.WrapAsync("", true, Limit(20));
+        var gone = await Until(() => !Desk.Windows().Any(w => !set.Before.Contains(w.Handle) && w.Exe is "msedge.exe"), 6);
+        await set.CloseAllAsync();
+        var second = await OpenAndLook("scene-7-double-again");
+        return (problems.Count == 0, $"{string.Join("; ", problems.DefaultIfEmpty("four windows with their tabs, twice"))}; first {first}; second {second}; {saved.Fact}; {closed.Fact}; the browser {(gone ? "closed" : "did not close by itself")}");
+    }
+
+    /// <summary>The page went on to another address after it was opened, as sign-ins do. "Open it" once more takes the same window.</summary>
+    public static async Task<(bool Ok, string Note)> APageThatMovedOnIsNotOpenedTwice(string outDir)
+    {
+        await using var set = await Props.OpenAsync(outDir, open: false);
+        using var site = new Site();
+        using var director = new SceneDirector(new SceneStore(set.Folders), set.Host, new QuietStage(), new SystemClock(), () => new Settings());
+        director.Stage("Moved");
+        director.Put(new Step.Put(Slot.Full, PutKind.Url, site.Url("start")));
+        var first = await director.CurtainAsync("Up.", Limit(40));
+        List<Win> Pages() => [.. Desk.Windows().Where(w => !set.Before.Contains(w.Handle) && Titles.IsBrowser(w.Exe))];
+        var moved = await Until(() => Pages().Any(w => w.Title.Contains("Cue page arrived")), 15);
+        var before = Pages().Select(w => w.Handle).ToList();
+        var clock = Stopwatch.StartNew();
+        var again = await director.OpenAsync("moved", Limit(40));
+        var ms = clock.ElapsedMilliseconds;
+        await Task.Delay(1500);
+        var after = Pages();
+        return (first.Ok && again.Ok && moved && after.Count == 1 && before.SequenceEqual(after.Select(w => w.Handle)) && !after[0].Minimized, $"{first.Fact}; moved on: {moved}; then {after.Count} browser windows, {again.Fact} in {ms} ms");
+    }
+
+    /// <summary>An empty tab in front of two pages: the pages are the window. And a page of a second profile stays with that profile.</summary>
+    public static async Task<(bool Ok, string Note)> TabsAndProfilesAreRead(string outDir)
+    {
+        await using var set = await Props.OpenAsync(outDir, open: false);
+        using var site = new Site();
+        // --no-first-run: a new profile greets the owner otherwise.
+        void Edge(params string[] args) => Process.Start(new ProcessStartInfo("msedge.exe", ["--no-first-run", .. args]) { UseShellExecute = true })?.Dispose();
+        Edge("--new-window", "about:blank", site.Url("two"), site.Url("three"));
+        await Until(() => TabAddresses.Find("msedge.exe", ["Cue page two", "Cue page three"]).Count == 2, 30);
+        Edge("--profile-directory=Profile 7", "--new-window", site.Url("school"));
+        await Until(() => Desk.Windows().Any(w => w.Title.Contains("Cue page school")), 25);
+        await Task.Delay(2000);
+        Screenshot(Path.Combine(outDir, "scene-8-profiles.png"));
+        var ids = string.Join(", ", Desk.Windows().Where(w => w.Exe == "msedge.exe" && !set.Before.Contains(w.Handle)).Select(w => $"\"{StagingNative.Aumid(w.Handle)}\""));
+        var seen = await set.Host.CaptureAsync(Limit(15));
+        var pages = seen.FirstOrDefault(s => s.What == site.Url("two") || s.What == site.Url("three"));
+        var school = seen.FirstOrDefault(s => s.What == site.Url("school"));
+        var note = $"behind the empty tab: {pages?.Tabs.Count + 1 ?? 0} of 2 pages, profile \"{pages?.Profile}\"; second profile: \"{school?.Profile}\" (ids {ids})";
+        if (pages is not { Tabs.Count: 1 } || school is null || school.Profile != "Profile 7") return (false, note);
+        await set.CloseAllAsync();
+        var placed = await set.Host.PlaceAsync(school with { Place = EdgePlace }, Limit(30));
+        await Task.Delay(1500);
+        var back = (await set.Host.CaptureAsync(Limit(15))).FirstOrDefault(s => s.What == school.What);
+        return (placed.Ok && back?.Profile == "Profile 7", $"{note}; opened again in \"{back?.Profile}\"");
+    }
+
+    /// <summary>An app that needs longer than the scene waits: it is named as still starting, and goes to its place when it comes.</summary>
+    public static async Task<(bool Ok, string Note)> ASlowAppComesToItsPlaceLater(string outDir)
+    {
+        await using var set = await Props.OpenAsync(outDir, open: false);
+        using var host = new SceneHost(set.Folders) { WindowLimit = TimeSpan.FromMilliseconds(1) };
+        var item = set.Parts[0];
+        // Only to have the list of apps, so that its loading is not part of the time.
+        await host.CaptureAsync(Limit(15));
+        var clock = Stopwatch.StartNew();
+        var r = await host.PlaceAsync(item, Limit(20));
+        var ms = clock.ElapsedMilliseconds;
+        nint Window() => Desk.Windows().FirstOrDefault(w => !set.Before.Contains(w.Handle) && w.Title.Contains("Cue check notes"))?.Handle ?? 0;
+        var there = await Until(() => Window() is var h && h != 0 && Off(Place(h), item.Place) <= 0.02, 15);
+        return (!r.Ok && r.Fact.Contains("is still starting") && there, $"\"{r.Fact}\" after {ms} ms; {(there ? $"in its place after {clock.ElapsedMilliseconds} ms" : $"{(Window() == 0 ? "no window" : $"{Off(Place(Window()), item.Place):P1} off its place")}")}");
+    }
+
+    /// <summary>
+    /// "Continue where you left off" is on (by policy, which Cue reads; Edge itself only follows that one in a company). So the
+    /// browser starts by itself first, and the empty window that comes with it does not stay.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> ABrowserThatContinuesLeavesNothingExtra(string outDir)
+    {
+        await using var set = await Props.OpenAsync(outDir, open: false);
+        if (Desk.Windows().Any(w => w.Exe == "msedge.exe")) return (false, "Edge is open already, so this check says nothing");
+        using var site = new Site();
+        const string policy = @"Software\Policies\Microsoft\Edge";
+        using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(policy);
+        key.SetValue("RestoreOnStartup", 1);
+        try
+        {
+            var store = new SceneStore(set.Folders);
+            store.Save(new Scene { Name = "Goes on", Items = [new() { Kind = PutKind.Url, What = site.Url("one"), Exe = "msedge.exe", Place = EdgePlace }] });
+            using var director = new SceneDirector(store, set.Host, new QuietStage(), new SystemClock(), () => new Settings());
+            var clock = Stopwatch.StartNew();
+            var r = await director.OpenAsync("goes on", Limit(50));
+            var ms = clock.ElapsedMilliseconds;
+            await Task.Delay(2500);
+            Screenshot(Path.Combine(outDir, "scene-9-goes-on.png"));
+            var windows = Desk.Windows().Where(w => w.Exe == "msedge.exe").ToList();
+            return (r.Ok && windows.Count == 1 && windows[0].Title.Contains("Cue page one") && Off(Place(windows[0].Handle), EdgePlace) <= 0.02, $"{r.Fact} in {ms} ms; {windows.Count} Edge windows: {string.Join(", ", windows.Select(w => w.Title))}");
+        }
+        finally { key.DeleteValue("RestoreOnStartup", false); }
+    }
+
     // ---- the props -----------------------------------------------------------------------------------------------------------
+
+    /// <summary>A few pages on this machine, so that no check depends on the internet: /two is called "Cue page two".</summary>
+    private sealed class Site : IDisposable
+    {
+        private readonly System.Net.HttpListener listener = new();
+        private readonly int port;
+
+        public Site()
+        {
+            using (var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0)) { probe.Start(); port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port; }
+            listener.Prefixes.Add($"http://localhost:{port}/");
+            listener.Start();
+            _ = Task.Run(async () =>
+            {
+                while (listener.IsListening)
+                {
+                    try
+                    {
+                        var c = await listener.GetContextAsync();
+                        var name = c.Request.Url!.AbsolutePath.Trim('/');
+                        var go = name == "start" ? "<meta http-equiv='refresh' content='2;url=/arrived'>" : "";
+                        var bytes = System.Text.Encoding.UTF8.GetBytes($"<!doctype html><title>Cue page {name}</title>{go}<body style='font:40px Segoe UI'>Page {name}");
+                        c.Response.ContentType = "text/html; charset=utf-8";
+                        if (name == "favicon.ico") c.Response.StatusCode = 404; else await c.Response.OutputStream.WriteAsync(bytes);
+                        c.Response.Close();
+                    }
+                    catch (Exception e) when (e is System.Net.HttpListenerException or ObjectDisposedException or InvalidOperationException) { }
+                }
+            });
+        }
+
+        public string Url(string page) => $"http://localhost:{port}/{page}";
+        public void Dispose() => listener.Close();
+    }
 
     private sealed class Props : IAsyncDisposable
     {
         public required SceneHost Host { get; init; }
         public required DataFolders Folders { get; init; }
+        /// <summary>Where the check may put files of its own.</summary>
+        public required string Folder { get; init; }
         public required IReadOnlyList<SceneItem> Parts { get; init; }
         public List<nint> Windows { get; } = [];
         public HashSet<nint> Before { get; init; } = [];
@@ -169,7 +351,7 @@ public static class SceneChecks
             Directory.CreateDirectory(Path.Combine(folders.Roaming, "scenes"));
             var set = new Props
             {
-                Host = new SceneHost(folders), Folders = folders, Before = [.. Desk.Windows(untitled: true).Select(w => w.Handle)],
+                Host = new SceneHost(folders), Folders = folders, Folder = root, Before = [.. Desk.Windows(untitled: true).Select(w => w.Handle)],
                 Parts =
                 [
                     new() { Kind = PutKind.File, What = file, Exe = "notepad.exe", Place = NotepadPlace },
@@ -202,7 +384,11 @@ public static class SceneChecks
         {
             foreach (var w in Desk.Windows().Where(w => !Before.Contains(w.Handle) && w.Exe is "notepad.exe" or "explorer.exe" or "msedge.exe" or "calc.exe" or "calculatorapp.exe" or "applicationframehost.exe"))
                 if (!Before.Contains(w.Handle)) StagingNative.PostMessageW(w.Handle, StagingNative.WM_CLOSE, 0, 0);
-            await Until(() => Windows.All(h => !StagingNative.IsWindow(h)), 8);
+            bool Edge() => Desk.Windows().Any(w => !Before.Contains(w.Handle) && w.Exe == "msedge.exe");
+            await Until(() => Windows.All(h => !StagingNative.IsWindow(h)) && !Edge(), 8);
+            // Edge can ask whether all tabs may go. On the build machine nobody answers.
+            if (Edge() && Environment.GetEnvironmentVariable("CI") == "true")
+                foreach (var p in Process.GetProcessesByName("msedge")) { try { p.Kill(); } catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { } p.Dispose(); }
             await Task.Delay(500);
         }
 
@@ -257,7 +443,8 @@ public static class SceneChecks
         private double started;
         public List<TitleCard> Cards { get; } = [];
         public double FirstCardMs { get; private set; }
-        public void Render(Show show) { if (Cards.Count == 0) started = clock.Elapsed.TotalMilliseconds; }
+        public void Begin() { Cards.Clear(); started = clock.Elapsed.TotalMilliseconds; }
+        public void Render(Show show) { }
         public void Level(double level) { }
         public void Title(TitleCard card) { if (Cards.Count == 0) FirstCardMs = clock.Elapsed.TotalMilliseconds - started; Cards.Add(card); }
         public void Toast(string title, string text) { }

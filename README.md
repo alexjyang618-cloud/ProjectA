@@ -34,11 +34,12 @@ Things to say:
 
 ### Scenes
 
-A scene is a set of windows with their files, pages, places, volume and look.
+A scene is a set of windows with their files, pages, tabs and places, and a note of where you stopped.
 
 - Arrange your windows and say **"save this as thesis"**.
 - **"Open my thesis scene"** brings everything back to its place, and the title card says where you left off.
-- **"That's a wrap"** saves where you are and clears the desk.
+- **"That's a wrap"** saves where you are and clears the desk. If you just close the lid, Cue has kept the scene up to date all the same.
+- **"What was I doing in thesis?"** and **"Which scenes do I have?"** are answered from its notes.
 - **"Set me up to plan a trip to Lisbon"** builds a new scene from nothing.
 
 ## What it costs

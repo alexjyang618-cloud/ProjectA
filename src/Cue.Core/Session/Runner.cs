@@ -508,7 +508,8 @@ internal sealed class Runner(Tools tools, IRunHost host)
             Doing(aimed, on);
             // "Open Spotify" and on with one's work: there is nothing left to stop, so a click elsewhere is no taking over.
             var hands = Effects.Hands(aimed);
-            var owns = run.Acting || (hands && !instantly);
+            // Nor when windows of a scene come up one by one: a click into the first of them must not throw the scene away.
+            var owns = run.Acting || (hands && !instantly && aimed is not (Step.Curtain or Step.Scene));
             host.Acting(run, true, owns);
             var target = aimed switch { Step.Click c => on.Find(c.N), Step.Type { N: { } n } => on.Find(n), _ => null };
             var before = now;

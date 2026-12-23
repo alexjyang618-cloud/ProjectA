@@ -121,6 +121,7 @@ public sealed partial class SceneDirector(SceneStore store, ISceneHost host, ISt
     {
         Abandon();
         var line = $"Setting up {scene.Name}";
+        var began = Environment.TickCount64;
         Progress(line, 0, []);
         // Asked for the scene that is open already: put everything back in its place, and the visit goes on.
         var here = Here();
@@ -147,7 +148,7 @@ public sealed partial class SceneDirector(SceneStore store, ISceneHost host, ISt
         here.Missed = [.. placed.Where(p => !p.Result.Ok).Select(p => p.Item)];
         here.Up = true;
         await FinishAsync(good, ct);
-        Log.Info("scenes", $"opened, {good.Count} of {items.Count} parts");
+        Log.Info("scenes", $"opened, {good.Count} of {items.Count} parts in {Environment.TickCount64 - began} ms");
         return Outcome($"opened the scene \"{Titles.Short(scene.Name)}\"", items.Count, placed.Select(p => p.Result));
     }
 
@@ -324,10 +325,11 @@ public sealed partial class SceneDirector(SceneStore store, ISceneHost host, ISt
         var others = new List<SceneItem>();
         var known = 0;
         var monitors = Extras?.Monitors ?? int.MaxValue;
+        var missing = scene.Items.Where(s => !(seen ?? []).Any(r => SceneItems.Same(s, r))).ToList();
         foreach (var raw in seen ?? [])
         {
             var before = scene.Items.FirstOrDefault(s => SceneItems.Same(s, raw));
-            var item = before is not null ? SceneItems.Enrich(raw, before) : SceneItems.Behind(raw, scene.Items) ?? raw;
+            var item = before is not null ? SceneItems.Enrich(raw, before) : SceneItems.Behind(raw, scene.Items) ?? SceneItems.Unread(raw, missing) ?? raw;
             // Its monitor is at home, and the laptop is not: that is where it belongs again next time.
             if (before is not null && before.Monitor >= monitors) item = item with { Monitor = before.Monitor, Place = before.Place, Slot = before.Slot };
             var mine = before is not null || !ReferenceEquals(item, raw);
