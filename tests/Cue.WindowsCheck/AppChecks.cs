@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using System.Windows.Threading;
 using Cue.App.Input;
 using Cue.App.Pc;
@@ -101,6 +102,45 @@ public static class AppChecks
         return (has && rig.Voice.Contains("It is written."), $"{took} ms; front: {seen.App}; {(has ? "the text is there" : "text read back: " + (seen.Text ?? "none"))}; {rig.Turns} turns; said: {string.Join(" / ", rig.Voice)}\n{rig.LastPrompt}");
     }
 
+    /// <summary>
+    /// An answer that stops after opening Notepad gets another turn; the whole letter written once more replaces the first one, after
+    /// its text was read; and "copy that" right after an answer puts the answer on the clipboard.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> ChangesAWordAndCopiesAnAnswer(string outDir)
+    {
+        const string letter = "Dear Professor Lane,\\nI would like to ask for an extension until {0}, because the library was closed for two weeks.";
+        Rig? rig = null;
+        var area = "1";
+        string Letter(string day)
+        {
+            if (Regex.Match(rig!.LastPrompt, @"(?m)^(\d+) textarea") is { Success: true } m) area = m.Groups[1].Value;
+            return $"type {area} \"{string.Format(System.Globalization.CultureInfo.InvariantCulture, letter, day)}\"";
+        }
+        var told = new List<string>();
+        rig = new Rig(outDir, turn =>
+        {
+            if (Regex.Match(rig!.LastPrompt, "(?m)^what happened: (.*)$") is { Success: true } m) told.Add($"{turn}: {m.Groups[1].Value}");
+            return turn switch { 1 => ["open \"Notepad\""], 2 => [Letter("Friday"), "done"], 3 or 4 => [Letter("Monday"), "done"], _ => ["say \"It asks for more time.\"", "done"] };
+        });
+        await using var end = rig;
+        var limit = TimeSpan.FromSeconds(40);
+        var clock = Stopwatch.StartNew();
+        await rig.Conductor.SubmitAsync("write the letter to professor lane").WaitAsync(limit);
+        var first = clock.ElapsedMilliseconds;
+        await rig.Conductor.SubmitAsync("change friday to monday in it").WaitAsync(limit);
+        var second = clock.ElapsedMilliseconds - first;
+        await Task.Delay(300);
+        Program.Shoot(Path.Combine(outDir, "app-letter.png"));
+        var text = (await rig.Eyes.LookAsync(true, default)).Text ?? "";
+        var turns = rig.Turns;
+        await rig.Conductor.SubmitAsync("what is this letter about").WaitAsync(limit);
+        await rig.Conductor.SubmitAsync("copy that").WaitAsync(limit);
+        var copied = (await rig.Shell.DoAsync(new Step.Clipboard(), ScreenState.None, default)).Data ?? "";
+        var once = Regex.Count(text, "Dear Professor Lane") == 1 && text.Contains("until Monday") && !text.Contains("Friday");
+        return (turns == 4 && once && copied.Contains("It asks for more time."),
+            $"written in {first} ms, changed in {second} ms, {turns} turns (4 wanted); {(once ? "one letter, until Monday" : "text: " + text.ReplaceLineEndings(" / "))}; clipboard: {copied}\n{string.Join("\n", told)}");
+    }
+
     /// <summary>A command that deletes asks first, shows exactly what, and Esc leaves the file alone.</summary>
     public static async Task<(bool Ok, string Note)> AsksBeforeDeleting(string outDir)
     {
@@ -149,6 +189,7 @@ public static class AppChecks
         private int turns;
 
         public IReadOnlyList<string> Apps => shell.Apps;
+        public Shell Shell => shell;
         public Eyes Eyes { get; }
         public Stage Stage { get; }
         public Conductor Conductor { get; }

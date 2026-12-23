@@ -32,7 +32,8 @@ Things to say:
 - "Make this friendlier." with text selected. "Translate this into Spanish."
 - "Play some Miles Davis on YouTube." "How much is the cheapest one here?" "Fill in this form with my details."
 - "Do I need an umbrella tomorrow?" "How much space is left on my disk?" "Open the last thing I downloaded."
-- "Remember that my sister is Anna." "Remind me at five to call the bank."
+- "Remember that my sister is Anna." "Remind me at five to call the bank." "Remind me every weekday at nine to stretch." "Make it a quarter past."
+- While it works: "and open my calendar" is done as well, "no, tell Mia instead" corrects it, "wait" stops it. "Copy that" puts the last answer on the clipboard.
 
 While you talk, Cue turns the sound of other programs down, and back up when you are done. With a Bluetooth headset it listens through the laptop's own microphone, which is ready at once; to use the headset's, choose it in Settings.
 
@@ -48,7 +49,7 @@ A scene is a set of windows with their files, pages, tabs and places, and a note
 
 ## What it costs
 
-Plain commands ("volume 30", "open Spotify", "open my thesis scene") are recognised on the PC and cost nothing. Everything else is one or two short questions to Claude, which count toward your plan like any other use of Claude Code. In 210 test requests on a pretend desktop, one came to about $0.001 at API prices, so a hundred a day are about ten cents' worth of a plan's limits. Longer or harder work moves to a stronger model, which costs about 20 times as much per question. Settings shows what was used each day, and **Saver** never leaves the quick model.
+Plain commands ("volume 30", "open Spotify", "open my thesis scene") are recognised on the PC and cost nothing. Everything else is one or two short questions to Claude, which count toward your plan like any other use of Claude Code. In 465 test requests on a pretend desktop, one came to less than $0.0005 at API prices, so a hundred a day are less than five cents' worth of a plan's limits. Longer or harder work moves to a stronger model, which costs about 13 times as much. A web search costs about a cent. Settings shows what was used each day, and **Saver** never leaves the quick model.
 
 ## What it will not do without you
 

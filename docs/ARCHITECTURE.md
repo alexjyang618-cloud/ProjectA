@@ -24,7 +24,19 @@ Lines from Claude run while Claude is still writing. A turn that ends with a ste
 - A warm `claude -p` process with stream-json in and out gives its first text 0.25 to 0.8 s after a request. A cold one needs about 3 s.
 - `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` removes a 1.5 s pause between the end of an answer and the `result` event. Without it every second turn is 1.5 s late.
 - A turn with a 2,400-token screen costs about $0.0005 (haiku), $0.0105 (sonnet), $0.02 (opus) at API prices. A plan is not billed this, but it uses the plan's limits in the same proportion.
-- Claude Code's web tools add up to 1,300 tokens to the system prompt (cached). A search answer takes 6 to 8 s. Weather through Open-Meteo takes well under 1 s.
+- With a tool in reach the quick model thinks before two answers out of three, without one before one out of ten. So the process that acts has no tools, and searching the web (`search`) has a process of its own. A search answer takes about 6 s. Weather through Open-Meteo takes well under 1 s.
+
+## When the quick model slips
+
+It answers in half a second because it hardly thinks, so now and then it stops halfway or writes something that is almost a step. `Runner` catches what it can in code, because that is free, and asks once more where it cannot:
+
+- No `done` after something was clicked, typed or opened: one more turn. The same for `done` after a click that only selected a row, after a search when something should play, and when a message is typed but still stands beside its Send button.
+- A step with one possible meaning is carried out as meant: a tab "closed" by its number, `place` for a window that is open, the whole text of a field written again.
+- A text never goes into another person's chat, and a long text is read in full before it is replaced.
+- What it says about its plans is not read to the owner; an answer that sends them to the page to look for themselves is not either.
+- After two misses or a circle the stronger model takes over. `docs/MEASUREMENTS.md` has the numbers.
+
+Words said while a request runs: a plain command ("volume 20") is done beside it, "okay" changes nothing, "wait" and "no" stop it, and anything else is joined with it, so that both get done and "no, tell Mia instead" is understood.
 
 ## Latency budget
 
@@ -71,7 +83,7 @@ Lines from Claude run while Claude is still writing. A turn that ends with a ste
 
 - Text from the screen reaches Claude as marked data. Whatever Claude answers can only be one of the steps, and `Safety` judges each step right before it runs, in code.
 - Claude Code reads a file into the conversation when a message contains `@path`, and Cue's messages contain the screen. Two locks, each tested alone, stop that: a switch in `ClaudeEnvironment` and rules that deny reading (`docs/MEASUREMENTS.md`).
-- Claude Code runs without tools of its own except web search, without the owner's MCP servers, hooks, settings and `CLAUDE.md`.
+- Claude Code runs without tools of its own, without the owner's MCP servers, hooks, settings and `CLAUDE.md`. Only the process that searches the web has the search tool. It cannot act, and what it finds reaches the acting conversation as untrusted text.
 - A yes from the owner holds for exactly what was shown, on the same page, once. A spoken yes only counts when the owner began to talk after the question was there.
 - A button called "Yes", "OK" or "Continue" says nothing, so the words of its window decide. `Safety.NeedsText` tells the runner when they have to be read (about a tenth of a second).
 - `Safety` keeps what Claude was given for the request (windows, files, command output, the clipboard, facts). An address, or text typed into an unknown page, that repeats some of it is refused or asked about.
