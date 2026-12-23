@@ -48,7 +48,7 @@ internal sealed class TitleView : Grid
                 Margin = new(0, 18, 0, 0), MaxWidth = Math.Min(widest, 860), MaxHeight = 66, HorizontalAlignment = HorizontalAlignment.Center,
                 Child = new TextBlock
                 {
-                    Text = card.LeftOff.Trim().ReplaceLineEndings(" "), FontFamily = Theme.Display, FontSize = 24, LineHeight = 33, Foreground = Theme.Now.Limelight, TextAlignment = TextAlignment.Center,
+                    Text = card.LeftOff.Trim().ReplaceLineEndings(" "), FontFamily = Theme.Display, FontSize = 24, LineHeight = 33, Foreground = Theme.Now.Ink, TextAlignment = TextAlignment.Center,
                     HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis,
                 },
             });
@@ -68,7 +68,7 @@ internal sealed class TitleView : Grid
     /// <summary>The scene's own colour as a light. A dark one is lifted until it can shine; no colour or a wrong one gives amber.</summary>
     internal static Color Gel(string accent)
     {
-        var amber = Palette.Stage.Amber.Color;
+        var amber = Palette.Night.Accent.Color;
         if (accent.Trim() is not { Length: > 0 } text) return amber;
         try
         {
@@ -82,7 +82,7 @@ internal sealed class TitleView : Grid
     /// <summary>One line as large as fits, or two lines when one would be too small to be a sign.</summary>
     private static TextBlock Sign(string name, double widest, Color light)
     {
-        var t = new TextBlock { Text = name.ToUpperInvariant(), FontFamily = Theme.Marquee, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, LineStackingStrategy = LineStackingStrategy.BlockLineHeight };
+        var t = new TextBlock { Text = name.ToUpperInvariant(), FontFamily = Theme.Display, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, LineStackingStrategy = LineStackingStrategy.BlockLineHeight };
         void Size(double s) { t.FontSize = s; t.LineHeight = Math.Round(s * 1.02); }
         for (double s = 168; s >= 84; s -= 6)
         {
@@ -105,11 +105,11 @@ internal sealed class TitleView : Grid
 
     private static TextBlock Lit(TextBlock t, Color light)
     {
-        if (Theme.Now.HighContrast) { t.Foreground = Theme.Now.Limelight; return t; }
+        if (Theme.Now.HighContrast) { t.Foreground = Theme.Now.Ink; return t; }
         // Lit from the lamps below: warm at the foot of the letters, a little cooler and darker at the top.
         var ink = new LinearGradientBrush { StartPoint = new(0, 1), EndPoint = new(0, 0) };
         ink.GradientStops.Add(new(Footlights.Blend(light, Colors.White, 0.55), 0.12));
-        ink.GradientStops.Add(new(Palette.Stage.Limelight.Color, 0.5));
+        ink.GradientStops.Add(new(Palette.Night.Ink.Color, 0.5));
         ink.GradientStops.Add(new(Color.FromRgb(0xC4, 0xC8, 0xD2), 0.95));
         ink.Freeze();
         t.Foreground = ink;
@@ -134,7 +134,7 @@ internal sealed class TitleShow : IDisposable
 {
     private const double Fall = 0.16, Up = 0.22, Part = 0.48;
     private const byte Dark = 222;                                  // the windows below stay visible as shapes while they glide, and their text does not mix with the words
-    private readonly Drape left = new(0x1A1310), right = new(0x1A1310);   // Blackout, as BGR
+    private readonly Drape left = new(0x1A1310), right = new(0x1A1310);   // Ground, as BGR
     private readonly Drape seamLeft = new(0x86BEFF), seamRight = new(0x86BEFF);
     private readonly WordsWindow window = new();
     private Area area;

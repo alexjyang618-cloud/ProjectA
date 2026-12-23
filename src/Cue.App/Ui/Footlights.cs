@@ -37,7 +37,7 @@ internal sealed class Footlights : FrameworkElement
     private readonly double[] lit, red, heard;
     private readonly int[] drawn;       // the shades that are on the screen
     private double time, hop, breath;
-    private Color gel = Palette.Stage.Amber.Color;
+    private Color gel = Palette.Night.Accent.Color;
     private SolidColorBrush[] dots = [], redDots = [];
     private Brush[] beams = [], redBeams = [];
     private bool plain;
@@ -77,8 +77,8 @@ internal sealed class Footlights : FrameworkElement
     private void Mix()
     {
         plain = Theme.Now.HighContrast;
-        var lamp = plain ? Theme.Now.Amber.Color : gel;
-        var trouble = Theme.Now.Standby.Color;
+        var lamp = plain ? Theme.Now.Accent.Color : gel;
+        var trouble = Theme.Now.Trouble.Color;
         dots = Dots(lamp); redDots = Dots(trouble);
         beams = plain ? [] : Beams(lamp); redBeams = plain ? [] : Beams(trouble);
     }

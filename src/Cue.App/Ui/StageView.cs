@@ -109,7 +109,7 @@ internal sealed class StageView : Canvas
     /// <summary>The act changed its own content or light.</summary>
     public void Light(Lamps light) => lamps.Mode = light;
 
-    /// <summary>Raised when the act changed its size by itself, so frames are needed.</summary>
+    /// <summary>Hover when the act changed its size by itself, so frames are needed.</summary>
     public event Action? Moved;
 
     public void Leave()
@@ -124,11 +124,11 @@ internal sealed class StageView : Canvas
     {
         if (noteWords is not null) note.Children.Remove(noteWords);
         const double wide = 400;
-        var lamp = new Ellipse { Width = 7, Height = 7, Fill = Theme.Now.Amber, VerticalAlignment = VerticalAlignment.Top, Margin = new(0, 7, 12, 0) };
+        var lamp = new Ellipse { Width = 7, Height = 7, Fill = Theme.Now.Accent, VerticalAlignment = VerticalAlignment.Top, Margin = new(0, 7, 12, 0) };
         var words = new StackPanel();
-        words.Children.Add(new TextBlock { Text = title, FontFamily = Theme.Text, FontSize = 14.5, FontWeight = FontWeights.SemiBold, LineHeight = 20, Foreground = Theme.Now.Limelight, TextWrapping = TextWrapping.Wrap });
-        if (text.Length > 0) words.Children.Add(new TextBlock { Text = text, FontFamily = Theme.Text, FontSize = 13.5, LineHeight = 19.5, Foreground = Theme.Now.Dimmer, TextWrapping = TextWrapping.Wrap, MaxHeight = 6 * 19.5, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new(0, 1, 0, 0) });
-        var button = new Button { Style = Theme.Style("Cue.Quiet"), Content = Signs.Draw(Signs.Close, 14, Theme.Now.Dimmer), Padding = new(6), Focusable = false, VerticalAlignment = VerticalAlignment.Top, Margin = new(8, -4, -8, 0) };
+        words.Children.Add(new TextBlock { Text = title, FontFamily = Theme.Text, FontSize = 14.5, FontWeight = FontWeights.SemiBold, LineHeight = 20, Foreground = Theme.Now.Ink, TextWrapping = TextWrapping.Wrap });
+        if (text.Length > 0) words.Children.Add(new TextBlock { Text = text, FontFamily = Theme.Text, FontSize = 13.5, LineHeight = 19.5, Foreground = Theme.Now.Soft, TextWrapping = TextWrapping.Wrap, MaxHeight = 6 * 19.5, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new(0, 1, 0, 0) });
+        var button = new Button { Style = Theme.Style("Cue.Quiet"), Content = Signs.Draw(Signs.Close, 14, Theme.Now.Soft), Padding = new(6), Focusable = false, VerticalAlignment = VerticalAlignment.Top, Margin = new(8, -4, -8, 0) };
         AutomationProperties.SetName(button, "Close");
         button.Click += (_, _) => close();
         var row = new DockPanel { Width = Math.Min(wide, Room - 2 * Backdrop.Shade) - 40 };

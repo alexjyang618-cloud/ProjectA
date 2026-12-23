@@ -117,8 +117,8 @@ public static class UiChecks
     {
         Directory.CreateDirectory(outDir);
         static SolidColorBrush B(byte r, byte g, byte b) => Palette.Solid(Color.FromRgb(r, g, b));
-        var (black, white, yellow, green, blue) = (B(0, 0, 0), B(255, 255, 255), B(255, 255, 0), B(0, 255, 0), B(0x1A, 0xEB, 0xFF));
-        var night = new Palette { Blackout = black, Wings = black, Raised = black, Rail = white, Edge = white, Limelight = white, Dimmer = white, Dust = white, Amber = blue, AmberHot = blue, OnAmber = black, Link = yellow, Standby = green, HighContrast = true };
+        var (black, white, yellow, blue) = (B(0, 0, 0), B(255, 255, 255), B(255, 255, 0), B(0x1A, 0xEB, 0xFF));
+        var night = Palette.Contrast(black.Color, white.Color, blue.Color, black.Color, yellow.Color);
         try
         {
             foreach (var (name, palette) in new[] { ("dark", night), ("windows", Palette.FromWindows()) })
@@ -209,7 +209,7 @@ public static class UiChecks
                 var view = new TitleView { Width = Math.Min(w, 1640), Height = 520, VerticalAlignment = VerticalAlignment.Top, Margin = new(0, (h - 520) * 0.42, 0, 0) };
                 view.Fill(card, w);
                 var house = new Grid { Width = w, Height = h };
-                house.Children.Add(new Rectangle { Fill = Palette.Stage.Blackout, Opacity = 222 / 255.0 });
+                house.Children.Add(new Rectangle { Fill = Palette.Night.Ground, Opacity = 222 / 255.0 });
                 house.Children.Add(view);
                 return (house, () => view.Light(1, 0, true));
             });
@@ -875,8 +875,8 @@ public static class UiChecks
         var bytes = System.Text.Encoding.UTF8.GetBytes(clip);
         int At(string key) => int.Parse(clip.Substring(clip.IndexOf(key, StringComparison.Ordinal) + key.Length, 8), System.Globalization.CultureInfo.InvariantCulture);
         if (System.Text.Encoding.UTF8.GetString(bytes[At("StartFragment:")..At("EndFragment:")]) != "<b>\u00E9</b>" || At("EndHTML:") != bytes.Length) wrong.Add("the clipboard offsets are wrong");
-        foreach (var name in new[] { "marquee", "icon", "listen", "done", "ask" }) if (Assets.Bytes(name) is not { Length: > 1000 }) wrong.Add($"{name} is missing from the app");
-        if (Theme.Marquee.Source is var font && !font.Contains("Cue Marquee")) wrong.Add("the title font did not load: " + font);
+        foreach (var name in new[] { "inter-regular", "inter-medium", "inter-semibold", "inter-display-semibold", "inter-regular-ext", "icon", "listen", "done", "ask" }) if (Assets.Bytes(name) is not { Length: > 1000 }) wrong.Add($"{name} is missing from the app");
+        if (!Theme.Text.Source.Contains("Cue Inter") || !Theme.Display.Source.Contains("Cue Inter Display")) wrong.Add("the fonts did not load: " + Theme.Text.Source);
         return Task.FromResult((wrong.Count == 0, wrong.Count == 0 ? "all right" : string.Join("; ", wrong)));
     }
 

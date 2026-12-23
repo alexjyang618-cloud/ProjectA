@@ -38,18 +38,18 @@ internal abstract class Act : DockPanel
 
     protected static TextBlock Line(string text, double size = 20) => new()
     {
-        Text = text, FontFamily = Theme.Display, FontSize = size, LineHeight = Math.Round(size * 1.3), Foreground = Now.Limelight, TextWrapping = TextWrapping.Wrap,
+        Text = text, FontFamily = Theme.Display, FontSize = size, LineHeight = Math.Round(size * 1.3), Foreground = Now.Ink, TextWrapping = TextWrapping.Wrap,
     };
 
     /// <summary>The owner's own words, small, above what Cue makes of them.</summary>
     protected static TextBlock Heard(string words) => new()
     {
-        Text = words.Length == 0 ? "" : "\u201C" + words.ReplaceLineEndings(" ") + "\u201D", FontFamily = Theme.Text, FontSize = 14, LineHeight = 19, Foreground = Now.Dust,
+        Text = words.Length == 0 ? "" : "\u201C" + words.ReplaceLineEndings(" ") + "\u201D", FontFamily = Theme.Text, FontSize = 14, LineHeight = 19, Foreground = Now.Faint,
         TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, Margin = new(0, 0, 0, 5), Visibility = words.Length == 0 ? Visibility.Collapsed : Visibility.Visible,
     };
 
     /// <summary>A hint, or what is less important.</summary>
-    protected static TextBlock Small(string text) => new() { Text = text, FontFamily = Theme.Text, FontSize = 13, LineHeight = 18, Foreground = Now.Dust, TextWrapping = TextWrapping.Wrap };
+    protected static TextBlock Small(string text) => new() { Text = text, FontFamily = Theme.Text, FontSize = 13, LineHeight = 18, Foreground = Now.Faint, TextWrapping = TextWrapping.Wrap };
 
     /// <summary>Has a screen reader say the text of this element, now and when it changes.</summary>
     protected static void Announce(TextBlock t) => Parts.Announce(t);
@@ -69,7 +69,7 @@ internal abstract class Act : DockPanel
 
     protected static Button Sign(string data, string name, Action click)
     {
-        var b = new Button { Style = Theme.Style("Cue.Quiet"), Content = Signs.Draw(data, 16, Now.Dimmer), Padding = new(6), Focusable = false, ToolTip = name };
+        var b = new Button { Style = Theme.Style("Cue.Quiet"), Content = Signs.Draw(data, 16, Now.Soft), Padding = new(6), Focusable = false, ToolTip = name };
         AutomationProperties.SetName(b, name);
         b.Click += (_, _) => click();
         return b;
@@ -155,7 +155,7 @@ internal sealed class WordsAct : Act
     {
         var listening = show.Mode is Mode.Listening;
         words.Text = show.Heard.Length > 0 ? show.Heard : listening ? "Listening" : "One moment";
-        words.Foreground = show.Heard.Length > 0 && listening ? Now.Limelight : Now.Dimmer;
+        words.Foreground = show.Heard.Length > 0 && listening ? Now.Ink : Now.Soft;
         more.Text = listening ? hint : show.Tier switch { Tier.Smart => "The stronger model is on it. This takes a little longer.", Tier.Deep => "The strongest model is on it. This takes longer.", _ => "" };
         more.Visibility = more.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetName(words, listening && show.Heard.Length == 0 ? "Cue is listening" : words.Text);
@@ -199,7 +199,7 @@ internal sealed class DoingAct : Act
     {
         // Between two rounds the last line stays, a little dimmer, so the stage does not flicker back and forth.
         var line = show.Line.Length > 0 ? show.Line : now.Text.Length > 0 ? now.Text : show.Mode is Mode.Thinking ? "One moment" : "Working on it";
-        now.Foreground = show.Line.Length > 0 ? Now.Limelight : Now.Dimmer;
+        now.Foreground = show.Line.Length > 0 ? Now.Ink : Now.Soft;
         if (now.Text != line) { now.Text = line; Announce(now); }
         // The step under way is the line itself; the trail holds what came before it.
         IReadOnlyList<string> past = [.. (show.Trail.Count > 0 && show.Trail[^1] == line ? show.Trail.SkipLast(1) : show.Trail).TakeLast(Shown)];
@@ -235,9 +235,9 @@ internal sealed class DoingAct : Act
 
     private DockPanel Done(string text, bool last)
     {
-        var lamp = new Ellipse { Width = 5, Height = 5, Fill = Now.Amber, Opacity = last ? 1 : 0.55, Margin = new(1, 1, 10, 0), VerticalAlignment = VerticalAlignment.Center };
+        var lamp = new Ellipse { Width = 5, Height = 5, Fill = Now.Accent, Opacity = last ? 1 : 0.55, Margin = new(1, 1, 10, 0), VerticalAlignment = VerticalAlignment.Center };
         SetDock(lamp, Dock.Left);
-        var row = new DockPanel { Height = Row, Children = { lamp, new TextBlock { Text = text, FontFamily = Theme.Text, FontSize = 14, LineHeight = Row, Foreground = last ? Now.Dimmer : Now.Dust, TextTrimming = TextTrimming.CharacterEllipsis } } };
+        var row = new DockPanel { Height = Row, Children = { lamp, new TextBlock { Text = text, FontFamily = Theme.Text, FontSize = 14, LineHeight = Row, Foreground = last ? Now.Soft : Now.Faint, TextTrimming = TextTrimming.CharacterEllipsis } } };
         if (!last) row.RenderTransform = roll;
         return row;
     }
@@ -289,7 +289,7 @@ internal sealed class AnswerAct : Act
         const double bar = 18;
         var body = MarkdownView.Build(Markdown.Read(text), width);
         body.Margin = new(0, 0, bar, 6);
-        var scroller = Scroller(body, out _, Now.Blackout.Color);
+        var scroller = Scroller(body, out _, Now.Ground.Color);
         scroller.Margin = new(0, line.Length > 0 ? 14 : 2, -bar, 0);
         AutomationProperties.SetName(scroller, "Answer");
         Children.Add(scroller);
@@ -301,7 +301,7 @@ internal sealed class AnswerAct : Act
     private static async void Copied(Button b)
     {
         var before = b.Content;
-        b.Content = Signs.Draw(Signs.Check, 16, Now.Amber, 1.8);
+        b.Content = Signs.Draw(Signs.Check, 16, Now.Accent, 1.8);
         AutomationProperties.SetName(b, "Copied");
         await Task.Delay(1300);
         b.Content = before;
@@ -350,7 +350,7 @@ internal sealed class ConfirmAct : Act
     public override void Hear(string? words)
     {
         note.Text = words switch { null => How, "" => "Listening", _ => "\u201C" + words.ReplaceLineEndings(" ") + "\u201D" };
-        note.Foreground = words is null ? Now.Dust : Now.Limelight;
+        note.Foreground = words is null ? Now.Faint : Now.Ink;
         note.FontSize = words is null ? 13 : 16;
     }
 
@@ -358,11 +358,11 @@ internal sealed class ConfirmAct : Act
 
     private static Button Choice(string word, string key, bool main, Action click)
     {
-        var ink = main ? Now.OnAmber : Now.Limelight;
+        var ink = main ? Now.OnAccent : Now.Ink;
         var cap = new Border
         {
-            BorderBrush = main ? Now.OnAmber : Now.Edge, BorderThickness = new(1), CornerRadius = new(4), Padding = new(5, 0, 5, 1), Margin = new(10, 1, 0, 0), Opacity = main ? 0.72 : 1,
-            Child = new TextBlock { Text = key, FontFamily = Theme.Text, FontSize = 11.5, FontWeight = FontWeights.Normal, Foreground = main ? ink : Now.Dimmer },
+            BorderBrush = main ? Now.OnAccent : Now.Edge, BorderThickness = new(1), CornerRadius = new(4), Padding = new(5, 0, 5, 1), Margin = new(10, 1, 0, 0), Opacity = main ? 0.72 : 1,
+            Child = new TextBlock { Text = key, FontFamily = Theme.Text, FontSize = 11.5, FontWeight = FontWeights.Normal, Foreground = main ? ink : Now.Soft },
         };
         var b = new Button
         {
@@ -384,11 +384,11 @@ internal sealed class ConfirmAct : Act
         var prose = !shown.Any(c => c is '\\' or '|' or '$' or '{' or '}' or ';' or '=' or '<' or '>') && !shown.Contains("://") && shown.Count(c => c == ' ') >= 4 && !shown.Contains(" -");
         var text = new TextBlock
         {
-            Text = shown, FontFamily = prose ? Theme.Text : Theme.Mono, FontSize = prose ? 14.5 : 13, LineHeight = 20.5, Foreground = Now.Limelight, TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 14, 0),
+            Text = shown, FontFamily = prose ? Theme.Text : Theme.Mono, FontSize = prose ? 14.5 : 13, LineHeight = 20.5, Foreground = Now.Ink, TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 14, 0),
         };
         AutomationProperties.SetName(text, "Exactly this: " + shown);
-        var scroller = Scroller(text, out var scroll, Now.Wings.Color);
-        var box = new Border { Background = Now.Wings, BorderBrush = Now.Edge, BorderThickness = new(prose ? 3 : 1, prose ? 0 : 1, prose ? 0 : 1, prose ? 0 : 1), CornerRadius = new(prose ? 0 : 8), Padding = new(14, 11, 6, 12), Child = scroller };
+        var scroller = Scroller(text, out var scroll, Now.Field.Color);
+        var box = new Border { Background = Now.Field, BorderBrush = Now.Edge, BorderThickness = new(prose ? 3 : 1, prose ? 0 : 1, prose ? 0 : 1, prose ? 0 : 1), CornerRadius = new(prose ? 0 : 8), Padding = new(14, 11, 6, 12), Child = scroller };
         var more = Small("Scroll to read all of it.");
         more.Margin = new(0, 6, 0, 0);
         more.Visibility = Visibility.Collapsed;
@@ -449,10 +449,10 @@ internal sealed class TypeAct : Act
             Style = Theme.Style("Cue.Bare"), FontFamily = Theme.Display, FontSize = 20, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, MaxLength = 4000, MaxLines = 6,
             VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Text = start, Margin = new(-3, 0, -3, 0),   // a text box keeps 3 units to itself
         };
-        if (Box.Style is null) { Box.Background = Brushes.Transparent; Box.Foreground = Now.Limelight; Box.CaretBrush = Now.Amber; Box.BorderThickness = new(0); }
+        if (Box.Style is null) { Box.Background = Brushes.Transparent; Box.Foreground = Now.Ink; Box.CaretBrush = Now.Accent; Box.BorderThickness = new(0); }
         AutomationProperties.SetName(Box, question.Length > 0 ? question : "Type a request for Cue");
         ghost = Line(Empty);
-        ghost.Foreground = Now.Dust;
+        ghost.Foreground = Now.Faint;
         ghost.IsHitTestVisible = false;
         Down(new Grid { Children = { ghost, Box } });
         var keys = Small(question.Length > 0 ? "Enter sends it. Esc skips the question. Or hold the talk key and say it."
@@ -517,7 +517,7 @@ internal sealed class ErrorAct : Act
         row.Children.Add(new Even { Child = text });
         Down(row);
         if (show.Card.Trim().Length > 0)
-            Down(new TextBlock { Text = show.Card.Trim(), FontFamily = Theme.Text, FontSize = 13.5, LineHeight = 20, Foreground = Now.Dimmer, TextWrapping = TextWrapping.Wrap, Margin = new(0, 6, 0, 0), MaxHeight = 200 });
+            Down(new TextBlock { Text = show.Card.Trim(), FontFamily = Theme.Text, FontSize = 13.5, LineHeight = 20, Foreground = Now.Soft, TextWrapping = TextWrapping.Wrap, Margin = new(0, 6, 0, 0), MaxHeight = 200 });
     }
 
     public override bool Takes(Show s) => s.Mode is Mode.Error && s.Line == line;

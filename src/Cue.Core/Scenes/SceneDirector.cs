@@ -437,7 +437,7 @@ public sealed partial class SceneDirector(SceneStore store, ISceneHost host, ISt
     }
 
     private void Progress(string line, double? done, IReadOnlyList<string> trail) =>
-        Quietly(() => stage.Render(new Show { Mode = Mode.Acting, Line = line, Progress = done, Trail = trail }));
+        Quietly(() => stage.Render(new Show { Mode = Mode.Acting, Doing = Doing.Scene, Line = line, Progress = done, Trail = trail }));
 
     private static void Quietly(Action show)
     {

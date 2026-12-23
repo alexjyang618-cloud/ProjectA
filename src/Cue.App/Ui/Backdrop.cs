@@ -41,7 +41,7 @@ internal sealed class Backdrop : FrameworkElement
         var now = Theme.Now;
         if (now.HighContrast)
         {
-            dc.DrawRectangle(now.Blackout, new Pen(now.Edge, 2), Rect.Inflate(panel, -1, -1));
+            dc.DrawRectangle(now.Ground, new Pen(now.Edge, 2), Rect.Inflate(panel, -1, -1));
             return;
         }
         // Many thin layers instead of a blur effect: the same look at a fraction of the cost.
@@ -55,7 +55,7 @@ internal sealed class Backdrop : FrameworkElement
             r.Offset(0, 5);
             dc.DrawGeometry(Shadow, null, Ring(new(r, 14 + spread, 14 + spread), hole));
         }
-        dc.DrawGeometry(now.Blackout, null, shape ??= Slab(panel, 18, 8));
+        dc.DrawGeometry(now.Ground, null, shape ??= Slab(panel, 18, 8));
         dc.DrawGeometry(null, Edge, Slab(Rect.Inflate(panel, -0.5, -0.5), 17.5, 7.5));
     }
 

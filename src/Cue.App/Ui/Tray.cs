@@ -206,8 +206,8 @@ public sealed class Tray : IDisposable
     /// <summary>Paints the menu in the colours of the stage.</summary>
     private sealed class Painter() : Forms.ToolStripProfessionalRenderer(new Colours())
     {
-        public static readonly Color Ground = From(Palette.Stage.Wings), Ink = From(Palette.Stage.Limelight);
-        private static readonly Color Soft = From(Palette.Stage.Dimmer), Hot = From(Palette.Stage.Rail);
+        public static readonly Color Ground = From(Palette.Night.Field), Ink = From(Palette.Night.Ink);
+        private static readonly Color Soft = From(Palette.Night.Soft), Hot = From(Palette.Night.Line);
 
         private static Color From(System.Windows.Media.SolidColorBrush b) => Color.FromArgb(b.Color.R, b.Color.G, b.Color.B);
 
@@ -245,7 +245,7 @@ public sealed class Tray : IDisposable
         private sealed class Colours : Forms.ProfessionalColorTable
         {
             public override Color ToolStripDropDownBackground => Ground;
-            public override Color MenuBorder => From(Palette.Stage.Edge);
+            public override Color MenuBorder => From(Palette.Night.Edge);
             public override Color ImageMarginGradientBegin => Ground;
             public override Color ImageMarginGradientMiddle => Ground;
             public override Color ImageMarginGradientEnd => Ground;

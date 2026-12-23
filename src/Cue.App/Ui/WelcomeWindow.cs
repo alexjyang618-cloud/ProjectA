@@ -59,22 +59,22 @@ public sealed class WelcomeWindow : Window
     private void OnTheme()
     {
         Theme.Dress(this);
-        Background = Theme.Now.Blackout;
-        Foreground = Theme.Now.Limelight;
+        Background = Theme.Now.Ground;
+        Foreground = Theme.Now.Ink;
         Build();
         Go(page);
     }
 
     private void Build()
     {
-        var sign = new TextBlock { Text = "CUE", FontFamily = Theme.Marquee, FontSize = 46, LineHeight = 48, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, Foreground = Theme.Now.Limelight, Margin = new(12, 0, 0, 0) };
+        var sign = new TextBlock { Text = "CUE", FontFamily = Theme.Display, FontSize = 46, LineHeight = 48, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, Foreground = Theme.Now.Ink, Margin = new(12, 0, 0, 0) };
         var lamps = new Footlights(9) { Mode = Lamps.Steady, HorizontalAlignment = HorizontalAlignment.Left, Power = 1.35, Margin = new(8, -86, 0, 18) };
         lamps.Settle(0);
         Panel.SetZIndex(lamps, -1);
         var side = new StackPanel { Margin = new(18, 26, 10, 22) };
         (steps.Parent as Panel)?.Children.Remove(steps);
         side.Children.Add(sign); side.Children.Add(lamps); side.Children.Add(steps);
-        var line = new Rectangle { Width = 1, Fill = Theme.Now.Rail, HorizontalAlignment = HorizontalAlignment.Right };
+        var line = new Rectangle { Width = 1, Fill = Theme.Now.Line, HorizontalAlignment = HorizontalAlignment.Right };
         (stand.Parent as Panel)?.Children.Remove(stand);
         (buttons.Parent as Border)?.Child = null;
         var foot = new Border { Padding = new(44, 16, 44, 26), Child = buttons };
@@ -83,7 +83,7 @@ public sealed class WelcomeWindow : Window
         right.Children.Add(foot);
         right.Children.Add(new ScrollViewer { Content = stand, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false });
         Grid.SetColumn(right, 1);
-        Content = new Grid { Background = Theme.Now.Blackout, ColumnDefinitions = { new() { Width = new(208) }, new() }, Children = { side, line, right } };
+        Content = new Grid { Background = Theme.Now.Ground, ColumnDefinitions = { new() { Width = new(208) }, new() }, Children = { side, line, right } };
     }
 
     internal void Go(int to)
@@ -113,8 +113,8 @@ public sealed class WelcomeWindow : Window
         {
             var at = i;
             var done = pages[i].Done();
-            var lamp = new Ellipse { Width = 8, Height = 8, Fill = done ? Theme.Now.Amber : null, Stroke = done ? null : Theme.Now.Edge, StrokeThickness = 1.5, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 1, 12, 0) };
-            var name = new TextBlock { Text = pages[i].Name, FontFamily = Theme.Text, FontSize = 14.5, FontWeight = i == page ? FontWeights.SemiBold : FontWeights.Normal, Foreground = i == page ? Theme.Now.Limelight : Theme.Now.Dimmer };
+            var lamp = new Ellipse { Width = 8, Height = 8, Fill = done ? Theme.Now.Accent : null, Stroke = done ? null : Theme.Now.Edge, StrokeThickness = 1.5, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 1, 12, 0) };
+            var name = new TextBlock { Text = pages[i].Name, FontFamily = Theme.Text, FontSize = 14.5, FontWeight = i == page ? FontWeights.SemiBold : FontWeights.Normal, Foreground = i == page ? Theme.Now.Ink : Theme.Now.Soft };
             var b = new Button { Style = Theme.Style("Cue.Quiet"), Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { lamp, name } }, Padding = new(12, 8, 12, 9), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
             AutomationProperties.SetName(b, $"Step {i + 1}, {pages[i].Name}{(done ? ", done" : "")}");
             b.Click += (_, _) => Go(at);
@@ -185,7 +185,7 @@ public sealed class WelcomeWindow : Window
             else if (h.State is BrainState.SignedOut)
             {
                 var trouble = Parts.Note("");
-                trouble.Foreground = Theme.Now.Standby;
+                trouble.Foreground = Theme.Now.Trouble;
                 trouble.Visibility = Visibility.Collapsed;
                 Add(Parts.Body("A terminal opens and takes you to the sign-in page. Use the account that has your Claude plan, then come back here."), 14);
                 Add(Parts.Button("Open a terminal to sign in", () => Parts.Run(async () =>
@@ -216,7 +216,7 @@ public sealed class WelcomeWindow : Window
         copy = Parts.Button("Copy", () => { ClipboardText.Put(text, false); copy.Content = "Copied"; });
         copy.Margin = new(14, 0, 0, 0);
         DockPanel.SetDock(copy, Dock.Right);
-        return new() { Background = Theme.Now.Wings, BorderBrush = Theme.Now.Rail, BorderThickness = new(1), CornerRadius = new(8), Padding = new(14, 9, 9, 9), Child = new DockPanel { Children = { copy, line } } };
+        return new() { Background = Theme.Now.Field, BorderBrush = Theme.Now.Line, BorderThickness = new(1), CornerRadius = new(8), Padding = new(14, 9, 9, 9), Child = new DockPanel { Children = { copy, line } } };
     }
 
     // ---- 2: microphone ----

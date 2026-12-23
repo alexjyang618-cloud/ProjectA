@@ -47,8 +47,8 @@ public sealed class SettingsWindow : Window
     private void OnTheme()
     {
         Theme.Dress(this);
-        Background = Theme.Now.Blackout;
-        Foreground = Theme.Now.Limelight;
+        Background = Theme.Now.Ground;
+        Foreground = Theme.Now.Ink;
         var at = Math.Max(0, page);
         page = -1;
         Build();
@@ -67,19 +67,19 @@ public sealed class SettingsWindow : Window
             item.Checked += (_, _) => Show(at);
             nav.Children.Add(item);
         }
-        var sign = new TextBlock { Text = "CUE", FontFamily = Theme.Marquee, FontSize = 46, LineHeight = 48, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, Foreground = Theme.Now.Limelight, Margin = new(12, 0, 0, 0) };
+        var sign = new TextBlock { Text = "CUE", FontFamily = Theme.Display, FontSize = 46, LineHeight = 48, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, Foreground = Theme.Now.Ink, Margin = new(12, 0, 0, 0) };
         var lamps = new Footlights(9) { Mode = Lamps.Steady, HorizontalAlignment = HorizontalAlignment.Left, Power = 1.35, Margin = new(8, -86, 0, 14) };
         lamps.Settle(0);
-        var version = new TextBlock { Text = "Version " + model.Version, FontSize = 12.5, Foreground = Theme.Now.Dust, Margin = new(12, 0, 0, 0) };
+        var version = new TextBlock { Text = "Version " + model.Version, FontSize = 12.5, Foreground = Theme.Now.Faint, Margin = new(12, 0, 0, 0) };
         var side = new DockPanel { Margin = new(18, 26, 10, 22), LastChildFill = false };
         DockPanel.SetDock(version, Dock.Bottom);
         side.Children.Add(version);
         foreach (var e in new UIElement[] { sign, lamps, nav }) { DockPanel.SetDock(e, Dock.Top); side.Children.Add(e); }
         Panel.SetZIndex(lamps, -1);
-        var line = new Rectangle { Width = 1, Fill = Theme.Now.Rail, HorizontalAlignment = HorizontalAlignment.Right };
+        var line = new Rectangle { Width = 1, Fill = Theme.Now.Line, HorizontalAlignment = HorizontalAlignment.Right };
         (scroll.Parent as Grid)?.Children.Remove(scroll);
         Grid.SetColumn(scroll, 1);
-        Content = new Grid { Background = Theme.Now.Blackout, ColumnDefinitions = { new() { Width = new(208) }, new() }, Children = { side, line, scroll } };
+        Content = new Grid { Background = Theme.Now.Ground, ColumnDefinitions = { new() { Width = new(208) }, new() }, Children = { side, line, scroll } };
         if (page < 0) Go(0);
     }
 
@@ -144,14 +144,14 @@ public sealed class SettingsWindow : Window
         void Problem()
         {
             hint.Text = model.KeyProblem ?? "";
-            hint.Foreground = Theme.Now.Standby;
+            hint.Foreground = Theme.Now.Trouble;
             hint.Visibility = hint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         StackPanel Removable(string key, bool can)
         {
             var one = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 0, 14, 8), Children = { Parts.Cap(KeyWords.Say(key)) } };
             if (!can) return one;
-            var x = new Button { Style = Theme.Style("Cue.Quiet"), Content = Signs.Draw(Signs.Close, 13, Theme.Now.Dimmer), Padding = new(7), ToolTip = "Remove", VerticalAlignment = VerticalAlignment.Center };
+            var x = new Button { Style = Theme.Style("Cue.Quiet"), Content = Signs.Draw(Signs.Close, 13, Theme.Now.Soft), Padding = new(7), ToolTip = "Remove", VerticalAlignment = VerticalAlignment.Center };
             AutomationProperties.SetName(x, "Remove " + KeyWords.Say(key));
             x.Click += (_, _) => Parts.Safely(() => { Change(s => s with { TalkKeys = [.. s.TalkKeys.Where(k => k != key)] }); Fill(); });
             one.Children.Add(x);
@@ -210,7 +210,7 @@ public sealed class SettingsWindow : Window
         whenStopped = done;
         // The hook calls in the middle of a key press: give Windows its answer first, then do the work.
         void Later(Action a) => Dispatcher.BeginInvoke(() => Parts.Safely(a));
-        void Trouble(string text) { hint.Text = text; hint.Foreground = Theme.Now.Standby; hint.Visibility = Visibility.Visible; }
+        void Trouble(string text) { hint.Text = text; hint.Foreground = Theme.Now.Trouble; hint.Visibility = Visibility.Visible; }
         recorder = new(talk, key => Later(() =>
         {
             if (talk && key == Now.TypeKey || !talk && Now.TalkKeys.Contains(key))
@@ -294,7 +294,7 @@ public sealed class SettingsWindow : Window
             picks.Children.Add(r);
         }
 
-        var today = new TextBlock { Text = " ", FontFamily = Theme.Marquee, FontSize = 40, LineHeight = 44, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, Foreground = Theme.Now.Limelight };
+        var today = new TextBlock { Text = " ", FontFamily = Theme.Display, FontSize = 40, LineHeight = 44, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, Foreground = Theme.Now.Ink };
         var price = Parts.Note(" ");
         var chart = new Border { MinHeight = 156 };
         IReadOnlyList<DayUse>? drawn = null;
@@ -323,7 +323,7 @@ public sealed class SettingsWindow : Window
     {
         var list = new StackPanel();
         var trouble = Parts.Note("");
-        trouble.Foreground = Theme.Now.Standby;
+        trouble.Foreground = Theme.Now.Trouble;
         trouble.Visibility = Visibility.Collapsed;
         void Tell(string? problem) { trouble.Text = problem ?? ""; trouble.Visibility = problem is null ? Visibility.Collapsed : Visibility.Visible; }
         var renaming = false;
@@ -377,7 +377,7 @@ public sealed class SettingsWindow : Window
                 box.SelectAll();
                 box.Focus();
             };
-            return new() { BorderBrush = Theme.Now.Rail, BorderThickness = new(0, 1, 0, 0), Padding = new(0, 14, 0, 15), Child = row };
+            return new() { BorderBrush = Theme.Now.Line, BorderThickness = new(0, 1, 0, 0), Padding = new(0, 14, 0, 15), Child = row };
         }
         Load();
         refresh = Load;
@@ -399,7 +399,7 @@ public sealed class SettingsWindow : Window
     {
         var words = Parts.Note(text);
         words.Margin = new(0, 3, 0, 0);
-        return new() { BorderBrush = Theme.Now.Rail, BorderThickness = new(0, 1, 0, 0), Padding = new(0, 18, 0, 18), Child = new StackPanel { Children = { Parts.Label(head), words } } };
+        return new() { BorderBrush = Theme.Now.Line, BorderThickness = new(0, 1, 0, 0), Padding = new(0, 18, 0, 18), Child = new StackPanel { Children = { Parts.Label(head), words } } };
     }
 
     // ---- Memory ----
@@ -422,7 +422,7 @@ public sealed class SettingsWindow : Window
                 forget.Margin = new(16, 0, -6, 0);
                 AutomationProperties.SetName(forget, "Forget: " + f.Text);
                 Grid.SetColumn(forget, 1);
-                list.Children.Add(new Border { BorderBrush = Theme.Now.Rail, BorderThickness = new(0, 1, 0, 0), Padding = new(0, 10, 0, 10), Child = new Grid { ColumnDefinitions = { new(), new() { Width = GridLength.Auto } }, Children = { text, forget } } });
+                list.Children.Add(new Border { BorderBrush = Theme.Now.Line, BorderThickness = new(0, 1, 0, 0), Padding = new(0, 10, 0, 10), Child = new Grid { ColumnDefinitions = { new(), new() { Width = GridLength.Auto } }, Children = { text, forget } } });
             }
         });
         Load();
@@ -441,7 +441,7 @@ public sealed class SettingsWindow : Window
     {
         var claude = new Border();
         var trouble = Parts.Note("");
-        trouble.Foreground = Theme.Now.Standby;
+        trouble.Foreground = Theme.Now.Trouble;
         trouble.Visibility = Visibility.Collapsed;
         void Fill() => claude.Child = Parts.Lamp(ClaudeWords(model.Claude), model.Claude.State switch { BrainState.Ready => true, BrainState.Starting => null, _ => false });
         Fill();

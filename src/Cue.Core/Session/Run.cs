@@ -30,6 +30,8 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
 
     public Mode Mode { get; set; } = Mode.Thinking;
     public Tier? Tier { get; set; }
+    /// <summary>What kind of thing <see cref="Line"/> says.</summary>
+    public Doing Doing { get; set; }
     public string Line { get => line; set => line = value; }
     public string Card { get => card; set => card = value; }
     /// <summary>The last thing Claude said, or empty.</summary>
@@ -67,7 +69,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         if (before.under is { Length: > 0 } cut) Know($"stopped in the middle of: {cut}, so that may be half done");
     }
 
-    public Show Show() => new() { Mode = Mode, Heard = Request, Line = Line, Card = Card, Trail = Trail, Tier = Tier };
+    public Show Show() => new() { Mode = Mode, Heard = Request, Line = Line, Card = Card, Trail = Trail, Tier = Tier, Doing = Doing };
 
     /// <summary>True for the first caller only: a request is written into the history once.</summary>
     public bool Record() => Interlocked.Exchange(ref recorded, 1) == 0;

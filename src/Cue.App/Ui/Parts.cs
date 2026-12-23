@@ -20,18 +20,18 @@ internal static class Parts
 
     public static TextBlock Title(string text)
     {
-        var t = new TextBlock { Text = text, FontFamily = Theme.Marquee, FontSize = 44, LineHeight = 48, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, Foreground = Now.Limelight, TextWrapping = TextWrapping.Wrap };
+        var t = new TextBlock { Text = text, FontFamily = Theme.Display, FontSize = 44, LineHeight = 48, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, Foreground = Now.Ink, TextWrapping = TextWrapping.Wrap };
         AutomationProperties.SetHeadingLevel(t, AutomationHeadingLevel.Level1);
         return t;
     }
 
     public static TextBlock Body(string text, bool soft = true) => new()
     {
-        Text = text, FontFamily = Theme.Text, FontSize = 14.5, LineHeight = 21, Foreground = soft ? Now.Dimmer : Now.Limelight, TextWrapping = TextWrapping.Wrap,
+        Text = text, FontFamily = Theme.Text, FontSize = 14.5, LineHeight = 21, Foreground = soft ? Now.Soft : Now.Ink, TextWrapping = TextWrapping.Wrap,
     };
 
-    public static TextBlock Label(string text) => new() { Text = text, FontFamily = Theme.Text, FontSize = 15, LineHeight = 21, Foreground = Now.Limelight, TextWrapping = TextWrapping.Wrap };
-    public static TextBlock Note(string text) => new() { Text = text, FontFamily = Theme.Text, FontSize = 13, LineHeight = 19, Foreground = Now.Dimmer, TextWrapping = TextWrapping.Wrap };
+    public static TextBlock Label(string text) => new() { Text = text, FontFamily = Theme.Text, FontSize = 15, LineHeight = 21, Foreground = Now.Ink, TextWrapping = TextWrapping.Wrap };
+    public static TextBlock Note(string text) => new() { Text = text, FontFamily = Theme.Text, FontSize = 13, LineHeight = 19, Foreground = Now.Soft, TextWrapping = TextWrapping.Wrap };
 
     /// <summary>A setting: what it is and what it means on the left, its control on the right. A hairline above.</summary>
     public static Border Row(string label, TextBlock? note, FrameworkElement? control)
@@ -64,7 +64,7 @@ internal static class Parts
         return Ruled(s);
     }
 
-    private static Border Ruled(FrameworkElement inside) => new() { BorderBrush = Now.Rail, BorderThickness = new(0, 1, 0, 0), Padding = new(0, 16, 0, 18), Child = inside };
+    private static Border Ruled(FrameworkElement inside) => new() { BorderBrush = Now.Line, BorderThickness = new(0, 1, 0, 0), Padding = new(0, 16, 0, 18), Child = inside };
 
     public static Button Button(string text, Action click, string? style = null)
     {
@@ -95,7 +95,7 @@ internal static class Parts
             AutomationProperties.SetName(r, c.Name);
             row.Children.Add(r);
         }
-        var box = new Border { Background = Now.Wings, BorderBrush = Now.Rail, BorderThickness = new(1), CornerRadius = new(8), Padding = new(3), Child = row, HorizontalAlignment = HorizontalAlignment.Left };
+        var box = new Border { Background = Now.Field, BorderBrush = Now.Line, BorderThickness = new(1), CornerRadius = new(8), Padding = new(3), Child = row, HorizontalAlignment = HorizontalAlignment.Left };
         AutomationProperties.SetName(box, name);
         return box;
     }
@@ -111,7 +111,7 @@ internal static class Parts
     public static Grid Slider(string name, double from, double to, double step, double value, Func<double, string> say, Action<double> changed)
     {
         var s = new Slider { Minimum = from, Maximum = to, TickFrequency = step, IsSnapToTickEnabled = true, SmallChange = step, LargeChange = step * 5, Value = value, VerticalAlignment = VerticalAlignment.Center };
-        var words = new TextBlock { Text = say(value), FontFamily = Theme.Text, FontSize = 14, Foreground = Now.Limelight, VerticalAlignment = VerticalAlignment.Center, Margin = new(18, 0, 0, 0), MinWidth = 92 };
+        var words = new TextBlock { Text = say(value), FontFamily = Theme.Text, FontSize = 14, Foreground = Now.Ink, VerticalAlignment = VerticalAlignment.Center, Margin = new(18, 0, 0, 0), MinWidth = 92 };
         var rest = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
         rest.Tick += (_, _) => { rest.Stop(); Safely(() => changed(Math.Round(s.Value, 3))); };
         s.ValueChanged += (_, _) => { words.Text = say(Math.Round(s.Value, 3)); AutomationProperties.SetItemStatus(s, words.Text); rest.Stop(); rest.Start(); };
@@ -163,7 +163,7 @@ internal static class Parts
     /// <summary>A lamp and a sentence: lit is good, dark is not yet, red is trouble.</summary>
     public static DockPanel Lamp(string text, bool? good)
     {
-        var lamp = new Ellipse { Width = 9, Height = 9, Fill = good switch { true => Now.Amber, false => Now.Standby, null => Now.Edge }, VerticalAlignment = VerticalAlignment.Top, Margin = new(0, 6, 12, 0) };
+        var lamp = new Ellipse { Width = 9, Height = 9, Fill = good switch { true => Now.Accent, false => Now.Trouble, null => Now.Edge }, VerticalAlignment = VerticalAlignment.Top, Margin = new(0, 6, 12, 0) };
         DockPanel.SetDock(lamp, Dock.Left);
         var words = Body(text, false);
         AutomationProperties.SetLiveSetting(words, AutomationLiveSetting.Polite);
@@ -174,8 +174,8 @@ internal static class Parts
     public static Border Cap(string text) => new()
     {
         VerticalAlignment = VerticalAlignment.Center,
-        BorderBrush = Now.Edge, BorderThickness = new(1, 1, 1, 2), CornerRadius = new(6), Padding = new(10, 4, 10, 5), Background = Now.Wings,
-        Child = new TextBlock { Text = text, FontFamily = Theme.Text, FontSize = 13.5, Foreground = Now.Limelight },
+        BorderBrush = Now.Edge, BorderThickness = new(1, 1, 1, 2), CornerRadius = new(6), Padding = new(10, 4, 10, 5), Background = Now.Field,
+        Child = new TextBlock { Text = text, FontFamily = Theme.Text, FontSize = 13.5, Foreground = Now.Ink },
     };
 
     /// <summary>Two steps for something that cannot be undone: the button asks, and forgets the question when left alone.</summary>
@@ -186,7 +186,7 @@ internal static class Parts
         timer.Tick += (_, _) => { timer.Stop(); b.Content = text; b.ClearValue(System.Windows.Controls.Control.ForegroundProperty); };
         b.Click += (_, _) =>
         {
-            if (!timer.IsEnabled) { b.Content = ask; b.Foreground = Now.Standby; timer.Start(); return; }
+            if (!timer.IsEnabled) { b.Content = ask; b.Foreground = Now.Trouble; timer.Start(); return; }
             timer.Stop();
             Safely(click);
         };
@@ -221,8 +221,8 @@ internal static class Parts
     {
         Theme.Dress(w);
         w.Title = title;
-        w.Background = Now.Blackout;
-        w.Foreground = Now.Limelight;
+        w.Background = Now.Ground;
+        w.Foreground = Now.Ink;
         w.FontFamily = Theme.Text;
         w.FontSize = 14.5;
         w.Width = width; w.Height = height;
@@ -233,7 +233,7 @@ internal static class Parts
         w.SourceInitialized += (_, _) => Safely(() =>
         {
             var hwnd = new WindowInteropHelper(w).Handle;
-            if (!Now.HighContrast) { var c = Now.Blackout.Color; UiNative.DarkTitle(hwnd, (uint)(c.B << 16 | c.G << 8 | c.R)); }
+            if (!Now.HighContrast) { var c = Now.Ground.Color; UiNative.DarkTitle(hwnd, (uint)(c.B << 16 | c.G << 8 | c.R)); }
             // In the middle of the monitor the owner is working on, in its own scale, never larger than its free part.
             var a = Area.OfFront();
             int pw = Math.Min(a.Work.Width - 24, (int)(width * a.Scale)), ph = Math.Min(a.Work.Height - 24, (int)(height * a.Scale));
@@ -280,7 +280,7 @@ internal sealed class Meter : StackPanel
         var floor = new Canvas { Children = { lamps } };
         floor.SizeChanged += (_, e) => { lamps.Span = e.NewSize.Width - 40; Canvas.SetLeft(lamps, (e.NewSize.Width - lamps.Width) / 2); lamps.InvalidateVisual(); };
         Canvas.SetBottom(lamps, 7);
-        Children.Add(new Border { Background = Theme.Now.Wings, BorderBrush = Theme.Now.Rail, BorderThickness = new(Theme.Now.HighContrast ? 1 : 0), CornerRadius = new(8), Height = 76, ClipToBounds = true, Child = floor });
+        Children.Add(new Border { Background = Theme.Now.Field, BorderBrush = Theme.Now.Line, BorderThickness = new(Theme.Now.HighContrast ? 1 : 0), CornerRadius = new(8), Height = 76, ClipToBounds = true, Child = floor });
         words.Margin = new(0, 8, 0, 0);
         AutomationProperties.SetLiveSetting(words, AutomationLiveSetting.Polite);
         Children.Add(words);
@@ -326,7 +326,7 @@ internal sealed class Meter : StackPanel
             var problem = await model.StartMeterAsync(which());
             if (!on) { model.StopMeter(); return; }     // the page went away while the microphone was opening
             words.Text = problem ?? (Heard ? "Cue hears you." : "Say something. The lights follow your voice.");
-            words.Foreground = problem is null ? Theme.Now.Dimmer : Theme.Now.Standby;
+            words.Foreground = problem is null ? Theme.Now.Soft : Theme.Now.Trouble;
             lamps.Mode = problem is null ? Lamps.Voice : Lamps.Trouble;
             Problem?.Invoke(problem);
         });
@@ -381,7 +381,7 @@ internal sealed class WeekChart : Grid
         var most = Math.Max(week.Max(d => d.Dollars), 0.0001);
         var busiest = week.FindLastIndex(d => d.Dollars == most);
         var now = Theme.Now;
-        var past = now.HighContrast ? now.Amber : Palette.Solid(Color.FromRgb(0xA0, 0x78, 0x56));
+        var past = now.HighContrast ? now.Accent : Palette.Solid(Color.FromRgb(0xA0, 0x78, 0x56));
         for (var i = 0; i < 7; i++)
         {
             ColumnDefinitions.Add(new());
@@ -391,24 +391,24 @@ internal sealed class WeekChart : Grid
             var column = new Grid { Background = Brushes.Transparent, RowDefinitions = { new(), new() { Height = GridLength.Auto }, new() { Height = GridLength.Auto } } };
             var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
             if (d.Dollars > 0 && (isToday || i == busiest))
-                stack.Children.Add(new TextBlock { Text = Money(d.Dollars), FontFamily = Theme.Text, FontSize = 12.5, Foreground = isToday ? now.Limelight : now.Dimmer, HorizontalAlignment = HorizontalAlignment.Center, Margin = new(0, 0, 0, 4) });
-            var bar = new Border { Width = Thick, Height = height, CornerRadius = new(4, 4, 0, 0), Background = isToday ? now.Amber : past, HorizontalAlignment = HorizontalAlignment.Center };
+                stack.Children.Add(new TextBlock { Text = Money(d.Dollars), FontFamily = Theme.Text, FontSize = 12.5, Foreground = isToday ? now.Ink : now.Soft, HorizontalAlignment = HorizontalAlignment.Center, Margin = new(0, 0, 0, 4) });
+            var bar = new Border { Width = Thick, Height = height, CornerRadius = new(4, 4, 0, 0), Background = isToday ? now.Accent : past, HorizontalAlignment = HorizontalAlignment.Center };
             stack.Children.Add(bar);
             column.Children.Add(stack);
-            var foot = new Rectangle { Height = 1, Fill = now.Rail };
+            var foot = new Rectangle { Height = 1, Fill = now.Line };
             SetRow(foot, 1);
             column.Children.Add(foot);
             var name = new TextBlock
             {
-                Text = isToday ? "Today" : d.Day.ToString("ddd", CultureInfo.InvariantCulture), FontFamily = Theme.Text, FontSize = 12.5, Foreground = isToday ? now.Limelight : now.Dimmer, HorizontalAlignment = HorizontalAlignment.Center, Margin = new(0, 7, 0, 0),
+                Text = isToday ? "Today" : d.Day.ToString("ddd", CultureInfo.InvariantCulture), FontFamily = Theme.Text, FontSize = 12.5, Foreground = isToday ? now.Ink : now.Soft, HorizontalAlignment = HorizontalAlignment.Center, Margin = new(0, 7, 0, 0),
             };
             SetRow(name, 2);
             column.Children.Add(name);
             var words = $"{(isToday ? "Today" : d.Day.ToString("dddd", CultureInfo.InvariantCulture))}: {Count(d.Requests)}, {Money(d.Dollars)}";
             column.ToolTip = words;
             ToolTipService.SetInitialShowDelay(column, 80);
-            column.MouseEnter += (_, _) => bar.Background = now.AmberHot;
-            column.MouseLeave += (_, _) => bar.Background = isToday ? now.Amber : past;
+            column.MouseEnter += (_, _) => bar.Background = now.AccentHot;
+            column.MouseLeave += (_, _) => bar.Background = isToday ? now.Accent : past;
             AutomationProperties.SetName(name, words);          // a screen reader reads the week as seven sentences
             SetColumn(column, i);
             Children.Add(column);
