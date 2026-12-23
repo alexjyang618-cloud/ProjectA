@@ -1,0 +1,86 @@
+using System.Text.RegularExpressions;
+
+namespace Cue.Core.Claude;
+
+/// <summary>
+/// Quick for nearly everything: it is as fast, does what a screen command needs, and costs a twentieth. It can also hand over by
+/// itself (the "hard" step), so this only catches the requests whose words already say that they need more.
+/// </summary>
+public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledger) : ITierPolicy
+{
+    /// <summary>From here on, "auto" saves what is left of the plan's 5-hour or weekly allowance.</summary>
+    private const double PlanNearlyUsed = 0.92;
+    private const int BigScreen = 90;
+
+    public Tier Start(string request, ScreenState screen)
+    {
+        var s = settings();
+        if (Saving(s)) return Tier.Quick;
+        if (s.Power != "best" && ledger.PlanNearlyUsed(PlanNearlyUsed)) return Tier.Quick;
+        var want = Judge(request, screen);
+        if (s.Power == "best" && want == Tier.Quick) want = Tier.Smart;
+        while (want != Tier.Quick && ledger.Limited(want)) want--;
+        return want;
+    }
+
+    public Tier? Escalate(Tier from)
+    {
+        var s = settings();
+        if (Saving(s)) return null;
+        for (var next = from + 1; next <= Tier.Deep; next++)
+            if (!ledger.Limited(next)) return next;
+        return null;
+    }
+
+    private bool Saving(Settings s) => s.Power == "saver" || ledger.PaysExtra || ledger.OverSoftLimit(s.DailySoftLimit);
+
+    internal static Tier Judge(string request, ScreenState screen)
+    {
+        var text = Spaces().Replace(request.Trim().ToLowerInvariant().Replace('’', '\''), " ");
+        if (AskedForMore().IsMatch(text)) return Tier.Deep;
+        var words = text.Count(c => c == ' ') + 1;
+        // "Compare", "fix this": with so few words the screen says it all, and quick hands over when it does not.
+        if (words <= 2) return Tier.Quick;
+        // Words to put down as they are, however long, need no thought.
+        if (Dictation().IsMatch(text)) return Tier.Quick;
+
+        var judgement = Judgement().IsMatch(text) || Trouble().IsMatch(text);
+        var writing = LongWriting().IsMatch(text) || words > 18 && Letter().IsMatch(text);
+        var steps = Actions().Count(text) >= 4 || words >= 60;
+        var scene = NewScene().IsMatch(text);
+        var vague = (screen.Controls.Count >= BigScreen || screen.Partial) && (Vague().IsMatch(text) || Picky().IsMatch(text));
+        return judgement || writing || steps || scene || vague ? Tier.Smart : Tier.Quick;
+    }
+
+    [GeneratedRegex(@"\s+")] private static partial Regex Spaces();
+
+    [GeneratedRegex(@"\b(think (really |very )?(hard|harder|carefully|deeply)( about)?|use (your|the) (best|strongest|smartest) (model|brain)|use opus)\b")]
+    private static partial Regex AskedForMore();
+
+    [GeneratedRegex(@"^(please )?(type|dictate|write down|note down|take a note|remind me|remember|say)\b")]
+    private static partial Regex Dictation();
+
+    [GeneratedRegex(@"\b(compare|pros and cons|recommend|trade-?offs?|which (one |of (these|them) )?.{0,30}(should|would you|is (the )?(best|better))|what should i (do|buy|say|answer|reply|write|pick|choose)|what do you think|is it worth|figure out|work out (why|what|how|whether)|^research|research (the|some|into|on|about|for)|investigate|analy[sz]e|critique|feedback on|review (this|my|the)|proof-?read|prioriti[sz]e|organi[sz]e|plan (my|a|an|the|out|our)|come up with|brainstorm|troubleshoot|debug|diagnose)\b")]
+    private static partial Regex Judgement();
+
+    [GeneratedRegex(@"\bwhy (is|does|do|did|can|has|won't|isn't|doesn't|can't|don't)\b.*\b(my|this|not|slow|broken|failing|crash(ing)?|error)\b|\b(isn't|not|stopped) working\b")]
+    private static partial Regex Trouble();
+
+    [GeneratedRegex(@"\b(write|draft|compose|rewrite|make|give) .*\b(essay|cover letter|letter|report|article|proposal|speech|story|blog post|blog|statement|outline|paragraphs|pages|presentation|\d{3,}[- ]words?)\b")]
+    private static partial Regex LongWriting();
+
+    [GeneratedRegex(@"\b(write|draft|compose|reply|answer|respond|email|message)\b")] private static partial Regex Letter();
+
+    /// <summary>Things to do, each at the start of its part of the sentence: "open x, find y and send it to z".</summary>
+    [GeneratedRegex(@"(?<=^|[,;.] ?|\band |\bthen |\balso )(please |then |also )*(open|close|click|go|type|write|send|find|copy|paste|move|put|make|create|delete|archive|reply|save|download|search|look|turn|set|play|add|rename|switch|fill|select|check|start|stop|take|show|tell|read|scroll|book|order|pick|sort|email|message)\b")]
+    private static partial Regex Actions();
+
+    [GeneratedRegex(@"\b(set ?up|build|make|create|prepare|stage|get)\b.*\b(scene|work ?space|desk|desktop) (for|to|with|so|where)\b|\bnew scene\b")]
+    private static partial Regex NewScene();
+
+    [GeneratedRegex(@"\b(deal with|handle|take care of|sort (this|it|that|these|them|all this) out|sort out|fix (this|it|that|these)|finish (this|it)|do (this|it|that|these) for me|help me (with|do|finish|answer)|fill (this|it|in|out)|clean (this|it|up)|go through|what('s| is) (wrong|important|urgent))\b")]
+    private static partial Regex Vague();
+
+    [GeneratedRegex(@"\b(all|every|everything|everyone|each|any)\b.*\b(except|but not|but keep|unless|apart from|other than|only (if|the)|that (look|looks|seem|seems))\b")]
+    private static partial Regex Picky();
+}
