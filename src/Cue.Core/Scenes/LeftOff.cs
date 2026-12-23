@@ -67,20 +67,36 @@ public static partial class LeftOff
     /// <summary>What Claude wrote, made safe to show: one or two plain sentences, or "" when it is not usable.</summary>
     public static string Clean(string? written)
     {
-        var s = Titles.Plain(Marks().Replace(written ?? "", "")).Trim(' ', '"', '“', '”');
+        // Claude may answer in the steps it otherwise writes: say "You were ...", then done.
+        var s = Titles.Plain(Marks().Replace(written ?? "", ""));
+        if (AsStep().Match(s) is { Success: true } step) s = step.Groups[1].Value;
+        s = s.Trim(' ', '"', '“', '”');
         if (s.Length < 8 || !s.Any(char.IsLetter)) return "";
         if (s.Length <= 240) return s;
         var stop = s.LastIndexOf(". ", 238, StringComparison.Ordinal);
         return stop > 40 ? s[..(stop + 1)] : Titles.Short(s, 240);
     }
 
-    /// <summary>The line on the title card: the note, and when that was.</summary>
+    /// <summary>The line on the title card: the note, and when that was. Before the first note there is still something to say: what the scene holds.</summary>
     public static string OnCard(Scene scene, DateTime now)
     {
-        var note = scene.LeftOff.Trim();
-        if (scene.Wrapped is not { } then || note.Length == 0) return note;
-        return $"{note} Last here {Ago(then, now)}.";
+        var note = Note(scene);
+        return Last(scene) is not { } then || note.Length == 0 ? note : $"{note} Last here {Ago(then, now)}.";
     }
+
+    /// <summary>The answer to "what was I doing in thesis?".</summary>
+    public static string Tell(Scene scene, DateTime now, bool open)
+    {
+        var note = Note(scene) is { Length: > 0 } n ? n : "Nothing is saved in it yet.";
+        if (open) return $"{note} It is open now.";
+        var all = scene.TimeSpent < TimeSpan.FromMinutes(1) ? "" : $", {Span(scene.TimeSpent)} in all";
+        return Last(scene) is { } then ? $"{note} Last here {Ago(then, now)}{all}." : note;
+    }
+
+    private static string Note(Scene scene) => scene.LeftOff.Trim() is { Length: > 0 } note ? note : Write(scene.Items, new Dictionary<string, DateTime>(), null);
+
+    /// <summary>The last moment the owner was certainly in the scene, also when they never said "that's a wrap".</summary>
+    internal static DateTime? Last(Scene s) => new[] { s.Wrapped, s.Seen, s.Opened }.Max();
 
     public static string Ago(DateTime then, DateTime now)
     {
@@ -105,6 +121,7 @@ public static partial class LeftOff
         return min % 60 == 0 || min >= 600 ? $"{(int)Math.Round(min / 60.0)} h" : $"{min / 60} h {min % 60} min";
     }
 
+    [GeneratedRegex(@"^say\s+[""“](.+?)[""”](\s+done\.?)?$", RegexOptions.IgnoreCase)] private static partial Regex AsStep();
     // Only what is certainly Markdown: file names may hold _ and #.
     [GeneratedRegex(@"`+|\*\*|^\s*(#+|[-•>*])\s", RegexOptions.Multiline)] private static partial Regex Marks();
 }

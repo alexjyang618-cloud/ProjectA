@@ -165,7 +165,7 @@ public sealed class SceneStore(DataFolders folders)
     {
         // Two files with one name (a copy made by hand): the newer one counts.
         snapshot = [.. entries.Values.OrderByDescending(e => e.Stamp).DistinctBy(e => SceneNames.Norm(e.Scene.Name) is { Length: > 0 } n ? n : e.Scene.Name).Select(e => e.Scene)
-            .OrderByDescending(s => s.Wrapped > s.Opened ? s.Wrapped : s.Opened ?? s.Wrapped ?? DateTime.MinValue).ThenBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase)];
+            .OrderByDescending(s => LeftOff.Last(s) ?? DateTime.MinValue).ThenBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase)];
     }
 
     private void FirstRun()

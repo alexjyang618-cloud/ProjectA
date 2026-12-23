@@ -86,8 +86,10 @@ public static class SceneItems
     public static SceneItem Enrich(SceneItem seen, SceneItem before)
     {
         if (seen.Place is null) seen = seen with { Place = before.Place, Slot = before.Slot };
-        if (seen.Kind is PutKind.Url && before.Kind is PutKind.Url && seen.Tabs.Count == 0 && before.Tabs.Count > 0)
-            return seen with { Tabs = [.. before.Tabs.Prepend(before.What).Where(t => !Addresses.Same(t, seen.What))] };
+        if (seen.Profile.Length == 0) seen = seen with { Profile = before.Profile };
+        // Only as many as are really there: tabs that the owner closed stay closed.
+        if (seen.MoreTabs > 0 && seen.Kind == PutKind.Url && before.Kind == PutKind.Url)
+            return seen with { Tabs = [.. seen.Tabs, .. before.Tabs.Prepend(before.What).Where(t => !seen.Tabs.Prepend(seen.What).Any(o => Addresses.Same(o, t))).Take(seen.MoreTabs)], MoreTabs = 0 };
         return seen;
     }
 

@@ -222,6 +222,8 @@ public class SceneWordsTests
         var scene = new Scene { Name = "Thesis", LeftOff = "You had Chapter 2.docx open.", Wrapped = now.AddMinutes(-20) };
         Assert.Equal("You had Chapter 2.docx open. Last here 20 minutes ago.", LeftOff.OnCard(scene, now));
         Assert.Equal("", LeftOff.OnCard(scene with { LeftOff = "" }, now));
+        // Saved, never wrapped, opened for the first time: what is in it.
+        Assert.Equal("You had Chapter 2.docx and 2 tabs open. Last here yesterday.", LeftOff.OnCard(new() { Name = "Thesis", Opened = now.AddDays(-1), Items = [Make.Word(), Make.Page("https://a.example/", "A", "https://b.example/")] }, now));
         Assert.Equal("You had Chapter 2.docx open.", LeftOff.OnCard(scene with { Wrapped = null }, now));
     }
 
@@ -232,6 +234,7 @@ public class SceneWordsTests
 
     [Theory]
     [InlineData("\"You were editing **tax_2025.xlsx**.\"", "You were editing tax_2025.xlsx.")]
+    [InlineData("say \"You were editing tax_2025.xlsx.\"\ndone", "You were editing tax_2025.xlsx.")]
     [InlineData("  \n", "")]
     [InlineData("ok", "")]
     [InlineData(null, "")]

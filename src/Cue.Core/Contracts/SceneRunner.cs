@@ -13,4 +13,8 @@ public interface ISceneRunner
     void Put(Step.Put put);
     Task<StepResult> CurtainAsync(string text, CancellationToken ct);
     void Abandon();
+    /// <summary>What the owner was doing in a scene and when, as a sentence for them, from the saved notes. An empty name means the scene used last. Empty when there is nothing to tell.</summary>
+    string Recall(string name) => "";
+    /// <summary>The same for all scenes, one line of Markdown each, last used first.</summary>
+    string RecallAll() => "";
 }

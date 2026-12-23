@@ -15,6 +15,10 @@ public sealed record SceneItem
     public bool Minimized { get; init; }
     /// <summary>Further tabs of the same browser window, in order.</summary>
     public IReadOnlyList<string> Tabs { get; init; } = [];
+    /// <summary>How many more tabs there are whose address could not be read. Only known right after a look, never saved.</summary>
+    public int MoreTabs { get; init; }
+    /// <summary>The browser profile of the window ("Default", "Profile 1"), when the browser has more than one. A page of the school account does not open in the private one.</summary>
+    public string Profile { get; init; } = "";
 }
 
 public sealed record SceneMood
@@ -36,6 +40,8 @@ public sealed record Scene
     public string LeftOff { get; init; } = "";
     public DateTime? Opened { get; init; }
     public DateTime? Wrapped { get; init; }
+    /// <summary>When Cue last brought the scene up to date by itself while it was open. Many visits end without a wrap.</summary>
+    public DateTime? Seen { get; init; }
     public int TimesOpened { get; init; }
     public TimeSpan TimeSpent { get; init; }
 }

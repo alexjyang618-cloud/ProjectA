@@ -522,11 +522,14 @@ internal sealed class Runner(Tools tools, IRunHost host)
 
             if (hands) { moved = true; approved = null; }
             run.Know(result.Fact.Length > 0 ? result.Fact : Words.Did(aimed, on));
-            if (aimed is Step.Timer or Step.Remind or Step.Remember or Step.Forget) run.Did(Spoken.Upper(result.Fact));
+            // "Opened the scene "Thesis", but Notion is not installed": the owner must hear the second half too.
+            var but = aimed is Step.Scene or Step.Curtain ? result.Fact.IndexOf(", but ", StringComparison.Ordinal) : -1;
+            if (aimed is Step.Timer or Step.Remind or Step.Remember or Step.Forget or Step.Scene { Act: SceneAct.Save or SceneAct.Wrap } || but > 0) run.Did(Spoken.Upper(result.Fact));
             else if (aimed is not (Step.Stage or Step.Put)) run.Did(Words.Did(aimed, on));
             if (result.Data is { } data) results.Add((Words.Did(aimed, on), data, false));
             Note(aimed, effect, before);
-            if (aimed is Step.Curtain { Text: { Length: > 0 } text }) Spoke(text); else host.Changed(run);
+            // Claude wrote its line before it was known what opens.
+            if (aimed is Step.Curtain { Text: { Length: > 0 } text }) Spoke(but > 0 ? text.TrimEnd('.', '!', ' ') + result.Fact[but..] + "." : text); else host.Changed(run);
             return aimed.NeedsTurn ? Flow.Again : Flow.Next;
         }
 
@@ -717,7 +720,7 @@ internal sealed class Runner(Tools tools, IRunHost host)
                     var name = x.Name.Length > 0 ? x.Name : x.Act == SceneAct.Wrap ? scenes.Current ?? "" : "";
                     return x.Act switch
                     {
-                        SceneAct.List => new StepResult(true, "listed the scenes", scenes.Names.Count == 0 ? "there are no saved scenes" : string.Join("\n", scenes.Names)),
+                        SceneAct.List => new StepResult(true, "listed the scenes", scenes.Names.Count == 0 ? "there are no saved scenes" : scenes.RecallAll() is { Length: > 0 } notes ? notes : string.Join("\n", scenes.Names)),
                         SceneAct.Open => await LimitedAsync(ct => scenes.OpenAsync(name, ct), limit).ConfigureAwait(false),
                         SceneAct.Save => await LimitedAsync(ct => scenes.SaveAsync(name, ct), limit).ConfigureAwait(false),
                         SceneAct.Wrap => await LimitedAsync(ct => scenes.WrapAsync(name, ct), limit).ConfigureAwait(false),

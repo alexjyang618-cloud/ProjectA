@@ -1,6 +1,7 @@
 // Adapted from OsmoDive (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Cue.Core.Scenes;
 
 namespace Cue.Core.Session;
 
@@ -180,6 +181,8 @@ public sealed partial class Router
         if (scenes is null) return;
         object? Open(Match m, Now _) => Named(m.Groups["s"].Value) is { } name ? new Step.Scene(SceneAct.Open, name) : null;
         When("(open|start|set|load|launch|begin|switch to|go to|bring up|resume|show)( up)? (the |my )?(?<s>.+?) (scene|setup|set up)|(open|start|load|switch to) (the )?scene (?<s>.+)|(?<s>.+) scene|set the (scene|stage) for (the |my )?(?<s>.+)", Open);
+        // Heard or said a little differently ("my thesis" for "PhD thesis"), but clearly about a scene.
+        When("(open|start|load|launch|bring up|resume|show|switch to|go to)( up)? (the |my )?(?<s>.+?) scene|(open|start|load|switch to) (the )?scene (?<s>.+)", (m, _) => Like(m.Groups["s"].Value) is { } name ? new Step.Scene(SceneAct.Open, name) : null);
         // Without the word "scene" only when nothing else has that name.
         When("(open|start|resume) (the |my )?(?<s>.+)", (m, now) => Named(m.Groups["s"].Value) is { } name && AppMatch.Find(m.Groups["s"].Value, apps()) is null ? Open(m, now) : null);
         When("save (this|the|my)( current)? (scene|setup|set up|layout|desktop|workspace|arrangement|stage) as (a |the |my )?(?<s>.+?)( scene)?|save this as (a |the |my )(new )?scene (called|named) (?<s>.+)|save this as (the |my )?(?<s>.+?) scene", (m, _) => Save(m.Groups["s"].Value));
@@ -190,9 +193,19 @@ public sealed partial class Router
             if (Named(name) is null && (now.Screen is not { } s || Editors.Contains(s.Exe) || NoName().IsMatch(name) || name.Count(c => c == ' ') > 2)) return null;
             return Save(name);
         });
-        When("(and )?that's a wrap|that is a wrap|thats a wrap|(it's|its) a wrap|wrap (it|this) up|wrap up (this |the )?scene", (_, _) => scenes!.Current is { } c ? new Step.Scene(SceneAct.Wrap, c) : null);
+        When("((and )?(that's|that is|thats|it's|its) a wrap|wrap up (this |the )?scene)( for (today|tonight|this))?", (_, _) => scenes!.Current is { } c ? new Step.Scene(SceneAct.Wrap, c) : new Step.Say(SceneDirector.NoScene));
+        When("wrap (it|this) up( for (today|tonight))?", (_, _) => scenes!.Current is { } c ? new Step.Scene(SceneAct.Wrap, c) : null);
+        When("(wrap up|put away) (the |my )?(?<s>.+?)( scene)?", (m, _) => Named(m.Groups["s"].Value) is { } name ? new Step.Scene(SceneAct.Wrap, name) : null);
         When("(what|which) scenes (do i have|are there|have i got|did i save)|(list|show)( me)? (all )?(my |the )?scenes|what are my scenes", (_, _) =>
-            new Step.Say(scenes!.Names is { Count: > 0 } names ? $"You have {List(names)}." : "You have no scenes yet. Arrange your windows, then say: save this as deep work."));
+        {
+            if (scenes!.Names is not { Count: > 0 } names) return new Step.Say("You have no scenes yet. Arrange your windows, then say: save this as deep work.");
+            var say = new Step.Say($"You have {List(names)}.");
+            return scenes.RecallAll() is { Length: > 0 } notes ? new Instant([say, new Step.Card(notes)]) : say;
+        });
+        // From the notes on this PC, so the answer is there at once. Only for a name that is a scene; the rest is for Claude.
+        const string doing = "what was i (doing|working on|up to|busy with)|what (did|had) i (do|been doing|work on|worked on)|where (did i leave off|did i stop|was i|had i left off|did i get to)";
+        When($"({doing})( last)? (in|on|with|for) (the |my )?(?<s>.+?)( scene)?( last time| the last time| before| yesterday)?", (m, _) => Named(m.Groups["s"].Value) is { } name && scenes!.Recall(name) is { Length: > 0 } told ? new Step.Say(told) : null);
+        When("where (did i leave off|did i stop|was i|had i left off)( last time| the last time| before| yesterday)?", (_, _) => scenes!.Recall("") is { Length: > 0 } told ? new Step.Say(told) : null);
     }
 
     private Step? Save(string name)
@@ -207,6 +220,10 @@ public sealed partial class Router
         var key = Spoken.Compact(spoken);
         return key.Length == 0 ? null : scenes?.Names.FirstOrDefault(n => Spoken.Compact(n) == key);
     }
+
+    /// <summary>More words than the name has are about something else: "open the file from my thesis scene".</summary>
+    private string? Like(string spoken) =>
+        SceneNames.Pick(spoken, scenes!.Names) is { } name && Spoken.Tokens(spoken).Count() <= Spoken.Tokens(name).Count() + 1 ? name : null;
 
     internal static string List(IReadOnlyList<string> names) => names.Count switch
     {

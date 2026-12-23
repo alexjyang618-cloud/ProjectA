@@ -179,7 +179,12 @@ internal sealed class FakeScenes : ISceneRunner
     public readonly ConcurrentQueue<string> Calls = new();
     public IReadOnlyList<string> Names => Known;
     public string? Current { get; set; }
-    private Task<StepResult> Call(string what) { Calls.Enqueue(what); return Task.FromResult(StepResult.Did(what)); }
+    /// <summary>What did not work, as the real one says it: ", but Notion is not installed".</summary>
+    public string But = "";
+    public readonly Dictionary<string, string> Notes = [];
+    public string Recall(string name) => Notes.GetValueOrDefault(name, "");
+    public string RecallAll() => string.Join('\n', Notes.Where(n => n.Key.Length > 0).Select(n => $"**{n.Key}**: {n.Value}"));
+    private Task<StepResult> Call(string what) { Calls.Enqueue(what); return Task.FromResult(StepResult.Did(what + But)); }
     public Task<StepResult> OpenAsync(string name, CancellationToken ct) => Call("open " + name);
     public Task<StepResult> SaveAsync(string name, CancellationToken ct) => Call("save " + name);
     public Task<StepResult> WrapAsync(string name, CancellationToken ct) => Call("wrap " + name);
