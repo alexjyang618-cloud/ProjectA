@@ -47,6 +47,8 @@ public static class WindowPick
                 if (ours && shows) return 5;
                 // The file opened in another app than expected, for example after the owner changed the default.
                 if (shows && w.New) return ms >= 300 ? 4 : 0;
+                // It became a tab in a window that was there, as Notepad and others do.
+                if (shows && ms >= 1200) return 3;
                 if (ours && w.New) return ms >= 2000 ? 3 : 0;
                 if (e.Exe.Length == 0 && w.New) return ms >= 3000 ? 2 : 0;
                 return ours && w.Front && ms >= 4000 ? 1 : 0;

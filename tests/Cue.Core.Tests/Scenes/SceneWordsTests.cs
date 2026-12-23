@@ -201,6 +201,7 @@ public class SceneWordsTests
         var touched = new Dictionary<string, DateTime> { [items[1].What] = now.AddDays(-3), [items[2].What] = now.AddMinutes(-20) };
         Assert.Equal("You were working on Chapter 2.docx, with notes.txt and 3 tabs open.", LeftOff.Write(items, touched, now.AddHours(-1)));
         Assert.Equal("You had Chapter 2.docx, notes.txt and 3 tabs open.", LeftOff.Write(items, touched, now.AddMinutes(-5)));
+        Assert.Equal("You had a.txt, b.txt, 3 tabs and 1 more file open.", LeftOff.Write([items[0], Make.Word(@"C:\t\a.txt"), Make.Word(@"C:\t\b.txt"), Make.Word(@"C:\t\c.txt")], touched, null));
         Assert.Equal("You had 3 tabs open, last on \"A\".", LeftOff.Write(items[..1], touched, null));
         Assert.Equal("You had \"B\" and Slack open.", LeftOff.Write([Make.Page("https://b.example/", "B"), Make.App("Slack", "slack.exe")], touched, null));
         Assert.Equal("", LeftOff.Write([], touched, null));

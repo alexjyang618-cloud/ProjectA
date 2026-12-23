@@ -33,27 +33,32 @@ public static partial class LeftOff
 
     private static bool IsFolder(SceneItem i) => i.Exe.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase) || i.What.Contains("::{");
 
+    private static bool IsPage(SceneItem i) => i.What.StartsWith("http", StringComparison.OrdinalIgnoreCase) || i.What.StartsWith("file:", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>"You were working on Chapter 2.docx, with notes.txt and 3 tabs open." Written without Claude, from names and times.</summary>
     public static string Write(IReadOnlyList<SceneItem> items, IReadOnlyDictionary<string, DateTime> touched, DateTime? since)
     {
         DateTime Touched(SceneItem i) => touched.TryGetValue(i.What, out var t) ? t : DateTime.MinValue;
-        var files = items.Where(i => i.Kind == PutKind.File && !IsFolder(i)).OrderByDescending(Touched).ToList();
+        // A note in Obsidian is a link to the app, but to the owner it is a document.
+        var files = items.Where(i => i.Kind == PutKind.File && !IsFolder(i) || i.Kind == PutKind.Url && !IsPage(i)).OrderByDescending(Touched).ToList();
         var folders = items.Where(i => i.Kind == PutKind.File && IsFolder(i)).ToList();
-        var pages = items.Where(i => i.Kind is PutKind.Url or PutKind.Web).ToList();
+        var pages = items.Where(i => i.Kind == PutKind.Web || i.Kind == PutKind.Url && IsPage(i)).ToList();
         var apps = items.Where(i => i.Kind == PutKind.App).ToList();
         var tabs = pages.Sum(p => 1 + p.Tabs.Count);
 
         var main = files.FirstOrDefault(f => since is { } s && Touched(f) >= s);
         var with = new List<string>();
-        with.AddRange(files.Where(f => f != main).Take(2).Select(SceneItems.Name));
+        var more = files.Where(f => f != main).ToList();
+        with.AddRange(more.Take(2).Select(SceneItems.Name));
         with.AddRange(folders.Take(1).Select(f => $"the {SceneItems.Name(f)} folder"));
         if (tabs == 1) with.Add($"\"{SceneItems.Name(pages[0])}\"");
         if (tabs > 1) with.Add($"{tabs} tabs");
+        if (more.Count > 2) with.Add(more.Count == 3 ? "1 more file" : $"{more.Count - 2} more files");
         if (main is null && files.Count == 0 && folders.Count == 0 && tabs < 2 || with.Count == 0) with.AddRange(apps.Take(2).Select(SceneItems.Name));
 
-        if (main is not null) return with.Count == 0 ? $"You were working on {SceneItems.Name(main)}." : $"You were working on {SceneItems.Name(main)}, with {SceneItems.List(with)} open.";
+        if (main is not null) return with.Count == 0 ? $"You were working on {SceneItems.Name(main)}." : $"You were working on {SceneItems.Name(main)}, with {SceneItems.List(with, 5)} open.";
         if (with.Count == 0) return "";
-        var note = $"You had {SceneItems.List(with)} open";
+        var note = $"You had {SceneItems.List(with, 5)} open";
         // Only pages: say which one was in front, a count alone helps nobody.
         if (tabs > 1 && files.Count == 0) note += $", last on \"{SceneItems.Name(pages[0])}\"";
         return note + ".";

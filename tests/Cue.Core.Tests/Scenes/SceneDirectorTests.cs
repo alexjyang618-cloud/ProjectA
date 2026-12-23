@@ -501,6 +501,34 @@ public sealed class SceneDirectorTests : IDisposable
     }
 
     [Fact]
+    public async Task WhatFailsLeavesNoHole()
+    {
+        host.OnPlace = async (i, ct) => { await Task.Delay(i.What == "Notion" ? 60 : 5, ct); return i.What == "Notion" ? StepResult.Miss("Notion is not installed") : StepResult.Did("ok"); };
+        using var d = Director();
+        d.Stage("Work");
+        foreach (var app in new[] { "Notepad", "Notion", "Word", "Excel" }) d.Put(new Step.Put(Slot.Left, PutKind.App, app));
+        Assert.True((await d.CurtainAsync("", None)).Ok);
+        Assert.Equal(1, host.Last.Values.Sum(i => i.Place!.Value.W * i.Place.Value.H), 6);
+        Assert.Equal(host.Last.Values.Select(i => i.Place).Order(BoxOrder), store.Get("Work")!.Items.Select(i => i.Place).Order(BoxOrder));
+    }
+
+    [Fact]
+    public async Task ProgressNeverGoesBack()
+    {
+        Thesis([.. Enumerable.Range(0, 8).Select(n => Make.App("App " + n))]);
+        host.OnPlace = async (_, _) => { await Task.Yield(); return StepResult.Did("ok"); };
+        using var d = Director();
+        for (int n = 0; n < 20; n++)
+        {
+            stage.Log.Clear();
+            await d.OpenAsync("thesis", None);
+            var steps = stage.Shows.Select(s => s.Progress!.Value).ToList();
+            Assert.Equal(steps.Order(), steps);
+            Assert.Equal(1, steps[^1]);
+        }
+    }
+
+    [Fact]
     public async Task WhenNothingOpensNoSceneIsSaved()
     {
         using var d = Director();

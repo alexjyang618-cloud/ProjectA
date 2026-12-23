@@ -35,6 +35,15 @@ public class WindowPickTests
         Assert.Equal(1, Pick(Make.Word(), new("winword.exe"), 400, new SeenWindow(1, "soffice.bin", "SALFRAME", "Chapter 2.docx - LibreOffice Writer", true)));
 
     [Fact]
+    public void AFileThatOpenedAsATabIsFound()
+    {
+        SeenWindow notepad = new(1, "notepad.exe", "Notepad", "a.txt - Notepad", false);
+        var item = new SceneItem { Kind = PutKind.File, What = @"C:\x\a.txt" };
+        Assert.Null(Pick(item, new(), 500, notepad));
+        Assert.Equal(1, Pick(item, new(), 1300, notepad));
+    }
+
+    [Fact]
     public void ASingleInstanceAppIsReused()
     {
         SeenWindow slack = new(1, "slack.exe", "Chrome_WidgetWin_1", "Slack", false);

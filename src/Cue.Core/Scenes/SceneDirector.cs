@@ -132,9 +132,12 @@ public sealed partial class SceneDirector(SceneStore store, ISceneHost host, ISt
         async Task<(SceneItem, StepResult)> One(SceneItem item)
         {
             var r = await PlaceAsync(item, ct);
-            string[] now;
-            lock (trail) { trail.Add(r.Ok ? SceneItems.Name(item) : Clause(r)); now = [.. trail]; }
-            Progress(line, (double)now.Length / items.Count, now);
+            // Shown inside the lock, so that an earlier step never appears after a later one. Nobody else can hold this lock.
+            lock (trail)
+            {
+                trail.Add(r.Ok ? SceneItems.Name(item) : Clause(r));
+                Progress(line, (double)trail.Count / items.Count, [.. trail]);
+            }
             return (item, r);
         }
         return await Task.WhenAll(items.Select(One));

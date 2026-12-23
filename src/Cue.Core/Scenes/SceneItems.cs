@@ -76,7 +76,7 @@ public static class SceneItems
             if (more.Count > 0) kept[at] = kept[at] with { Tabs = [.. kept[at].Tabs, .. more] };
         }
         // An empty browser window says nothing as long as something else is open.
-        var real = kept.Where(k => !(k.Kind == PutKind.App && Titles.IsBrowser(k.Exe))).ToList();
+        var real = kept.Where(k => !(k.Kind == PutKind.App && Titles.Browsers.TryGetValue(k.Exe, out var browser) && k.What.Equals(browser, StringComparison.OrdinalIgnoreCase))).ToList();
         if (real.Count > 0) kept = real;
         return kept.Count > Most ? kept[..Most] : kept;
     }
@@ -84,6 +84,7 @@ public static class SceneItems
     /// <summary>What was known about this thing before fills in what the capture could not see this time (a file's path, other tabs).</summary>
     public static SceneItem Enrich(SceneItem seen, SceneItem before)
     {
+        if (seen.Place is null) seen = seen with { Place = before.Place, Slot = before.Slot };
         if (seen.Kind is PutKind.Url && before.Kind is PutKind.Url && seen.Tabs.Count == 0 && before.Tabs.Count > 0)
             return seen with { Tabs = [.. before.Tabs.Prepend(before.What).Where(t => !Addresses.Same(t, seen.What))] };
         return seen;
