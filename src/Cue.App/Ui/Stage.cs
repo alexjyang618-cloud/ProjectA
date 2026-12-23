@@ -534,7 +534,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
             act.Arrange(new(0, 0, 500, 600));
         }
         view.Opacity = 0;
-        view.Enter(StageActs.For(new() { Mode = Mode.Listening }, view, null), Lamps.Voice);
+        view.Enter(StageActs.For(new() { Mode = Mode.Listening }, view, null, FirstTimes), Lamps.Voice);
         window.Appear(Area.OfFront());
         _ = window.Pointer();
         Wake();
