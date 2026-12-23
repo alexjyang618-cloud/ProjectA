@@ -1,0 +1,33 @@
+name: Windows
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/windows.yml", "src/**", "tests/**", "ci/**"]
+  workflow_dispatch:
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Desktop probe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          "screen $($b.Width)x$($b.Height) interactive=$([Environment]::UserInteractive) os=$([Environment]::OSVersion.Version) cpus=$env:NUMBER_OF_PROCESSORS"
+          dotnet --list-sdks
+          Start-Process notepad; Start-Sleep 4
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\out\desktop.png")
+          Get-Process | Where-Object MainWindowTitle | Select-Object ProcessName, MainWindowTitle | Format-Table | Out-String
+          Get-CimInstance Win32_SoundDevice | Select-Object Name | Out-String
+      - uses: actions/upload-artifact@v4
+        with: { name: probe, path: out, retention-days: 3 }
