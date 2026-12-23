@@ -219,6 +219,18 @@ public class ConductorTests
     }
 
     [Fact]
+    public async Task Going_on_with_work_while_an_app_opens_is_not_taking_over()
+    {
+        using var rig = new Rig();
+        rig.Pc.Hold = new();
+        rig.Speak("open spotify");
+        await rig.Until(() => rig.Pc.Started.Count == 1);
+        rig.Keys.Touch();
+        rig.Pc.Hold.SetResult();
+        await rig.Until(() => rig.Stage.Now.Line == "Opened Spotify");
+    }
+
+    [Fact]
     public async Task Touching_the_mouse_does_not_stop_an_answer()
     {
         using var rig = new Rig();

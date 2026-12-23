@@ -58,7 +58,7 @@ internal sealed class Runner(Tools tools, IRunHost host)
         private string lastMiss = "";
         private readonly List<string> turnSteps = [];
 
-        private bool staging, spoke;
+        private bool staging, spoke, instantly;
         private readonly HashSet<string> approved = [];
         private RunEnd? end;
 
@@ -71,7 +71,7 @@ internal sealed class Runner(Tools tools, IRunHost host)
                 var instant = t.Router.Match(run.Request, latest);
                 if (instant is null && latest is null) { latest = await glance.TakeAsync(Token).ConfigureAwait(false); instant = t.Router.Match(run.Request, latest); }
                 if (instant is not null && await InstantAsync(instant, latest).ConfigureAwait(false) is { } quick) return end = quick;
-                lane = "claude";
+                lane = "claude"; instantly = false;
                 now = instant is null ? await glance.TakeAsync(Token).ConfigureAwait(false) : await ReadAsync(() => t.Eyes.LookAsync(false, Token), TimeSpan.FromSeconds(4)).ConfigureAwait(false);
                 planned = run.Screen = now;
                 changed = false;
@@ -111,6 +111,7 @@ internal sealed class Runner(Tools tools, IRunHost host)
             // Only steps in the front window need to know the screen. The rest does not wait for it.
             var touches = instant.Steps.Any(s => s is Step.Key or Step.Scroll or Step.Focus or Step.Close or Step.Snap or Step.Minimize);
             planned = now = run.Screen = touches ? await glance.TakeAsync(Token).ConfigureAwait(false) : latest ?? ScreenState.None;
+            instantly = true;
             foreach (var step in instant.Steps)
             {
                 // The numbers come from the read the router saw. If a newer one came in between, find the same window there.
@@ -451,7 +452,8 @@ internal sealed class Runner(Tools tools, IRunHost host)
 
             Halt();
             Doing(aimed);
-            if (Effects.Hands(aimed)) host.Acting(run, true);
+            // "Open Spotify" and on with one's work: there is nothing left to stop, so a click elsewhere is no taking over.
+            if (Effects.Hands(aimed) && !instantly) host.Acting(run, true);
             var target = aimed switch { Step.Click c => on.Find(c.N), Step.Type { N: { } n } => on.Find(n), _ => null };
             var before = now;
             var result = await DoAsync(aimed, on).ConfigureAwait(false);
