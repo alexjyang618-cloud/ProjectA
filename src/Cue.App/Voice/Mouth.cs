@@ -23,6 +23,7 @@ public sealed class Mouth : IVoiceOut, IDisposable
 
     private readonly Func<Settings> settings;
     private readonly SpeechModels models;
+    private readonly OtherSound? others;
     private readonly Lock gate = new();
     private readonly SemaphoreSlim windowsTurn = new(1, 1);
     private SpeechSynthesizer? windows;
@@ -38,9 +39,9 @@ public sealed class Mouth : IVoiceOut, IDisposable
     /// <summary>True when the first sound is heard, false when the voice ends or is stopped.</summary>
     public event Action<bool>? Speaking;
 
-    public Mouth(Func<Settings> settings, SpeechModels models)
+    internal Mouth(Func<Settings> settings, SpeechModels models, OtherSound? others = null)
     {
-        (this.settings, this.models) = (settings, models);
+        (this.settings, this.models, this.others) = (settings, models, others);
         models.Changed += OnModels;
         _ = Task.Run(async () =>
         {
@@ -227,7 +228,9 @@ public sealed class Mouth : IVoiceOut, IDisposable
             sounding += on ? 1 : -1;
             tell = on ? sounding == 1 : sounding == 0;
         }
-        if (tell) Tell(Speaking, on);
+        if (!tell) return;
+        if (others is not null) others.Speaking = on;
+        Tell(Speaking, on);
     }
 
     private static void Tell<T>(Action<T>? what, T value) { try { what?.Invoke(value); } catch (Exception e) { Log.Error("voice", e); } }

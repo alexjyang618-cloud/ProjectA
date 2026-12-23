@@ -57,13 +57,18 @@ public sealed class EnergyGate(bool eager = false) : IVoiceGate
 /// room, loudness is exact in steady noise but takes every sound for a voice. Speaking is what both hear, and what is not
 /// far below the loudness of the one who speaks: that is somebody else, or a television.
 /// </summary>
-public sealed class DoubleGate(IVoiceGate model) : IVoiceGate
+/// <param name="expected">How loud the owner was the last time (<see cref="Owner"/>), so that a television is left out from the first moment; 0 when not known.</param>
+public sealed class DoubleGate(IVoiceGate model, float expected = 0) : IVoiceGate
 {
     /// <summary>18 dB below the owner's own voice.</summary>
     private const float Background = 0.12f;
     private readonly EnergyGate energy = new(eager: true);
     private readonly float[] louder = new float[VoiceGate.Frame];
-    private float peak, owner, a, b;
+    private readonly float before = expected * 0.7f;        // who speaks a little softer today still counts
+    private float peak, owner = expected * 0.7f, a, b;
+
+    /// <summary>How loud the owner speaks: the loudest three frames in a row, slowly forgotten.</summary>
+    public float Owner => owner;
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public bool Hear(ReadOnlySpan<float> frame)
@@ -82,5 +87,5 @@ public sealed class DoubleGate(IVoiceGate model) : IVoiceGate
         return level >= owner * Background;
     }
 
-    public void Reset() { energy.Reset(); model.Reset(); (peak, owner, a, b) = (0, 0, 0, 0); }
+    public void Reset() { energy.Reset(); model.Reset(); (peak, owner, a, b) = (0, before, 0, 0); }
 }

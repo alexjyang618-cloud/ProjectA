@@ -163,13 +163,13 @@ internal sealed class Mic : IDisposable
             {
                 resampler!.Reset();
                 client!.Start();
-                if (!any) Log.Info("mic", $"recording after {clock.ElapsedMilliseconds} ms");
+                var opened = clock.ElapsedMilliseconds;
                 Report(null);
                 silentSince = Environment.TickCount64;
                 while (!disposed && !changed && ReferenceEquals(Wanted, take))
                 {
                     sound.WaitOne(100);
-                    if (Read(take)) { any = true; silentSince = Environment.TickCount64; tries = 0; }
+                    if (Read(take)) { if (!any) Log.Info("mic", $"open after {opened} ms, first sound after {clock.ElapsedMilliseconds} ms"); any = true; silentSince = Environment.TickCount64; tries = 0; }
                     // Some drivers stop sending without an error, for example after sleep. A headset takes a while to wake up.
                     else if (Environment.TickCount64 - silentSince > (bluetooth ? 3000 : 700)) throw new TimeoutException();
                 }
@@ -318,16 +318,47 @@ internal sealed class Mic : IDisposable
             catch (Exception e) when (e is System.Runtime.InteropServices.COMException or ArgumentException) { Log.Error("mic", e); }
             // The chosen one is unplugged: any microphone is better than none.
         }
-        return devices.TryGetDefaultAudioEndpoint(DataFlow.Capture, Role.Console, out var found) ? found : null;
+        if (!devices.TryGetDefaultAudioEndpoint(DataFlow.Capture, Role.Console, out var found) || found is null) return null;
+        if (chosen() is { Length: > 0 } || !IsBluetooth(found)) return found;
+        // Listening through a Bluetooth headset takes a second or two to begin, which swallows the first words, and turns
+        // the music in it into a phone call. The laptop's own microphone does neither. Who wants the headset can choose it.
+        if (OwnMicrophone(devices) is not { } own) return found;
+        found.Dispose();
+        return own;
+    }
+
+    private static MMDevice? OwnMicrophone(MMDeviceEnumerator devices)
+    {
+        MMDevice? best = null;
+        using var all = devices.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
+        foreach (var d in all)
+        {
+            // Of several, the one that is built in: a webcam may point elsewhere.
+            if (IsMicrophone(d) && !IsBluetooth(d) && (best is null || Bus(best) == "USB" && Bus(d) != "USB")) { best?.Dispose(); best = d; }
+            else d.Dispose();
+        }
+        return best;
+    }
+
+    private static readonly PropertyKey FormFactor = new(new Guid("1da5d803-d492-4edd-8c23-e0c0ffee7f0e"), 0);
+
+    /// <summary>And not a line input or what the PC itself plays ("Stereo Mix").</summary>
+    private static bool IsMicrophone(MMDevice device)
+    {
+        const uint microphone = 4;
+        try { return device.Properties.TryGetValue<object>(FormFactor, out var form) && Convert.ToUInt32(form) == microphone && !device.FriendlyName.Contains("Mix", StringComparison.OrdinalIgnoreCase); }
+        catch (Exception e) { Log.Error("mic", e); return false; }
     }
 
     private static readonly PropertyKey Enumerator = new(new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), 24);
 
     /// <summary>Bluetooth devices sit on a bus whose name starts with BTH.</summary>
-    internal static bool IsBluetooth(MMDevice device)
+    internal static bool IsBluetooth(MMDevice device) => Bus(device).StartsWith("BTH", StringComparison.OrdinalIgnoreCase);
+
+    private static string Bus(MMDevice device)
     {
-        try { return device.Properties.TryGetValue<string>(Enumerator, out var bus) && bus?.StartsWith("BTH", StringComparison.OrdinalIgnoreCase) == true; }
-        catch (Exception e) { Log.Error("mic", e); return false; }
+        try { return device.Properties.TryGetValue<string>(Enumerator, out var bus) ? bus ?? "" : ""; }
+        catch (Exception e) { Log.Error("mic", e); return ""; }
     }
 
     private static readonly Guid FloatFormat = new("00000003-0000-0010-8000-00aa00389b71"), PcmFormat = new("00000001-0000-0010-8000-00aa00389b71");

@@ -118,6 +118,15 @@ public class ConductorTests
     }
 
     [Fact]
+    public async Task Silence_from_a_muted_microphone_is_explained()
+    {
+        using var rig = new Rig(r => r.Ears.Problem = "The microphone may be muted.");
+        rig.Speak("");
+        await rig.Until(() => rig.Stage.Now.Mode == Mode.Error, stepMs: 0);
+        Assert.Equal("The microphone may be muted.", rig.Stage.Now.Line);
+    }
+
+    [Fact]
     public async Task A_microphone_that_fails_to_start_says_so()
     {
         using var rig = new Rig(r => r.Ears.StartFails = new InvalidOperationException());

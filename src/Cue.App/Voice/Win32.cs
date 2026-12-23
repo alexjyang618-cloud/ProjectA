@@ -49,6 +49,8 @@ internal static class Win32
     [DllImport("user32.dll")] public static extern uint MapVirtualKeyW(uint code, uint kind);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool RegisterHotKey(nint hwnd, int id, uint mods, uint vk);
     [DllImport("user32.dll")] public static extern bool UnregisterHotKey(nint hwnd, int id);
+    [DllImport("user32.dll")] private static extern int GetKeyboardLayoutList(int count, [Out] nint[]? layouts);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern short VkKeyScanExW(char c, nint layout);
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern nint GetModuleHandleW(string? name);
 
@@ -71,6 +73,22 @@ internal static class Win32
     {
         INPUT Make(uint flags) => new() { Type = 1, U = new INPUTUNION { Key = new KEYBDINPUT { Vk = 0xE8, Flags = flags, ExtraInfo = OwnInput } } };
         SendInput(2, [Make(0), Make(KEYEVENTF_KEYUP)], Marshal.SizeOf<INPUT>());
+    }
+
+    /// <summary>One of the owner's keyboard layouts types characters with AltGr, as most outside the US do.</summary>
+    public static bool HasAltGr()
+    {
+        var layouts = new nint[Math.Max(0, GetKeyboardLayoutList(0, null))];
+        GetKeyboardLayoutList(layouts.Length, layouts);
+        return layouts.Any(HasAltGr);
+    }
+
+    public static bool HasAltGr(nint layout)
+    {
+        const int ctrlAlt = 6;
+        for (var c = '!'; c <= '\u20AC'; c = c == '\u017F' ? '\u20AC' : (char)(c + 1))
+            if (VkKeyScanExW(c, layout) is var key && key != -1 && ((key >> 8) & ctrlAlt) == ctrlAlt) return true;
+        return false;
     }
 
     /// <summary>

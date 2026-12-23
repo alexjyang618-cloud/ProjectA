@@ -9,6 +9,9 @@ public static class KeyWords
 {
     public static string Say(string key) => string.Join('+', key.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(One));
 
+    /// <summary>The first two talk keys in a sentence: "Right Ctrl or the Copilot key". A keyboard often has only one of them.</summary>
+    public static string Either(IReadOnlyList<string> keys) => string.Join(" or ", keys.Take(2).Select(k => k == "copilot" ? "the Copilot key" : Say(k)));
+
     private static string One(string k) => k switch
     {
         "rightctrl" => "Right Ctrl", "capslock" => "Caps Lock", "copilot" => "Copilot key", "win" => "Windows", "esc" => "Esc",

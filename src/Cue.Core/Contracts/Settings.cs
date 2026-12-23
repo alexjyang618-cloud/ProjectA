@@ -23,6 +23,8 @@ public sealed record Settings
     public string Voice { get; init; } = "";
     public double VoiceSpeed { get; init; } = 1.1;
     public bool Sounds { get; init; } = true;
+    /// <summary>Turn other programs down while the owner talks and, a little, while Cue speaks. Music from the same laptop drowns speech otherwise.</summary>
+    public bool QuietOthers { get; init; } = true;
 
     /// <summary>Ask before sending, paying, deleting, installing and commands that change something. Off is the owner's choice and still never covers passwords.</summary>
     public bool AskFirst { get; init; } = true;

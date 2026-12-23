@@ -177,8 +177,12 @@ public sealed class Keys : IKeys, IDisposable
         // see the key it keeps it, and the hotkey stays silent.
         foreach (var id in hotkeys.Keys) UnregisterHotKey(0, id);
         hotkeys.Clear();
+        // To a registered hotkey AltGr is Ctrl+Alt: "ł" and a quick space behind it would lose the space.
+        const Mods ctrlAlt = Mods.Ctrl | Mods.Alt;
+        var altGr = HasAltGr();
         foreach (var key in s.TalkKeys.Append(s.TypeKey).Select(KeySpec.Parse).OfType<KeySpec>().Where(k => k.Swallow && !k.Copilot).Distinct())
         {
+            if (altGr && (key.Mods & ctrlAlt) == ctrlAlt) continue;
             uint mods = MOD_NOREPEAT | (key.Mods.HasFlag(Mods.Alt) ? 1u : 0) | (key.Mods.HasFlag(Mods.Ctrl) ? 2u : 0) | (key.Mods.HasFlag(Mods.Shift) ? 4u : 0) | (key.Mods.HasFlag(Mods.Win) ? 8u : 0);
             var id = hotkeys.Count + 1;
             if (RegisterHotKey(0, id, mods, key.Main)) hotkeys[id] = key;

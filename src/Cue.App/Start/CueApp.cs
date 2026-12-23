@@ -31,6 +31,7 @@ internal sealed class CueApp : IDisposable
     private readonly ClaudeBrain brain;
     private readonly Eyes eyes;
     private readonly SpeechModels models;
+    private readonly OtherSound others;
     private readonly Ears ears;
     private readonly Mouth mouth;
     private readonly Keys keys;
@@ -68,9 +69,10 @@ internal sealed class CueApp : IDisposable
         brain = new ClaudeBrain(Now, folders, () => prompt.System(home.Now, shell.Apps), ledger);
         eyes = new Eyes(home.Now);
         models = new SpeechModels(folders);
-        ears = new Ears(Now, models);
-        mouth = new Mouth(Now, models);
+        others = new OtherSound(folders.Local, () => home.Now.QuietOthers);
         scenes = new SceneStore(folders);
+        ears = new Ears(Now, models, others) { Apps = () => shell.Apps, Scenes = () => scenes.Names };
+        mouth = new Mouth(Now, models, others);
         host = new SceneHost(folders);
         director = new SceneDirector(scenes, host, stage, clock, Now, BriefAsync);
         conductor = new Conductor(keys, ears, eyes, new Hands(eyes), shell, brain, prompt, new StepReader(), new Safety(), new TierPolicy(Now, ledger),
@@ -80,6 +82,7 @@ internal sealed class CueApp : IDisposable
         stage.Left += () => { if (conductor.Busy) conductor.Cancel(); };
         conductor.TypeBoxWanted += stage.ToggleTypeBox;
         mouth.Level += stage.Level;
+        keys.Escape += stage.Dismiss;
 
         tray = new Tray(ui);
         tray.Talk += conductor.Talk;
@@ -99,14 +102,8 @@ internal sealed class CueApp : IDisposable
         brain.Warm(Tier.Quick);
         if (home.Now.StartWithWindows) _ = Task.Run(Autostart.Refresh);
         if (!home.Now.Onboarded) ShowWelcome();
-        else if (!quiet) stage.Toast("Cue is ready", $"Hold {KeyWords.Say(home.Now.TalkKeys.FirstOrDefault() ?? "")} and speak.");
+        else if (!quiet) stage.Toast("Cue is ready", $"Hold {KeyWords.Either(home.Now.TalkKeys)} and speak.");
         if (home.Now.Onboarded && Place.Temporary && folders == DataFolders.Default) _ = Task.Run(Place.Settle);
-        // The first look at a screen loads a lot of code. Better now than when the owner holds the key.
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(1500);
-            try { await eyes.LookAsync(false, CancellationToken.None); } catch (Exception e) { Log.Error("start", e); }
-        });
         if (home.Now.SpeechWanted && !(models.Installed && models.VoiceInstalled)) model.SetUpSpeech();
         Log.Info("start", "all parts are up");
     }
@@ -241,7 +238,7 @@ internal sealed class CueApp : IDisposable
         SystemEvents.SessionSwitch -= OnSession;
         void Try(Action a) { try { a(); } catch (Exception e) { Log.Error("close", e); } }
         // What the owner notices first: keys, sound and windows.
-        Try(tray.Dispose); Try(conductor.Dispose); Try(keys.Dispose); Try(mouth.Dispose); Try(stage.Dispose);
+        Try(tray.Dispose); Try(conductor.Dispose); Try(keys.Dispose); Try(mouth.Dispose); Try(stage.Dispose); Try(others.Dispose);
         Try(Flush);
         // A driver or a hung program must not keep Cue from leaving.
         var rest = Task.Run(() => { Try(meter.Dispose); Try(ears.Dispose); Try(models.Dispose); Try(brain.Dispose); Try(director.Dispose); Try(host.Dispose); Try(shell.Dispose); Try(eyes.Dispose); });

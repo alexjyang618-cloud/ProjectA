@@ -19,7 +19,7 @@ public sealed class WelcomeWindow : Window
     private Action? refresh;
     private int page;
     private bool heardVoice, triedOut, finished, checking;
-    private string lastWords = "";
+    private string lastWords = "", lit = "";
 
     public WelcomeWindow(IWelcomeModel model)
     {
@@ -90,12 +90,23 @@ public sealed class WelcomeWindow : Window
         page = Math.Clamp(to, 0, pages.Length - 1);
         refresh = null;
         stand.Child = pages[page].Build();
+        lit = "";
         Lights();
+        if (stand.Child is Panel { Children: [Panel { Children: [TextBlock title, ..] }] }) Parts.Announce(title);
     }
 
-    /// <summary>The list on the left and the buttons below, after anything changed.</summary>
+    /// <summary>
+    /// The list on the left and the buttons below. Made anew only when they look different: during the download the model
+    /// says "changed" several times a second, and a button that is replaced between press and release is never clicked.
+    /// </summary>
     private void Lights()
     {
+        // A download goes on by itself, so nothing is skipped by not waiting for it.
+        var ready = pages[page].Done() || page == 2 && model.Speech.Busy;
+        var now = $"{page} {ready} {string.Join(' ', pages.Select(p => p.Done()))}";
+        if (now == lit) return;
+        lit = now;
+        var (inSteps, inButtons) = (steps.IsKeyboardFocusWithin, buttons.IsKeyboardFocusWithin);
         steps.Children.Clear();
         for (var i = 0; i < pages.Length; i++)
         {
@@ -111,22 +122,24 @@ public sealed class WelcomeWindow : Window
 
         buttons.Children.Clear();
         var last = page == pages.Length - 1;
-        var ready = pages[page].Done();
-        var next = last ? Parts.Button("Start using Cue", () => { finished = true; Close(); }, "Cue.Main") : Parts.Button(ready ? "Next" : "Later", () => Go(page + 1), ready ? "Cue.Main" : null);
+        var next = last ? Parts.Button("Start using Cue", () => { finished = true; Close(); }, "Cue.Main") : Parts.Button(ready ? "Next" : "Skip for now", () => Go(page + 1), ready ? "Cue.Main" : null);
         if (last || ready) next.IsDefault = true;
         buttons.Children.Add(next);
         if (page > 0) { var back = Parts.Button("Back", () => Go(page - 1), "Cue.Quiet"); back.Margin = new(8, 0, 0, 0); buttons.Children.Add(back); }
+        // Whoever works with the keyboard goes on where they were.
+        if (inButtons) next.Focus(); else if (inSteps) steps.Children[page].Focus();
     }
 
-    private static StackPanel Page(string title, string lead, params UIElement[] rest)
+    private static Grid Page(string title, string lead, params UIElement[] rest)
     {
-        var s = new StackPanel { MaxWidth = 580, HorizontalAlignment = HorizontalAlignment.Left };
+        var s = new StackPanel();
         s.Children.Add(Parts.Title(title));
         var words = Parts.Body(lead);
         words.Margin = new(0, 4, 0, 24);
         s.Children.Add(words);
         foreach (var e in rest) s.Children.Add(e);
-        return s;
+        // MaxWidth on the panel itself would put it in the middle; the page starts at the left.
+        return new() { ColumnDefinitions = { new() { MaxWidth = 580 }, new() { Width = new(0.0001, GridUnitType.Star) } }, Children = { s } };
     }
 
     // ---- 1: Claude ----
@@ -135,6 +148,7 @@ public sealed class WelcomeWindow : Window
     {
         if (checking) return;
         checking = true;
+        refresh?.Invoke();
         Parts.Run(async () =>
         {
             try { await model.CheckClaudeAsync(); }
@@ -145,15 +159,26 @@ public sealed class WelcomeWindow : Window
     private UIElement Claude()
     {
         var body = new StackPanel();
+        BrainHealth? shown = null;
+        Button again = null!;
         void Fill()
         {
             var h = model.Claude;
+            // The answer to the check decides. Coming back with a click on a button must not take that button away.
+            if (shown is null || h != shown && !checking) Build(shown = h);
+            again.Content = checking || h.State is BrainState.Starting ? "Checking" : "Check again";
+        }
+        void Build(BrainHealth h)
+        {
             body.Children.Clear();
-            body.Children.Add(Parts.Lamp(SettingsWindow.ClaudeWords(h), h.State switch { BrainState.Ready => true, BrainState.Starting => null, _ => false }));
+            // "Claude Code is not installed. Open PowerShell, run ...": the first half is enough here, the steps stand below.
+            var words = SettingsWindow.ClaudeWords(h);
+            if (h.State is BrainState.NotInstalled or BrainState.SignedOut && words.IndexOf(" Open ", StringComparison.Ordinal) is > 0 and var cut) words = words[..cut];
+            body.Children.Add(Parts.Lamp(words, h.State switch { BrainState.Ready => true, BrainState.Starting => null, _ => false }));
             void Add(FrameworkElement e, double above) { e.Margin = new(21, above, 0, 0); body.Children.Add(e); }
             if (h.State is BrainState.NotInstalled)
             {
-                Add(Parts.Body("Open PowerShell from the Start menu, paste this line and press Enter. It takes about a minute."), 14);
+                Add(Parts.Body("Open PowerShell from the Start menu, paste this line and press Enter. It takes about a minute. Then come back here."), 14);
                 Add(Command(model.InstallCommand), 10);
             }
             else if (h.State is BrainState.SignedOut)
@@ -169,12 +194,9 @@ public sealed class WelcomeWindow : Window
                 }), "Cue.Main"), 14);
                 Add(trouble, 8);
             }
-            if (h.State is not BrainState.Ready)
-            {
-                var again = Parts.Button(checking || h.State is BrainState.Starting ? "Checking" : "Check again", Check);
-                again.IsEnabled = !checking && h.State is not BrainState.Starting;
-                Add(again, 16);
-            }
+            again = Parts.Button("Check again", Check);
+            again.MinWidth = 112;
+            if (h.State is not BrainState.Ready) Add(again, 16);
         }
         Fill();
         refresh = Fill;
@@ -218,21 +240,28 @@ public sealed class WelcomeWindow : Window
         var lamps = new Footlights(41) { Mode = Lamps.Fill, HorizontalAlignment = HorizontalAlignment.Left, Calm = true };
         var words = Parts.Body("", false);
         AutomationProperties.SetLiveSetting(words, AutomationLiveSetting.Polite);
+        SpeechSetup? shown = null;
         void Fill()
         {
             var s = model.Speech;
-            body.Children.Clear();
-            if (s.Ready) { body.Children.Add(Parts.Lamp("Speech is set up.", true)); return; }
+            var going = shown is { Busy: true } && s.Busy;
+            if (s == shown) return;
+            shown = s;
             if (s.Busy)
             {
                 lamps.Share = s.Fraction ?? 0.5;
                 lamps.Settle(0);
                 words.Text = (s.Doing.Length > 0 ? s.Doing : "Setting up speech") + (s.Fraction is { } f ? $", {(f * 100).ToString("0", CultureInfo.InvariantCulture)}%" : "");
+            }
+            if (going) return;          // only the lamps and the number moved; the Stop button stays the one that is being pressed
+            body.Children.Clear();
+            if (s.Ready) { body.Children.Add(Parts.Lamp("Speech is set up.", true)); return; }
+            if (s.Busy)
+            {
                 words.Margin = new(0, 8, 0, 0);
-                (lamps.Parent as Border)?.Child = null;
-                body.Children.Add(new Border { Height = 34, ClipToBounds = true, Child = lamps });
-                lamps.VerticalAlignment = VerticalAlignment.Bottom;
-                lamps.Margin = new(0, -80, 0, 0);
+                (lamps.Parent as Canvas)?.Children.Clear();
+                Canvas.SetBottom(lamps, 0);
+                body.Children.Add(new Canvas { Height = 26, Children = { lamps } });
                 body.Children.Add(words);
                 var stop = Parts.Button("Stop", model.CancelSpeech, "Cue.Quiet");
                 stop.Margin = new(-10, 10, 0, 0);
@@ -271,11 +300,17 @@ public sealed class WelcomeWindow : Window
             tries.Children.Add(t);
         }
         var result = new Border { Margin = new(0, 18, 0, 0) };
+        (string, bool?)? shown = null;
         void Fill()
         {
-            if (!model.Speech.Ready) { result.Child = Parts.Lamp("Speech is not set up yet. Finish step 3 first, then come back.", false); return; }
-            if (model.Claude.State is not BrainState.Ready) { result.Child = Parts.Lamp(SettingsWindow.ClaudeWords(model.Claude), false); return; }
-            result.Child = triedOut ? Parts.Lamp(lastWords.Length > 0 ? $"Cue heard \u201C{lastWords}\u201D." : "Cue heard you.", true) : Parts.Lamp("Waiting for your first request.", null);
+            (string Words, bool? Good) now = !model.Speech.Ready ? ("Speech is not set up yet. Finish step 3 first.", false)
+                : model.Claude.State is BrainState.NotInstalled or BrainState.SignedOut ? ("Claude is not ready yet. Finish step 1 first.", false)
+                : model.Claude.State is not BrainState.Ready ? (SettingsWindow.ClaudeWords(model.Claude), model.Claude.State is BrainState.Starting ? null : false)
+                : triedOut ? (lastWords.Length > 0 ? $"Cue heard \u201C{lastWords}\u201D." : "Cue heard you.", true)
+                : ("Waiting for your first request.", null);
+            if (now == shown) return;
+            shown = now;
+            result.Child = Parts.Lamp(now.Words, now.Good);
         }
         Fill();
         refresh = Fill;
