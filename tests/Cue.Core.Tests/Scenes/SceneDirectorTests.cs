@@ -152,9 +152,13 @@ public sealed class SceneDirectorTests : IDisposable
         using var d = Director();
         await d.OpenAsync("thesis", None);
         await d.OpenAsync("thesis", None);
+        Assert.Equal("Everything back in its place.", stage.Titles[^1].LeftOff);
         Assert.Equal(1, store.Get("Thesis")!.TimesOpened);
         Assert.Null(host.OnCapture);
         Assert.Equal(4, host.Placed.Count);
+        clock.Now = clock.Now.AddHours(20);
+        await d.OpenAsync("thesis", None);
+        Assert.Equal("You had Chapter 2.docx open. Last here yesterday.", stage.Titles[^1].LeftOff);
     }
 
     [Fact]
@@ -460,6 +464,30 @@ public sealed class SceneDirectorTests : IDisposable
         await d.OpenAsync("thesis", None);
         await d.WrapAsync("", None);
         Assert.All(store.Get("Thesis")!.Items, i => Assert.Equal(0, i.Monitor));
+    }
+
+    [Fact]
+    public async Task ARenamedSceneStaysOpenAndADeletedOneStaysGone()
+    {
+        Thesis();
+        store.Save(new Scene { Name = "Taxes" });
+        using var d = Director();
+        await d.OpenAsync("thesis", None);
+        // As the settings do it.
+        store.Save(store.Get("Thesis")! with { Name = "PhD" });
+        store.Delete("Thesis");
+        Assert.Equal("PhD", d.Current);
+        host.Desktop = [Make.Word(place: Make.RightHalf)];
+        await d.WrapAsync("", None);
+        Assert.Equal(["PhD", "Taxes"], store.Names.Order());
+        Assert.Equal(Make.RightHalf, store.Get("PhD")!.Items[0].Place);
+        await d.OpenAsync("phd", None);
+        store.Delete("PhD");
+        Assert.Null(d.Current);
+        await d.KeepUpAsync();
+        await d.KeepUpAsync();
+        await d.OpenAsync("taxes", None);
+        Assert.Equal(["Taxes"], store.Names);
     }
 
     [Fact]

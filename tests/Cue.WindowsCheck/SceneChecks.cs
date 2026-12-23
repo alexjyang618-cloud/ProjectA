@@ -239,12 +239,25 @@ public static class SceneChecks
         var pages = seen.FirstOrDefault(s => s.What == site.Url("two") || s.What == site.Url("three"));
         var school = seen.FirstOrDefault(s => s.What == site.Url("school"));
         var note = $"behind the empty tab: {pages?.Tabs.Count + 1 ?? 0} of 2 pages, profile \"{pages?.Profile}\"; second profile: \"{school?.Profile}\" (ids {ids})";
-        if (pages is not { Tabs.Count: 1 } || school is null || school.Profile != "Profile 7") return (false, note);
-        await set.CloseAllAsync();
-        var placed = await set.Host.PlaceAsync(school with { Place = EdgePlace }, Limit(30));
-        await Task.Delay(1500);
-        var back = (await set.Host.CaptureAsync(Limit(15))).FirstOrDefault(s => s.What == school.What);
-        return (placed.Ok && back?.Profile == "Profile 7", $"{note}; opened again in \"{back?.Profile}\"");
+        try
+        {
+            if (pages is not { Tabs.Count: 1 } || school is null || school.Profile != "Profile 7") return (false, note);
+            await set.CloseAllAsync();
+            // The first profile was used last, so only a scene that knows better opens the second one.
+            Edge("--profile-directory=Default", "--new-window", "about:blank");
+            await Until(() => Desk.Windows().Any(w => w.Exe == "msedge.exe" && !set.Before.Contains(w.Handle)), 15);
+            var placed = await set.Host.PlaceAsync(school with { Place = EdgePlace }, Limit(30));
+            await Task.Delay(1500);
+            var back = (await set.Host.CaptureAsync(Limit(15))).FirstOrDefault(s => s.What == school.What);
+            return (placed.Ok && back?.Profile == "Profile 7", $"{note}; opened again in \"{back?.Profile}\"");
+        }
+        finally
+        {
+            // Later checks expect the first profile.
+            await set.CloseAllAsync();
+            Edge("--profile-directory=Default", "--new-window", "about:blank");
+            await Until(() => Desk.Windows().Any(w => w.Exe == "msedge.exe" && !set.Before.Contains(w.Handle)), 15);
+        }
     }
 
     /// <summary>An app that needs longer than the scene waits: it is named as still starting, and goes to its place when it comes.</summary>

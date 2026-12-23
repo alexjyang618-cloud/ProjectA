@@ -425,6 +425,11 @@ public class RouterTests
         Assert.Equal(new Step.Scene(SceneAct.Save, "Taxes"), One("save this layout as taxes", Plain));
         Assert.Null(One("open my cooking scene"));
         Assert.Null(One("save this as taxes", Plain));
+        // Word on the left and a browser on the right: "this" is the desktop. A new document wants a file name, also there.
+        ScreenState Beside(string title) => Screens.Of("Word", "winword.exe", 5, title) with { Windows = [new(1, 5, "Word", title, new(0, 0, 960, 1040), Front: true), new(2, 6, "Google Chrome", "Sources", new(960, 0, 960, 1040)), new(3, 7, "Spotify", "Spotify", default, Minimized: true)] };
+        Assert.Equal(new Step.Scene(SceneAct.Save, "Essay"), One("save this as essay", Beside("Chapter 2.docx - Word")));
+        Assert.Null(One("save this as essay", Beside("Document1 - Word")));
+        Assert.Null(One("save this as essay", Beside("Chapter 2.docx - Word") with { Windows = [new(1, 5, "Word", "Chapter 2.docx - Word", new(0, 0, 1920, 1040), Front: true), new(2, 6, "Google Chrome", "Sources", new(100, 0, 960, 1040))] }));
         Assert.Null(One("save this as a pdf"));
         Assert.Null(One("save this as report.docx"));
         Assert.Null(One("save this as an image"));

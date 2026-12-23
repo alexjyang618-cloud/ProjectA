@@ -28,8 +28,10 @@ public sealed partial class SceneDirector(SceneStore store, ISceneHost host, ISt
     /// <summary>The scene that is open now.</summary>
     private sealed class Session(string name, DateTime since, bool sure)
     {
-        public string Name { get; } = name;
+        public string Name { get; set; } = name;
         public DateTime Since { get; } = since;
+        /// <summary>What the scene's file says about this visit: it finds the scene again when the owner gives it another name.</summary>
+        public DateTime Opened { get; init; } = since;
         /// <summary>False when Cue only believes the scene is open, because it was when Cue last ran.</summary>
         public bool Sure { get; set; } = sure;
         public TimeSpan Spent { get; private set; }
@@ -79,12 +81,20 @@ public sealed partial class SceneDirector(SceneStore store, ISceneHost host, ISt
     {
         lock (sessionLock)
         {
-            if (restored) return session;
+            if (restored)
+            {
+                // Renamed or deleted meanwhile, in the settings or by hand. Under the old name it must not come back.
+                if (session is { } s && store.All is var all && !all.Any(x => SceneNames.Same(x.Name, s.Name)))
+                {
+                    if (all.FirstOrDefault(x => x.Opened is { } o && Math.Abs((o - s.Opened).TotalSeconds) < 1) is { } renamed) s.Name = renamed.Name; else Enter(null);
+                }
+                return session;
+            }
             restored = true;
             // Cue was restarted (an update, a crash) in the middle of a scene: its windows are still there.
             var now = clock.Now;
             var open = store.All.Where(s => s.Opened is { } o && o <= now && now - o < TimeSpan.FromHours(16) && !(s.Wrapped >= o)).MaxBy(s => s.Opened);
-            if (open is not null) Enter(new Session(open.Name, now, sure: false));
+            if (open is not null) Enter(new Session(open.Name, now, sure: false) { Opened = open.Opened!.Value });
             return session;
         }
     }
@@ -112,7 +122,9 @@ public sealed partial class SceneDirector(SceneStore store, ISceneHost host, ISt
         var match = store.Find(name);
         if (match.Scene is not { } scene) return Task.FromResult(StepResult.Miss(Unknown(name, match.Close)));
         // Before anything else: the owner sees at once that it works.
-        var line = Here() is { Sure: true, Up: true } here && SceneNames.Same(here.Name, scene.Name) ? "Everything back in its place." : LeftOff.OnCard(scene, clock.Now);
+        // Asked again within a visit there is nothing to remind of. After a night with the lid closed there is.
+        var visiting = Here() is { Sure: true, Up: true } here && SceneNames.Same(here.Name, scene.Name) && clock.Now - LeftOff.Last(scene) < TimeSpan.FromHours(2);
+        var line = visiting ? "Everything back in its place." : LeftOff.OnCard(scene, clock.Now);
         Quietly(() => stage.Title(new TitleCard(scene.Name, line, Accents.For(scene))));
         return Alone(() => OpenAsync(scene, ct), ct);
     }

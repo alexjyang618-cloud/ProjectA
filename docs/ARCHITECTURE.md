@@ -58,6 +58,14 @@ Lines from Claude run while Claude is still writing. A turn that ends with a ste
 
 `Cue.Core` never touches a Windows API, so everything that thinks can be tested on any machine.
 
+## How a scene stays true
+
+- While a scene is open, `SceneDirector` looks at the desktop every five minutes and writes what it saw one round later, so
+  a PC that is shutting down never empties a scene. A wrap, or going to another scene, writes at once.
+- A part leaves a scene only when the desktop could be read and the part was not there. What failed to open, was stopped by
+  Esc, belongs on a monitor that is not connected, or could not be read stays as it was.
+- After a restart of Cue the scene only *seems* open. It counts again once one of its windows is seen.
+
 ## What keeps a hostile page or mail harmless
 
 - Text from the screen reaches Claude as marked data. Whatever Claude answers can only be one of the steps, and `Safety` judges each step right before it runs, in code.

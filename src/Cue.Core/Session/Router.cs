@@ -186,11 +186,11 @@ public sealed partial class Router
         // Without the word "scene" only when nothing else has that name.
         When("(open|start|resume) (the |my )?(?<s>.+)", (m, now) => Named(m.Groups["s"].Value) is { } name && AppMatch.Find(m.Groups["s"].Value, apps()) is null ? Open(m, now) : null);
         When("save (this|the|my)( current)? (scene|setup|set up|layout|desktop|workspace|arrangement|stage) as (a |the |my )?(?<s>.+?)( scene)?|save this as (a |the |my )(new )?scene (called|named) (?<s>.+)|save this as (the |my )?(?<s>.+?) scene", (m, _) => Save(m.Groups["s"].Value));
-        // "save this as deep work": in Word that would be the document.
+        // "save this as deep work": in Word that would be the document, unless it has a name and stands beside other windows.
         When("save this as (?<s>.+)", (m, now) =>
         {
             var name = m.Groups["s"].Value;
-            if (Named(name) is null && (now.Screen is not { } s || Editors.Contains(s.Exe) || NoName().IsMatch(name) || name.Count(c => c == ' ') > 2)) return null;
+            if (Named(name) is null && (now.Screen is not { } s || Editors.Contains(s.Exe) && !Arranged(s) || NoName().IsMatch(name) || name.Count(c => c == ' ') > 2)) return null;
             return Save(name);
         });
         When("((and )?(that's|that is|thats|it's|its) a wrap|wrap up (this |the )?scene)( for (today|tonight|this))?", (_, _) => scenes!.Current is { } c ? new Step.Scene(SceneAct.Wrap, c) : new Step.Say(SceneDirector.NoScene));
@@ -208,6 +208,10 @@ public sealed partial class Router
         When($"({doing})( last)? (in|on|with|for) (the |my )?(?<s>.+?)( scene)?( last time| the last time| before| yesterday)?", (m, _) => Named(m.Groups["s"].Value) is { } name && scenes!.Recall(name) is { Length: > 0 } told ? new Step.Say(told) : null);
         When("where (did i leave off|did i stop|was i|had i left off)( last time| the last time| before| yesterday)?", (_, _) => scenes!.Recall("") is { Length: > 0 } told ? new Step.Say(told) : null);
     }
+
+    /// <summary>The front document is saved already, and another window stands next to it: "this" is what is on the desktop.</summary>
+    private static bool Arranged(ScreenState s) => !Nameless().IsMatch(s.Title.Trim().TrimStart('*')) && s.Windows.FirstOrDefault(w => w.Front) is { Box: { Empty: false } front } &&
+        s.Windows.Any(w => !w.Front && !w.Minimized && w.Box.W * w.Box.H * 6 >= front.W * front.H && !SlotMath.Clash(w.Box, front));
 
     private Step? Save(string name)
     {
@@ -453,5 +457,7 @@ public sealed partial class Router
     [GeneratedRegex(@"\b(today|tomorrow|tonight|morning|afternoon|evening|weekend|(next|this|every|each|last) \w+|next|this|every|on|by|at|in|(at|by) (noon|midnight|\d{1,2}(:\d\d)?( ?[ap]\.?m\.?)?)|in \w+ (minutes?|hours?|days?|weeks?))$|^(every|each|next|later)\b", RegexOptions.IgnoreCase)] private static partial Regex Leftover();
     /// <summary>"Save this as ..." a file, a picture, or "as it is": nothing a scene would be called.</summary>
     [GeneratedRegex(@"^(a|an|it|is|we|you|he|she|they|before|usual|always|discussed|well|soon|my|this|that)\b|'s\b|\.\w{2,4}$|\b(pdf|document|file|draft|copy|template|jpe?g|png|image|picture|photo|screenshot|bookmark|favou?rites?|default|contact|resume|cv|note|word|excel|csv)\b", RegexOptions.IgnoreCase)] private static partial Regex NoName();
+    /// <summary>A new document that was never saved.</summary>
+    [GeneratedRegex(@"^(document|book|presentation|untitled|unbenannt|drawing)[ -]?\d*( |$)", RegexOptions.IgnoreCase)] private static partial Regex Nameless();
     [GeneratedRegex(@"\b([ap]\.?m\b|noon|midnight|morning|afternoon|evening|tonight|1[3-9]:\d\d|2[0-3]:\d\d)|^in\b|\d ?[ap]m\b", RegexOptions.IgnoreCase)] private static partial Regex Certain();
 }
