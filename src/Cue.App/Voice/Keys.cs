@@ -1,0 +1,330 @@
+// Adapted from OsmoDive (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
+using System.Runtime.InteropServices;
+using System.Windows.Threading;
+using Cue.Core;
+using Cue.Core.Voice;
+using Microsoft.Win32;
+using static Cue.App.Voice.Win32;
+
+namespace Cue.App.Voice;
+
+/// <summary>
+/// The owner's keys, anywhere in Windows: a low-level hook on its own high-priority thread with its own message loop, so a
+/// busy Cue never delays typing. What a key means is decided by <see cref="KeyWatch"/>; events go to the UI thread.
+/// The mouse hook is only there while a talk key is held or Cue acts, so it costs nothing the rest of the time.
+/// Windows drops a hook that once answered too slowly, without a word: a timer notices and puts it back.
+/// </summary>
+public sealed class Keys : IKeys, IDisposable
+{
+    private const uint WM_RELOAD = WM_APP + 1, WM_SETTLE = WM_APP + 2, WM_RECORD = WM_APP + 3, WM_LOCKED = WM_APP + 4, WM_RENEW = WM_APP + 5;
+    private const int HoldTimer = 100, IdleTimer = 1000;
+
+    private readonly Dispatcher ui;
+    private readonly Func<Settings> settings;
+    private readonly Thread thread;
+    private readonly ManualResetEventSlim started = new();
+    private volatile uint threadId;
+    private volatile bool acting, disposed;
+
+    // Only the hook thread touches these.
+    private readonly KeyWatch watch;
+    private readonly List<KeySignal> signals = [];
+    private nint keyboard, mouse;
+    // Kept in fields: the garbage collector must not free a callback that Windows still calls.
+    private readonly HookProc keyProc, mouseProc;
+    private nuint timer;
+    private int timerMs;
+    private uint lastSeen = (uint)Environment.TickCount;
+    private long lastInstall;
+    private POINT cursor;
+    private readonly Dictionary<int, KeySpec> hotkeys = [];
+    private long lastKeyAt;
+
+    private readonly Lock recordGate = new();
+    private TaskCompletionSource<string?>? recording;
+
+    public event Action? TalkDown;
+    public event Action? TalkUp;
+    public event Action? TalkTapped;
+    public event Action? TalkAborted;
+    public event Action? TypeBox;
+    public event Action? Escape;
+    public event Action? TookOver;
+    /// <summary>The keys stopped working or work again: see <see cref="Problem"/>. On the UI thread.</summary>
+    public event Action? HealthChanged;
+
+    /// <summary>Null while the keys work, else a sentence for the owner.</summary>
+    public string? Problem { get; private set; }
+
+    public bool Acting
+    {
+        get => acting;
+        set
+        {
+            if (acting == value) return;
+            acting = value;
+            Send(WM_SETTLE);
+        }
+    }
+
+    public Keys(Dispatcher ui, Func<Settings> settings)
+    {
+        (this.ui, this.settings) = (ui, settings);
+        (keyProc, mouseProc) = (OnKey, OnMouse);
+        watch = new KeyWatch(vk => (GetAsyncKeyState((int)vk) & 0x8000) != 0);
+        thread = new Thread(Loop) { IsBackground = true, Name = "Cue keys", Priority = ThreadPriority.Highest };
+        thread.Start();
+        started.Wait(2000);
+        try
+        {
+            SystemEvents.SessionSwitch += OnSession;
+            SystemEvents.PowerModeChanged += OnPower;
+        }
+        catch (Exception e) when (e is InvalidOperationException or ExternalException) { Log.Error("keys", e); }
+    }
+
+    /// <summary>The settings changed: uses the new keys at once.</summary>
+    public void Reload() => Send(WM_RELOAD);
+
+    /// <summary>
+    /// Waits for the owner to press the key they want and gives its name for the settings ("rightctrl", "ctrl+win",
+    /// "ctrl+alt+space"). Null when they press Escape or 'ct' is cancelled. Nothing they press meanwhile has any effect.
+    /// </summary>
+    public Task<string?> RecordAsync(CancellationToken ct)
+    {
+        TaskCompletionSource<string?> mine = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (recordGate)
+        {
+            recording?.TrySetResult(null);
+            recording = mine;
+        }
+        Send(WM_RECORD, 1);
+        ct.Register(() => { if (mine.TrySetResult(null)) Send(WM_RECORD, 0); });
+        return mine.Task;
+    }
+
+    /// <summary>"Right Ctrl" for "rightctrl", for the settings window.</summary>
+    public static string NameOf(string key) => KeySpec.Parse(key)?.Label ?? key;
+
+    private void Send(uint message, nuint value = 0)
+    {
+        if (threadId is var id && id != 0) PostThreadMessageW(id, message, value, 0);
+    }
+
+    private void OnSession(object sender, SessionSwitchEventArgs e)
+    {
+        // Keys that go up on the lock screen are never seen here.
+        if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteDisconnect) Send(WM_LOCKED);
+        else if (e.Reason is SessionSwitchReason.SessionUnlock or SessionSwitchReason.ConsoleConnect or SessionSwitchReason.RemoteConnect) Send(WM_RENEW);
+    }
+
+    private void OnPower(object sender, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Resume) Send(WM_RENEW); }
+
+    // ---- the hook thread ------------------------------------------------------------------------------------------
+
+    private void Loop()
+    {
+        try
+        {
+            // Makes sure this thread has a message queue before anyone posts to it.
+            PeekMessageW(out _, 0, 0, 0, 0);
+            threadId = GetCurrentThreadId();
+            Configure();
+            Install();
+            SetPace();
+            started.Set();
+            while (GetMessageW(out var msg, 0, 0, 0) > 0)
+            {
+                if (msg.Hwnd != 0) { DispatchMessageW(ref msg); continue; }
+                switch (msg.Message)
+                {
+                    case WM_TIMER: Tick(); break;
+                    case WM_RELOAD: Configure(); break;
+                    case WM_LOCKED: watch.Reset(signals); break;
+                    case WM_RENEW: watch.Reset(signals); Install(); break;
+                    case WM_RECORD: watch.Record(msg.WParam != 0); break;
+                    case WM_HOTKEY: OnHotkey((int)msg.WParam); break;
+                    default: break;      // WM_SETTLE: only what is below
+                }
+                Settle();
+            }
+        }
+        catch (Exception e)
+        {
+            Log.Error("keys", e);
+            Problem = "The talk key stopped working. Quit Cue and open it again.";
+            Tell(HealthChanged);
+        }
+        finally
+        {
+            started.Set();
+            if (timer != 0) KillTimer(0, timer);
+            foreach (var id in hotkeys.Keys) UnregisterHotKey(0, id);
+            if (keyboard != 0) UnhookWindowsHookEx(keyboard);
+            if (mouse != 0) UnhookWindowsHookEx(mouse);
+        }
+    }
+
+    private void Configure()
+    {
+        var s = settings();
+        watch.Configure(s.TalkKeys, s.TypeKey, signals);
+        // While an administrator's window is in front, Windows keeps keys from the hook but still answers registered
+        // hotkeys. So combinations work there too: as a tap, because nobody tells when they are let go. When the hook does
+        // see the key it keeps it, and the hotkey stays silent.
+        foreach (var id in hotkeys.Keys) UnregisterHotKey(0, id);
+        hotkeys.Clear();
+        foreach (var key in s.TalkKeys.Append(s.TypeKey).Select(KeySpec.Parse).OfType<KeySpec>().Where(k => k.Swallow && !k.Copilot).Distinct())
+        {
+            uint mods = MOD_NOREPEAT | (key.Mods.HasFlag(Mods.Alt) ? 1u : 0) | (key.Mods.HasFlag(Mods.Ctrl) ? 2u : 0) | (key.Mods.HasFlag(Mods.Shift) ? 4u : 0) | (key.Mods.HasFlag(Mods.Win) ? 8u : 0);
+            var id = hotkeys.Count + 1;
+            if (RegisterHotKey(0, id, mods, key.Main)) hotkeys[id] = key;
+        }
+    }
+
+    private void OnHotkey(int id)
+    {
+        if (!hotkeys.TryGetValue(id, out var key)) return;
+        // The hook saw it as well: that one counts.
+        if (Environment.TickCount64 - lastKeyAt < 300) return;
+        if (KeySpec.Parse(settings().TypeKey) is { } type && type.Id == key.Id) signals.Add(KeySignal.TypeBox);
+        else { signals.Add(KeySignal.TalkDown); signals.Add(KeySignal.TalkTapped); }
+    }
+
+    private void Install()
+    {
+        // The new hook first, then the old one goes, so no key slips through in between.
+        var old = keyboard;
+        keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, keyProc, GetModuleHandleW(null), 0);
+        var error = keyboard == 0 ? Marshal.GetLastWin32Error() : 0;
+        if (old != 0) UnhookWindowsHookEx(old);
+        lastSeen = (uint)Environment.TickCount;
+        lastInstall = Environment.TickCount64;
+        var problem = keyboard != 0 ? null : "The talk key does not work: Windows refused to pass on key presses. Quit Cue and open it again.";
+        if (error != 0) Log.Info("keys", $"no keyboard hook, error {error}");
+        if (problem == Problem) return;
+        Problem = problem;
+        Tell(HealthChanged);
+    }
+
+    /// <summary>
+    /// After everything that can change what is held: the mouse hook on or off, the timer fast or slow, events out. Never
+    /// from inside a hook, which has to answer at once.
+    /// </summary>
+    private void Settle()
+    {
+        var want = acting || watch.Holding;
+        if (want && mouse == 0) mouse = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, GetModuleHandleW(null), 0);
+        else if (!want && mouse != 0) { UnhookWindowsHookEx(mouse); mouse = 0; }
+        SetPace();
+        Raise();
+    }
+
+    private void SetPace()
+    {
+        var ms = watch.Holding ? HoldTimer : IdleTimer;
+        if (ms == timerMs) return;
+        if (timer != 0) KillTimer(0, timer);
+        timer = SetTimer(0, 0, (uint)ms, 0);
+        timerMs = ms;
+    }
+
+    private void Tick()
+    {
+        var now = Environment.TickCount64;
+        watch.Tick(now, signals);
+        if (watch.Holding) return;
+        // Input that Windows counted but the hook never saw, while the mouse stood still: probably a key, so the hook is gone.
+        var info = new LASTINPUTINFO { Size = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
+        GetCursorPos(out var at);
+        var moved = at.X != cursor.X || at.Y != cursor.Y;
+        cursor = at;
+        if (moved) { lastSeen = (uint)Environment.TickCount; }
+        else if (GetLastInputInfo(ref info) && unchecked((int)(info.Time - lastSeen)) > 1500 && now - lastInstall > 10_000) Install();
+        // And without any sign every ten minutes: it takes no time, and a hook that is gone means a dead talk key.
+        if (keyboard == 0 && now - lastInstall > 5000 || now - lastInstall > 600_000) Install();
+    }
+
+    private unsafe nint OnKey(int code, nint wParam, nint lParam)
+    {
+        lastSeen = (uint)Environment.TickCount;
+        if (code != 0) return CallNextHookEx(keyboard, code, wParam, lParam);
+        var k = (KBDLLHOOKSTRUCT*)lParam;
+        // Cue's own typing. Keys that other programs send (PowerToys, AutoHotkey, a screen keyboard) are the owner's.
+        if (k->ExtraInfo == OwnInput) return CallNextHookEx(keyboard, code, wParam, lParam);
+        var keep = false;
+        try
+        {
+            var now = lastKeyAt = Environment.TickCount64;
+            var down = (int)wParam is WM_KEYDOWN or WM_SYSKEYDOWN;
+            // Typing into Cue's own box or settings is not a takeover.
+            keep = watch.Key(k->VkCode, k->ScanCode, down, now, acting && Pid(GetForegroundWindow()) != Environment.ProcessId, signals);
+            if (signals.Count > 0) { Raise(); Send(WM_SETTLE); }
+        }
+        catch (Exception e) { Log.Error("keys", e); }       // an exception out of a hook ends the program
+        return keep ? 1 : CallNextHookEx(keyboard, code, wParam, lParam);
+    }
+
+    private unsafe nint OnMouse(int code, nint wParam, nint lParam)
+    {
+        if (code == 0 && (int)wParam is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN or WM_XBUTTONDOWN or WM_MOUSEWHEEL)
+        {
+            try
+            {
+                var m = (MSLLHOOKSTRUCT*)lParam;
+                // A click on Cue's own windows (Yes, No, the settings) is not a takeover.
+                if (m->ExtraInfo != OwnInput && Pid(GetAncestor(WindowFromPoint(m->Pt), GA_ROOT)) != Environment.ProcessId)
+                {
+                    watch.Mouse((int)wParam == WM_MOUSEWHEEL, Environment.TickCount64, acting, signals);
+                    if (signals.Count > 0) { Raise(); Send(WM_SETTLE); }
+                }
+            }
+            catch (Exception e) { Log.Error("keys", e); }
+        }
+        return CallNextHookEx(mouse, code, wParam, lParam);
+    }
+
+    // ---- events ---------------------------------------------------------------------------------------------------
+
+    private void Raise()
+    {
+        foreach (var s in signals)
+        {
+            switch (s)
+            {
+                case KeySignal.TalkDown: Tell(TalkDown); break;
+                case KeySignal.TalkUp: Tell(TalkUp); break;
+                case KeySignal.TalkTapped: Tell(TalkTapped); break;
+                case KeySignal.TalkAborted: Tell(TalkAborted); break;
+                case KeySignal.TypeBox: Tell(TypeBox); break;
+                case KeySignal.Escape: Tell(Escape); break;
+                case KeySignal.TookOver: Tell(TookOver); break;
+                // Input sent from inside a hook would come back into it, so it goes out from another thread.
+                case KeySignal.Mask: ThreadPool.UnsafeQueueUserWorkItem(_ => MeaninglessKey(), null); break;
+                case KeySignal.Recorded:
+                    lock (recordGate) { recording?.TrySetResult(watch.Recorded); recording = null; }
+                    break;
+            }
+        }
+        signals.Clear();
+    }
+
+    /// <summary>One priority for all, the highest, so they arrive in order and before the window's own work.</summary>
+    private void Tell(Action? what)
+    {
+        if (what is null || disposed) return;
+        try { ui.BeginInvoke(DispatcherPriority.Send, what); }
+        catch (InvalidOperationException) { }       // the program is closing
+    }
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        try { SystemEvents.SessionSwitch -= OnSession; SystemEvents.PowerModeChanged -= OnPower; }
+        catch (InvalidOperationException) { }
+        lock (recordGate) recording?.TrySetResult(null);
+        Send(WM_QUIT);
+        if (Thread.CurrentThread != thread) thread.Join(1000);
+    }
+}

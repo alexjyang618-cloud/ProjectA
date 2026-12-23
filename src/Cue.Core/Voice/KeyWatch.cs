@@ -85,14 +85,14 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
 
         foreach (var talk in talks)
         {
-            if (!Pressed(talk, vk)) continue;
+            if (!Pressed(talk, vk, now)) continue;
             (held, heldAt) = (talk, now);
             to.Add(KeySignal.TalkDown);
             if (talk.NeedsMask) to.Add(KeySignal.Mask);
             if (talk.Swallow) kept.Add(vk);
             return talk.Swallow;
         }
-        if (type is not null && Pressed(type, vk))
+        if (type is not null && Pressed(type, vk, now))
         {
             to.Add(KeySignal.TypeBox);
             if (type.NeedsMask) to.Add(KeySignal.Mask);
@@ -122,7 +122,7 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
     private static bool Part(KeySpec key, uint vk) => vk == key.Main || (key.Mods & KeySpec.ModOf(vk)) != 0;
 
     /// <summary>With this key down, is exactly the wanted key or combination pressed and nothing else?</summary>
-    private bool Pressed(KeySpec key, uint vk)
+    private bool Pressed(KeySpec key, uint vk, long now)
     {
         if (key.Main != 0 && key.Main != vk) return false;
         if (key.Chord && (KeySpec.ModOf(vk) & key.Mods) == 0) return false;
@@ -131,7 +131,7 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
         {
             if (k == vk && !key.Chord) continue;
             // A key whose up never came, for example behind the lock screen, must not block the talk key for ever.
-            if (k != vk && !kept.Contains(k) && !isDown(k)) { down.Remove(k); continue; }
+            if (k != vk && now - down[k] > 150 && !kept.Contains(k) && !isDown(k)) { down.Remove(k); continue; }
             var mod = KeySpec.ModOf(k);
             if (mod == Mods.None) return false;
             mods |= mod;

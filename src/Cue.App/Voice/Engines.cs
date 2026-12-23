@@ -147,3 +147,75 @@ internal sealed class SileroGate : IVoiceGate, IDisposable
         }
     }
 }
+
+/// <summary>
+/// Supertonic, a natural English voice with ten speakers, through sherpa-onnx. It reads letters, not a word list, so names
+/// such as Spotify or Obsidian come out too. (Kokoro sounds as good, but this version of sherpa-onnx leaves out every word
+/// that is not in its word list.)
+/// </summary>
+internal sealed class NaturalVoice : IDisposable
+{
+    public const int Speakers = 10;
+    /// <summary>More steps cost time in proportion; from four on the words are as clear as with eight (measured).</summary>
+    public const int Steps = 5;
+
+    private readonly OfflineTts tts;
+    private readonly Lock busy = new();
+    private volatile bool stop;
+    private bool disposed;
+
+    public int Rate { get; }
+
+    /// <exception cref="FileNotFoundException">A model file is missing. The native library ends the whole program for that, so it is checked first.</exception>
+    public NaturalVoice(string folder, int threads)
+    {
+        string File(string name) => new FileInfo(Path.Combine(folder, name)) is { Exists: true, Length: > 0 } f ? f.FullName : throw new FileNotFoundException("Voice file missing", name);
+        var c = new OfflineTtsConfig();
+        c.Model.Supertonic.DurationPredictor = File("duration_predictor.int8.onnx");
+        c.Model.Supertonic.TextEncoder = File("text_encoder.int8.onnx");
+        c.Model.Supertonic.VectorEstimator = File("vector_estimator.int8.onnx");
+        c.Model.Supertonic.Vocoder = File("vocoder.int8.onnx");
+        c.Model.Supertonic.TtsJson = File("tts.json");
+        c.Model.Supertonic.UnicodeIndexer = File("unicode_indexer.bin");
+        c.Model.Supertonic.VoiceStyle = File("voice.bin");
+        c.Model.NumThreads = threads;
+        c.Model.Provider = "cpu";
+        c.Model.Debug = 0;
+        c.MaxNumSentences = 1;
+        Native.Load();
+        tts = new OfflineTts(c);
+        Rate = tts.SampleRate;
+    }
+
+    /// <summary>One piece of text to sound, mono, at <see cref="Rate"/>. Empty when stopped.</summary>
+    public float[] Make(string text, int speaker, float speed, int steps = Steps)
+    {
+        lock (busy)
+        {
+            if (disposed) return [];
+            stop = false;
+            var how = new OfflineTtsGenerationConfig
+            {
+                Sid = Math.Clamp(speaker, 0, Speakers - 1), Speed = Math.Clamp(speed, 0.6f, 2f), NumSteps = steps, SilenceScale = 0.2f,
+                Extra = new System.Collections.Hashtable { ["lang"] = "en" },
+            };
+            var made = tts.GenerateWithConfig(text, how, (_, _, _, _) => stop ? 0 : 1);
+            try { return stop || made.NumSamples <= 0 ? [] : made.Samples; }
+            finally { made.Dispose(); }
+        }
+    }
+
+    /// <summary>The piece that is being made is not wanted any more.</summary>
+    public void Stop() => stop = true;
+
+    public void Dispose()
+    {
+        stop = true;
+        lock (busy)
+        {
+            if (disposed) return;
+            disposed = true;
+            tts.Dispose();
+        }
+    }
+}
