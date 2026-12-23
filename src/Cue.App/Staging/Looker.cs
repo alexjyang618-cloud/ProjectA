@@ -13,6 +13,8 @@ internal sealed record Shown(PutKind Kind, string What, string Exe, string Title
     /// <summary>Further tabs whose address is not known.</summary>
     public int MoreTabs { get; init; }
     public string Profile { get; init; } = "";
+    /// <summary>The program had no time to answer, so this is only a guess: it is worth asking once more.</summary>
+    public bool Late { get; init; }
 }
 
 /// <summary>Asks windows what they show, each kind of app in its own way and all at the same time. One slow app costs only its own answer.</summary>
@@ -53,7 +55,7 @@ internal sealed class Looker(AppList apps) : IDisposable
                 if (open.TryGetValue(w.Handle, out var tabs)) return new(PutKind.File, Documents.FrontFolder(tabs, w.Title), w.Exe, w.Title, []);
                 // Explorer was too busy to say. That is no answer to remember: a folder taken for a mere app is left out of a scene, so
                 // the next look has to ask again.
-                if (ReferenceEquals(open, NotSaid)) return await AppAsync(w, ct) with { Sure = false };
+                if (ReferenceEquals(open, NotSaid)) return await AppAsync(w, ct) with { Sure = false, Late = true };
             }
             if (w.Exe == "obsidian.exe" && Documents.Note(w.Title) is { } note) return new(PutKind.Url, note.Link, w.Exe, note.Note, []);
             // A script on a console's command line must not run again, and Store apps say nothing about their files.
@@ -70,7 +72,7 @@ internal sealed class Looker(AppList apps) : IDisposable
 
     private async Task<Shown> BrowserAsync(Win w, CancellationToken ct)
     {
-        var page = await Limited.Run<BrowserPage?>("browser", TimeSpan.FromMilliseconds(1800), null, () => browsers.Read(w.Handle), ct);
+        var page = await Limited.Run<BrowserPage?>("browser", TimeSpan.FromMilliseconds(1800), BrowserPage.NoTime, () => browsers.Read(w.Handle), ct);
         var profile = BrowserFiles.Profile(w.Exe, StagingNative.Aumid(w.Handle));
         // The mark makes sure that a private window is recognised, and dropped, wherever this goes.
         if (page is { Private: true } || Titles.IsPrivate(w.Title)) return new(PutKind.App, Titles.Browsers[w.Exe], w.Exe, "(Incognito)", []);
@@ -84,7 +86,7 @@ internal sealed class Looker(AppList apps) : IDisposable
             var title = Titles.Page(w.Title);
             var visit = await Limited.Run("tabs", TimeSpan.FromMilliseconds(1200), [], () => TabAddresses.Find(w.Exe, [title]), ct);
             if (Addresses.Vouched(page?.InPage, visit.GetValueOrDefault(title)) is { } shown) return new(PutKind.Url, shown, w.Exe, title, []) { Profile = profile };
-            return visit.TryGetValue(title, out var pages) ? new(PutKind.Url, pages[0], w.Exe, title, [], Sure: false) { MoreTabs = 99, Profile = profile } : app with { Sure = false };
+            return visit.TryGetValue(title, out var pages) ? new(PutKind.Url, pages[0], w.Exe, title, [], Sure: false) { MoreTabs = 99, Profile = profile, Late = page?.Late == true } : app with { Sure = false, Late = page?.Late == true };
         }
         var front = page.Tabs.FirstOrDefault(t => t.Front).Title is { Length: > 0 } f ? Titles.Tab(f) : Titles.Page(w.Title);
         var names = page.Tabs.Select(t => Titles.Tab(t.Title)).Where(t => t.Length > 0).ToList();

@@ -14,7 +14,12 @@ namespace Cue.App.Staging;
 /// <summary>What a browser window shows. Address is null when there is no address bar (an installed web app) or it holds no address.</summary>
 /// <param name="Tabs">The names of all tabs in order, and which one is in front.</param>
 /// <param name="InPage">The address the page itself gives. An installed web app has one too, so it says nothing about the kind of window.</param>
-internal sealed record BrowserPage(string? Address, bool HasBar, IReadOnlyList<(string Title, bool Front)> Tabs, bool Private, string? InPage = null);
+internal sealed record BrowserPage(string? Address, bool HasBar, IReadOnlyList<(string Title, bool Front)> Tabs, bool Private, string? InPage = null)
+{
+    /// <summary>The time was over before the browser had shown its parts. That is no sign that it has none.</summary>
+    public bool Late { get; init; }
+    public static BrowserPage NoTime { get; } = new(null, false, [], false) { Late = true };
+}
 
 /// <summary>
 /// Reads the address bar and the tab names of a browser window through UI Automation, without touching focus. It walks only
@@ -53,17 +58,20 @@ internal sealed class BrowserReader : IDisposable
         var uia = Automation();
         var clock = Stopwatch.StartNew();
         BrowserPage? best = null;
+        var hung = false;
         // A browser builds this tree when somebody first asks, so the first look can come back almost empty.
         for (int n = 0; n < 5 && clock.ElapsedMilliseconds < BudgetMs; n++)
         {
             if (n > 0) Thread.Sleep(120);
-            if (StagingNative.IsHungAppWindow(hwnd)) break;
+            if (hung = StagingNative.IsHungAppWindow(hwnd)) break;
             var page = Walk(uia, hwnd, clock);
             if (page is null) continue;
             best = page;
             if (page.HasBar || n >= 2 && page.Tabs.Count == 0) break;
         }
-        return best;
+        // One that shows no bar after three looks has none to show, and says so quickly. Here it was the time that ended it.
+        var late = best is not { HasBar: true } && (hung || clock.ElapsedMilliseconds >= BudgetMs);
+        return late ? (best ?? BrowserPage.NoTime) with { Late = true } : best;
     }
 
     private BrowserPage? Walk(UIA3Automation uia, nint hwnd, Stopwatch clock)

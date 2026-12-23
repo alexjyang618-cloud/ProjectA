@@ -51,12 +51,35 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
 
     // ---- capture -----------------------------------------------------------------------------------------------------------
 
+    /// <summary>Less than the director gives it (SceneDirector.Limits.Capture): with a guess at one window, all the others are still saved.</summary>
+    private static readonly TimeSpan Whole = TimeSpan.FromSeconds(4.3);
+
     public Task<IReadOnlyList<SceneItem>> CaptureAsync(CancellationToken ct) => Task.Run(async () =>
     {
         var clock = Stopwatch.StartNew();
         var windows = Desk.Windows();
         var screens = Desk.Screens();
         var shown = await Task.WhenAll(windows.Select(w => looker.LookAsync(w, ct)));
+        // On a busy PC a browser or Explorer may not get round to answering. A second longer is better than a scene without its page.
+        if (shown.Any(s => s.Late) && clock.Elapsed < Whole)
+        {
+            using var over = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            over.CancelAfter(Whole - clock.Elapsed);
+            async Task<Shown> Again(Win w, Shown first)
+            {
+                if (!first.Late) return first;
+                try
+                {
+                    // Of one that hangs that is known at once. It gets a moment to come round.
+                    if (clock.ElapsedMilliseconds < 1000) await Task.Delay(700, over.Token);
+                    return await looker.LookAsync(w, over.Token);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return first; }
+            }
+            var before = shown.Count(s => s.Late);
+            shown = await Task.WhenAll(windows.Zip(shown, Again));
+            Log.Info("scenes capture", $"asked {before} once more, {before - shown.Count(s => s.Late)} answered");
+        }
         IReadOnlyList<SceneItem> items = [.. windows.Zip(shown, (w, s) =>
         {
             var at = Desk.ScreenOf(w.Handle, screens);
