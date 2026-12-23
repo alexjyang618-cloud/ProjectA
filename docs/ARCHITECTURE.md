@@ -112,3 +112,12 @@ Words said while a request runs: a plain command ("volume 20") is done beside it
 - Messages to the owner are short, plain sentences that say what to do next.
 - No telemetry. Cue talks to Claude Code, to Open-Meteo (weather), and to GitHub or Hugging Face to download speech models. Nothing else.
 - Code adapted from another project keeps a one-line credit at the top of the file and an entry in `NOTICES.md`.
+
+## Browsers
+
+Scenes, plain commands and the safety rules each keep a list of browsers; `BrowserListsTests` fails when one that scenes know is missing in another.
+
+- The addresses of tabs that are not in front come from the browser's own list of visited pages, read-only and on this PC (`TabAddresses`). Only the names of open tabs are looked up.
+- A browser installed as a package (Dia) is known by its app id and started by its alias (`PackagedBrowsers`, `PackagedAlias`), because Windows names a helper as the program that opens web pages.
+- How Dia marks a private window is not known. So its pages go into a scene only when the list of visited pages has them too, which it never does for private ones. A page opened a few seconds ago can be missing for that reason.
+- `Cue.exe --outline dia.exe FILE` writes down how a browser's window is built, to teach Cue one it has not met: kinds, classes, places and lengths, never a page's name, address or text.
