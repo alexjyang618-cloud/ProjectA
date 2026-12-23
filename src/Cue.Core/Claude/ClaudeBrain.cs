@@ -1,6 +1,16 @@
 using System.ComponentModel;
+using System.Globalization;
 
 namespace Cue.Core.Claude;
+
+/// <summary>What a process is kept for: a tier's requests, or web searches.</summary>
+internal readonly record struct Lane(Tier Tier, bool Web = false)
+{
+    public static readonly Lane Search = new(Tier.Quick, true);
+    public static IEnumerable<Lane> All => [new(Tier.Quick), new(Tier.Smart), new(Tier.Deep), Search];
+    public static implicit operator Lane(Tier tier) => new(tier);
+    public override string ToString() => Web ? "Search" : Tier.ToString();
+}
 
 /// <summary>The numbers and the outside world of the brain, so tests can change them.</summary>
 internal sealed record BrainTimes
@@ -33,7 +43,7 @@ internal sealed record BrainWorld
 /// Loading a process sends nothing to Claude: no turn is ever spent on warming up (docs/MEASUREMENTS.md says why).
 /// Health is information, not a gate: Begin always tries, because the owner may have signed in or paid a second ago.
 /// </summary>
-public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
+public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposable
 {
     private readonly Func<Settings> settings;
     private readonly DataFolders folders;
@@ -43,15 +53,15 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
     private readonly Timer timer;
 
     private readonly Lock gate = new();
-    private readonly Dictionary<Tier, List<ClaudeProcess>> pool = Enum.GetValues<Tier>().ToDictionary(t => t, _ => new List<ClaudeProcess>());
-    private readonly Dictionary<Tier, Task<ClaudeProcess>> coming = [];
-    private readonly Dictionary<Tier, int> lent = Enum.GetValues<Tier>().ToDictionary(t => t, _ => 0);
+    private readonly Dictionary<Lane, List<ClaudeProcess>> pool = Lane.All.ToDictionary(l => l, _ => new List<ClaudeProcess>());
+    private readonly Dictionary<Lane, Task<ClaudeProcess>> coming = [];
+    private readonly Dictionary<Lane, int> lent = Lane.All.ToDictionary(l => l, _ => 0);
     private readonly HashSet<ClaudeProcess> all = [];
     private BrainHealth health = new(BrainState.Starting);
     private long lastUse = Environment.TickCount64, lastFall;
     private DateTime lastTick = DateTime.UtcNow;
     private string? exe;
-    private (string Text, string Path, string Rules) files = ("", "", "");
+    private (string Text, string Path, string Rules, string Search) files = ("", "", "", "");
     private int falls;
     private bool canClear = true, asked, ticking, disposed;
 
@@ -98,6 +108,26 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
     }
 
     /// <summary>
+    /// The search itself takes about 4 s, and there is no quicker way that costs nothing extra. What it finds goes back as it comes:
+    /// a summary by the searching process would take 2 s more, and the asking conversation has to read it anyway.
+    /// </summary>
+    public async Task<string> SearchAsync(string words, CancellationToken ct)
+    {
+        Touch();
+        var found = new List<string>();
+        await using var talk = new ClaudeTalk(this, Lane.Search, Task.Run(() => TakeAsync(Lane.Search), ct), Times.Limits(Tier.Quick, false).Start);
+        var today = DateTime.Now.ToString("dddd yyyy-MM-dd", CultureInfo.InvariantCulture);
+        await foreach (var line in talk.SendAsync(new BrainTurn($"Today is {today}. Look up: {words}"), ct).ConfigureAwait(false)) found.Add(line);
+        return Found.Tidy(string.Join('\n', found));
+    }
+
+    public void WarmSearch()
+    {
+        Touch();
+        _ = Task.Run(() => Safely(() => { if (settings().WebSearch) KeepWarm(Lane.Search); return Task.CompletedTask; }));
+    }
+
+    /// <summary>
     /// Looks again whether Claude Code is there and signed in, for the welcome and settings pages and their "try again" button.
     /// Takes a moment; costs nothing.
     /// </summary>
@@ -111,54 +141,54 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
         return Health;
     }
 
-    private async Task<ClaudeProcess> TakeAsync(Tier tier)
+    private async Task<ClaudeProcess> TakeAsync(Lane lane)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         await RecoverAsync().ConfigureAwait(false);
-        var spec = Spec(tier);
+        var spec = Spec(lane);
         while (true)
         {
             ClaudeProcess? found;
             Task<ClaudeProcess>? soon = null;
             lock (gate)
             {
-                var idle = pool[tier];
+                var idle = pool[lane];
                 // An equal one, else one that differs only in the wording of the prompt: slightly old beats waiting.
                 found = idle.FirstOrDefault(p => p.Alive && p.Spec == spec && !p.Retiring) ?? idle.FirstOrDefault(p => p.Alive && p.Spec.Kind == spec.Kind);
                 if (found is not null) idle.Remove(found);
-                else coming.Remove(tier, out soon);
-                lent[tier]++;
+                else coming.Remove(lane, out soon);
+                lent[lane]++;
             }
             try
             {
                 found ??= await (soon ?? StartAsync(spec)).ConfigureAwait(false);
                 if (found.Alive && found.Spec.Kind == spec.Kind && await found.Clean.ConfigureAwait(false) && found.Alive) return found;
             }
-            catch { Unlend(tier); throw; }
-            Unlend(tier);
+            catch { Unlend(lane); throw; }
+            Unlend(lane);
             Forget(found);
             // Each round uses up one process, and a new one is always clean, so this ends.
         }
     }
 
     /// <summary>For a talk whose process failed before it said anything.</summary>
-    internal Task<ClaudeProcess> Instead(Tier tier, ClaudeProcess? failed)
+    internal Task<ClaudeProcess> Instead(Lane lane, ClaudeProcess? failed)
     {
-        if (failed is not null) { Unlend(tier); Forget(failed); }
-        return Task.Run(() => TakeAsync(tier));
+        if (failed is not null) { Unlend(lane); Forget(failed); }
+        return Task.Run(() => TakeAsync(lane));
     }
 
     /// <summary>
     /// Puts a process back in the pool. When it is there already this happens before Return ends: a request that follows right
     /// away gets the same process and only waits the few milliseconds of its cleaning, instead of starting another one.
     /// </summary>
-    internal void Return(Tier tier, Task<ClaudeProcess> process, LiveTurn? last)
+    internal void Return(Lane lane, Task<ClaudeProcess> process, LiveTurn? last)
     {
-        if (process.IsCompletedSuccessfully) TakeBack(tier, process.Result, last);
-        else _ = Task.Run(() => Safely(async () => TakeBack(tier, await process.ConfigureAwait(false), last)));
+        if (process.IsCompletedSuccessfully) TakeBack(lane, process.Result, last);
+        else _ = Task.Run(() => Safely(async () => TakeBack(lane, await process.ConfigureAwait(false), last)));
     }
 
-    private void TakeBack(Tier tier, ClaudeProcess with, LiveTurn? last)
+    private void TakeBack(Lane lane, ClaudeProcess with, LiveTurn? last)
     {
         Touch();
         if (last is not null)
@@ -169,17 +199,17 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
         bool closing;
         lock (gate)
         {
-            lent[tier]--;
+            lent[lane]--;
             closing = disposed;
-            if (with.Alive && !closing) pool[tier].Add(with);
+            if (with.Alive && !closing) pool[lane].Add(with);
         }
         _ = Task.Run(() => Safely(async () =>
         {
             if (closing || !await with.Clean.ConfigureAwait(false)) Forget(with);
             if (closing) return;
             if (Worn(with)) with.Retiring = true;
-            if (tier == Tier.Deep || tier == Tier.Smart && settings().Power == "saver") Trim(tier);
-            else KeepWarm(tier);
+            if (lane.Web || lane.Tier == Tier.Deep || lane.Tier == Tier.Smart && settings().Power == "saver") Trim(lane);
+            else KeepWarm(lane);
         }));
     }
 
@@ -203,19 +233,19 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
     // ---- Keeping one ready ----
 
     /// <summary>Makes sure one good process of this tier is idle, lent or on its way. An old one stays in use until the new one is ready.</summary>
-    private void KeepWarm(Tier tier)
+    private void KeepWarm(Lane lane)
     {
         LaunchSpec spec;
-        try { spec = Spec(tier); }
+        try { spec = Spec(lane); }
         catch (TurnFailed) { return; }
         Task<ClaudeProcess> start;
         lock (gate)
         {
-            if (disposed || coming.ContainsKey(tier) || lent[tier] > 0) return;
-            if (pool[tier].Any(p => p.Alive && p.Spec == spec && !p.Retiring && !Worn(p))) { TrimLocked(tier); return; }
+            if (disposed || coming.ContainsKey(lane) || lent[lane] > 0) return;
+            if (pool[lane].Any(p => p.Alive && p.Spec == spec && !p.Retiring && !Worn(p))) { TrimLocked(lane); return; }
             // A program that dies as soon as it starts is not started over and over.
             if (falls >= 2 && Environment.TickCount64 - lastFall < Math.Min(60_000, 5_000 * falls)) return;
-            coming[tier] = start = Task.Run(() => StartAsync(spec));
+            coming[lane] = start = Task.Run(() => StartAsync(spec));
         }
         _ = Task.Run(() => Safely(async () =>
         {
@@ -223,28 +253,28 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
             try
             {
                 fresh = await start.ConfigureAwait(false);
-                if (await fresh.Ready.WaitAsync(Times.Limits(tier, false).Start).ConfigureAwait(false) is not null) fresh = null;
+                if (await fresh.Ready.WaitAsync(Times.Limits(lane.Tier, false).Start).ConfigureAwait(false) is not null) fresh = null;
             }
             catch (TurnFailed) { }
             catch (TimeoutException) { fresh?.Kill(Failure.NoStart); fresh = null; }
             lock (gate)
             {
                 // Not ours any more when a request took it meanwhile.
-                if (!coming.TryGetValue(tier, out var now) || now != start) return;
-                coming.Remove(tier);
+                if (!coming.TryGetValue(lane, out var now) || now != start) return;
+                coming.Remove(lane);
                 if (fresh is null || disposed) return;
-                pool[tier].Add(fresh);
-                TrimLocked(tier);
+                pool[lane].Add(fresh);
+                TrimLocked(lane);
             }
         }));
     }
 
-    private void Trim(Tier tier) { lock (gate) TrimLocked(tier); }
+    private void Trim(Lane lane) { lock (gate) TrimLocked(lane); }
 
-    /// <summary>One idle process per tier: the newest.</summary>
-    private void TrimLocked(Tier tier)
+    /// <summary>One idle process per lane: the newest.</summary>
+    private void TrimLocked(Lane lane)
     {
-        var idle = pool[tier];
+        var idle = pool[lane];
         idle.RemoveAll(p => !p.Alive);
         if (idle.Count < 2) return;
         var keep = idle.Where(p => !p.Retiring).MaxBy(p => p.Number) ?? idle.MaxBy(p => p.Number)!;
@@ -274,8 +304,8 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
         _ = p.Gone.ContinueWith(t => OnEnded(p, t.Result), TaskScheduler.Default);
         _ = p.Ready.ContinueWith(t =>
         {
-            if (t.Result is { } why) { Log.Info("claude", $"{spec.Tier} did not load: {why.State}"); return; }
-            Log.Info("claude", $"{spec.Tier} loaded in {Environment.TickCount64 - p.Born} ms");
+            if (t.Result is { } why) { Log.Info("claude", $"{spec.Lane} did not load: {why.State}"); return; }
+            Log.Info("claude", $"{spec.Lane} loaded in {Environment.TickCount64 - p.Born} ms");
             falls = 0;
             if (Health.State is BrainState.Starting or BrainState.Broken) SetHealth(new BrainHealth(BrainState.Ready));
         }, TaskScheduler.Default);
@@ -290,14 +320,14 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
         lock (gate)
         {
             if (!all.Remove(p)) return;
-            idle = pool[p.Spec.Tier].Remove(p);
+            idle = pool[p.Spec.Lane].Remove(p);
             early = Environment.TickCount64 - p.Born < 20_000 && p.Requests == 0;
         }
-        Log.Info("claude", $"{p.Spec.Tier} process ended: {why.State}");
+        Log.Info("claude", $"{p.Spec.Lane} process ended: {why.State}");
         if (early) Fell();
         if (why.State == BrainState.SignedOut || early && !why.Again || falls >= 3) SetHealth(why);
         // Its loss is noticed now rather than at the next request.
-        if (idle && !early) _ = Task.Run(() => Safely(() => { KeepWarm(p.Spec.Tier); return Task.CompletedTask; }));
+        if (idle && !early) _ = Task.Run(() => Safely(() => { if (!p.Spec.Web) KeepWarm(p.Spec.Lane); return Task.CompletedTask; }));
     }
 
     private void Fell()
@@ -312,7 +342,7 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
         p.Close();
     }
 
-    private void Unlend(Tier tier) { lock (gate) lent[tier]--; }
+    private void Unlend(Lane lane) { lock (gate) lent[lane]--; }
 
     private void Touch() => Volatile.Write(ref lastUse, Environment.TickCount64);
 
@@ -331,8 +361,8 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
             slept = Slept(now);
             lastTick = now;
             quick = pool[Tier.Quick].Count > 0;
-            foreach (var (tier, list) in pool)
-                if (slept || idle > (tier == Tier.Quick ? Times.QuickIdle : Times.StrongIdle)) { old.AddRange(list); list.Clear(); }
+            foreach (var (lane, list) in pool)
+                if (slept || idle > (lane == Tier.Quick ? Times.QuickIdle : Times.StrongIdle)) { old.AddRange(list); list.Clear(); }
             foreach (var p in old) all.Remove(p);
             if (all.Count == 0 && coming.Count == 0 && !(slept && quick)) { ticking = false; timer.Change(Timeout.Infinite, Timeout.Infinite); }
         }
@@ -345,10 +375,10 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
 
     // ---- What to start ----
 
-    private LaunchSpec Spec(Tier tier)
+    private LaunchSpec Spec(Lane lane)
     {
         var s = settings();
-        var (model, effort) = tier switch
+        var (model, effort) = lane.Tier switch
         {
             Tier.Quick => (s.QuickModel, "low"),
             Tier.Smart => (s.SmartModel, "low"),
@@ -361,17 +391,17 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IDisposable
             throw new TurnFailed(why);
         }
         var folder = Path.Combine(folders.Local, "brain");
-        var (_, prompt, rules) = Files(folder);
-        return new(path, tier, model, effort, s.WebSearch, prompt, rules, Path.Combine(folder, "empty"));
+        var (_, prompt, rules, search) = Files(folder);
+        return new(path, lane.Tier, model, effort, lane.Web, lane.Web ? search : prompt, rules, Path.Combine(folder, "empty"));
     }
 
-    private (string Text, string Path, string Rules) Files(string folder)
+    private (string Text, string Path, string Rules, string Search) Files(string folder)
     {
         var now = files;
         var text = now.Text;
         try { text = systemPrompt(); } catch (Exception e) { Log.Error("claude prompt", e); }
-        if (now.Path.Length > 0 && now.Text == text && File.Exists(now.Path) && File.Exists(now.Rules)) return now;
-        try { return files = (text, SmallFiles.Write(folder, "prompt", text), SmallFiles.Write(folder, "rules", LaunchSpec.Rules)); }
+        if (now.Path.Length > 0 && now.Text == text && File.Exists(now.Path) && File.Exists(now.Rules) && File.Exists(now.Search)) return now;
+        try { return files = (text, SmallFiles.Write(folder, "prompt", text), SmallFiles.Write(folder, "rules", LaunchSpec.Rules), SmallFiles.Write(folder, "search", Found.Prompt)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             Log.Error("claude prompt file", e);

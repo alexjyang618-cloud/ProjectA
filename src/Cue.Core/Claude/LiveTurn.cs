@@ -43,11 +43,12 @@ internal sealed class LiveTurn
     private double firstText;
     private bool lookedAtNetwork;
 
-    public LiveTurn(TurnLimits limits, Action<BrainActivity>? activity, Action<TurnUsage>? used)
+    /// <param name="search">What a search finds is the answer; what Claude would write about it is not waited for.</param>
+    public LiveTurn(TurnLimits limits, Action<BrainActivity>? activity, Action<TurnUsage>? used, bool search = false)
     {
         (this.limits, this.used) = (limits, used);
         BrainActivity? last = null;
-        reader = new(l => lines.Writer.TryWrite(l), a => { if (last != a) { last = a; activity?.Invoke(a); } });
+        reader = new(l => lines.Writer.TryWrite(l), a => { if (last != a) { last = a; activity?.Invoke(a); } }, search ? found => { lines.Writer.TryWrite(found); End(null); } : null);
     }
 
     /// <summary>Completes when nothing more will come for this turn and the process may take the next one.</summary>
