@@ -12,7 +12,10 @@ public static partial class KeyNames
     public static IReadOnlyList<string> Modifiers { get; } = ["ctrl", "alt", "shift", "win"];
 
     private static readonly HashSet<string> Named = Build();
-    /// <summary>Every canonical name: a to z, 0 to 9, f1 to f24, = - [ ] ' ; , / . \ ` and the words in Build.</summary>
+    /// <summary>
+    /// Every canonical name: a to z, 0 to 9, f1 to f24, the words in Build, and every sign on a keyboard as itself. "plus" is the
+    /// key for zooming in (Ctrl and plus), whatever layout the keyboard has; "+" is the character.
+    /// </summary>
     public static IReadOnlySet<string> All => Named;
 
     private static readonly Dictionary<string, string> Aliases = new(StringComparer.Ordinal)
@@ -21,19 +24,13 @@ public static partial class KeyNames
         ["pgup"] = "pageup", ["pgdn"] = "pagedown", ["pgdown"] = "pagedown", ["spacebar"] = "space",
         ["arrowup"] = "up", ["arrowdown"] = "down", ["arrowleft"] = "left", ["arrowright"] = "right",
         ["uparrow"] = "up", ["downarrow"] = "down", ["leftarrow"] = "left", ["rightarrow"] = "right",
-        ["prtsc"] = "printscreen", ["prtscn"] = "printscreen", ["printscrn"] = "printscreen", ["menu"] = "apps", ["contextmenu"] = "apps",
+        ["prtsc"] = "printscreen", ["prtscn"] = "printscreen", ["printscrn"] = "printscreen", ["caps"] = "capslock", ["menu"] = "apps", ["contextmenu"] = "apps",
         // Mac habits mean their Windows twin, so a model that writes cmd+s still saves.
         ["cmd"] = "ctrl", ["command"] = "ctrl", ["control"] = "ctrl", ["ctl"] = "ctrl", ["option"] = "alt", ["opt"] = "alt",
         ["windows"] = "win", ["windowskey"] = "win", ["winkey"] = "win", ["super"] = "win", ["meta"] = "win", ["start"] = "win",
         ["comma"] = ",", ["period"] = ".", ["dot"] = ".", ["slash"] = "/", ["backslash"] = "\\", ["semicolon"] = ";", ["quote"] = "'",
         ["apostrophe"] = "'", ["backtick"] = "`", ["grave"] = "`", ["minus"] = "-", ["hyphen"] = "-", ["dash"] = "-", ["equals"] = "=", ["equal"] = "=",
-        ["plus"] = "=", ["+"] = "=",
-    };
-
-    /// <summary>A sign on its own means the sign, as on a calculator, never the key it shares.</summary>
-    private static readonly Dictionary<string, string[]> Signs = new(StringComparer.Ordinal)
-    {
-        ["+"] = ["shift", "="], ["plus"] = ["shift", "="], ["*"] = ["shift", "8"], ["asterisk"] = ["shift", "8"], ["?"] = ["shift", "/"],
+        ["+"] = "plus",
     };
 
     private static HashSet<string> Build()
@@ -41,9 +38,9 @@ public static partial class KeyNames
         var set = new HashSet<string>(StringComparer.Ordinal)
         {
             "enter", "tab", "space", "backspace", "delete", "insert", "esc", "home", "end", "pageup", "pagedown",
-            "left", "right", "up", "down", "printscreen", "apps", "ctrl", "alt", "shift", "win",
+            "left", "right", "up", "down", "printscreen", "pause", "capslock", "numlock", "apps", "plus", "ctrl", "alt", "shift", "win",
         };
-        foreach (var c in "abcdefghijklmnopqrstuvwxyz0123456789=-[]';,/.\\`") set.Add(c.ToString());
+        for (var c = '!'; c <= '~'; c++) if (!char.IsAsciiLetterUpper(c)) set.Add(c.ToString());
         for (var i = 1; i <= 24; i++) set.Add("f" + i);
         return set;
     }
@@ -63,7 +60,8 @@ public static partial class KeyNames
     {
         var text = combo.Trim().ToLowerInvariant();
         if (text.Length is 0 or > 60) return null;
-        if (Signs.TryGetValue(text, out var sign)) return sign;
+        // Alone, a sign is the character, as on a calculator.
+        if (text is "+" or "plus") return ["+"];
         text = TwoWords().Replace(text, "$1$2");
         text = ArrowFirst().Replace(text, "$1");
         // "ctrl-s" is a combination too, but only when nothing in it says otherwise.
@@ -99,6 +97,7 @@ public static partial class KeyNames
         }
         var main = keys.Where(k => !IsModifier(k)).ToList();
         if (main.Count > 1) return null;
+        if (keys.Count == 1 && names[0].Trim() == "+") return ["+"];
         if (main.Count == 0) return keys is ["win"] or ["alt"] ? keys : null;
         return [.. Modifiers.Where(keys.Contains), main[0]];
     }

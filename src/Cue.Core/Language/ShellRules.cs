@@ -26,8 +26,10 @@ internal static partial class ShellRules
 
     public static (ShellRisk Risk, string Why) Judge(string command, string request = "")
     {
-        if (Refuse(command) is { } why) return (ShellRisk.Refused, why);
-        return (ReadOnly(command, request) ? ShellRisk.ReadOnly : ShellRisk.Changes, "");
+        // The allow-list goes first: it reads every token, so what passes it is harmless even when it names a guarded place,
+        // as in "which programs start with Windows".
+        if (ReadOnly(command, request)) return (ShellRisk.ReadOnly, "");
+        return Refuse(command) is { } why ? (ShellRisk.Refused, why) : (ShellRisk.Changes, "");
     }
 
     // ---- never ----
@@ -183,20 +185,21 @@ internal static partial class ShellRules
     {
         if (command.Length is 0 or > 1_000 || ShellTokens.Read(command) is not { Count: > 0 } tokens) return false;
         var part = new List<(ShellTok Kind, string Text)>();
-        var any = false;
+        bool any = false, piped = false;
         for (var i = 0; i <= tokens.Count; i++)
         {
             if (i < tokens.Count && tokens[i].Kind is not (ShellTok.Pipe or ShellTok.Next)) { part.Add(tokens[i]); continue; }
             var pipe = i < tokens.Count && tokens[i].Kind == ShellTok.Pipe;
             if (part.Count == 0) { if (pipe || i > 0 && i <= tokens.Count && tokens[i - 1].Kind == ShellTok.Pipe) return false; continue; }
-            if (part[0].Kind != ShellTok.Word || !Allowed(part[0].Text, part.Skip(1).ToList(), request)) return false;
+            if (part[0].Kind != ShellTok.Word || !Allowed(part[0].Text, part.Skip(1).ToList(), request, piped)) return false;
+            piped = pipe;
             any = true;
             part.Clear();
         }
         return any;
     }
 
-    private static bool Allowed(string name, List<(ShellTok Kind, string Text)> args, string request)
+    private static bool Allowed(string name, List<(ShellTok Kind, string Text)> args, string request, bool piped)
     {
         name = name.ToLowerInvariant();
         var texts = args.Where(a => a.Kind != ShellTok.Comma).Select(a => a.Text).ToList();
@@ -208,7 +211,7 @@ internal static partial class ShellRules
         {
             foreach (var a in args)
                 if (a.Kind == ShellTok.Word && a.Text.Length > 1 && a.Text[0] == '-' && BannedParameter(a.Text) && !(name.StartsWith("test-", StringComparison.Ordinal) && a.Text.StartsWith("-comp", StringComparison.OrdinalIgnoreCase))) return false;
-            if (texts.Any(t => EnvDrive().IsMatch(t))) return false;
+            if (texts.Any(t => EnvDrive().IsMatch(t) || t.Contains("win32_product", StringComparison.OrdinalIgnoreCase))) return false; // asking for Win32_Product repairs every installed program
             if (name is "get-content" or "select-string" or "get-itemproperty" or "get-itempropertyvalue" && texts.Any(t => Private().IsMatch(t))) return false;
             if (name is "test-connection" or "test-netconnection" or "resolve-dnsname") return Hosts(texts, request);
             return true;
@@ -228,10 +231,13 @@ internal static partial class ShellRules
             "powercfg" => line is "/list" or "/l" or "-list" or "-l" or "/getactivescheme" or "-getactivescheme" or "/a" or "/availablesleepstates" or "/lastwake" or "-lastwake" or "/requests" or "/waketimers",
             "netsh" => NetshShow().IsMatch(line) && !line.Contains("key", StringComparison.Ordinal),
             "sc" when name == "sc.exe" => line.StartsWith("query", StringComparison.Ordinal) || line.StartsWith("qc ", StringComparison.Ordinal), // plain "sc" is Set-Content
+            "reg" => line.StartsWith("query ", StringComparison.Ordinal) && !Private().IsMatch(line),
             "schtasks" => line.StartsWith("/query", StringComparison.Ordinal) && !line.Contains("/s ", StringComparison.Ordinal),
             "winget" => texts.Count > 0 && texts[0].ToLowerInvariant() is "list" or "search" or "show" && !line.Contains("--source", StringComparison.Ordinal),
             "where" when name == "where.exe" => true,
             "tree" => true,
+            // Picking lines out of what the command before it said. With a file name it would read files.
+            "findstr" => piped && texts.Count(t => !t.StartsWith('/') || t.StartsWith("/c:", StringComparison.OrdinalIgnoreCase)) == 1 && texts.All(t => !t.StartsWith('/') || FindSwitch().IsMatch(t)),
             "ping" => !PingEndless().IsMatch(" " + line + " ") && Hosts(texts, request),
             "nslookup" or "tracert" or "pathping" => Hosts(texts, request),
             "git" or "node" or "npm" or "python" or "py" or "dotnet" or "java" or "code" or "claude" or "docker" or "ffmpeg" or "gh" or "pip" or "pwsh" or "nvidia-smi" => texts.Count == 1 && line is "--version" or "-v" or "-version" || exe == "nvidia-smi" && line.Length == 0,
@@ -258,10 +264,11 @@ internal static partial class ShellRules
 
     [GeneratedRegex(@"\\\\|//|://|::|^(?:-\w+:)?(?:https?|ftp|file):", RegexOptions.IgnoreCase)] private static partial Regex Remote();
     [GeneratedRegex(@"^(?:-\w+:)?(?:env|cert|wsman|variable|function):", RegexOptions.IgnoreCase)] private static partial Regex EnvDrive();
-    [GeneratedRegex(@"\.ssh\b|id_rsa|id_ed25519|\.pem$|\.pfx$|\.p12$|\.key$|\.kdbx?$|\.aws\b|\.azure\b|\.kube\b|\.gnupg|\.env\b|\.netrc|\.git-credentials|\.npmrc|\.pypirc|credential|password|passwd|passwort|secret|token|api.?key|wallet|\.claude\b|consolehost_history|unattend|winlogon|\\sam$|ntuser", RegexOptions.IgnoreCase)] private static partial Regex Private();
+    [GeneratedRegex(@"\.ssh\b|id_rsa|id_ed25519|\.pem$|\.pfx$|\.p12$|\.key$|\.kdbx?$|\.aws\b|\.azure\b|\.kube\b|\.gnupg|\.env\b|\.netrc|\.git-credentials|\.npmrc|\.pypirc|credential|password|passwd|passwort|secret|token|api.?key|wallet|\.claude\b|consolehost_history|unattend|winlogon|\\sam$|ntuser|\\appdata\\|^\$env:(?:local)?appdata|web\.config", RegexOptions.IgnoreCase)] private static partial Regex Private();
     [GeneratedRegex(@"^(?:[-/][a-z]+(?:\s+(?:tcp|udp|tcpv6|udpv6|ip|csv|list|table))?\s*)*$")] private static partial Regex NativeSwitches();
     [GeneratedRegex(@"(?:^|\s)\d+(?:\s|$)")] private static partial Regex IntervalArg();
     [GeneratedRegex(@"^(?:wlan|interface|advfirewall|winhttp|lan|mbn)(?: [a-z0-9]+)? show [a-z0-9 =-]+$")] private static partial Regex NetshShow();
+    [GeneratedRegex(@"^/(?:[bielnrvx]+|c:.+)$", RegexOptions.IgnoreCase)] private static partial Regex FindSwitch();
     [GeneratedRegex(@"\s[-/]t\s")] private static partial Regex PingEndless();
     [GeneratedRegex(@"^(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01])|127\.\d+)\.\d+\.\d+$|^192\.168\.\d+\.\d+$")] private static partial Regex HomeAddress();
 }

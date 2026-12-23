@@ -91,7 +91,7 @@ public sealed class Prompt : IPrompt
         }
         if (input.Picture is { } picture)
             sb.Append("picture: ").Append(picture.Whole ? "the whole screen" : "the front window").Append($", {picture.Width} x {picture.Height}\n");
-        if (input.Done.Count > 0) sb.Append("done so far: ").AppendJoin("; ", Recent(input.Done).Select(d => Clean.Line(d, 300))).Append('\n');
+        if (input.Done.Count > 0) sb.Append("what happened: ").AppendJoin("; ", Recent(input.Done).Select(d => Clean.Line(d, 300))).Append('\n');
         sb.Append(input.First ? "REQUEST: " : "Go on with the REQUEST: ").Append(Clean.Line(input.Request, 4_000));
         return sb.ToString();
     }

@@ -16,6 +16,7 @@ public sealed partial class StepReader : IStepReader
     public async IAsyncEnumerable<Step> ReadAsync(IAsyncEnumerable<string> lines, Action<string>? dropped, [EnumeratorCancellation] CancellationToken ct)
     {
         Block? block = null;
+        List<string>? open = null; // a step whose quote goes on over several lines
         var prose = new List<string>();
         var any = false;
 
@@ -32,8 +33,19 @@ public sealed partial class StepReader : IStepReader
                     yield return block.Finish()!;
                     block = null;
                 }
+                if (open is not null)
+                {
+                    // type 7 "Dear Dana,  ...  Alex" with real line breaks is one step. A line that is surely a step means the quote was forgotten.
+                    var closes = ClosingQuote().IsMatch(line) && !SureStep().IsMatch(line.Trim());
+                    if (!closes && !(SureStep().IsMatch(line.Trim()) && StepParser.ParseLine(line).Count > 0) && open.Count < 400) { open.Add(line); continue; }
+                    if (closes) open.Add(line);
+                    foreach (var step in Joined(open)) { any = true; yield return step; }
+                    open = null;
+                    if (closes) continue;
+                }
                 if (string.IsNullOrWhiteSpace(line) || Fence().IsMatch(line) || EndLine().IsMatch(line)) continue;
                 if (Block.Start(line) is { } start) { block = start; continue; }
+                if (OpenQuote().IsMatch(line)) { open = [line]; continue; }
                 var steps = StepParser.ParseLine(line);
                 if (steps.Count == 0) { prose.Add(line.Trim()); dropped?.Invoke(line); continue; }
                 foreach (var step in steps) { any = true; yield return step; }
@@ -41,12 +53,19 @@ public sealed partial class StepReader : IStepReader
         }
         ct.ThrowIfCancellationRequested();
 
+        if (open is not null) foreach (var step in Joined(open)) { any = true; yield return step; }
         if (block is not null)
         {
             // Never ended: it still counts, but steps after the text are steps and not text.
             foreach (var step in block.FinishOpen()) { any = true; yield return step; }
         }
         if (!any) foreach (var step in FromProse(prose)) yield return step;
+    }
+
+    private static IReadOnlyList<Step> Joined(List<string> lines)
+    {
+        while (lines.Count > 1 && string.IsNullOrWhiteSpace(lines[^1])) lines.RemoveAt(lines.Count - 1);
+        return StepParser.ParseLine(string.Join("\\n", lines));
     }
 
     private static bool Complete(string line) => string.IsNullOrWhiteSpace(line) || StepParser.ParseLine(line).Count > 0;
@@ -126,9 +145,12 @@ public sealed partial class StepReader : IStepReader
     }
 
     [GeneratedRegex(@"^\s*(card|write)(?:\s*:\s*$|\s+(?=\S)|\s*$)(.*)$", RegexOptions.IgnoreCase)] private static partial Regex BlockStart();
+    /// <summary>A step that takes text, with a quote that this line does not close.</summary>
+    [GeneratedRegex(@"^\s*(?:type(?:\s+#?\d+)?|say|copy|note|ask|remember|curtain)\s*:?\s*""(?:[^""\\]|\\.)*$", RegexOptions.IgnoreCase)] private static partial Regex OpenQuote();
+    [GeneratedRegex(@"(?:^|[^\\])""\s*\.?\s*$")] private static partial Regex ClosingQuote();
     [GeneratedRegex(@"^\s*end[\s_-]?(?:card|write)\s*[.""]?\s*$", RegexOptions.IgnoreCase)] private static partial Regex EndLine();
     [GeneratedRegex(@"^\s*```[\w-]*\s*$")] private static partial Regex Fence();
-    [GeneratedRegex(@"^(?:(?:done|look|read|see|hard)|(?:say|ask|key|click|type|open|note|copy|remember)\s+(?:\d+\s*)?(?:"".*""|[a-z0-9+]+))$")] private static partial Regex SureStep();
+    [GeneratedRegex(@"^(?:(?:done|look|read|see|hard)|(?:say|ask|key|click|double|right|type|open|note|copy|remember|web|run|find)\s+(?:\w+\s+)?(?:"".*""|[a-z0-9+]+))$")] private static partial Regex SureStep();
     /// <summary>A lower-case verb followed by a number or a quote: a step with a mistake in it, not a sentence.</summary>
     [GeneratedRegex(@"^(?:click|double|right|type|key|press|scroll|drag|point|wait|focus|close|snap|minimize|web|go|volume|media|brightness|system|run|timer|remind|scene|put|open|find)\s+(?:[""“\d(]|\S+$)")] private static partial Regex BrokenStep();
     [GeneratedRegex(@"(?m)^\s*(?:#{1,6}\s+|[-*•]\s+|>\s+)|\*\*|__|`")] private static partial Regex Marks();

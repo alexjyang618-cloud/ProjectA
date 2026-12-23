@@ -29,6 +29,7 @@ public class StepParserTests
         { "type 4 \"hello\"", new Step.Type(4, "hello") },
         { "type \"hello\"", new Step.Type(null, "hello") },
         { "type \"4\"", new Step.Type(null, "4") },
+        { "type 4 \"\"", new Step.Type(4, "") },
         { "type 4 hello there", new Step.Type(4, "hello there") },
         { "type hello there", new Step.Type(null, "hello there") },
         { "type 4 \"a\\nb\\tc \\\"q\\\" \\\\ d\"", new Step.Type(4, "a\nb\tc \"q\" \\ d") },
@@ -116,6 +117,7 @@ public class StepParserTests
         { "weather \"Boston\"", new Step.Weather("Boston") }, { "weather \"Boston\" \"tomorrow\"", new Step.Weather("Boston") }, { "weather Boston tomorrow", new Step.Weather("Boston") }, { "weather", new Step.Weather("") }, { "weather \"\"", new Step.Weather("") }, { "weather \"tomorrow\"", new Step.Weather("") },
         // scenes
         { "scene open \"Thesis\"", new Step.Scene(SceneAct.Open, "Thesis") }, { "scene save \"Thesis\"", new Step.Scene(SceneAct.Save, "Thesis") }, { "scene wrap", new Step.Scene(SceneAct.Wrap) }, { "scene delete Thesis", new Step.Scene(SceneAct.Delete, "Thesis") }, { "scene list", new Step.Scene(SceneAct.List) },
+        { "open scene \"Thesis\"", new Step.Scene(SceneAct.Open, "Thesis") }, { "open \"Scene It\"", new Step.Open("Scene It") }, { "type \"caffeine\" (where the cursor is)", new Step.Type(null, "caffeine") },
         { "stage \"Laptop shopping\"", new Step.Stage("Laptop shopping") },
         { "put left url \"https://rtings.com\"", new Step.Put(Slot.Left, PutKind.Url, "https://rtings.com") },
         { "put right app \"Notion\"", new Step.Put(Slot.Right, PutKind.App, "Notion") },
@@ -138,7 +140,7 @@ public class StepParserTests
 
     [Theory]
     [InlineData("")] [InlineData("   ")] [InlineData("Sure! I'll do that.")] [InlineData("click")] [InlineData("click Save")] [InlineData("click \"Save\"")] [InlineData("click four \"Save\"")] [InlineData("click -4 \"Save\"")] [InlineData("click 4.5 \"Save\"")]
-    [InlineData("click 0 \"Save\"")] [InlineData("click 999999 \"Save\"")] [InlineData("click ４ \"Save\"")] [InlineData("click 4 7")] [InlineData("click 4 \"Save\" and then 5 \"Open\" too")] [InlineData("type")] [InlineData("type 4")] [InlineData("type 4 \"\"")]
+    [InlineData("click 0 \"Save\"")] [InlineData("click 999999 \"Save\"")] [InlineData("click ４ \"Save\"")] [InlineData("click 4 7")] [InlineData("click 4 \"Save\" and then 5 \"Open\" too")] [InlineData("type")] [InlineData("type 4")]
     [InlineData("key")] [InlineData("key foo")] [InlineData("key ctrl+")] [InlineData("scroll")] [InlineData("scroll left")] [InlineData("scroll 9")] [InlineData("scroll down nine")] [InlineData("scroll down 0")] [InlineData("drag 3")] [InlineData("drag 3 3")] [InlineData("point 640 \"x\"")] [InlineData("point 640 210")] [InlineData("point -5 210 \"x\"")]
     [InlineData("look at the list")] [InlineData("read the book")] [InlineData("see you later")] [InlineData("wait for it")] [InlineData("open")] [InlineData("open \"\"")] [InlineData("Open the file and click Save.")] [InlineData("Type your name in the box.")]
     [InlineData("focus Chrome")] [InlineData("close the window")] [InlineData("close 2 now")] [InlineData("minimize")] [InlineData("snap 2")] [InlineData("snap left")] [InlineData("snap 2 sideways")] [InlineData("go back")] [InlineData("go \"best pizza\"")] [InlineData("go home")] [InlineData("web")]
@@ -165,7 +167,7 @@ public class StepParserTests
     [Theory]
     [InlineData("ctrl+s", "ctrl+s")] [InlineData("Ctrl + Shift + T", "ctrl+shift+t")] [InlineData("shift+ctrl+t", "ctrl+shift+t")] [InlineData("ctrl s", "ctrl+s")] [InlineData("ctrl-shift-t", "ctrl+shift+t")] [InlineData("cmd+s", "ctrl+s")] [InlineData("command+c", "ctrl+c")] [InlineData("option+tab", "alt+tab")]
     [InlineData("return", "enter")] [InlineData("Enter", "enter")] [InlineData("escape", "esc")] [InlineData("Esc", "esc")] [InlineData("del", "delete")] [InlineData("pgdn", "pagedown")] [InlineData("page down", "pagedown")] [InlineData("Page Up", "pageup")] [InlineData("alt+Left", "alt+left")] [InlineData("alt+left arrow", "alt+left")] [InlineData("alt+ArrowLeft", "alt+left")]
-    [InlineData("win", "win")] [InlineData("windows key", "win")] [InlineData("win+shift+s", "shift+win+s")] [InlineData("alt", "alt")] [InlineData("f5", "f5")] [InlineData("F24", "f24")] [InlineData("ctrl++", "ctrl+=")] [InlineData("ctrl+plus", "ctrl+=")] [InlineData("ctrl+-", "ctrl+-")] [InlineData("ctrl+minus", "ctrl+-")] [InlineData("+", "shift+=")] [InlineData("?", "shift+/")]
+    [InlineData("win", "win")] [InlineData("windows key", "win")] [InlineData("win+shift+s", "shift+win+s")] [InlineData("alt", "alt")] [InlineData("f5", "f5")] [InlineData("F24", "f24")] [InlineData("ctrl++", "ctrl+plus")] [InlineData("ctrl+plus", "ctrl+plus")] [InlineData("ctrl+=", "ctrl+=")] [InlineData("*", "*")] [InlineData("ctrl+-", "ctrl+-")] [InlineData("ctrl+minus", "ctrl+-")] [InlineData("+", "+")] [InlineData("?", "?")]
     [InlineData("ctrl+.", "ctrl+.")] [InlineData(".", ".")] [InlineData("print screen", "printscreen")] [InlineData("spacebar", "space")] [InlineData("ctrl+alt+delete", "ctrl+alt+delete")]
     public void Keys(string combo, string want)
     {

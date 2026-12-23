@@ -197,7 +197,7 @@ public static partial class StepParser
     {
         if (rest.Length == 0) return null;
         if (!Quoted.IsDouble(rest[0]) && Numbered().Match(rest) is { Success: true } m && Int(m.Groups[1].Value) is { } n)
-            return Quoted.Last(m.Groups[2].Value) is { Length: > 0 } into ? new Step.Type(n, into) : null;
+            return Quoted.Last(m.Groups[2].Value, QuoteMode.Text, out var quoted) is { } into && (into.Length > 0 || quoted) ? new Step.Type(n, into) : null; // type 4 "" empties the field
         return Quoted.Last(rest) is { Length: > 0 } text ? new Step.Type(null, text) : null;
     }
 
@@ -219,6 +219,7 @@ public static partial class StepParser
     {
         var what = Quoted.Last(rest, QuoteMode.Path, out var quoted)?.Trim();
         if (what is null) return null;
+        if (!quoted && SceneFirst().Match(what) is { Success: true } scene) return new Step.Scene(SceneAct.Open, Quoted.Last(scene.Groups[1].Value)?.Trim() ?? "");
         if (!quoted) what = what.TrimEnd('.').TrimEnd();
         if (what.Length == 0) return null;
         return WebLink().IsMatch(what) ? new Step.Go(what) : new Step.Open(what);
@@ -420,6 +421,7 @@ public static partial class StepParser
     [GeneratedRegex(@"^(\d+)\s*(?:s|sec|secs|seconds?)?\.?$", RegexOptions.IgnoreCase)] private static partial Regex Seconds();
     [GeneratedRegex(@"^[""“][^""”]*[""”]\s*")] private static partial Regex LabelFirst();
     [GeneratedRegex(@"[\s_-]")] private static partial Regex SlotMarks();
+    [GeneratedRegex(@"^scene\s+([""“].+)$", RegexOptions.IgnoreCase)] private static partial Regex SceneFirst();
     [GeneratedRegex(@"^[""“]?((?:\d+(?:\.\d+)?\s*(?:hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])\s*(?:and\s+)?)+)[""”]?\s*(.*)$", RegexOptions.IgnoreCase)] private static partial Regex TimerArgs();
     [GeneratedRegex(@"(\d+(?:\.\d+)?)\s*([hms])", RegexOptions.IgnoreCase)] private static partial Regex TimePart();
     [GeneratedRegex(@"^[""“]?(\d{4}-\d{2}-\d{2})(?:\s+|T)(\d{1,2}:\d{2}(?::\d{2})?)[""”]?\s+(.+)$")] private static partial Regex RemindArgs();

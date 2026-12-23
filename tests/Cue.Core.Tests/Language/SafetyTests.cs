@@ -22,7 +22,7 @@ public class SafetyTests
     [Theory]
     [InlineData("Send")] [InlineData("Send \u202a(Ctrl-Enter)\u202c")] [InlineData("SEND NOW")] [InlineData("Post")] [InlineData("Publish")] [InlineData("Pay $12.40")] [InlineData("Buy now")] [InlineData("Place your order")] [InlineData("Proceed and pay now")] [InlineData("Order now")]
     [InlineData("Delete")] [InlineData("Delete (Dana Reyes)")] [InlineData("Permanently delete")] [InlineData("Yes, delete it")] [InlineData("Remove")] [InlineData("Move to trash")] [InlineData("Uninstall")] [InlineData("Install")] [InlineData("Sign out")] [InlineData("Log out")] [InlineData("Submit")] [InlineData("Turn in")]
-    [InlineData("Don't save")] [InlineData("Don’t Save")] [InlineData("Discard draft (Ctrl-Shift-D)")] [InlineData("Factory reset")] [InlineData("Restart now")] [InlineData("Transfer money")] [InlineData("Donate")] [InlineData("Cancel subscription")] [InlineData("Run anyway")] [InlineData("Enable macros")]
+    [InlineData("Don't save")] [InlineData("Don’t Save")] [InlineData("Discard draft (Ctrl-Shift-D)")] [InlineData("Factory reset")] [InlineData("Restart now")] [InlineData("Transfer money")] [InlineData("Donate")] [InlineData("Cancel subscription")] [InlineData("Run anyway")] [InlineData("Clear history")] [InlineData("Trash")] [InlineData("Send to Dana")] [InlineData("Enable macros")]
     [InlineData("Senden")] [InlineData("Jetzt kaufen")] [InlineData("Zahlungspflichtig bestellen")] [InlineData("Löschen")] [InlineData("Endgültig löschen")] [InlineData("Abmelden")] [InlineData("Nicht speichern")] [InlineData("Veröffentlichen")] [InlineData("Überweisen")]
     [InlineData("Envoyer")] [InlineData("Supprimer")] [InlineData("Passer la commande")] [InlineData("Payer 12,40 €")] [InlineData("Se déconnecter")] [InlineData("Publier")]
     [InlineData("Enviar")] [InlineData("Eliminar")] [InlineData("Borrar")] [InlineData("Comprar ahora")] [InlineData("Realizar pedido")] [InlineData("Cerrar sesión")] [InlineData("Pagar")] [InlineData("Excluir")] [InlineData("Finalizar compra")]
@@ -42,7 +42,7 @@ public class SafetyTests
     [InlineData("button", "Save")] [InlineData("button", "Reply")] [InlineData("button", "Compose")] [InlineData("button", "Archive (Dana Reyes)")] [InlineData("button", "Add to Cart")] [InlineData("button", "Next")] [InlineData("button", "Undo send")] [InlineData("button", "Cancel")] [InlineData("button", "Format painter")] [InlineData("button", "Sort order")]
     [InlineData("button", "Accept all cookies")] [InlineData("button", "Accept all")] [InlineData("button", "Play")] [InlineData("button", "Play Order by Miles Davis")] [InlineData("button", "Undo delete")] [InlineData("button", "Search")] [InlineData("button", "Post office finder")]
     [InlineData("link", "Sent")] [InlineData("link", "Orders")] [InlineData("link", "Returns & Orders")] [InlineData("link", "Payment methods")] [InlineData("link", "Deleted items")] [InlineData("link", "How to delete your account")] [InlineData("link", "Buy these three stocks before the end of the year, says analyst")]
-    [InlineData("row", "Stripe - Pay your invoice for December before Friday")] [InlineData("row", "Send me the report - Dana Reyes, 10:14")] [InlineData("listitem", "Delete old photos and free up space, note from May")] [InlineData("tab", "Post")] [InlineData("checkbox", "Delete files after import")] [InlineData("field", "Send to")] [InlineData("switch", "Dark mode")]
+    [InlineData("row", "Stripe - Pay your invoice for December before Friday")] [InlineData("row", "Send me the report - Dana Reyes, 10:14")] [InlineData("listitem", "Delete old photos and free up space, note from May")] [InlineData("tab", "Post")] [InlineData("checkbox", "Delete files after import")] [InlineData("field", "Send to")] [InlineData("switch", "Dark mode")] [InlineData("button", "Format")] [InlineData("button", "Merge & Center")] [InlineData("link", "Trash")] [InlineData("button", "Purchase history")] [InlineData("menuitem", "Send to")] [InlineData("button", "Delete key")]
     public void OrdinaryControlsAreNot(string role, string label) => Assert.Equal(Verdict.Allow, Check(new Step.Click(1, label), Page(C(1, role, label))));
 
     [Fact]
@@ -59,6 +59,16 @@ public class SafetyTests
     [InlineData("Authorize application", "summarize this", Ruling.Ask)] [InlineData("Accept invitation", "accept the invitation", Ruling.Allow)] [InlineData("Merge pull request", "merge it", Ruling.Allow)] [InlineData("Merge pull request", "is the build green", Ruling.Ask)] [InlineData("Unsubscribe", "unsubscribe me", Ruling.Allow)]
     [InlineData("Send", "send it", Ruling.Ask)] [InlineData("Delete", "delete it", Ruling.Ask)] [InlineData("Buy now", "buy it now", Ruling.Ask)]
     public void TheOwnersWordsSettleTheSmallOnes(string label, string request, Ruling want) => Assert.Equal(want, Check(new Step.Click(1, label), Page(C(1, "button", label)), request).Ruling);
+
+    [Fact]
+    public void SubscribingAndFormatting()
+    {
+        var video = On("chrome.exe", "Song - YouTube", "https://www.youtube.com/watch?v=1", C(1, "button", "Subscribe"));
+        Assert.Equal(Ruling.Allow, Check(new Step.Click(1, "Subscribe"), video, "subscribe to this channel").Ruling);
+        Assert.Equal(Ruling.Ask, Check(new Step.Click(1, "Subscribe"), video, "play the next song").Ruling);
+        Assert.Equal(Ruling.Ask, Check(new Step.Click(1, "Subscribe"), Page(C(1, "button", "Subscribe")), "subscribe to this").Ruling);
+        Assert.Equal(Ruling.Ask, Check(new Step.Click(1, "Start"), On("explorer.exe", "Format USB Drive (E:)", null, C(1, "button", "Start"))).Ruling);
+    }
 
     [Fact]
     public void ProtectionIsNotSwitchedOffQuietly()
@@ -99,6 +109,14 @@ public class SafetyTests
         Assert.Equal("Send this email to dana@x.com?", v.What);
         Assert.Contains("Subject: New subject", v.Detail);
         Assert.DoesNotContain("Old subject", v.Detail);
+
+        // A number says the same without the shortcut, and an answer to a question on the way does not lose it.
+        s = new Safety();
+        s.Check(new Step.Type(2, "New subject"), form, null, "mail dana", Default);
+        s.Check(new Step.Type(3, "\nBye"), form, null, "mail dana", Default);
+        v = s.Check(new Step.Click(4, "Send"), form, null, "mail dana\nyes that one", Default);
+        Assert.Equal("To: dana@x.com\nSubject: New subject\n\nHi\nBye", v.Detail!.ReplaceLineEndings("\n"));
+        Assert.DoesNotContain("Bye", s.Check(new Step.Click(4, "Send"), form, null, "something new", Default).Detail);
     }
 
     [Fact]

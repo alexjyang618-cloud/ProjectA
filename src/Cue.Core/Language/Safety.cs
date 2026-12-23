@@ -30,7 +30,10 @@ public sealed partial class Safety : ISafety
     {
         lock (gate)
         {
-            if (request != this.request || step is Step.Done || DateTime.UtcNow - at > TimeSpan.FromMinutes(10)) { this.request = request; typed.Clear(); copied = false; last = null; }
+            // The owner's answer to a question is added to the words of the same request.
+            var same = request == this.request || this.request.Length > 0 && request.StartsWith(this.request + "\n", StringComparison.Ordinal);
+            if (!same || step is Step.Done || DateTime.UtcNow - at > TimeSpan.FromMinutes(3)) { typed.Clear(); copied = false; last = null; }
+            this.request = request;
             at = DateTime.UtcNow;
             if (!ReferenceEquals(seen, last)) { last = seen; focus = null; focusLost = replacing = false; moved = null; }
             var verdict = Rule(step, seen, picture, settings);
@@ -66,7 +69,7 @@ public sealed partial class Safety : ISafety
             case Step.Put { Kind: PutKind.App or PutKind.File } p: return OpenRules.Check(p.What, seen, request);
 
             case Step.Close c: return seen.Windows.FirstOrDefault(w => w.N == c.Window) is { } window && Unsaved(window.Title) ? CloseUnsaved(window.Title) : Verdict.Allow;
-            case Step.Run r: return Run(r.Command);
+            case Step.Run r: return Run(r.Command, seen);
             case Step.System { What: "emptybin" }: return Ask("Empty the Recycle Bin? Everything in it is gone for good.");
             case Step.Scene { Act: SceneAct.Delete } s: return Ask($"Delete the scene “{Clean.Line(s.Name, 60)}”? The windows and files stay.");
             case Step.Scene { Act: SceneAct.Wrap } s when CloseWords().IsMatch(request): return Ask($"Wrap up {(s.Name.Length > 0 ? $"“{Clean.Line(s.Name, 60)}”" : "this scene")} and close its windows?");
@@ -91,6 +94,7 @@ public sealed partial class Safety : ISafety
         // One click in Explorer only selects. Everywhere else a program's name is a link or a finished download.
         if ((kind == ClickKind.Double || !Surface.Explorer(seen)) && c.Role is not ("tab" or "textarea" or "field" or "search") && OpenRules.Program(c.Label)) return Ask($"Open “{Shown(c.Label)}”? It is a program.", Title(seen));
         if (c.Role == "window button" && CloseName().IsMatch(RiskyWords.Fold(c.Label)) && Unsaved(seen.Title)) return CloseUnsaved(seen.Title);
+        if (seen.Title.StartsWith("Format ", StringComparison.OrdinalIgnoreCase) && Surface.Explorer(seen) && c.Role == "button" && RiskyWords.Fold(c.Label) == "start") return Ask("Format this drive? Everything on it is gone for good.", Title(seen));
         var by = RiskyWords.Of(c.Label, c.Role);
         // Claude named it too. When the two differ, the more careful reading counts.
         if (by.Risk == Risk.None && said is { Length: > 0 }) by = RiskyWords.Of(said, "button") is { Risk: not (Risk.None or Risk.Grant or Risk.Share or Risk.Call) } other && c.Role is not ("row" or "listitem" or "treeitem" or "link" or "tab" or "checkbox" or "radio" or "switch") && !c.IsField ? other : by;
@@ -124,6 +128,8 @@ public sealed partial class Safety : ISafety
         // An AI chat's send button only asks the AI something.
         if (by.Risk == Risk.Send && Surface.Of(seen, null) == Place.Ai) return Verdict.Allow;
         if (by.Risk is Risk.Send or Risk.Post) return SendQuestion(by.Risk, seen);
+        // Following a channel costs nothing there.
+        if (by.Risk == Risk.Buy && by.Phrase is "subscribe" or "abonnieren" or "s abonner" or "suscribirse" && Surface.Host(seen) == "youtube.com") return Mentioned(by.Phrase) ? Verdict.Allow : Ask($"Click “{Shown(label)}”?", Title(seen));
         var app = Site(seen);
         return by.Risk switch
         {
@@ -252,18 +258,19 @@ public sealed partial class Safety : ISafety
 
     // ---- commands ----
 
-    private Verdict Run(string command)
+    private Verdict Run(string command, ScreenState seen)
     {
         var (risk, why) = ShellRules.Judge(command, request);
         if (risk == ShellRisk.Refused) return Refuse(why, Clean.Shown(command));
         if (risk == ShellRisk.ReadOnly) return Verdict.Allow;
+        foreach (Match link in WebLink().Matches(command)) if (AddressRules.Check(link.Value.TrimEnd(')', '}', ';', ','), seen, request) is { Ruling: Ruling.Refuse } no) return no with { Detail = Clean.Shown(command) };
         var c = command.Trim().ToLowerInvariant();
         var what = ShutDown().Match(c) is { Success: true } s ? (s.Value.Contains("restart", StringComparison.Ordinal) || Regex.IsMatch(c, @"[/-](?:r|g)\b", RegexOptions.CultureInvariant) ? "Restart this PC now? Everything open will close." : Regex.IsMatch(c, @"[/-]a\b", RegexOptions.CultureInvariant) ? "Call off the shutdown?" : "Shut this PC down now? Everything open will close.")
             : StopProcess().Match(command) is { Success: true } p ? $"Force {Clean.Line(p.Groups[1].Value + p.Groups[2].Value, 40)} to close? Unsaved work in it is lost."
             : Winget().Match(command) is { Success: true } w ? $"{char.ToUpperInvariant(w.Groups[1].Value[0])}{w.Groups[1].Value[1..].ToLowerInvariant()} {Clean.Line(w.Groups[2].Value, 60)}?"
             : c.StartsWith("clear-recyclebin", StringComparison.Ordinal) ? "Empty the Recycle Bin? Everything in it is gone for good."
-            : DeleteStart().IsMatch(c) ? "Delete these files with this command?"
-            : c.StartsWith("get-content", StringComparison.Ordinal) || c.StartsWith("get-", StringComparison.Ordinal) && !c.Contains('|') && !c.Contains(';') ? "Run this command and show Claude the result?"
+            : Deletes().IsMatch(c) ? "Run this command? It deletes files."
+            : c.StartsWith("get-", StringComparison.Ordinal) && c.IndexOfAny(['|', ';', '\n', '(', '{', '>', '&']) < 0 ? "Run this command and show Claude the result?"
             : "Run this command? It may change something on this PC.";
         return Ask(what, Clean.Shown(command.Trim(), ShellRules.MostText));
     }
@@ -325,7 +332,12 @@ public sealed partial class Safety : ISafety
     private Control? Focused(ScreenState seen) => focus is { } n ? seen.Find(n) : focusLost ? null : seen.Controls.FirstOrDefault(c => c.Focused);
 
     /// <summary>Everything typed into this app for this request and not yet run.</summary>
-    private string Pending(ScreenState seen) => string.Concat(typed.Where(t => t.Seen.Exe == seen.Exe).Select(t => t.Text));
+    private string Pending(ScreenState seen)
+    {
+        var all = new StringBuilder();
+        foreach (var t in typed) if (t.Seen.Exe == seen.Exe) { if (t.Over && t.N is not null) all.Clear(); all.Append(t.Text); }
+        return all.ToString();
+    }
 
     private void Remember(Step step, ScreenState seen)
     {
@@ -334,7 +346,12 @@ public sealed partial class Safety : ISafety
             case Step.Click { Kind: not ClickKind.Right } c: focus = c.N; focusLost = replacing = false; moved = null; break;
             case Step.Point: focus = null; focusLost = true; moved = null; break;
             case Step.Type t:
-                if (t.N is { } n) { focus = n; focusLost = false; moved = null; }
+                if (t.N is { } n)
+                {
+                    focus = n; focusLost = false; moved = null;
+                    // Typing into a one-line field replaces what it held; a text area gets more text.
+                    if (seen.Find(n) is { Role: not "textarea" } && !typed.Any(x => x.N == n && ReferenceEquals(x.Seen, seen))) replacing = true;
+                }
                 Add(t.Text);
                 break;
             case Step.Write w: Add(w.Text); break;
@@ -416,7 +433,8 @@ public sealed partial class Safety : ISafety
     [GeneratedRegex(@"^(?:.*[;&|]\s*)?(?:restart-computer|stop-computer|shutdown(?:\.exe)?\b)")] private static partial Regex ShutDown();
     [GeneratedRegex(@"^\s*(?:stop-process|spps|kill)\s+(?:-force\s+)?(?:-(?:process)?name\s+)?[""']?([\w .+-]+?)[""']?(?:\s+-\w+.*)?$|^\s*(?:taskkill)\b.*?/im\s+[""']?([\w .+-]+?)[""']?(?:\s.*)?$", RegexOptions.IgnoreCase)] private static partial Regex StopProcess();
     [GeneratedRegex(@"^\s*winget\s+(install|uninstall|upgrade)\s+(?:--?\w[\w-]*\s+)*[""']?([^""'-][^""']*?)[""']?(?:\s+-.*)?$", RegexOptions.IgnoreCase)] private static partial Regex Winget();
-    [GeneratedRegex(@"^(?:remove-item|ri|rm|del|erase|rd|rmdir)\b")] private static partial Regex DeleteStart();
+    [GeneratedRegex(@"(?:^|[\n;|&({\s])(?:remove-item|ri|rm|del|erase|rd|rmdir)(?=\s|$)")] private static partial Regex Deletes();
+    [GeneratedRegex(@"https?://[^\s""']+", RegexOptions.IgnoreCase)] private static partial Regex WebLink();
     [GeneratedRegex(@"^(?:type a |write a |send a |new )?(?:message|nachricht|mensaje|mensagem|messaggio|bericht|meddelande|besked|reply|comment|antwort)\s+(?:to |an |für |à |a |para |aan |till |til )?(.+?)\s*(?:…|\.\.\.)?$", RegexOptions.IgnoreCase)] private static partial Regex Placeholder();
     [GeneratedRegex(@"\s*<[^>]*>")] private static partial Regex Angle();
     [GeneratedRegex(@"[(“""]([^)”""]{2,})[)”""]\s*$")] private static partial Regex InBrackets();

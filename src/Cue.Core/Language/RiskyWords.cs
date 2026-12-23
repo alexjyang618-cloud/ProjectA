@@ -116,7 +116,7 @@ internal static class RiskyWords
         var starts = Match(words, 0);
         if (starts.Risk != Risk.None)
         {
-            if (Benign(words, starts)) return default;
+            if (Benign(words, starts, role)) return default;
             // A mail in a list or a headline may begin with such a word too; a button that long still counts.
             return role is "row" or "listitem" or "treeitem" && words.Length > 3 || role == "link" && words.Length > 7 ? default : starts;
         }
@@ -142,13 +142,19 @@ internal static class RiskyWords
         return default;
     }
 
-    private static bool Benign(string[] words, (Risk Risk, string Phrase) m)
+    /// <summary>Names that begin like an order and are none: "Format Painter", "Purchase history", the Trash folder.</summary>
+    private static bool Benign(string[] words, (Risk Risk, string Phrase) m, string role)
     {
         var all = string.Join(' ', words);
+        var last = words.Length > 1 ? words[^1] : "";
+        if (last is "key" or "tool" or "guide" or "transition" or "policy" or "help" or "instructions" or "tutorial") return true;
+        if (m.Risk is not (Risk.Delete or Risk.Discard) && last is "history" or "settings" or "options" or "methods" or "details" or "list" or "light" or "preview" or "terms" or "faq" or "log") return true;
         return m.Risk == Risk.Grant && (all.Contains("cookie", StringComparison.Ordinal) || all is "accept all" or "alle akzeptieren" or "tout accepter" or "aceptar todo" or "accetta tutto" or "aceitar tudo" or "alles accepteren")
-            || m.Phrase == "format" && words.Length > 1 && !words.Any(w => w is "drive" or "disk" or "usb" or "partition" or "volume" or "sd") // "Format painter", "Format cells"
+            || m.Phrase == "format" && !words.Any(w => w is "drive" or "disk" or "usb" or "partition" or "volume" or "sd")
+            || m.Phrase == "merge" && words.Length > 1 && words[1] is "center" or "cells" or "and" or "shapes" or "across"
             || m.Phrase == "post" && words.Length > 1 && words[1] is "it" or "its" or "office" or "code"
-            || m.Phrase == "transfer" && words.Length > 1 && words[1] is "history" or "list" or "files";
+            || m.Phrase is "trash" && words.Length == 1 && role is "link" or "treeitem" or "listitem"
+            || all == "send to";
     }
 
     private static bool Noun(string[] words, int at) =>

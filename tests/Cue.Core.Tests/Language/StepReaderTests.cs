@@ -70,6 +70,19 @@ public class StepReaderTests
     }
 
     [Fact]
+    public async Task QuotedTextOverSeveralLines()
+    {
+        Assert.Equal<Step>([new Step.Type(6, "Lunch"), new Step.Type(7, "Hi Dana,\n\nI can't make \"Friday\". Monday?\n\nAlex"), new Step.Done()],
+            (await Read("type 6 \"Lunch\"", "type 7 \"Hi Dana,", "", "I can't make \"Friday\". Monday?", "", "Alex\"", "done")).Steps);
+        // A forgotten closing quote costs nothing but a moment.
+        Assert.Equal<Step>([new Step.Type(4, "hello"), new Step.Key(["enter"]), new Step.Done()], (await Read("type 4 \"hello", "key enter", "done")).Steps);
+        Assert.Equal<Step>([new Step.Say("Hello there")], (await Read("say \"Hello there")).Steps);
+        Assert.Equal<Step>([new Step.Say("One.\nTwo."), new Step.Done()], (await Read("say \"One.", "Two.\".", "done")).Steps);
+        // Backslashes in it stay what they are.
+        Assert.Equal<Step>([new Step.Copy("a\tb\nc")], (await Read("copy \"a\\tb", "c\"")).Steps);
+    }
+
+    [Fact]
     public async Task TextWrappedInAFence()
     {
         Assert.Equal<Step>([new Step.Write("def f():\n    return 1")], (await Read("write", "```python", "def f():", "    return 1", "```", "end write")).Steps);
