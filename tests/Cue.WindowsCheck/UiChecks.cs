@@ -529,6 +529,12 @@ public static class UiChecks
         stage.Render(new() { Mode = Mode.Answer, Line = "Eight." });
         await Task.Delay(5500);
         if (stage.Visible || left != 2) wrong.Add("the answer did not leave after its request was done");
+        stage.OpenTypeBox();
+        await Task.Delay(400);
+        stage.ToggleTypeBox();
+        await Task.Delay(400);
+        if (stage.Visible) wrong.Add("an old answer came back with the typed box");
+        other.Activate();
 
         // The conductor has a time of its own for an answer, and says Hidden when it is over.
         async Task Rest()

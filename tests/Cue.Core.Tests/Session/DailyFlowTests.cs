@@ -175,6 +175,52 @@ public class DailyFlowTests
     }
 
     [Fact]
+    public async Task The_key_pressed_again_before_the_words_are_ready_adds_to_them()
+    {
+        using var rig = new Rig();
+        rig.Brain.Then(new TaskCompletionSource().Task).Then(new Step.Done());
+        var words = rig.Ears.Slow = new();
+        rig.Keys.Down(); rig.Keys.Up();
+        await rig.Until(() => rig.Ears.Calls.Contains("stop"), stepMs: 0);
+        rig.Keys.Down();
+        rig.Ears.Slow = null;
+        words.SetResult("tell Mia I am on my way");
+        await rig.Until(() => rig.Ears.Calls.Count(c => c == "start") == 2, stepMs: 0);
+        Assert.Equal(Mode.Listening, rig.Stage.Now.Mode);
+        rig.Ears.Words = "and open my calendar";
+        rig.Keys.Up();
+        await rig.Until(() => !rig.Conductor.Busy && rig.Conductor.Recent.All.Count == 1);
+        Assert.Equal("tell Mia I am on my way. And open my calendar", rig.Conductor.Recent.All.Single().Request);
+    }
+
+    [Fact]
+    public async Task Words_that_take_too_long_give_way_to_the_key()
+    {
+        using var rig = new Rig();
+        rig.Ears.Slow = new();
+        rig.Keys.Down(); rig.Keys.Up();
+        await rig.Until(() => rig.Ears.Calls.Contains("stop"), stepMs: 0);
+        rig.Keys.Down();
+        await rig.Until(() => rig.Ears.Calls.SequenceEqual(["start", "stop", "cancel", "start"]), stepMs: 20);
+        rig.Ears.Slow = null;
+        rig.Ears.Words = "volume forty";
+        rig.Keys.Up();
+        await rig.Until(() => rig.Pc.Steps.Count == 1 && !rig.Conductor.Busy);
+    }
+
+    [Fact]
+    public async Task A_key_that_only_twitches_after_the_words_loses_nothing()
+    {
+        using var rig = new Rig();
+        var words = rig.Ears.Slow = new();
+        rig.Keys.Down(); rig.Keys.Up();
+        rig.Keys.Down(); rig.Keys.Tap();
+        words.SetResult("volume forty");
+        await rig.Until(() => rig.Pc.Steps.Count == 1 && !rig.Conductor.Busy);
+        Assert.Single(rig.Ears.Calls, "start");
+    }
+
+    [Fact]
     public async Task A_tap_at_that_very_moment_does_not_start_another_take()
     {
         using var rig = new Rig();

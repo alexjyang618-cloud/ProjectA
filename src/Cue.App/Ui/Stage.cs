@@ -222,6 +222,9 @@ public sealed class Stage : IStage, IAsker, IDisposable
         Wake();
     }
 
+    /// <summary>It had its time: it must not come back when the typed box is put away.</summary>
+    private void Forget() { latest = new(); Clear(); }
+
     private void Clear()
     {
         Visible = kept = false;
@@ -278,12 +281,12 @@ public sealed class Stage : IStage, IAsker, IDisposable
             else if (speaking) left = Math.Max(left, Math.Min(total, 3));
             else left -= dt;
             view.Share = Math.Clamp(left / total, 0, 1);
-            if (left <= 0) { Clear(); Left?.Invoke(); }
+            if (left <= 0) { Forget(); Left?.Invoke(); }
         }
         else if (typing is null && shown.Mode is not Mode.Hidden && Stopwatch.GetElapsedTime(changedAt, now) > Forgotten)
         {
             Log.Info("stage", $"nothing new for {Forgotten.TotalMinutes} minutes in {shown.Mode}, going dark");
-            Clear(); Left?.Invoke();
+            Forget(); Left?.Invoke();
         }
 
         if (noteLeft > 0 && !nearNote)
@@ -482,7 +485,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
     private sealed class Hands(Stage stage) : IActHands
     {
         public void Answer(bool yes) => stage.question?.End(yes ? Yes : null);
-        public void Close() { stage.Clear(); stage.Closed?.Invoke(); }
+        public void Close() { stage.Forget(); stage.Closed?.Invoke(); }
         public void Copy(Show show) => ClipboardText.Put(show.Card.Trim().Length > 0 ? show.Card.Trim() : show.Line, show.Card.Trim().Length > 0);
     }
 

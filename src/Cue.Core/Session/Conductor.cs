@@ -13,6 +13,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
     internal const string NoEars = "I cannot hear you yet. Type it instead.";
     /// <summary>A key that was never seen going up (a locked screen, an elevated window) must not listen forever.</summary>
     private static readonly TimeSpan LongestHold = TimeSpan.FromMinutes(2), LongestTap = TimeSpan.FromMinutes(2), NoWordsYet = TimeSpan.FromSeconds(20), NoReply = TimeSpan.FromSeconds(7);
+    /// <summary>The key is down again: this long the words from before may still come. Longer, and the owner talks to a microphone that is off.</summary>
+    private static readonly TimeSpan NearlyThere = TimeSpan.FromMilliseconds(300);
     private static readonly TimeSpan LastWords = TimeSpan.FromSeconds(10), LongestQuestion = TimeSpan.FromMinutes(10);
 
     private readonly IKeys keys; private readonly IEars ears; private readonly IEyes eyes; private readonly IBrain brain; private readonly ITierPolicy policy;
@@ -52,6 +54,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
         public bool Finishing;
         /// <summary>The talk key went down once more while hands-free.</summary>
         public bool Again;
+        /// <summary>The key is held again already: once these words have come, listen on.</summary>
+        public bool Next;
         /// <summary>Cue opened the microphone, after a question, and not the owner.</summary>
         public bool ByCue;
         /// <summary>The owner used the mouse or keyboard meanwhile.</summary>
@@ -192,17 +196,26 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         // While hands-free: a tap will mean "cancel", a hold "I am done when I let go". Which one is not known yet.
         if (listen is { HandsFree: true, Finishing: false } l) { l.Again = true; return; }
+        // What was said just now is nearly understood. It must not depend on a tenth of a second whether it is lost.
+        if (listen is { Finishing: true, Next: false } last)
+        {
+            last.Next = true;
+            last.Cap = time.CreateTimer(_ => box.Post(() => { if (listen == last && last.Next) StartListening(); }), null, NearlyThere, Timeout.InfiniteTimeSpan);
+            return;
+        }
         StartListening();
     });
 
     private void OnTalkUp() => box.Post(() =>
     {
-        if (listen is { Finishing: false } l && (!l.HandsFree || l.Again)) FinishListening(l);
+        if (listen is { Finishing: true } over) { over.Next = false; return; }
+        if (listen is { } l && (!l.HandsFree || l.Again)) FinishListening(l);
     });
 
     private void OnTapped() => box.Post(() =>
     {
-        if (listen is not { Finishing: false } l) return;
+        if (listen is { Finishing: true } over) { over.Next = false; return; }
+        if (listen is not { } l) return;
         if (l.HandsFree || l.Again)
         {
             if (!l.Again) return;
@@ -243,7 +256,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
 
     private void OnAborted() => box.Post(() =>
     {
-        if (listen is not { Finishing: false } l) return;
+        if (listen is { Finishing: true } over) { over.Next = false; return; }
+        if (listen is not { } l) return;
         if (l.HandsFree) { l.Again = false; return; }
         // The talk key was part of a shortcut. For a request that is clicking and typing, that is the owner taking over.
         DropListening();
@@ -406,16 +420,23 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private void OnFinished(string words) => box.Post(() =>
     {
         if (listen is not { HandsFree: true, Finishing: false } l) return;
+        // The silence was over just when the owner pressed the key to go on.
+        l.Next = l.Again;
         GotWords(l, words);
-        // The silence was over just when the owner pressed the key to go on: what they say now is added. A tap adds nothing.
-        if (!l.Again || listen is not null) return;
-        StartListening();
-        if (listen is { } more) more.Again = true;
     });
 
     private void GotWords(Listen l, string words)
     {
         if (listen != l) return;
+        Take(l, words);
+        // The key is down again: what the owner says now is added. A tap adds nothing.
+        if (!l.Next || listen is not null) return;
+        StartListening();
+        if (listen is { } more) more.Again = true;
+    }
+
+    private void Take(Listen l, string words)
+    {
         listen = null;
         l.Cap?.Dispose();
         // Not a word because the microphone is muted: saying so is better than going away as if nothing had been said.
