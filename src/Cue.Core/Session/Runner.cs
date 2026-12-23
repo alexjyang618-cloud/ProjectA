@@ -508,7 +508,8 @@ internal sealed class Runner(Tools tools, IRunHost host)
             Doing(aimed, on);
             // "Open Spotify" and on with one's work: there is nothing left to stop, so a click elsewhere is no taking over.
             var hands = Effects.Hands(aimed);
-            var owns = run.Acting || (hands && !instantly);
+            // Nor when windows of a scene come up one by one: a click into the first of them must not throw the scene away.
+            var owns = run.Acting || (hands && !instantly && aimed is not (Step.Curtain or Step.Scene));
             host.Acting(run, true, owns);
             var target = aimed switch { Step.Click c => on.Find(c.N), Step.Type { N: { } n } => on.Find(n), _ => null };
             var before = now;
@@ -524,11 +525,14 @@ internal sealed class Runner(Tools tools, IRunHost host)
 
             if (hands) { moved = true; approved = null; }
             run.Know(result.Fact.Length > 0 ? result.Fact : Words.Did(aimed, on));
-            if (aimed is Step.Timer or Step.Remind or Step.Remember or Step.Forget) run.Did(Spoken.Upper(result.Fact));
+            // "Opened the scene "Thesis", but Notion is not installed": the owner must hear the second half too.
+            var but = aimed is Step.Scene or Step.Curtain ? result.Fact.IndexOf(", but ", StringComparison.Ordinal) : -1;
+            if (aimed is Step.Timer or Step.Remind or Step.Remember or Step.Forget or Step.Scene { Act: SceneAct.Save or SceneAct.Wrap } || but > 0) run.Did(Spoken.Upper(result.Fact));
             else if (aimed is not (Step.Stage or Step.Put)) run.Did(Words.Did(aimed, on));
             if (result.Data is { } data) results.Add((Words.Did(aimed, on), data, false));
             Note(aimed, effect, before);
-            if (aimed is Step.Curtain { Text: { Length: > 0 } text }) Spoke(text); else host.Changed(run);
+            // Claude wrote its line before it was known what opens.
+            if (aimed is Step.Curtain { Text: { Length: > 0 } text }) Spoke(but > 0 ? text.TrimEnd('.', '!', ' ') + result.Fact[but..] + "." : text); else host.Changed(run);
             return aimed.NeedsTurn ? Flow.Again : Flow.Next;
         }
 
@@ -719,10 +723,11 @@ internal sealed class Runner(Tools tools, IRunHost host)
                     var name = x.Name.Length > 0 ? x.Name : x.Act == SceneAct.Wrap ? scenes.Current ?? "" : "";
                     return x.Act switch
                     {
-                        SceneAct.List => new StepResult(true, "listed the scenes", scenes.Names.Count == 0 ? "there are no saved scenes" : string.Join("\n", scenes.Names)),
+                        SceneAct.List => new StepResult(true, "listed the scenes", scenes.Names.Count == 0 ? "there are no saved scenes" : scenes.RecallAll() is { Length: > 0 } notes ? notes : string.Join("\n", scenes.Names)),
                         SceneAct.Open => await LimitedAsync(ct => scenes.OpenAsync(name, ct), limit).ConfigureAwait(false),
                         SceneAct.Save => await LimitedAsync(ct => scenes.SaveAsync(name, ct), limit).ConfigureAwait(false),
-                        SceneAct.Wrap => await LimitedAsync(ct => scenes.WrapAsync(name, ct), limit).ConfigureAwait(false),
+                        // Asked and answered with yes by now.
+                        SceneAct.Wrap => await LimitedAsync(ct => scenes.WrapAsync(name, Language.Safety.MeansClose(run.OwnersWords), ct), limit).ConfigureAwait(false),
                         _ => await LimitedAsync(ct => scenes.DeleteAsync(name, ct), limit).ConfigureAwait(false),
                     };
                 default: return StepResult.Miss("that is not a scene step");

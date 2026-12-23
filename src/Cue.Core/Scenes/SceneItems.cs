@@ -86,8 +86,10 @@ public static class SceneItems
     public static SceneItem Enrich(SceneItem seen, SceneItem before)
     {
         if (seen.Place is null) seen = seen with { Place = before.Place, Slot = before.Slot };
-        if (seen.Kind is PutKind.Url && before.Kind is PutKind.Url && seen.Tabs.Count == 0 && before.Tabs.Count > 0)
-            return seen with { Tabs = [.. before.Tabs.Prepend(before.What).Where(t => !Addresses.Same(t, seen.What))] };
+        if (seen.Profile.Length == 0) seen = seen with { Profile = before.Profile };
+        // Only as many as are really there: tabs that the owner closed stay closed.
+        if (seen.MoreTabs > 0 && seen.Kind == PutKind.Url && before.Kind == PutKind.Url)
+            return seen with { Tabs = [.. seen.Tabs, .. before.Tabs.Prepend(before.What).Where(t => !seen.Tabs.Prepend(seen.What).Any(o => Addresses.Same(o, t))).Take(seen.MoreTabs)], MoreTabs = 0 };
         return seen;
     }
 
@@ -99,6 +101,19 @@ public static class SceneItems
         seen.Kind != PutKind.App ? null
         : scene.FirstOrDefault(s => s.Kind == PutKind.File && s.Exe.Length > 0 && s.Exe.Equals(seen.Exe, StringComparison.OrdinalIgnoreCase) && Titles.Shows(seen.Title, s.What)) is { } f
             ? f with { Place = seen.Place, Monitor = seen.Monitor, Minimized = seen.Minimized } : null;
+
+    /// <summary>
+    /// The scene's part behind a browser window that could not be read, or that shows a page of the browser itself such as its
+    /// settings. Losing all its tabs from the scene would be worse than bringing back the ones from the last time.
+    /// </summary>
+    /// <param name="missing">Parts of the scene that no other window shows.</param>
+    public static SceneItem? Unread(SceneItem seen, IReadOnlyList<SceneItem> missing)
+    {
+        if (seen.Kind != PutKind.App || !Titles.Browsers.TryGetValue(seen.Exe, out var browser) || seen.What != browser || Titles.IsBlankPage(seen.Title)) return null;
+        var pages = missing.Where(m => m.Kind != PutKind.App && m.Kind != PutKind.File && m.Exe.Equals(seen.Exe, StringComparison.OrdinalIgnoreCase)).ToList();
+        var page = pages.FirstOrDefault(p => p.Title.Length > 0 && Titles.Page(seen.Title).StartsWith(Titles.Page(p.Title), StringComparison.OrdinalIgnoreCase)) ?? (pages.Count == 1 ? pages[0] : null);
+        return page is null ? null : page with { Place = seen.Place ?? page.Place, Monitor = seen.Monitor, Minimized = seen.Minimized };
+    }
 
     /// <summary>Short and for people: "Chapter 2.docx", "1040 instructions", "Slack".</summary>
     public static string Name(SceneItem i)

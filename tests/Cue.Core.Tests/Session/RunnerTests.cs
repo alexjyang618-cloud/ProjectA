@@ -743,6 +743,66 @@ public class RunnerTests
     }
 
     [Fact]
+    public async Task A_click_into_the_first_window_does_not_throw_the_scene_away()
+    {
+        using var rig = new Rig();
+        rig.Scenes.Hold = new();
+        rig.Brain.Then(new Step.Stage("Laptops"), new Step.Put(Slot.Left, PutKind.App, "Notion"), new Step.Curtain("Everything is up."));
+        var asked = rig.Ask("set me up for laptop shopping");
+        await rig.Until(() => rig.Scenes.Calls.Contains("curtain Everything is up."));
+        rig.Keys.Touch();
+        await Task.Delay(50);
+        rig.Scenes.Hold.SetResult();
+        await asked;
+        Assert.Equal("Everything is up.", rig.Stage.Now.Line);
+        Assert.DoesNotContain("abandon", rig.Scenes.Calls);
+    }
+
+    [Fact]
+    public async Task What_a_scene_could_not_open_is_said()
+    {
+        using var rig = new Rig();
+        rig.Scenes.But = ", but Notion is not installed on this PC";
+        await rig.Ask("open my thesis scene");
+        Assert.Equal("Open Thesis, but Notion is not installed on this PC", rig.Stage.Now.Line);
+        rig.Brain.Then(new Step.Stage("Laptops"), new Step.Put(Slot.Left, PutKind.App, "Notion"), new Step.Curtain("Everything is up."));
+        await rig.Ask("set me up for laptop shopping");
+        Assert.Equal("Everything is up, but Notion is not installed on this PC.", rig.Stage.Now.Line);
+    }
+
+    [Fact]
+    public async Task Close_a_scene_closes_it_after_a_yes()
+    {
+        using var rig = new Rig();
+        rig.Safety.Rule = (step, seen, request) => new Cue.Core.Language.Safety().Check(step, seen, null, request, new Settings());
+        rig.Stage.Yes.SetResult(true);
+        await rig.Ask("close my thesis scene");
+        Assert.Equal("Wrap up “Thesis” and close its windows?", rig.Stage.Questions.Single());
+        Assert.Equal("close Thesis", rig.Scenes.Calls.Single());
+        rig.Scenes.Current = "Thesis";
+        await rig.Ask("that's a wrap");
+        Assert.Equal("wrap Thesis", rig.Scenes.Calls.Last());
+        Assert.Single(rig.Stage.Questions);
+    }
+
+    [Fact]
+    public async Task Where_the_owner_left_off_is_answered_without_claude()
+    {
+        using var rig = new Rig();
+        rig.Scenes.Notes["Thesis"] = "You were working on Chapter 2.docx. Last here yesterday.";
+        await rig.Ask("what was I doing in my thesis?");
+        Assert.Equal("You were working on Chapter 2.docx. Last here yesterday.", rig.Stage.Now.Line);
+        await rig.Ask("which scenes do I have?");
+        Assert.Equal("You have Thesis and Deep work.", rig.Stage.Now.Line);
+        Assert.Equal("**Thesis**: You were working on Chapter 2.docx. Last here yesterday.", rig.Stage.Now.Card);
+        Assert.Empty(rig.Prompt.Turns);
+        // Claude gets the notes too, for questions the table does not know.
+        rig.Brain.Then(new Step.Scene(SceneAct.List)).Then(new Step.Done());
+        await rig.Ask("which of my scenes had the spreadsheet");
+        Assert.Contains("Chapter 2.docx", rig.Prompt.Turns[1].Results.Single().Data);
+    }
+
+    [Fact]
     public async Task The_log_never_holds_words()
     {
         var log = new System.Collections.Concurrent.ConcurrentQueue<string>();
