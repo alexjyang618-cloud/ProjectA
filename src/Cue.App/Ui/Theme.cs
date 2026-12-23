@@ -188,8 +188,10 @@ internal static class Theme
                     File.WriteAllBytes(part, bytes);
                     File.Move(part, file, true);
                 }
-                _ = new GlyphTypeface(new Uri(file));   // throws when the file is not a font
             }
+            // Throws when a file is not a font. Only now that all are there: to look at one, WPF reads its whole folder, and Windows
+            // remembers what was in it.
+            foreach (var (name, _) in fonts) _ = new GlyphTypeface(new Uri(Path.Combine(folder, name)));
             var here = new Uri(folder + Path.DirectorySeparatorChar);
             return (new(here, $"./#Cue Inter, ./#Cue Inter Ext, {text}"), new(here, $"./#Cue Inter Display, ./#Cue Inter Display Ext, {display}"));
         }

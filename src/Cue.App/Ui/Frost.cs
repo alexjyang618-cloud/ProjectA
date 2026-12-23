@@ -27,7 +27,7 @@ internal sealed class Frost : IDisposable
     private Thread? worker;
     private RECT want;
     private double scale = 1;
-    private bool on, gone;
+    private bool on, gone, owed;        // owed: the next picture is handed over even if it looks like the last one
 
     public Frost(Dispatcher ui) => this.ui = ui;
 
@@ -44,6 +44,7 @@ internal sealed class Frost : IDisposable
         lock (gate)
         {
             if (gone || on && Same(place, want) && scale == this.scale) return;
+            owed |= !on;
             (want, this.scale, on) = (place, scale, true);
             worker ??= Begin();
         }
@@ -85,6 +86,7 @@ internal sealed class Frost : IDisposable
                 if (gone) return;
                 (place, units) = (want, scale);
                 if (!on) place = default;
+                else if (owed) { camera.Forget(); owed = false; }
             }
             if (place.Width <= 0) { camera.Forget(); same = failed = 0; wake.WaitOne(); continue; }
             var began = Environment.TickCount64;
@@ -126,6 +128,8 @@ internal sealed class Frost : IDisposable
         private nint dc, bitmap, before, bits;
         private int wide, high;
         private int[] small = [], swap = [], last = [];
+        private bool known;             // there is a last picture, and it was of the place below
+        private RECT was;
         private byte[] pixels = [];
 
         /// <summary>The place with some of what is around it, since a blur brings in the neighbours. Null when the screen cannot be read.</summary>
@@ -150,14 +154,15 @@ internal sealed class Frost : IDisposable
             if (!ok) return null;
 
             var n = w * h * 3;
-            if (small.Length != n) (small, swap, last, pixels) = (new int[n], new int[n], new int[n], new byte[w * h * 4]);
+            if (small.Length != n) (small, swap, last, pixels, known) = (new int[n], new int[n], new int[n], new byte[w * h * 4], false);
             Shrink((byte*)bits, w, h, cell);
             // Three box blurs in a row are as good as a Gaussian one.
             var radius = Math.Max(1, (int)Math.Round((Math.Sqrt(4 * Math.Pow(Blur * scale / cell, 2) + 1) - 1) / 2));
             for (var i = 0; i < 3; i++) { Along(small, swap, w, h, 3, w * 3, radius); Along(swap, small, h, w, w * 3, 3, radius); }
 
-            var differs = false;
-            for (var i = 0; i < n; i++) if (Math.Abs(small[i] - last[i]) > 256) { differs = true; break; }
+            var differs = !known || !Same(r, was);
+            (known, was) = (true, r);
+            for (var i = 0; i < n && !differs; i++) if (Math.Abs(small[i] - last[i]) > 256) { differs = true; break; }
             if (differs) small.CopyTo(last, 0);
             for (int i = 0, o = 0; i < n; i += 3, o += 4)
             {
@@ -224,7 +229,7 @@ internal sealed class Frost : IDisposable
         }
 
         /// <summary>Nothing of the screen is kept while the overlay is away.</summary>
-        public void Forget() { Free(); (small, swap, last, pixels) = ([], [], [], []); }
+        public void Forget() { Free(); (small, swap, last, pixels, known) = ([], [], [], [], false); }
 
         private void Free()
         {

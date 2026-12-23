@@ -63,9 +63,22 @@ internal sealed class GlassBox : Canvas
         if (front is not { } f) return;
         var (act, pad) = (f.Act, f.Act.Pad);
         act.MaxHeight = Math.Max(60, roomTall - pad.Top - pad.Bottom);
+        Stale(act);
         f.Size = act.Want(Math.Min(act.Most, roomWide) - pad.Left - pad.Right);
         (width.Target, height.Target, round.Target) = (f.Size.Width + pad.Left + pad.Right, Math.Ceiling(f.Size.Height) + pad.Top + pad.Bottom, act.Corner);
         if (now) Settle();
+    }
+
+    /// <summary>
+    /// Asked for its size, an element gives the last one unless it knows that something changed, and it hears of a change deep inside
+    /// only with the next frame. This tells it now.
+    /// </summary>
+    private static bool Stale(DependencyObject e)
+    {
+        var stale = e is UIElement { IsMeasureValid: false };
+        for (var i = VisualTreeHelper.GetChildrenCount(e) - 1; i >= 0; i--) stale |= Stale(VisualTreeHelper.GetChild(e, i));
+        if (stale && e is UIElement u) u.InvalidateMeasure();
+        return stale;
     }
 
     /// <summary>At its last size at once, with only the newest act.</summary>

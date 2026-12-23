@@ -64,7 +64,8 @@ public sealed class Keys : IKeys, IDisposable
     }
 
     private volatile Sign? stop;
-    private bool stopping;      // the press on the sign was kept from the app below, so its release is too
+    private int owed;           // the press on the sign was kept from the app below, so this release is too: a message, or 0
+    private bool refused;       // Windows gave no mouse hook: said once
     private Sign? spent;        // where that was, and when: the second half of a double click must not go through either
     private long spentAt = long.MinValue / 2;
     private const int DoubleClickMs = 500;
@@ -169,8 +170,8 @@ public sealed class Keys : IKeys, IDisposable
                 {
                     case WM_TIMER: Tick(); break;
                     case WM_RELOAD: Configure(); break;
-                    case WM_LOCKED: watch.Reset(signals); stopping = false; break;
-                    case WM_RENEW: watch.Reset(signals); stopping = false; Install(); break;
+                    case WM_LOCKED: watch.Reset(signals); owed = 0; break;
+                    case WM_RENEW: watch.Reset(signals); owed = 0; Install(); break;
                     case WM_RECORD: watch.Record(msg.WParam != 0); break;
                     case WM_HOTKEY: OnHotkey((int)msg.WParam); break;
                     default: break;      // WM_SETTLE: only what is below
@@ -264,8 +265,13 @@ public sealed class Keys : IKeys, IDisposable
     /// </summary>
     private void Settle()
     {
-        var want = acting || watch.Holding || stop is not null || stopping || Environment.TickCount64 - spentAt < DoubleClickMs;
-        if (want && mouse == 0) mouse = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, GetModuleHandleW(null), 0);
+        var want = acting || watch.Holding || stop is not null || owed != 0 || Environment.TickCount64 - spentAt < DoubleClickMs;
+        if (want && mouse == 0)
+        {
+            mouse = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, GetModuleHandleW(null), 0);
+            if (mouse == 0 && !refused) Log.Info("keys", $"no mouse hook, error {Marshal.GetLastWin32Error()}");
+            refused = mouse == 0;
+        }
         else if (!want && mouse != 0) { UnhookWindowsHookEx(mouse); mouse = 0; }
         SetPace();
         Raise();
@@ -331,8 +337,8 @@ public sealed class Keys : IKeys, IDisposable
                 var m = (MSLLHOOKSTRUCT*)lParam;
                 if ((int)wParam is WM_LBUTTONUP or WM_RBUTTONUP)
                 {
-                    if (!stopping || m->ExtraInfo == OwnInput) return CallNextHookEx(mouse, code, wParam, lParam);
-                    stopping = false;
+                    if (owed != (int)wParam || m->ExtraInfo == OwnInput) return CallNextHookEx(mouse, code, wParam, lParam);
+                    owed = 0;
                     Send(WM_SETTLE);
                     return 1;
                 }
@@ -340,14 +346,16 @@ public sealed class Keys : IKeys, IDisposable
                 if ((int)wParam is WM_LBUTTONDOWN or WM_RBUTTONDOWN && m->ExtraInfo != OwnInput)
                 {
                     var now = Environment.TickCount64;
+                    var release = (int)wParam == WM_LBUTTONDOWN ? WM_LBUTTONUP : WM_RBUTTONUP;
+                    if (owed == release) owed = 0;          // it goes down again: that release was lost, at a prompt of Windows for example
                     if (stop is { } sign && sign.Has(m->Pt))
                     {
-                        (stopping, spent, spentAt) = (true, sign, now);
+                        (owed, spent, spentAt) = (release, sign, now);
                         signals.Add(KeySignal.Escape);
                         Raise();
                         return 1;
                     }
-                    if (now - spentAt < DoubleClickMs && spent?.Has(m->Pt) == true) { stopping = true; return 1; }
+                    if (now - spentAt < DoubleClickMs && spent?.Has(m->Pt) == true) { owed = release; return 1; }
                 }
                 // A click on Cue's own windows (Yes, No, the settings) is not a takeover.
                 if (m->ExtraInfo != OwnInput && Pid(GetAncestor(WindowFromPoint(m->Pt), GA_ROOT)) != Environment.ProcessId)

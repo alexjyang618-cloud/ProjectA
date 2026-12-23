@@ -18,7 +18,7 @@ words. Both are gone when the work is done. The drawings that this was built fro
 | Typing, pressing keys | White dots stand as three lines of text and are typed again | "Typing into “Message”" |
 | Opening, moving, settings | A ring of light runs down | "Opening Spotify" |
 | Running a command | A spinning top | "Running a command" |
-| A scene opens or is put away | Eight spiral arms; the ring around the orb fills | "Opening chapter3.docx" |
+| A scene opens or is put away | Eight spiral arms; while it opens, the ring around the orb fills | "Setting up Thesis", the parts under the pointer |
 | Claude is slow, or Cue waits for a page | It turns, stops and springs back | "Claude is slow to answer. Still waiting" |
 | A question | A comet goes round; the ring is the time that is left | A card with Yes and No |
 | An answer | It rests and blinks; the ring is the time that is left | The answer, or a card |
@@ -107,7 +107,7 @@ The orb and the text are two things. Each moves by itself.
 | A new state | The dots travel for about half a second. The pill finds its new width in 0.3 s; new words rise 9 units into place |
 | Pill to card and back | The box grows from the pill; what is in it comes in 0.26 s |
 | Steps so far | Point at the pill while Cue works, and it opens to show them |
-| A scene | A veil over the screen, the name for a moment, gone. A click or Esc ends it at once |
+| A scene | A veil over the screen, the name for a moment, gone. A click or Esc ends it, in 0.3 s |
 
 Every movement can turn round halfway and keeps its speed. With reduced motion (Cue's own setting, or Windows') nothing travels: things
 appear and leave at once, and the orb holds still but still shows its state, the time and your voice.

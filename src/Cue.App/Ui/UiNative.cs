@@ -59,9 +59,6 @@ internal static class UiNative
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern nint GetWindowLongPtr(nint hwnd, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
-    [DllImport("user32.dll")] public static extern nint BeginDeferWindowPos(int count);
-    [DllImport("user32.dll")] public static extern nint DeferWindowPos(nint batch, nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
-    [DllImport("user32.dll")] public static extern bool EndDeferWindowPos(nint batch);
     [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(nint hwnd, uint affinity);
     [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(nint hwnd, uint key, byte alpha, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern ushort RegisterClassExW(ref WNDCLASSEXW c);
@@ -151,14 +148,6 @@ internal static class UiNative
 
     private static void Tap((ushort Key, uint Flags)[] keys) =>
         SendInput((uint)keys.Length, [.. keys.Select(k => new INPUT { type = 1, u = new() { ki = new() { wVk = k.Key, dwFlags = k.Flags, dwExtraInfo = Input.Hands.Tag } } })], Marshal.SizeOf<INPUT>());
-
-    /// <summary>A dark title bar in the colour of the window, and the round corners of Windows 11. Older Windows ignores what it does not know.</summary>
-    public static void DarkTitle(nint hwnd, uint captionBgr)
-    {
-        int on = 1, colour = (int)captionBgr;
-        if (DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int)) != 0) DwmSetWindowAttribute(hwnd, 19, ref on, sizeof(int));
-        DwmSetWindowAttribute(hwnd, 35, ref colour, sizeof(int));
-    }
 }
 
 /// <summary>One monitor in physical pixels: the whole of it, the part without the taskbar, and its scale.</summary>

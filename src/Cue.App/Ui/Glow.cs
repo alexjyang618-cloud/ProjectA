@@ -24,6 +24,7 @@ internal sealed class Glow(Dispatcher ui) : IDisposable
     private double share;               // 0 dark, 1 there; the way there is eased
     private bool on, seen, still, drawing, failed;
     private byte shown;
+    private nint above;                 // the overlay: the light stays behind it
 
     /// <summary>It can be seen, or is about to be.</summary>
     public bool Up => on || seen;
@@ -31,8 +32,10 @@ internal sealed class Glow(Dispatcher ui) : IDisposable
     public event Action? Began;
 
     /// <summary>It comes up on this screen, as soon as its pictures are there.</summary>
-    public void Come(Area screen, bool calm)
+    /// <param name="under">The window that it stays behind.</param>
+    public void Come(Area screen, bool calm, nint under)
     {
+        above = under;
         if (failed || Theme.Now.HighContrast) return;
         if (seen && !Same(screen, where)) Hide();
         (on, where, still) = (true, screen, calm);
@@ -40,8 +43,8 @@ internal sealed class Glow(Dispatcher ui) : IDisposable
         if (drawn is { } d && Same(d, screen)) Show(); else Prepare(screen);
     }
 
-    /// <summary>Above whatever came up since.</summary>
-    public void Raise() { if (seen) foreach (var e in edges) SetWindowPos(e, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+    /// <summary>Right behind the overlay, above whatever came up since.</summary>
+    public void Raise() { if (seen) foreach (var e in edges) SetWindowPos(e, above != 0 ? above : HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
 
     public void Go(bool calm)
     {
@@ -53,7 +56,7 @@ internal sealed class Glow(Dispatcher ui) : IDisposable
     public void Prepare(Area screen)
     {
         if (failed || drawing || drawn is { } d && Same(d, screen) || !Windows()) return;
-        drawing = true;
+        (drawing, drawn) = (true, null);
         Task.Run(() =>
         {
             var ok = false;
@@ -71,8 +74,9 @@ internal sealed class Glow(Dispatcher ui) : IDisposable
 
     private void Show()
     {
-        foreach (var e in edges) { UiNative.Hide(e, Stage.HideFromCapture); ShowWindow(e, SW_SHOWNA); SetWindowPos(e, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+        foreach (var e in edges) { UiNative.Hide(e, Stage.HideFromCapture); ShowWindow(e, SW_SHOWNA); }
         seen = true;
+        Raise();
         if (still) { share = 1; Fade(); }
         Began?.Invoke();
     }

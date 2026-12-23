@@ -31,6 +31,8 @@ public sealed record Show
     public Tier? Tier { get; init; }
     /// <summary>The request still runs, so this stays until something newer comes: an answer whose longer half is being written has no time limit yet.</summary>
     public bool More { get; init; }
+    /// <summary>When the end of something will be hidden, counted from now, or zero. So the ring around the orb shows the time that is really left.</summary>
+    public TimeSpan Stay { get; init; }
 }
 
 /// <summary>The scene title card, over the whole screen for a moment while windows glide into place.</summary>

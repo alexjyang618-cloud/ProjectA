@@ -423,6 +423,67 @@ public static class UiChecks
         return (wrong.Count == 0, wrong.Count == 0 ? $"the orb is there after {orbAt:0} ms and goes {orbOver:0.0} too far, the text after {textAt:0} ms and {textOver:0.0}; gone in 0.4 s" : string.Join("; ", wrong));
     }
 
+    /// <summary>What comes after something else looks as if it had come alone: nothing of the one before is left in its size, its colour or the orb.</summary>
+    public static async Task<(bool Ok, string Note)> OneThingAfterAnother(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        Stage.HideFromCapture = false;
+        var wrong = new List<string>();
+        using var stage = new Stage(Dispatcher.CurrentDispatcher, () => new Settings { Sounds = false });
+        var view = stage.View;
+        // A message in the middle of the rehearsal: nothing of the rehearsal may stay on the screen.
+        for (var i = 0; i < 400 && view.Act is null; i++) await Task.Delay(5);
+        stage.Toast("Pasta", "Your timer is done.");
+        await Task.Delay(700);
+        if (view.Up || !view.NoteUp || view.Opacity != 1 || view.Look is not OrbLook.Rest) wrong.Add($"after the rehearsal: text {view.Up}, message {view.NoteUp}, the orb {view.Look}");
+
+        // The owner talks while the message hangs there, and it comes to nothing.
+        stage.Render(new() { Mode = Mode.Listening });
+        await Task.Delay(500);
+        stage.Render(new());
+        await Task.Delay(500);
+        if (view.Look is not OrbLook.Rest || !view.NoteUp) wrong.Add($"the orb goes on with {view.Look} over a message");
+
+        const string wish = "find the cheapest flight to Lisbon in the second week of March and put it into my calendar";
+        stage.Render(new() { Mode = Mode.Thinking, Heard = wish });
+        await Task.Delay(500);
+        var high = view.Panel.Height;
+        stage.Render(new() { Mode = Mode.Acting, Heard = wish, Line = "Opening Spotify", Doing = Doing.Working });
+        await Task.Delay(700);
+        if (high < 50 || view.Panel.Height != 36) wrong.Add($"the pill was {high:0} high for two lines and is {view.Panel.Height:0} for one");
+
+        // The same error twice, as with a dead microphone.
+        for (var i = 0; i < 2; i++) { stage.Render(new() { Mode = Mode.Error, Line = "No microphone is connected." }); await Task.Delay(300); }
+        if (!view.Orb.Trouble) wrong.Add("the second time, the error is not red");
+        stage.Render(new() { Mode = Mode.Listening });
+        await Task.Delay(300);
+        if (view.Orb.Trouble) wrong.Add("the orb is still red while it listens");
+
+        // A long thing to approve: the buttons and the hint are whole, and below them is the edge of the card.
+        var command = string.Join("\n", Enumerable.Range(1, 60).Select(i => $"Move-Item \"D:\\Photos\\IMG_{i:0000}.jpg\" \"D:\\Photos\\2025\\\""));
+        var yes = stage.ConfirmAsync("Run this script?", command, default);
+        await Task.Delay(900);
+        Screen(System.IO.Path.Combine(outDir, "live-long-question.png"));
+        double Foot(FrameworkElement e) => e.TransformToAncestor(view).TransformBounds(new(0, 0, e.ActualWidth, e.ActualHeight)).Bottom;
+        var button = Inside<Button>(view).First(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Yes");
+        if (Math.Abs(view.Panel.Bottom - Foot(button) - view.Act!.Pad.Bottom) > 1.5) wrong.Add($"the buttons end {view.Panel.Bottom - Foot(button):0} above the edge of the card, not {view.Act.Pad.Bottom:0}");
+        if (!Inside<TextBlock>(view).Any(t => t.Text.StartsWith("Scroll to", StringComparison.Ordinal) && t.IsVisible)) wrong.Add("nothing says that there is more to read");
+        Press(stage, "No");
+        await yes;
+
+        // A timer rings under a card that is as high as the screen.
+        var card = string.Join("\n\n", Enumerable.Range(1, 60).Select(i => $"Paragraph {i} of a long answer that fills the card from top to bottom."));
+        stage.Render(new() { Mode = Mode.Answer, Line = "Here is all of it.", Card = card });
+        await Task.Delay(700);
+        stage.Toast("Call mom", "You asked me to remind you.");
+        await Task.Delay(900);
+        Screen(System.IO.Path.Combine(outDir, "live-message-under-card.png"));
+        if (view.Note.Bottom > view.ActualHeight || view.Note.Top < view.Panel.Bottom) wrong.Add($"the message is at {view.Note.Top:0} to {view.Note.Bottom:0} of {view.ActualHeight:0}, under a card that ends at {view.Panel.Bottom:0}");
+        stage.Render(new());
+        await Task.Delay(300);
+        return (wrong.Count == 0, wrong.Count == 0 ? "sizes, colours and the orb belong to what is there" : string.Join("; ", wrong));
+    }
+
     /// <summary>Under the pointer the pill opens to the steps so far; a click there still belongs to the app below; and the stop button's place is told.</summary>
     public static async Task<(bool Ok, string Note)> StepsUnderThePointer(string outDir)
     {
@@ -443,6 +504,22 @@ public static class UiChecks
         var scale = VisualTreeHelper.GetDpi(stage.View).DpiScaleX;
         if (stop.Item3 - stop.Item1 < 20 * scale || stop.Item2 < me.Top + closed.Top * scale - 6 || stop.Item4 > me.Top + closed.Bottom * scale + 6) wrong.Add($"the stop button is said to be at {stop}");
         if (closed.Height != 36) wrong.Add($"the pill is {closed.Height} high");
+        // Reaching for the stop button: the pill must not open and carry it away. And where it was a moment ago still counts.
+        // On a busy machine it takes longer to come down. The owner aims at what stands still.
+        for (int i = 0, still = 0; i < 100 && still < 8; i++) { var last = stop; await Task.Delay(60); still = stop == last ? still + 1 : 0; }
+        int aimX = (stop.Item1 + stop.Item3) / 2, aimY = (stop.Item2 + stop.Item4) / 2;
+        for (var i = 8; i >= 0; i--) { Point(aimX + i * 9, aimY + i * 12); await Task.Delay(16); }
+        await Task.Delay(400);
+        bool Hits() => aimX >= stop.Item1 && aimX < stop.Item3 && aimY >= stop.Item2 && aimY < stop.Item4;
+        if (stage.View.Panel.Height != 36 || !Hits()) wrong.Add($"the stop button moved away from the pointer that came for it at {aimX}, {aimY}: it is at {stop}, the pill at {stage.View.Panel}, before {closed}");
+        stage.Render(new() { Mode = Mode.Acting, Line = "Pressing play in the window of the player", Trail = trail, Doing = Doing.Clicking });
+        await Task.Delay(200);
+        if (!Hits()) wrong.Add("a new step took the stop button away in the moment of the click");
+        await Task.Delay(600);
+        if (Hits()) wrong.Add("the old place of the stop button still counts after a second");
+        Point(5, 700);
+        stage.Render(new() { Mode = Mode.Acting, Line = "Pressing play", Trail = trail, Doing = Doing.Clicking });
+        await Task.Delay(700);
         Point(me.Left + (closed.Left + 30) * scale, me.Top + (closed.Top + 18) * scale);
         await Task.Delay(700);
         Screen(System.IO.Path.Combine(outDir, "live-steps.png"));
@@ -451,7 +528,7 @@ public static class UiChecks
         if ((UiNative.GetWindowLongPtr(stage.Handle, UiNative.GWL_EXSTYLE) & (nint)UiNative.WS_EX_TRANSPARENT) == 0) wrong.Add("open, it catches the clicks of Cue");
         stage.Render(new() { Mode = Mode.Acting, Line = "Turning it down", Trail = [.. trail, "Pressed play"], Doing = Doing.Working });
         await Task.Delay(400);
-        if (!Inside<TextBlock>(stage.View).Any(t => t.Text == "Pressed play")) wrong.Add("a new step does not show in the open pill");
+        if (!Inside<TextBlock>(stage.View).Any(t => t.Text == "Pressed play") || Math.Abs(stage.View.Panel.Height - open.Height - 24) > 1) wrong.Add($"a new step does not show in the open pill, which is now {stage.View.Panel.Height:0} high");
         Point(5, 700);
         await Task.Delay(700);
         if (stage.View.Panel.Height != 36) wrong.Add("it did not close");
@@ -572,6 +649,18 @@ public static class UiChecks
                 await Task.Delay(700);
                 var third = Redness(stage.Behind.Picture);
                 if (third - second < 40) wrong.Add($"the glass does not follow what is behind it ({second:0} to {third:0})");
+                // Away for a moment only, and nothing behind it changed: it is glass again all the same. Also over black.
+                stage.Render(new());
+                for (var i = 0; i < 60 && stage.Behind.Picture is not null; i++) await Task.Delay(20);
+                stage.Render(new() { Mode = Mode.Listening });
+                await Task.Delay(500);
+                if (stage.Behind.Picture is null) wrong.Add("the glass is plain after it was away for a moment");
+                stage.Render(new());
+                ground.Children.Clear(); ground.Background = Brushes.Black;
+                await Task.Delay(1200);
+                stage.Render(new() { Mode = Mode.Listening });
+                await Task.Delay(500);
+                if (stage.Behind.Picture is null) wrong.Add("the glass is plain over a black screen");
                 follows = $"the glass follows the screen ({second:0} to {third:0}) and Cue is in no screenshot";
             }
             else if (stage.Behind.Picture is null) wrong.Add("there is no picture for the glass");
@@ -1682,6 +1771,7 @@ public static class UiChecks
     /// <summary>What a window shows, drawn at any scale.</summary>
     private static void Window(string path, Window window, double scale)
     {
+        foreach (var orb in Inside<Orb>(window)) orb.Sharpness = scale;
         window.UpdateLayout();
         var content = (FrameworkElement)window.Content;
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth * scale), (int)Math.Ceiling(content.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
@@ -1692,6 +1782,7 @@ public static class UiChecks
     /// <summary>The whole page behind the scroll bar.</summary>
     private static void Long(string path, Window window, double scale)
     {
+        foreach (var orb in Inside<Orb>(window)) orb.Sharpness = scale;
         window.UpdateLayout();
         var page = (FrameworkElement)Inside<ScrollViewer>(window).First(s => s.Content is Grid).Content;
         var ground = new DrawingVisual();

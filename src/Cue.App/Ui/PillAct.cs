@@ -23,8 +23,10 @@ internal sealed class PillAct : Act
     private readonly Button stop;
     private readonly StackPanel tools;
     private Show show;
+    private readonly Tail lines = new(Lines * Line) { VerticalAlignment = VerticalAlignment.Top };
     private double risen = 1, gone = 1;
-    private bool near;
+    private string step = "";       // the last thing that was done, for the time in which Cue only thinks
+    private bool near, over;        // the pointer is here; the line is about something that is over
 
     /// <summary>How the key works, under "Listening" the first times.</summary>
     public string Hint { get; set; } = "";
@@ -50,9 +52,13 @@ internal sealed class PillAct : Act
         more.Margin = new(0, 2, 0, 0);
         foreach (var e in new FrameworkElement[] { more, steps, words, before }) e.HorizontalAlignment = HorizontalAlignment.Left;
         before.Opacity = 0;
-        var room = new Grid { Children = { new Tail(Lines * Line) { Child = before, VerticalAlignment = VerticalAlignment.Top }, new Tail(Lines * Line) { Child = words, VerticalAlignment = VerticalAlignment.Top } } };
+        lines.Child = words;
+        // The old text lies on a canvas: it may be higher than the new one, and must not hold the pill open.
+        var room = new Grid { Children = { new Canvas { Children = { new Tail(Lines * Line) { Child = before } } }, lines } };
         Children.Add(new StackPanel { Children = { room, more, steps } });
         Fill(show, false);
+        // A screen reader hears of a text only once it is on the screen.
+        Loaded += (_, _) => Announce(words);
     }
 
     private static TextBlock Fresh() => new()
@@ -86,13 +92,15 @@ internal sealed class PillAct : Act
         var was = show;
         show = next;
         var working = next.Mode is Mode.Thinking or Mode.Acting;
+        // Between two rounds Cue thinks again: the last step stays, a little softer, so the text does not flicker back and forth.
+        over = next.Mode is Mode.Thinking && next.Doing is Doing.Nothing && next.Trail.Count > 0;
+        if (next.Doing is not (Doing.Nothing or Doing.Slow) && next.Line.Length > 0) step = next.Line;
         var (text, soft) = next.Mode switch
         {
             Mode.Listening => next.Heard.Length > 0 ? (next.Heard, false) : ("Listening", true),
             Mode.Answer or Mode.Asking => (next.Line.Trim().Length > 0 ? next.Line.Trim() : "Done.", false),
-            _ when next.Line.Length > 0 => (next.Line, false),
-            // Between two rounds the last step stays, a little softer, so the text does not flicker back and forth.
-            _ when next.Trail.Count > 0 && move && was.Mode is Mode.Thinking or Mode.Acting && words.Text.Length > 0 => (words.Text, true),
+            _ when next.Line.Length > 0 => (next.Line, over),
+            _ when next.Trail.Count > 0 => (step.Length > 0 ? step : next.Trail[^1], true),
             Mode.Thinking when next.Trail.Count == 0 && next.Heard.Length > 0 => (next.Heard, true),
             Mode.Thinking => ("One moment", true),
             _ => ("Working on it", true),
@@ -113,10 +121,13 @@ internal sealed class PillAct : Act
             if (next.Mode is not Mode.Listening) Announce(words);
         }
         words.Foreground = ink;
+        // Live words push the oldest lines out. Anything else is to be read, so it gets more room.
+        lines.Most = Line * (next.Mode is Mode.Listening ? Lines : 2 * Lines);
         AutomationProperties.SetName(words, next.Mode is Mode.Listening && next.Heard.Length == 0 ? "Cue is listening" : text);
         if (next.Mode is Mode.Listening && (!move || was.Mode is not Mode.Listening)) Announce(words);
 
-        more.Text = next.Mode is Mode.Listening ? Hint : next.Mode is Mode.Thinking && next.Line.Length == 0 && next.Trail.Count == 0
+        // Cue asked something in its answer and listens for the reply: the question stays in sight.
+        more.Text = next.Mode is Mode.Listening ? next.Heard.Length == 0 && next.Line.Length > 0 ? next.Line : Hint : next.Mode is Mode.Thinking && next.Line.Length == 0 && next.Trail.Count == 0
             ? next.Tier switch { Tier.Smart => "The stronger model is on it. This takes a little longer.", Tier.Deep => "The strongest model is on it. This takes longer.", _ => "" } : "";
         more.Visibility = more.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         stop.Visibility = working ? Visibility.Visible : Visibility.Collapsed;
@@ -136,7 +147,7 @@ internal sealed class PillAct : Act
     {
         tools.Visibility = near && show.Mode is Mode.Answer ? Visibility.Visible : Visibility.Collapsed;
         // The step under way is the line itself; the trail holds what came before it.
-        IReadOnlyList<string> past = near && show.Mode is Mode.Thinking or Mode.Acting ? [.. (show.Trail.Count > 0 && show.Trail[^1] == show.Line ? show.Trail.SkipLast(1) : show.Trail).TakeLast(Steps).Reverse()] : [];
+        IReadOnlyList<string> past = near && show.Mode is Mode.Thinking or Mode.Acting ? [.. (over || show.Trail.Count > 0 && show.Trail[^1] == show.Line ? show.Trail.SkipLast(1) : show.Trail).TakeLast(Steps).Reverse()] : [];
         if (!near) past = [];
         steps.Visibility = past.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (steps.Tag is IReadOnlyList<string> shown && shown.SequenceEqual(past)) return;
@@ -186,6 +197,7 @@ internal sealed class PillAct : Act
         // First the old line goes, then the new one comes: two texts on top of each other cannot be read.
         if (gone > 0.55) risen = calm ? 1 : Math.Min(1, risen + dt / In);
         before.Opacity = 1 - gone;
+        if (gone >= 1) before.Text = "";
         words.Opacity = Ease.Out(risen);
         ((TranslateTransform)words.RenderTransform).Y = Rise * (1 - Ease.Out(risen));
         return true;

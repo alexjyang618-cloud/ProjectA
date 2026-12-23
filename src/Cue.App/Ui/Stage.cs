@@ -60,10 +60,13 @@ public sealed class Stage : IStage, IAsker, IDisposable
     private long levelAt;
     private long changedAt;                 // when the stage last got something new
     private double left, total;             // seconds the thing on the stage still has; total is 0 when it stays
+    private double early;                   // the conductor takes it away this long before that
     private double noteLeft;
     private (string Title, string Text) note;
     private bool near, nearNote, pointed;   // the pointer is on an answer or a question; on a message; on the text, whatever it is
     private UiNative.RECT stopAt;
+    private readonly Queue<(long At, Rect Place)> stops = new();
+    private bool rehearsing;
     private bool kept;                      // it should have gone, but the pointer is on it
     private long dismissedAt;
     private UiNative.POINT pointer;
@@ -126,8 +129,9 @@ public sealed class Stage : IStage, IAsker, IDisposable
     {
         Wanted?.Invoke(card);
         title.Open(card, Area.OfFront(), Calm);
+        // The orb and its text stay above the veil, and the glow right behind them.
+        if (window.IsVisible) window.Appear(window.Where ?? Area.OfFront());
         glow.Raise();
-        if (window.IsVisible) window.Appear(window.Where ?? Area.OfFront());     // the orb and its text stay above the veil
         Wake();
     });
 
@@ -193,7 +197,9 @@ public sealed class Stage : IStage, IAsker, IDisposable
 
     // ---- what is on the stage ----
 
-    private bool Calm => settings().ReducedMotion || !SystemParameters.ClientAreaAnimation;
+    private bool Calm => settings().ReducedMotion || !(Moves ?? SystemParameters.ClientAreaAnimation);
+    /// <summary>For the checks: as on a PC with animations on. The servers they run on have them off.</summary>
+    internal static bool? Moves { get; set; }
 
     private void Take(Show show)
     {
@@ -222,21 +228,27 @@ public sealed class Stage : IStage, IAsker, IDisposable
         changedAt = Stopwatch.GetTimestamp();
         kept = false;
         if (show.Mode is Mode.Hidden) { Clear(); return; }
+        Rehearsed();
         if (show.Mode is Mode.Listening && was is not Mode.Listening) listens++;
         var view = window.View;
         view.Calm = Calm;
         var hint = listens <= 3 ? FirstTimes : "";
         var same = view.Up && view.Act?.Takes(show) == true;
         // A new answer gets its whole time. The same one again (only the trail changed) does not start over.
-        var again = same && was == show.Mode && before.Line == show.Line && before.Card == show.Card && before.More == show.More;
-        if (!again || total <= 0) (left, total) = Time(show) is > 0 and var t ? (t, t) : (0, 0);
+        var read = same && was == show.Mode && before.Line == show.Line && before.Card == show.Card;
+        // An error that comes again is news: the owner has just tried again.
+        if (!read || before.More != show.More || total <= 0 || show.Mode is Mode.Error)
+        {
+            (left, total) = Time(show) is > 0 and var t ? (t, t) : (0, 0);
+            early = show.Stay > TimeSpan.Zero ? Math.Max(0, total - show.Stay.TotalSeconds) : 0;
+        }
         // A pointer that happens to be there has not asked for anything on what is new.
-        if (!same || Working(before) != Working(show) || show.Mode is Mode.Answer && !again) { Unpoint(); onText.Rest(); }
+        if (!same || Working(before) != Working(show) || show.Mode is Mode.Answer && !read) { Unpoint(); onText.Rest(); }
         if (same)
         {
             if (view.Act is PillAct pill) pill.Hint = hint;
             view.Act!.Update(show);
-            view.Shine(StageActs.Look(show));
+            view.Shine(StageActs.Look(show), show.Mode is Mode.Error);
             view.Renew();
         }
         else view.Enter(StageActs.For(show, view, hands, hint), StageActs.Look(show), show.Mode is Mode.Error);
@@ -260,7 +272,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
     {
         window.View.Share = question is { } q ? q.Left / q.Limit
             : typing is not null || !window.View.Up ? null
-            : total > 0 && shown.Mode is Mode.Answer ? Math.Clamp(left / total, 0, 1)
+            : total > 0 && shown.Mode is Mode.Answer ? Math.Clamp((left - early) / Math.Max(0.1, total - early), 0, 1)
             : shown.Mode is Mode.Acting ? shown.Progress : null;
     }
 
@@ -282,11 +294,31 @@ public sealed class Stage : IStage, IAsker, IDisposable
     /// <summary>What lies around the overlay and follows what it shows: the glow on the screen's border, and the place of the stop button.</summary>
     private void Around()
     {
-        if (Busy && window.Where is { } screen) glow.Come(screen, Calm); else if (glow.Up) glow.Go(Calm);
-        var at = Busy ? window.OnScreen(window.View.Stop is { IsEmpty: false } sign ? Rect.Inflate(sign, 4, 4) : Rect.Empty) : default;
+        if (Busy && window.Where is { } screen) glow.Come(screen, Calm, window.Handle); else if (glow.Up) glow.Go(Calm);
+        var at = window.OnScreen(StopSign());
         if (at.Left == stopAt.Left && at.Top == stopAt.Top && at.Right == stopAt.Right && at.Bottom == stopAt.Bottom) return;
         stopAt = at;
         StopAt?.Invoke(at.Left, at.Top, at.Right, at.Bottom);
+    }
+
+    /// <summary>
+    /// Where a click means stop. The pill gets wider with a new step and under the pointer, and its button moves with its end: whoever
+    /// aims at it clicks where it was a moment ago. So the places of the last moments count too.
+    /// </summary>
+    private Rect StopSign()
+    {
+        if (!Busy) { stops.Clear(); return Rect.Empty; }
+        var now = Stopwatch.GetTimestamp();
+        while (stops.Count > 0 && Stopwatch.GetElapsedTime(stops.Peek().At, now).TotalSeconds > 0.45) stops.Dequeue();
+        var here = window.View.Stop;
+        if (!here.IsEmpty) stops.Enqueue((now, here));
+        var all = Rect.Empty;
+        foreach (var (_, place) in stops) all.Union(place);
+        if (all.IsEmpty) return all;
+        all.Inflate(4, 4);
+        // On its way in it is still above the edge of the screen: there may be another one.
+        all.Intersect(new Rect(0, 0, window.View.ActualWidth, window.View.ActualHeight));
+        return all;
     }
 
     // ---- the glass ----
@@ -324,7 +356,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
     {
         Visible = kept = false;
         shown = new();
-        (left, total) = (0, 0);
+        (left, total, early) = (0, 0, 0);
         Unpoint();
         window.View.Leave();
         Around();
@@ -365,6 +397,8 @@ public sealed class Stage : IStage, IAsker, IDisposable
         bool Meant(Pointed at) => !mine && at.Came && Stopwatch.GetElapsedTime(movedAt, now).TotalSeconds < 60;
         var live = view.Act is { Live: true };
         onPanel &= view.Up && (live || Busy) && Meant(onText);
+        // Whoever reaches for the stop button has not asked for the steps, and must not have it move away under the pointer.
+        if (!pointed && p.X >= stopAt.Left && p.X < stopAt.Right && p.Y >= stopAt.Top && p.Y < stopAt.Bottom) onPanel = false;
         if (onPanel != pointed) { pointed = onPanel; view.Act?.Near(pointed); }
         near = pointed && live;
         // While Cue acts, its own clicks may land where the text or a message is: they belong to the app below. The stop button
@@ -380,7 +414,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         else if (typing is null && total > 0)
         {
             var speaking = Stopwatch.GetElapsedTime(Volatile.Read(ref levelAt), now).TotalSeconds < 0.6 && Volatile.Read(ref level) > 0.01;
-            if (near) total = left = Math.Max(left, Math.Min(total, 4));      // reading it: the ring is full again and waits
+            if (near) (total, left, early) = (Math.Max(left, Math.Min(total, 4)), Math.Max(left, Math.Min(total, 4)), 0);      // reading it: the ring is full again and waits
             else if (speaking) left = Math.Max(left, Math.Min(total, 3));
             else left -= dt;
             if (left <= 0) { Forget(); Left?.Invoke(); }
@@ -410,6 +444,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
     private void NextToast()
     {
         if (!toasts.TryDequeue(out var t)) { noteLeft = 0; window.View.Unsay(); Wake(); return; }
+        Rehearsed();
         note = t;
         noteLeft = toasts.Count > 0 ? 3.5 : Math.Clamp(4 + (t.Title.Length + t.Text.Length) / 14.0, 6, 15);
         window.View.Calm = Calm;
@@ -461,12 +496,13 @@ public sealed class Stage : IStage, IAsker, IDisposable
     {
         if (q.Answer.IsCompleted) return;
         if (typing is not null) CloseBox(true);
+        Rehearsed();
         question = q;
         kept = false;
         onText.Rest();
         var view = window.View;
         view.Calm = Calm;
-        (left, total) = (0, 0);
+        (left, total, early) = (0, 0, 0);
         var fresh = !view.Up;
         // The request's own words help to see what the question is about.
         var show = q.Show with { Heard = latest.Heard.Length > 0 ? latest.Heard : shown.Heard };
@@ -528,13 +564,14 @@ public sealed class Stage : IStage, IAsker, IDisposable
 
     private void StartTyping(Func<string, TypeAct> make, string text)
     {
+        Rehearsed();
         var fresh = !window.View.Up;
         before = Below();
         hadFocus = false;
         box = make;
         typing = make(text);
         kept = false;
-        (left, total) = (0, 0);
+        (left, total, early) = (0, 0, 0);
         Unpoint();
         window.View.Enter(typing, question is null ? OrbLook.Rest : OrbLook.Waiting);
         Ring();
@@ -670,26 +707,31 @@ public sealed class Stage : IStage, IAsker, IDisposable
             act.Measure(new(400, 600));
             act.Arrange(new(0, 0, 400, 600));
         }
+        rehearsing = true;
         view.Opacity = 0;
         view.Enter(StageActs.For(new() { Mode = Mode.Listening }, view, null, FirstTimes), OrbLook.Listening);
         window.Appear(Area.OfFront());
         _ = window.Pointer();
         Wake();
-        // Two frames later it is over. A real Render in between simply takes the stage (Reveal gives it its opacity).
+        // Two frames later it is over, or as soon as something real comes.
         var over = new DispatcherTimer(DispatcherPriority.Input, ui) { Interval = TimeSpan.FromMilliseconds(80) };
-        over.Tick += (_, _) => Try("rehearsal", () =>
-        {
-            over.Stop();
-            if (gone || view.Opacity > 0) return;
-            view.Calm = true;
-            view.Leave();
-            view.Step(0.01);
-            window.Hide();
-            frost.Rest();
-            view.Show(null, Rect.Empty);
-            view.Opacity = 1;
-        });
+        over.Tick += (_, _) => Try("rehearsal", () => { over.Stop(); Rehearsed(); });
         over.Start();
+    }
+
+    /// <summary>Clears the rehearsal away, if it is still on.</summary>
+    private void Rehearsed()
+    {
+        if (!rehearsing || gone) return;
+        rehearsing = false;
+        var view = window.View;
+        view.Calm = true;
+        view.Leave();
+        view.Step(0.01);
+        window.Hide();
+        frost.Rest();
+        view.Show(null, Rect.Empty);
+        view.Opacity = 1;
     }
 
     /// <summary>Other colours, while something may be up: each thing is made again as it was. What is being typed stays.</summary>

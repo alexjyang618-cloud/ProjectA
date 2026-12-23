@@ -27,6 +27,7 @@ internal sealed class StageView : Canvas
     private readonly Drop orbDrop = new(-112, 0.66, 0.255, 0.34), textDrop = new(-160, 0.70, 0.27, 0.33), noteDrop = new(-160, 0.70, 0.27, 0.33);
     private Glide notePlace = new(Under, 0.085);
     private double unlit;
+    private bool noted;                      // a message has its place under the text
     private ImageSource? frost;
     private Rect frosted;
 
@@ -37,13 +38,13 @@ internal sealed class StageView : Canvas
         Background = null;                       // nothing drawn means the pointer goes through
         foreach (var e in new UIElement[] { note, text, collar, orb }) Children.Add(e);
         AutomationProperties.SetName(this, "Cue");
-        SizeChanged += (_, _) => { Refit(false); Place(); };
+        SizeChanged += (_, _) => { Refit(Calm, Calm); Place(); Moved?.Invoke(); };
         text.Resized += OnResized;
         note.Resized += OnResized;
         Place();
     }
 
-    private void OnResized() { Refit(Calm); Place(); Moved?.Invoke(); }
+    private void OnResized() { Refit(Calm, Calm); Place(); Moved?.Invoke(); }
 
     /// <summary>New colours. The act has to be made again by whoever made it.</summary>
     public void Redress()
@@ -117,8 +118,8 @@ internal sealed class StageView : Canvas
         var fresh = textDrop.Away;
         text.Enter(act, fresh || Calm);
         Shine(look, trouble);
-        Refit(fresh || Calm);
-        if (fresh) textDrop.Up = Hidden(Under, text);
+        Refit(fresh || Calm, Calm);
+        if (fresh) { textDrop.Up = Hidden(Under, text); textDrop.Jump(false); }
         if (Calm) { orbDrop.Jump(true); textDrop.Jump(true); }
         else { orbDrop.Come(); textDrop.Come(TextLate); }
         Lay();
@@ -126,7 +127,7 @@ internal sealed class StageView : Canvas
     }
 
     /// <summary>The act changed its own content.</summary>
-    public void Renew() { Refit(Calm); Lay(); Place(); }
+    public void Renew() { Refit(Calm, Calm); Lay(); Place(); }
 
     public void Shine(OrbLook look, bool trouble = false) => (orb.Look, orb.Trouble) = (look, trouble);
 
@@ -137,6 +138,8 @@ internal sealed class StageView : Canvas
     {
         textDrop.Up = Hidden(Under, text);
         if (Calm) textDrop.Jump(false); else textDrop.Go();
+        // A message may still hang there. The orb over it has nothing to do any more.
+        if (NoteUp) { Shine(OrbLook.Rest); Share = null; }
         Lift();
         Lay();
         Place();
@@ -154,10 +157,11 @@ internal sealed class StageView : Canvas
     {
         var fresh = noteDrop.Away;
         note.Enter(new NoteAct(title, body, close), fresh || Calm);
-        if (!Up) { Shine(OrbLook.Slow); Share = null; }
+        if (!Up) { Shine(OrbLook.Rest); Share = null; }
+        noted = true;
+        Refit(Calm, fresh || Calm);
         Lay();
-        Refit(fresh || Calm);
-        if (fresh) { notePlace.Jump(notePlace.Target); noteDrop.Up = Hidden(notePlace.Target, note); }
+        if (fresh) { notePlace.Jump(notePlace.Target); noteDrop.Up = Hidden(notePlace.Target, note); noteDrop.Jump(false); }
         if (Calm) { orbDrop.Jump(true); noteDrop.Jump(true); }
         else { orbDrop.Come(); noteDrop.Come(Up ? 0 : TextLate); }
         Place();
@@ -167,6 +171,8 @@ internal sealed class StageView : Canvas
     {
         noteDrop.Up = Hidden(notePlace.Value, note);
         if (Calm) noteDrop.Jump(false); else noteDrop.Go();
+        noted = false;
+        Refit(Calm, Calm);
         Lift();
         Place();
     }
@@ -177,11 +183,12 @@ internal sealed class StageView : Canvas
     /// <summary>The message hangs under the text, or moves up when that goes.</summary>
     private void Lay() { notePlace.Target = Up ? Under + text.Tall + Between : Under; if (Calm) notePlace.Jump(notePlace.Target); }
 
-    private void Refit(bool now)
+    /// <summary>The message is short and has to be seen, so a long card makes room for it: cards can be scrolled.</summary>
+    private void Refit(bool textNow, bool noteNow)
     {
         var tall = Tall - Under - Glass.Shade;
-        text.Fit(Room - 24, tall, now);
-        note.Fit(Room - 24, tall, now);
+        note.Fit(Room - 24, tall, noteNow);
+        text.Fit(Room - 24, noted ? Math.Max(120, tall - note.Tall - Between) : tall, textNow);
     }
 
     /// <summary>
@@ -219,7 +226,7 @@ internal sealed class StageView : Canvas
     public void Settle(double seconds, double level = 0, double? sharp = null)
     {
         foreach (var d in new[] { orbDrop, textDrop, noteDrop }) d.Jump(d.Here);
-        Refit(true);
+        Refit(true, true);
         text.Settle(); note.Settle();
         Lay();
         notePlace.Jump(notePlace.Target);

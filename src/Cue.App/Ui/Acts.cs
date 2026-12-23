@@ -112,6 +112,8 @@ internal abstract class Act : DockPanel
 /// <summary>A child that may be taller than its room keeps its end in sight: live words push the oldest lines out at the top.</summary>
 internal sealed class Tail(double most) : Decorator
 {
+    public double Most { get => most; set { if (most == value) return; most = value; InvalidateMeasure(); } }
+
     protected override Size MeasureOverride(Size room)
     {
         if (Child is null) return default;
@@ -197,7 +199,7 @@ internal sealed class AnswerAct : Act
             var say = Words(line, 15, 23, FontWeights.Normal);
             Loaded += (_, _) => Announce(say);
             Down(new Even { Child = say });
-            // They are there for a screen reader all the time, and open for the eye when the pointer comes.
+            // They open when the pointer comes. Without one there is Esc, and "copy that".
             tools.Margin = new(0, 12, 0, 0);
             tools.Visibility = Visibility.Collapsed;
             Down(tools);
@@ -231,7 +233,8 @@ internal sealed class AnswerAct : Act
         if (card) return base.Want(room);
         Width = double.NaN;
         Measure(new(room, double.PositiveInfinity));
-        return base.Want(Math.Max(Math.Min(room, 240), Math.Ceiling(DesiredSize.Width)));
+        // Sizes come back rounded to whole pixels: without the one more, the longest line may not fit.
+        return base.Want(Math.Clamp(Math.Ceiling(DesiredSize.Width) + 1, Math.Min(room, 240), room));
     }
 
     /// <summary>One line, short enough for the pill.</summary>
@@ -248,11 +251,13 @@ internal sealed class AnswerAct : Act
 
     internal static async void Copied(Button b)
     {
+        if (b.Tag is "copied") return;      // clicked twice: the tick must not become the sign to go back to
+        b.Tag = "copied";
         var before = b.Content;
         b.Content = Signs.Draw(Signs.Check, 16, Now.Accent, 1.8);
         AutomationProperties.SetName(b, "Copied");
         await Task.Delay(1300);
-        b.Content = before;
+        (b.Content, b.Tag) = (before, null);
         AutomationProperties.SetName(b, "Copy the answer");
     }
 }
@@ -262,6 +267,8 @@ internal sealed class ConfirmAct : Act
 {
     private readonly string what, detail;
     private readonly bool prose;
+    private readonly TextBlock scrolls = Small("Scroll to read all of it.");
+    private ScrollViewer? exact;
     public override double Most => detail.Length > 600 ? 520 : detail.Length > 0 && !prose ? 440 : 400;
     public override bool Live => true;
 
@@ -293,7 +300,7 @@ internal sealed class ConfirmAct : Act
         SetDock(row, Dock.Bottom);
         Children.Add(row);
 
-        if (detail.Length > 0) Children.Add(Exact(shown, prose));
+        if (detail.Length > 0) Children.Add(Exact(shown));
         else LastChildFill = false;
     }
 
@@ -330,21 +337,31 @@ internal sealed class ConfirmAct : Act
     }
 
     /// <summary>The exact text in a field of its own. Commands and addresses in the mono face, a message as it will read.</summary>
-    private static DockPanel Exact(string shown, bool prose)
+    private DockPanel Exact(string shown)
     {
         var text = Words(shown, prose ? 14 : 12.5, prose ? 21 : 19, FontWeights.Normal);
         if (!prose) text.FontFamily = Theme.Mono;
         text.Margin = new(0, 0, 14, 0);
         AutomationProperties.SetName(text, "Exactly this: " + shown);
-        var scroll = Scroller(text);
-        var box = new Border { Background = Now.Field, BorderBrush = Now.Edge, BorderThickness = new(Now.HighContrast ? 1 : 0), CornerRadius = new(12), Padding = new(14, 12, 4, 12), Child = scroll };
-        var more = Small("Scroll to read all of it.");
-        more.Margin = new(2, 6, 0, 0);
-        more.Visibility = Visibility.Collapsed;
-        scroll.ScrollChanged += (_, _) => more.Visibility = scroll.ScrollableHeight > 2 ? Visibility.Visible : Visibility.Collapsed;
-        scroll.MaxHeight = 360;         // less where the screen is lower
-        SetDock(more, Dock.Bottom);
-        return new() { Margin = new(0, 14, 0, 0), Children = { more, box } };
+        exact = Scroller(text);
+        var box = new Border { Background = Now.Field, BorderBrush = Now.Edge, BorderThickness = new(Now.HighContrast ? 1 : 0), CornerRadius = new(12), Padding = new(14, 12, 4, 12), Child = exact };
+        scrolls.Margin = new(2, 6, 0, 0);
+        scrolls.Visibility = Visibility.Collapsed;
+        exact.MaxHeight = 360;          // less where the screen is lower
+        SetDock(scrolls, Dock.Bottom);
+        return new() { Margin = new(0, 14, 0, 0), Children = { scrolls, box } };
+    }
+
+    /// <summary>The hint to scroll takes room too, so whether it is needed is found out before the glass gets its size.</summary>
+    public override Size Want(double room)
+    {
+        var size = base.Want(room);
+        if (exact?.Content is not UIElement text) return size;
+        var needed = text.DesiredSize.Height > exact.DesiredSize.Height + 2 ? Visibility.Visible : Visibility.Collapsed;
+        if (needed == scrolls.Visibility) return size;
+        scrolls.Visibility = needed;
+        InvalidateMeasure();
+        return base.Want(room);
     }
 
     /// <summary>

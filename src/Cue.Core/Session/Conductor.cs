@@ -31,6 +31,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private Active? active;
     private Glance? typed;
     /// <summary>The end of a request that finished while the owner was talking.</summary>
+    private Show? staging;          // how far the scene is that the request sets up
     private Show? parked;
     /// <summary>How the newest request ended.</summary>
     private Show? newest;
@@ -169,7 +170,12 @@ public sealed partial class Conductor : IRunHost, IDisposable
     });
 
     /// <summary>How far a scene is, from the part that sets it up. While the owner talks or is asked something, the stage is theirs.</summary>
-    public void Progress(Show show) => box.Post(() => { if (listen is null && active is { Question: null }) Render(show); });
+    public void Progress(Show show) => box.Post(() =>
+    {
+        if (active is not { } a) return;
+        if (show.Progress is not null) staging = show;
+        if (listen is null && a.Question is null) Render(show);
+    });
 
     /// <summary>The stage went dark by itself. When nothing new came for minutes, what runs is given up: nobody can see it any more.</summary>
     public void WentDark() { if (Busy) Cancel(); else box.Post(() => resting = null); }
@@ -534,6 +540,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         var run = new Run(++count, words, speak == "always" || (speak == "tapped" && handsFree), handsFree);
         if (unfinished is not null) run.Continue(unfinished);
         var a = active = new Active(run);
+        staging = null;
         if (glance is null) { glance = new Glance(eyes, time); glance.Start(again: false); }
         Render(run.Show());
         if (Began is { } began) _ = Task.Run(() => began(words));
@@ -663,11 +670,19 @@ public sealed partial class Conductor : IRunHost, IDisposable
 
     // ---- showing ---------------------------------------------------------------------------------------------------
 
-    private static Show Current(Active a) => a.Question is { } q
+    private Show Current(Active a) => a.Question is { } q
         ? a.Run.Show() with { Mode = Mode.Asking, Line = q.What, Detail = q.Detail, YesNo = q.YesNo }
-        : a.Run.Show() with { More = true };
+        : Staged(a.Run.Show() with { More = true });
 
-    private void ShowListening(Listen l) => Render(new Show { Mode = l.Finishing ? Mode.Thinking : Mode.Listening, Heard = l.Heard, Line = active?.Question?.What ?? l.About });
+    /// <summary>
+    /// While a scene is set up, two sides report: the run says what Claude asks for, the scene how far it is. Together they are one
+    /// picture, or the line and the ring would go back and forth.
+    /// </summary>
+    private Show Staged(Show show) => staging is not { } s || show.Doing is not Doing.Scene || show.Mode is not Mode.Acting ? show
+        : show with { Line = show.Line.StartsWith("Setting up", StringComparison.Ordinal) ? s.Line : show.Line, Progress = s.Progress, Trail = s.Trail };
+
+    /// <summary>Once words were heard they are what the owner sees, also in the moment before they are final.</summary>
+    private void ShowListening(Listen l) => Render(new Show { Mode = l.Finishing ? Mode.Thinking : Mode.Listening, Heard = l.Heard, Line = l.Heard.Length > 0 ? "" : active?.Question?.What ?? l.About });
 
     private void Render(Show show)
     {
@@ -680,13 +695,13 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private void Rest(Show show, bool answer = false)
     {
         if (closed) return;
-        Render(show);
-        if (answer || show.Card.Length > 0) resting = show;
         var reading = TimeSpan.FromMilliseconds(show.Line.Length * 75);
         var stay = show.Card.Length > 0 ? TimeSpan.FromMinutes(3)
             : show.Mode == Mode.Error ? TimeSpan.FromSeconds(8) + reading
             : answer ? TimeSpan.FromSeconds(3) + reading
             : TimeSpan.FromMilliseconds(1200) + reading / 2;
+        Render(show with { Stay = stay });
+        if (answer || show.Card.Length > 0) resting = show;
         ITimer? mine = null;
         mine = hide = time.CreateTimer(_ => box.Post(() => { if (hide is not null && hide == mine) Hide(); }), null, stay, Timeout.InfiniteTimeSpan);
     }
