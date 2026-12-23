@@ -86,6 +86,11 @@ public class ShellRulesTests
         Assert.Equal("Force spotify.exe to close? Unsaved work in it is lost.", What("taskkill /f /im spotify.exe"));
         Assert.Equal("Install VideoLAN.VLC?", What("winget install VideoLAN.VLC"));
         Assert.Equal("Run this command? It deletes files.", What("Remove-Item C:\\Users\\me\\Documents\\old.txt"));
+        // The question never names only half of what happens.
+        Assert.Equal("Run this command? It deletes files.", What("shutdown /r /t 60; Remove-Item C:\\Users\\me\\Documents\\a.txt"));
+        Assert.Equal("Run this command? It may change something on this PC.", What("Stop-Process -Name spotify -Force; notepad"));
+        Assert.Equal("Run this command? It may change something on this PC.", What("winget install x -h & notepad"));
+        Assert.Equal("Run this command? It may change something on this PC.", What("Restart-Computer | notepad"));
         Assert.Equal("Run this command? It deletes files.", What("Get-Content a.txt; Remove-Item a.txt"));
         Assert.Equal("Stop-Service x", new Safety().Check(new Step.Run(" Stop-Service x "), ScreenState.None, null, "x", new Settings()).Detail);
     }

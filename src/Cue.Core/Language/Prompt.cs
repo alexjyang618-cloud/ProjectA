@@ -184,7 +184,6 @@ public sealed class Prompt : IPrompt
         if (!a.Box.Empty && !b.Box.Empty && !a.Box.Hits(b.Box)) return false;
         if (a.Box.Empty != b.Box.Empty) return false;
         if (a.Box.Empty && a.Role == b.Role) return false; // no places known: two equal buttons may be two things
-        return la.Equals(lb, StringComparison.OrdinalIgnoreCase)
-            || lb.Length >= 16 && la.StartsWith(lb.TrimEnd('…'), StringComparison.OrdinalIgnoreCase) && b.Role is "link" or "image" or "listitem" && lb.Length >= 16 && la.StartsWith(lb.TrimEnd('…'), StringComparison.OrdinalIgnoreCase);
+        return la.Equals(lb, StringComparison.OrdinalIgnoreCase) || b.Role is "link" or "image" or "listitem" && lb.Length >= 16 && la.StartsWith(lb.TrimEnd('…'), StringComparison.OrdinalIgnoreCase);
     }
 }

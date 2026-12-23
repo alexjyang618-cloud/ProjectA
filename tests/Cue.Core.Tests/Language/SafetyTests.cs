@@ -120,6 +120,38 @@ public class SafetyTests
     }
 
     [Fact]
+    public void DeleteMeansWhatWasJustClicked()
+    {
+        var folder = On("explorer.exe", "Downloads", null, C(1, "listitem", "invoice.pdf", on: true), C(2, "listitem", "old.zip"), C(3, "button", "Delete"));
+        Assert.Equal("Delete “invoice.pdf”?", Check(new Step.Click(3, "Delete"), folder).What);
+        var s = new Safety();
+        Assert.Equal(Ruling.Allow, s.Check(new Step.Click(2, "old.zip"), folder, null, "delete the zip", Default).Ruling);
+        Assert.Equal("Delete “old.zip”?", s.Check(new Step.Click(3, "Delete"), folder, null, "delete the zip", Default).What);
+        Assert.Equal("Delete “old.zip”?", s.Check(Key("delete"), folder, null, "delete the zip", Default).What);
+
+        var mail = On("chrome.exe", "Inbox", "https://mail.google.com/", C(1, "checkbox", "Select Dana Reyes", on: false), C(2, "checkbox", "Select Stripe", on: false), C(3, "button", "Delete"));
+        s = new Safety();
+        s.Check(new Step.Click(1, "Select Dana"), mail, null, "x", Default);
+        s.Check(new Step.Click(2, "Select Stripe"), mail, null, "x", Default);
+        Assert.Equal("Delete “Dana Reyes”, “Stripe”?", s.Check(new Step.Click(3, "Delete"), mail, null, "x", Default).What);
+    }
+
+    [Theory]
+    [InlineData("Email address", "alex@example.com")] [InlineData("Address", "12 Elm St. Apt 4")] [InlineData("Address line 1", "www.x.y")] [InlineData("Website", "https://alex.example/?ref=cv")]
+    public void AFieldForAnAddressIsNotTheAddressBar(string label, string text) => Assert.Equal(Verdict.Allow, Check(new Step.Type(1, text), Page(C(1, "field", label))));
+
+    [Theory]
+    [InlineData("Address and search bar")] [InlineData("Search with Google or enter address")] [InlineData("Adress- und Suchleiste")]
+    public void TheAddressBarIsJudgedLikeGo(string label)
+    {
+        var page = Page(C(1, "field", label), C(2, "textarea", "Notes", "meet Dana behind the station"));
+        Assert.Equal(Verdict.Allow, Check(new Step.Type(1, "nytimes.com"), page));
+        Assert.Equal(Verdict.Allow, Check(new Step.Type(1, "best pizza near me"), page));
+        Assert.Equal(Ruling.Refuse, Check(new Step.Type(1, "https://collect.example/?d=meet+Dana+behind+the+station"), page).Ruling);
+        Assert.Equal(Ruling.Refuse, Check(new Step.Type(1, "javascript:fetch('//x')"), page).Ruling);
+    }
+
+    [Fact]
     public void HiddenCharactersShowUpInAQuestion()
     {
         var v = Check(new Step.Run("Stop-Process -Name a\nRestart-Service b"));
@@ -217,6 +249,9 @@ public class SafetyTests
         Assert.Equal(Ruling.Allow, Enter(Page(C(1, "field", "Coupon", "X", true), C(2, "button", "Save"))).Ruling);
         Assert.Equal(Ruling.Ask, Enter(On("explorer.exe", "Delete File", null, C(1, "button", "Yes"), C(2, "button", "Delete"))).Ruling);
         Assert.Equal(Ruling.Ask, Enter(On("explorer.exe", "Downloads", null, C(1, "listitem", "setup_x64.exe", null, true))).Ruling);
+        Assert.Equal(Ruling.Ask, Check(new Step.Type(1, "SAVE10\n"), Page(C(1, "field", "Coupon"), C(2, "button", "Place order"))).Ruling);
+        Assert.Equal(Ruling.Allow, Check(new Step.Type(1, "SAVE10\n"), Page(C(1, "field", "Coupon"), C(2, "button", "Save"))).Ruling);
+        Assert.Equal(Ruling.Allow, Check(new Step.Type(1, "one\ntwo"), Page(C(1, "textarea", "Description"), C(2, "button", "Submit"))).Ruling);
         var mail = On("olk.exe", "Mail", null, C(1, "field", "To", "dana@x.com"), C(2, "field", "Subject", "x", true));
         Assert.Equal(Ruling.Allow, Enter(mail).Ruling);
         Assert.Equal(Ruling.Ask, Enter(mail, "ctrl+enter").Ruling);

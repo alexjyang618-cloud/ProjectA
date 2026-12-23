@@ -2,7 +2,7 @@ namespace Cue.Core.Language;
 
 /// <summary>
 /// The words of the system prompt. No dates and nothing that changes from day to day: the same text is found in Claude's cache.
-/// Tried out line by line on the quick model with about a hundred requests; a change here needs the same (tests/Cue.Evals).
+/// Tried out on the quick model with more than a hundred requests; a change here needs the same again.
 /// </summary>
 internal static class PromptText
 {

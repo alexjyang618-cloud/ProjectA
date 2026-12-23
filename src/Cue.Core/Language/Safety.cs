@@ -21,6 +21,8 @@ public sealed partial class Safety : ISafety
     /// <summary>The control the keyboard is in after the steps so far. Unknown after a Tab or a click on something else.</summary>
     private int? focus;
     private bool focusLost, copied, replacing;
+    /// <summary>Rows and boxes clicked since the last look: they are what a Delete now means, not what was chosen before.</summary>
+    private readonly List<Control> picked = [];
     /// <summary>Where a shortcut put the keyboard: Ctrl+L in the address bar, the Windows key in Start, F12 in the console.</summary>
     private Place? moved;
     /// <summary>Over: it replaced what the field held.</summary>
@@ -35,7 +37,7 @@ public sealed partial class Safety : ISafety
             if (!same || step is Step.Done || DateTime.UtcNow - at > TimeSpan.FromMinutes(3)) { typed.Clear(); copied = false; last = null; }
             this.request = request;
             at = DateTime.UtcNow;
-            if (!ReferenceEquals(seen, last)) { last = seen; focus = null; focusLost = replacing = false; moved = null; }
+            if (!ReferenceEquals(seen, last)) { last = seen; focus = null; focusLost = replacing = false; moved = null; picked.Clear(); }
             var verdict = Rule(step, seen, picture, settings);
             if (verdict.Ruling == Ruling.Ask && !settings.AskFirst) verdict = Verdict.Allow;
             if (verdict.Ruling != Ruling.Refuse) Remember(step, seen);
@@ -177,7 +179,8 @@ public sealed partial class Safety : ISafety
             return Ask($"Type this into {Site(seen)}? It looks like a password, key or card number.", Clean.Shown(text, 500));
         if (ShellRules.Refuse(text) is { } harm && (place is Place.Unknown or Place.Editor || text.Trim().Split('\n').Length <= 3))
             return place == Place.Unknown ? Refuse(harm, Clean.Shown(text)) : Ask("Type this? It is a command that could do harm when it is run.", Clean.Shown(text));
-        return Verdict.Allow;
+        // In a one-line field a line break is the Enter key.
+        return !block && text.Contains('\n') && target is { Role: not "textarea" } ? Enter("enter", seen, target, place) : Verdict.Allow;
     }
 
     private Verdict Key(Step.Key k, ScreenState seen)
@@ -209,8 +212,8 @@ public sealed partial class Safety : ISafety
 
         if (main == "delete" && (Surface.Explorer(seen) || Surface.Mail(seen) || seen.Exe.StartsWith("photos", StringComparison.OrdinalIgnoreCase) || seen.Exe.StartsWith("microsoft.photos", StringComparison.OrdinalIgnoreCase)) && target is not { IsField: true })
         {
-            var chosen = seen.Controls.Where(c => c.On == true && c.Role is "listitem" or "row" or "treeitem" or "image" && c.On == true).Select(c => Shown(c.Label)).Take(4).ToList();
-            var what = chosen.Count == 0 ? "what is selected" : chosen.Count == 1 ? $"“{chosen[0]}”" : $"{chosen.Count}{(chosen.Count == 4 ? " or more" : "")} things";
+            var chosen = Chosen(seen);
+            var what = chosen.Count == 0 ? "what is selected" : chosen.Count == 1 ? $"“{chosen[0]}”" : $"these {chosen.Count} things";
             return Ask(combo == "shift+delete" ? $"Delete {what} for good?" : $"Delete {what}?", chosen.Count > 1 ? string.Join('\n', chosen) : Title(seen));
         }
         // Gmail's own shortcut for delete.
@@ -264,15 +267,26 @@ public sealed partial class Safety : ISafety
         if (risk == ShellRisk.Refused) return Refuse(why, Clean.Shown(command));
         if (risk == ShellRisk.ReadOnly) return Verdict.Allow;
         foreach (Match link in WebLink().Matches(command)) if (AddressRules.Check(link.Value.TrimEnd(')', '}', ';', ','), seen, request) is { Ruling: Ruling.Refuse } no) return no with { Detail = Clean.Shown(command) };
-        var c = command.Trim().ToLowerInvariant();
-        var what = ShutDown().Match(c) is { Success: true } s ? (s.Value.Contains("restart", StringComparison.Ordinal) || Regex.IsMatch(c, @"[/-](?:r|g)\b", RegexOptions.CultureInvariant) ? "Restart this PC now? Everything open will close." : Regex.IsMatch(c, @"[/-]a\b", RegexOptions.CultureInvariant) ? "Call off the shutdown?" : "Shut this PC down now? Everything open will close.")
-            : StopProcess().Match(command) is { Success: true } p ? $"Force {Clean.Line(p.Groups[1].Value + p.Groups[2].Value, 40)} to close? Unsaved work in it is lost."
-            : Winget().Match(command) is { Success: true } w ? $"{char.ToUpperInvariant(w.Groups[1].Value[0])}{w.Groups[1].Value[1..].ToLowerInvariant()} {Clean.Line(w.Groups[2].Value, 60)}?"
-            : c.StartsWith("clear-recyclebin", StringComparison.Ordinal) ? "Empty the Recycle Bin? Everything in it is gone for good."
-            : Deletes().IsMatch(c) ? "Run this command? It deletes files."
-            : c.StartsWith("get-", StringComparison.Ordinal) && c.IndexOfAny(['|', ';', '\n', '(', '{', '>', '&']) < 0 ? "Run this command and show Claude the result?"
-            : "Run this command? It may change something on this PC.";
-        return Ask(what, Clean.Shown(command.Trim(), ShellRules.MostText));
+        return Ask(Question(command.Trim()), Clean.Shown(command.Trim(), ShellRules.MostText));
+    }
+
+    /// <summary>In plain words what a command does, but only when it is one command: a second one behind it must not hide.</summary>
+    private static string Question(string command)
+    {
+        var c = command.ToLowerInvariant();
+        if (c.IndexOfAny([';', '|', '&', '\n', '\r', '(', '{', '$', '`', '>', '<']) < 0)
+        {
+            if (ShutDown().IsMatch(c))
+                return c.StartsWith("restart", StringComparison.Ordinal) || ShutDownSwitch('r', 'g') ? "Restart this PC now? Everything open will close."
+                    : ShutDownSwitch('a', 'a') ? "Call off the shutdown?" : "Shut this PC down now? Everything open will close.";
+            if (StopProcess().Match(command) is { Success: true } p) return $"Force {Clean.Line(p.Groups[1].Value + p.Groups[2].Value, 40)} to close? Unsaved work in it is lost.";
+            if (Winget().Match(command) is { Success: true } w) return $"{char.ToUpperInvariant(w.Groups[1].Value[0])}{w.Groups[1].Value[1..].ToLowerInvariant()} {Clean.Line(w.Groups[2].Value, 60)}?";
+            if (c.StartsWith("clear-recyclebin", StringComparison.Ordinal)) return "Empty the Recycle Bin? Everything in it is gone for good.";
+            if (c.StartsWith("get-", StringComparison.Ordinal)) return "Run this command and show Claude the result?";
+        }
+        return Deletes().IsMatch(c) ? "Run this command? It deletes files." : "Run this command? It may change something on this PC.";
+
+        bool ShutDownSwitch(char x, char y) => c.Split(' ').Any(t => t.Length == 2 && t[0] is '/' or '-' && (t[1] == x || t[1] == y));
     }
 
     // ---- what is being sent ----
@@ -343,7 +357,14 @@ public sealed partial class Safety : ISafety
     {
         switch (step)
         {
-            case Step.Click { Kind: not ClickKind.Right } c: focus = c.N; focusLost = replacing = false; moved = null; break;
+            case Step.Click c:
+                if (seen.Find(c.N) is { Role: "row" or "listitem" or "treeitem" or "checkbox" } item && item is not { Role: "checkbox", On: true })
+                {
+                    if (item.Role != "checkbox") picked.Clear();
+                    picked.Add(item);
+                }
+                if (c.Kind != ClickKind.Right) { focus = c.N; focusLost = replacing = false; moved = null; }
+                break;
             case Step.Point: focus = null; focusLost = true; moved = null; break;
             case Step.Type t:
                 if (t.N is { } n)
@@ -386,15 +407,21 @@ public sealed partial class Safety : ISafety
     }
 
     /// <summary>What a delete button belongs to: "Delete (Dana)" says so, and a bare "Delete" sits in a row or beside what is selected.</summary>
-    private static string Object(Control? c, string label, ScreenState seen)
+    private string Object(Control? c, string label, ScreenState seen)
     {
         if (InBrackets().Match(label) is { Success: true } m && !m.Value.Contains("ctrl", StringComparison.OrdinalIgnoreCase)) return Shown(m.Groups[1].Value);
         if (RiskyWords.Fold(label).Split(' ').Length > 2) return ""; // "Delete conversation" says enough by itself
         if (c is null) return "";
         var rows = seen.Controls.Where(r => r.N != c.N && r.Role is "row" or "listitem" or "treeitem" && r.Label.Length > 0).ToList();
         if (!c.Box.Empty && rows.FirstOrDefault(r => !r.Box.Empty && r.Box.X <= c.Box.MidX && r.Box.Right >= c.Box.MidX && r.Box.Y <= c.Box.MidY && r.Box.Bottom >= c.Box.MidY) is { } around) return Shown(around.Label);
-        var chosen = rows.Where(r => r.On == true).ToList();
-        return chosen.Count == 1 ? Shown(chosen[0].Label) : "";
+        var chosen = Chosen(seen);
+        return chosen.Count is > 0 and < 4 ? string.Join("”, “", chosen) : "";
+    }
+
+    private List<string> Chosen(ScreenState seen)
+    {
+        var items = picked.Count > 0 ? picked : seen.Controls.Where(c => c is { On: true, Role: "listitem" or "row" or "treeitem" or "image" });
+        return [.. items.Select(c => Shown(SelectWord().Replace(c.Label, ""))).Where(l => l.Length > 0).Distinct().Take(20)];
     }
 
     private static string Verb(string phrase, string usual) => phrase is "remove" or "entfernen" ? "Remove" : usual;
@@ -430,12 +457,13 @@ public sealed partial class Safety : ISafety
     [GeneratedRegex(@"\b(?:cop(?:y|ied)|clipboard|paste|pasted|kopier\w*|zwischenablage|presse.papiers|copi\w+|portapapeles|appunti|klembord|gekopieerd)\b", RegexOptions.IgnoreCase)] private static partial Regex ClipboardWords();
     [GeneratedRegex(@"\b(?:trash|recycle bin|bin|papierkorb|corbeille|papelera|cestino|lixeira|prullenbak|papperskorgen|papirkurv|roskakori|kosz)\b")] private static partial Regex BinName();
     [GeneratedRegex(@"^\s*[=+@-]\s*(?:cmd|msexcel|powershell|rundll32)\s*\||\b(?:webservice|importxml|importdata|importhtml|importfeed)\s*\(\s*""?https?:|^\s*(?:javascript|vbscript|data:text/html)[:,]", RegexOptions.IgnoreCase)] private static partial Regex FormulaOut();
-    [GeneratedRegex(@"^(?:.*[;&|]\s*)?(?:restart-computer|stop-computer|shutdown(?:\.exe)?\b)")] private static partial Regex ShutDown();
+    [GeneratedRegex(@"^(?:restart-computer|stop-computer|shutdown(?:\.exe)?)(?:\s|$)")] private static partial Regex ShutDown();
     [GeneratedRegex(@"^\s*(?:stop-process|spps|kill)\s+(?:-force\s+)?(?:-(?:process)?name\s+)?[""']?([\w .+-]+?)[""']?(?:\s+-\w+.*)?$|^\s*(?:taskkill)\b.*?/im\s+[""']?([\w .+-]+?)[""']?(?:\s.*)?$", RegexOptions.IgnoreCase)] private static partial Regex StopProcess();
     [GeneratedRegex(@"^\s*winget\s+(install|uninstall|upgrade)\s+(?:--?\w[\w-]*\s+)*[""']?([^""'-][^""']*?)[""']?(?:\s+-.*)?$", RegexOptions.IgnoreCase)] private static partial Regex Winget();
     [GeneratedRegex(@"(?:^|[\n;|&({\s])(?:remove-item|ri|rm|del|erase|rd|rmdir)(?=\s|$)")] private static partial Regex Deletes();
     [GeneratedRegex(@"https?://[^\s""']+", RegexOptions.IgnoreCase)] private static partial Regex WebLink();
     [GeneratedRegex(@"^(?:type a |write a |send a |new )?(?:message|nachricht|mensaje|mensagem|messaggio|bericht|meddelande|besked|reply|comment|antwort)\s+(?:to |an |für |à |a |para |aan |till |til )?(.+?)\s*(?:…|\.\.\.)?$", RegexOptions.IgnoreCase)] private static partial Regex Placeholder();
+    [GeneratedRegex(@"^(?:select|auswählen:?|sélectionner|seleccionar)\s+", RegexOptions.IgnoreCase)] private static partial Regex SelectWord();
     [GeneratedRegex(@"\s*<[^>]*>")] private static partial Regex Angle();
     [GeneratedRegex(@"[(“""]([^)”""]{2,})[)”""]\s*$")] private static partial Regex InBrackets();
     [GeneratedRegex(@"\b(?:order |grand )?(?:total|summe|gesamt|totale|importe|amount due|to pay|zu zahlen)\b.{0,30}?(?:[$€£]\s?\d|\d[\d.,]*\s?(?:[$€£]|usd|eur|gbp|kr|zł|chf))", RegexOptions.IgnoreCase)] private static partial Regex TotalLine();

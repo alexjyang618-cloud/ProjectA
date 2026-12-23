@@ -62,7 +62,7 @@ internal static partial class ShellRules
     [GeneratedRegex(@"[""']\s*\+\s*[""']")] private static partial Regex Joined();
     [GeneratedRegex(@"[ \t]+")] private static partial Regex Blank();
 
-    private static Regex R(string p) => new(p, RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromMilliseconds(250));
+    private static Regex R(string p) => new(p, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
     /// <summary>Begins a command: the start, or after a separator, a bracket, a call sign or a launcher.</summary>
     private const string Go = @"(?:^|[\n;|&({=]|\b(?:cmd(?:\.exe)?\s+/[ck]|sudo|start|then|do|else|call|-c|-command)\s)\s*";
     private const string End = @"(?![\w-])";
