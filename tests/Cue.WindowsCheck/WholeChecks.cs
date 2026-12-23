@@ -402,6 +402,11 @@ public static class WholeChecks
             await Task.Delay(300);
             var own = clicks;
             var goesOn = !work.IsCompleted;
+            // The owner's hand comes to the button, and stays there.
+            System.Windows.Forms.Cursor.Position = new(x, y + 40);
+            await Task.Delay(60);
+            System.Windows.Forms.Cursor.Position = new(x, y);
+            await Task.Delay(60);
             var click = Now;
             Rig.Click(x, y);
             await Task.Delay(120);
@@ -411,12 +416,16 @@ public static class WholeChecks
             await Task.Delay(500);
             var leaked = clicks - own;
             var said = rig.Seen<Show>(click).Any(s => s.What.Line == "Stopped.");
+            // The hand is still on the mouse. "Stopped." does not wait for it, and is no wall in front of the app either.
             await Task.Delay(1200);
+            var wall = GetAncestor(WindowFromPoint(new() { X = x, Y = y }), 2) == rig.Stage.Handle;
+            UiNative.GetCursorPos(out var hand);
+            var after = $"pointer {hand.X}, {hand.Y}, {await ui.InvokeAsync(() => $"{rig.Stage.View.Act?.GetType().Name} {rig.Stage.View.Panel}")}, {rig.Seen<Show>().Last().What.Mode}";
             Rig.Click(x, y);
             await Task.Delay(400);
             var later = clicks - own - leaked;
-            return (there && own == 1 && goesOn && over && said && leaked == 0 && later == 1,
-                $"{(there ? $"the button is at {x}, {y}" : "NO STOP BUTTON")}; Cue's own click there {(own == 1 && goesOn ? "went to the app below" : $"WAS LOST ({own}, {goesOn})")}; the owner's {(over ? $"stopped it after {Ms(click, stopped):0} ms" : "DID NOT STOP IT")}{(said ? "" : ", WITHOUT A WORD")}, the app below got {leaked} of it and {later} of 1 a moment later{rig.Errors}");
+            return (there && own == 1 && goesOn && over && said && leaked == 0 && !wall && later == 1,
+                $"{(there ? $"the button is at {x}, {y}" : "NO STOP BUTTON")}; Cue's own click there {(own == 1 && goesOn ? "went to the app below" : $"WAS LOST ({own}, {goesOn})")}; the owner's {(over ? $"stopped it after {Ms(click, stopped):0} ms" : "DID NOT STOP IT")}{(said ? "" : ", WITHOUT A WORD")}, the app below got {leaked} of it and {later} of 1 a moment later{(wall ? $", BECAUSE THE OVERLAY STOOD THERE ({after})" : "")}{rig.Errors}");
         }
         finally { await ui.InvokeAsync(below.Close); }
     }

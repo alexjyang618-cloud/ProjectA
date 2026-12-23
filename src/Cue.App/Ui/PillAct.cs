@@ -15,7 +15,7 @@ internal sealed class PillAct : Act
 {
     private const double Size = 14, Line = 20, Rise = 9, Edge = 8, Open = 320;
     private const int Steps = 5, Lines = 4;
-    private const double In = 0.26, Out = 0.08;
+    private const double In = 0.26, Out = 0.07;
 
     private readonly TextBlock words = Fresh(), before = Fresh();
     private readonly TextBlock more = Small("");
@@ -183,7 +183,8 @@ internal sealed class PillAct : Act
     {
         if (risen >= 1 && gone >= 1) return false;
         gone = calm ? 1 : Math.Min(1, gone + dt / Out);
-        risen = calm ? 1 : Math.Min(1, risen + dt / In);
+        // First the old line goes, then the new one comes: two texts on top of each other cannot be read.
+        if (gone > 0.55) risen = calm ? 1 : Math.Min(1, risen + dt / In);
         before.Opacity = 1 - gone;
         words.Opacity = Ease.Out(risen);
         ((TranslateTransform)words.RenderTransform).Y = Rise * (1 - Ease.Out(risen));

@@ -25,6 +25,8 @@ To update, download the new zip, unzip it in your Downloads folder and start the
 | **Ctrl+Alt+Space** | type instead of talking |
 | **Esc**, or your own mouse and keyboard | stops Cue at once |
 
+Cue comes down from the top of the screen, below the camera: an orb whose dots show what it is doing, and a line of text under it with your words and then each step. Point at the line to see the steps so far, or press its stop button. While Cue works, the border of the screen has a faint blue glow. Light or dark follows Windows.
+
 Things to say:
 
 - "Open Spotify." "Volume 30." "Put Chrome on the left and Word on the right." "Set a timer for ten minutes for the pasta."

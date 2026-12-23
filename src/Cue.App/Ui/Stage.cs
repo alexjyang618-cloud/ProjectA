@@ -67,7 +67,8 @@ public sealed class Stage : IStage, IAsker, IDisposable
     private bool kept;                      // it should have gone, but the pointer is on it
     private long dismissedAt;
     private UiNative.POINT pointer;
-    private long movedAt, enteredAt, notedAt;   // when the pointer moved last, and since when the act and the toast are there
+    private long movedAt;                   // when the owner moved it last
+    private Pointed onText, onMessage;
     private int listens;                    // since Cue started: the first few times it says how the key works
 
     private bool frames;
@@ -230,7 +231,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         var again = same && was == show.Mode && before.Line == show.Line && before.Card == show.Card && before.More == show.More;
         if (!again || total <= 0) (left, total) = Time(show) is > 0 and var t ? (t, t) : (0, 0);
         // A pointer that happens to be there has not asked for anything on what is new.
-        if (!same || Working(before) != Working(show) || show.Mode is Mode.Answer && !again) { enteredAt = changedAt; Unpoint(); }
+        if (!same || Working(before) != Working(show) || show.Mode is Mode.Answer && !again) { Unpoint(); onText.Rest(); }
         if (same)
         {
             if (view.Act is PillAct pill) pill.Hint = hint;
@@ -261,6 +262,15 @@ public sealed class Stage : IStage, IAsker, IDisposable
             : typing is not null || !window.View.Up ? null
             : total > 0 && shown.Mode is Mode.Answer ? Math.Clamp(left / total, 0, 1)
             : shown.Mode is Mode.Acting ? shown.Progress : null;
+    }
+
+    /// <summary>Whether the owner moved the pointer since something new came up, or it only happens to be there.</summary>
+    private struct Pointed
+    {
+        private UiNative.POINT from;
+        public bool Came { get; private set; }
+        public void Rest() { UiNative.GetCursorPos(out from); Came = false; }
+        public void See(UiNative.POINT p) => Came |= Math.Abs(p.X - from.X) + Math.Abs(p.Y - from.Y) > 6;
     }
 
     private void Unpoint()
@@ -335,7 +345,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         };
     }
 
-    /// <summary>About 30 times a second while anything is shown: time limits, where the pointer is, and the lamps while nothing else moves.</summary>
+    /// <summary>About 30 times a second while anything is shown: time limits, where the pointer is, and the orb while nothing else moves.</summary>
     private void Tick()
     {
         var now = Stopwatch.GetTimestamp();
@@ -350,14 +360,16 @@ public sealed class Stage : IStage, IAsker, IDisposable
         if (moved) { pointer = p; if (!mine) movedAt = now; }
         // A pointer that only happens to rest where an answer comes up is not reading it: the answer must leave in time, and a
         // click there is still meant for the app below. The same for one that nobody has touched for a minute.
-        bool Meant(long since) => !mine && movedAt > since && Stopwatch.GetElapsedTime(movedAt, now).TotalSeconds < 60;
+        // Nor is one that was just used for the stop button: "Stopped." must not wait for it. A twitch of the hand changes nothing.
+        if (!mine) { onText.See(p); onMessage.See(p); }
+        bool Meant(Pointed at) => !mine && at.Came && Stopwatch.GetElapsedTime(movedAt, now).TotalSeconds < 60;
         var live = view.Act is { Live: true };
-        onPanel &= view.Up && (live || Busy) && Meant(enteredAt);
+        onPanel &= view.Up && (live || Busy) && Meant(onText);
         if (onPanel != pointed) { pointed = onPanel; view.Act?.Near(pointed); }
         near = pointed && live;
         // While Cue acts, its own clicks may land where the text or a message is: they belong to the app below. The stop button
         // works all the same, through the mouse hook.
-        nearNote = onNote && shown.Mode is not Mode.Acting && Meant(notedAt);
+        nearNote = onNote && shown.Mode is not Mode.Acting && Meant(onMessage);
         if (typing is null) window.Through = !(near || nearNote);
 
         if (question is { } q)
@@ -402,7 +414,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         noteLeft = toasts.Count > 0 ? 3.5 : Math.Clamp(4 + (t.Title.Length + t.Text.Length) / 14.0, 6, 15);
         window.View.Calm = Calm;
         window.View.Say(t.Title, t.Text, () => Try("toast", NextToast));
-        notedAt = Stopwatch.GetTimestamp();
+        onMessage.Rest();
         if (settings().Sounds) Sounds.Play("ask");
         Reveal(false);
     }
@@ -451,7 +463,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         if (typing is not null) CloseBox(true);
         question = q;
         kept = false;
-        enteredAt = Stopwatch.GetTimestamp();
+        onText.Rest();
         var view = window.View;
         view.Calm = Calm;
         (left, total) = (0, 0);
