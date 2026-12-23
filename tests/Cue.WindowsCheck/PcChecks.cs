@@ -267,6 +267,8 @@ public static class PcChecks
             if (!r.Ok || !sign.Split('|').Any(s => signs.Contains(s, StringComparison.OrdinalIgnoreCase))) wrong.Add($"{said}: in front is {signs} ({r.Fact})");
             // After two and a half seconds Cue takes any new window for the app's. An app it had to do that for was not recognised.
             else if (took > 2500 && there > 0 && took - there > 1000) wrong.Add($"{said}: its window was there after {there} ms and recognised after {took} ms");
+            // PowerShell is still starting when its window is there. Closed in that moment, it leaves an error of Windows in front of everything.
+            if (said is "power shell" or "command prompt") await Task.Delay(2500);
             foreach (var mine in Desk.All().Where(x => !before.Contains(x))) await Close(mine);
         }
         return (wrong.Count == 0, (wrong.Count > 0 ? "WRONG: " + string.Join("; ", wrong) + ". " : "") + string.Join("; ", notes) + $"; not on this machine: {string.Join(", ", absent)}");

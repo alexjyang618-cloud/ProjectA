@@ -8,13 +8,13 @@ Cue opens apps, writes and sends mail, clicks through pages, finds files, answer
 
 You need Windows 11 (or 10), about 2 GB of free disk space, and a Claude plan.
 
-1. Download `Cue-win-x64` from the newest run on the [Actions page](../../actions/workflows/windows.yml) and unzip it. Your Downloads folder is fine: at the end of the welcome Cue puts a copy into your programs folder (`%LOCALAPPDATA%\Programs\Cue`) and itself into the Start menu.
-2. Start `Cue.exe`. Windows may warn about an unknown publisher, because the program is not signed: choose **More info**, then **Run anyway**. If it asks again later, right-click the zip, choose **Properties**, tick **Unblock**, and unzip it once more.
+1. Download `CueSetup.exe` from the [newest release](../../releases/latest). The repository is private, so sign in to GitHub first.
+2. Open it and choose **Install**. Windows may warn about an unknown publisher, because the program is not signed: choose **More info**, then **Run anyway**. Cue goes into your own programs folder (`%LOCALAPPDATA%\Programs\Cue`) and the Start menu, and starts.
 3. The welcome window checks Claude Code, your microphone and the speech model (a 760 MB download, once). If Claude Code is missing or signed out, it says what to do.
 
 After that Cue sits by the clock. Settings has a switch to start it with Windows.
 
-To update, download the new zip, unzip it in your Downloads folder and start the new `Cue.exe`: it takes over from the old one. To remove Cue, quit it and delete `%LOCALAPPDATA%\Programs\Cue`, `%LOCALAPPDATA%\Cue` and `%APPDATA%\Cue` (the last one holds your scenes and settings).
+To update, open the `CueSetup.exe` of the [new release](../../releases): the running Cue closes, the new one starts, and your scenes, settings and speech model stay. Every change on `main` that passes all checks becomes a release by itself. To remove Cue, use Windows' settings (Apps, Installed apps). It asks whether your scenes and settings should go as well, and keeps them unless you say yes.
 
 ## Use it
 
@@ -76,5 +76,7 @@ dotnet build Cue.slnx -c Release
 dotnet test tests/Cue.Core.Tests -c Release
 dotnet publish src/Cue.App -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -o out/Cue
 ```
+
+On Windows, `setup/build.ps1 -Version 0.2.0 -Files out/Cue -Out out/setup` makes the installer from that, and `setup/check.ps1` tries it.
 
 `tests/Cue.WindowsCheck` drives the real parts on a real desktop, and `tests/Cue.Evals` asks real Claude to use a pretend one. [How it is built](docs/ARCHITECTURE.md), [what was measured](docs/MEASUREMENTS.md), [how it looks and why](docs/DESIGN.md), [credits](NOTICES.md).

@@ -409,7 +409,9 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
             // Explorer says exactly which window shows a folder, also when it opened it as a tab in one it had.
             if (isFolder && n % 6 == 5)
             {
-                var open = await looker.FoldersAsync(ct);
+                // While Explorer is busy, the other signs below may find the window sooner.
+                var asked = looker.FoldersAsync(ct);
+                var open = await Task.WhenAny(asked, Task.Delay(1500, ct)) == asked ? await asked : [];
                 found = windows.Where(w => open.TryGetValue(w.Handle, out var tabs) && tabs.Any(t => t.TrimEnd('\\').Equals(item.What.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)))
                     .OrderByDescending(w => !before.Contains(w.Handle)).FirstOrDefault()?.Handle ?? 0;
                 if (found == 0 && clock.ElapsedMilliseconds > 1200 && all.Any(w => open.TryGetValue(w.Handle, out var tabs) && tabs.Any(t => t.TrimEnd('\\').Equals(item.What.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)))) return (null, true);

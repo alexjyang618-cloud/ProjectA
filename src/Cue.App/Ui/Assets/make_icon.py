@@ -70,6 +70,10 @@ SIZES = [256, 128, 64, 48, 40, 32, 24, 20, 16]
 frames = {n: draw(n) for n in SIZES}
 frames[256].save(os.path.join(HERE, "cue.ico"), sizes=[(n, n) for n in SIZES], append_images=[frames[n] for n in SIZES[1:]])
 print("cue.ico", os.path.getsize(os.path.join(HERE, "cue.ico")), "bytes")
+# The same orb in the corner of the installer, with the air around it that the installer itself does not leave.
+corner = Image.new("RGBA", (352, 352), (255, 255, 255, 0))
+corner.paste(frames[256], (48, 48))
+corner.save(os.path.join(HERE, "..", "..", "..", "..", "setup", "orb.png"), optimize=True)
 if len(sys.argv) > 1:
     # Each size as it is, and the small ones again as large as the largest, on a light and a dark ground.
     sheet = Image.new("RGB", (1180, 1140), (238, 242, 247))

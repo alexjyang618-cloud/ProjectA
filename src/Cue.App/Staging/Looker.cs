@@ -26,6 +26,7 @@ internal sealed class Looker(AppList apps) : IDisposable
     private readonly ConcurrentDictionary<string, string> descriptions = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock folderLock = new();
     private (long At, Task<Dictionary<nint, List<string>>> Task)? folders;
+    private static readonly Dictionary<nint, List<string>> NotSaid = [];
 
     public Task<Shown> LookAsync(Win w, CancellationToken ct)
     {
@@ -46,7 +47,14 @@ internal sealed class Looker(AppList apps) : IDisposable
         try
         {
             if (Titles.IsBrowser(w.Exe)) return await BrowserAsync(w, ct);
-            if (w.Exe == "explorer.exe" && (await FoldersAsync(ct)).TryGetValue(w.Handle, out var tabs)) return new(PutKind.File, Documents.FrontFolder(tabs, w.Title), w.Exe, w.Title, []);
+            if (w.Exe == "explorer.exe")
+            {
+                var open = await FoldersAsync(ct);
+                if (open.TryGetValue(w.Handle, out var tabs)) return new(PutKind.File, Documents.FrontFolder(tabs, w.Title), w.Exe, w.Title, []);
+                // Explorer was too busy to say. That is no answer to remember: a folder taken for a mere app is left out of a scene, so
+                // the next look has to ask again.
+                if (ReferenceEquals(open, NotSaid)) return await AppAsync(w, ct) with { Sure = false };
+            }
             if (w.Exe == "obsidian.exe" && Documents.Note(w.Title) is { } note) return new(PutKind.Url, note.Link, w.Exe, note.Note, []);
             // A script on a console's command line must not run again, and Store apps say nothing about their files.
             if (!w.Framed && !SceneItems.IsConsole(w.Exe))
@@ -128,7 +136,7 @@ internal sealed class Looker(AppList apps) : IDisposable
         lock (folderLock)
         {
             if (folders is { } f && Stopwatch.GetElapsedTime(f.At) < FoldersFresh) return f.Task.WaitAsync(ct);
-            var task = Limited.Sta("folders", TimeSpan.FromMilliseconds(1500), [], Documents.Folders, CancellationToken.None);
+            var task = Limited.Sta("folders", TimeSpan.FromMilliseconds(3000), NotSaid, Documents.Folders, CancellationToken.None);
             folders = (Stopwatch.GetTimestamp(), task);
             return task.WaitAsync(ct);
         }

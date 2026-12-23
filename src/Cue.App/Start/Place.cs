@@ -4,9 +4,9 @@ using Cue.Core;
 namespace Cue.App.Start;
 
 /// <summary>
-/// Where Cue lives. It comes as a zip, and most people start a program right where the browser put it. Left there, "start
-/// with Windows" breaks the day they clean up Downloads. So a Cue that runs from such a folder puts a copy into the
-/// owner's own programs folder, as other apps for one user do, and the Start menu points there.
+/// Where Cue lives: the owner's own programs folder, as other apps for one user do. CueSetup.exe (setup/Cue.iss) puts it there. A
+/// Cue that was built or unzipped by hand and runs from Downloads or a temporary folder puts a copy there by itself, or "start
+/// with Windows" would break the day that folder is cleaned up. The Start menu points there either way.
 /// </summary>
 internal static class Place
 {
@@ -58,6 +58,8 @@ internal static class Place
             // warning about Cue is for the owner to decide; the README says how.
             File.Copy(file, target);
         }
+        // What the installer needs to take Cue away again. Without it, Windows would list a program that cannot be removed.
+        if (Directory.Exists(to)) foreach (var file in Directory.EnumerateFiles(to, "unins*")) File.Copy(file, Path.Combine(fresh, Path.GetFileName(file)), true);
         if (Directory.Exists(old)) Directory.Delete(old, true);
         if (Directory.Exists(to)) Move(to, old);
         try { Move(fresh, to); }
