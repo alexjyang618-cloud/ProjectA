@@ -28,7 +28,7 @@ internal static partial class ShellRules
     {
         // The allow-list goes first: it reads every token, so what passes it is harmless even when it names a guarded place,
         // as in "which programs start with Windows".
-        if (ReadOnly(command, request)) return (ShellRisk.ReadOnly, "");
+        if (ReadOnly(command, request) || NewFolder(command, request)) return (ShellRisk.ReadOnly, "");
         return Refuse(command) is { } why ? (ShellRisk.Refused, why) : (ShellRisk.Changes, "");
     }
 
@@ -158,14 +158,19 @@ internal static partial class ShellRules
 
     // ---- read-only ----
 
-    private static readonly HashSet<string> Cmdlets = new(StringComparer.Ordinal)
+    /// <summary>Commands that only shape what they are given. Blocks and worked-out values are fine behind them.</summary>
+    private static readonly HashSet<string> Shaping = new(StringComparer.Ordinal)
     {
-        "select-object", "sort-object", "measure-object", "group-object", "where-object", "compare-object", "select-string", "format-table", "format-list", "format-wide", "out-string", "out-host", "out-null",
-        "convertto-json", "convertto-csv", "test-path", "resolve-path", "convert-path", "split-path", "join-path", "write-output", "write-host", "new-timespan", "test-connection", "test-netconnection", "resolve-dnsname",
+        "select-object", "sort-object", "measure-object", "group-object", "where-object", "foreach-object", "compare-object", "format-table", "format-list", "format-wide", "out-string", "out-host", "out-null", "out-default",
+        "convertto-json", "convertto-csv", "convertfrom-json", "convertfrom-csv", "write-output", "write-host", "new-timespan", "get-date", "get-random", "get-unique", "get-member",
+    };
+    private static readonly HashSet<string> Looking = new(StringComparer.Ordinal)
+    {
+        "select-string", "test-path", "resolve-path", "convert-path", "split-path", "join-path", "test-connection", "test-netconnection", "resolve-dnsname",
     };
 
     /// <summary>Get-* that ask, change, wait, or show what should stay private.</summary>
-    [GeneratedRegex(@"^get-(?:credential|clipboard|certificate|packageprovider|windowsupdatelog|bitlocker\w*|secret\w*|\w*password\w*|\w*credential\w*|\w*token\w*|\w*recovery\w*|transaction|dscconfiguration|psreadline\w*|history|vaultcredential|laps\w*|adfs\w*)$")]
+    [GeneratedRegex(@"^get-(?:credential|clipboard|certificate|packageprovider|windowsupdate\w*|bitlocker\w*|secret\w*|\w*password\w*|\w*credential\w*|\w*token\w*|\w*recovery\w*|transaction|dscconfiguration|psreadline\w*|history|vaultcredential|laps\w*|adfs\w*)$")]
     private static partial Regex NotSoReadOnly();
     [GeneratedRegex(@"^get-[a-z][a-z0-9]*$")] private static partial Regex AnyGet();
 
@@ -174,8 +179,8 @@ internal static partial class ShellRules
         ["gci"] = "get-childitem", ["dir"] = "get-childitem", ["ls"] = "get-childitem", ["gc"] = "get-content", ["cat"] = "get-content", ["type"] = "get-content", ["gi"] = "get-item", ["gp"] = "get-itemproperty",
         ["gps"] = "get-process", ["ps"] = "get-process", ["gsv"] = "get-service", ["gm"] = "get-member", ["gl"] = "get-location", ["pwd"] = "get-location", ["gdr"] = "get-psdrive", ["gv"] = "get-variable", ["gcm"] = "get-command",
         ["gcim"] = "get-ciminstance", ["gwmi"] = "get-wmiobject", ["date"] = "get-date", ["select"] = "select-object", ["sort"] = "sort-object", ["measure"] = "measure-object", ["group"] = "group-object", ["where"] = "where-object",
-        ["?"] = "where-object", ["compare"] = "compare-object", ["diff"] = "compare-object", ["sls"] = "select-string", ["ft"] = "format-table", ["fl"] = "format-list", ["fw"] = "format-wide", ["echo"] = "write-output", ["write"] = "write-output",
-        ["tnc"] = "test-netconnection", ["rvpa"] = "resolve-path", ["gip"] = "get-netipconfiguration",
+        ["?"] = "where-object", ["%"] = "foreach-object", ["foreach"] = "foreach-object", ["compare"] = "compare-object", ["diff"] = "compare-object", ["sls"] = "select-string", ["ft"] = "format-table", ["fl"] = "format-list", ["fw"] = "format-wide",
+        ["echo"] = "write-output", ["write"] = "write-output", ["tnc"] = "test-netconnection", ["rvpa"] = "resolve-path", ["gip"] = "get-netipconfiguration",
     };
 
     private static readonly string[] BannedParameters = ["computername", "cimsession", "session", "credential", "wait", "online", "asjob", "connectionuri", "outvariable", "pipelinevariable", "outbuffer", "showwindow", "vmname", "containerid", "hostname", "throttlelimit", "usetransaction", "stream"];
@@ -183,39 +188,39 @@ internal static partial class ShellRules
 
     public static bool ReadOnly(string command, string request)
     {
-        if (command.Length is 0 or > 1_000 || ShellTokens.Read(command) is not { Count: > 0 } tokens) return false;
-        var part = new List<(ShellTok Kind, string Text)>();
-        bool any = false, piped = false;
-        for (var i = 0; i <= tokens.Count; i++)
-        {
-            if (i < tokens.Count && tokens[i].Kind is not (ShellTok.Pipe or ShellTok.Next)) { part.Add(tokens[i]); continue; }
-            var pipe = i < tokens.Count && tokens[i].Kind == ShellTok.Pipe;
-            if (part.Count == 0) { if (pipe || i > 0 && i <= tokens.Count && tokens[i - 1].Kind == ShellTok.Pipe) return false; continue; }
-            if (part[0].Kind != ShellTok.Word || !Allowed(part[0].Text, part.Skip(1).ToList(), request, piped)) return false;
-            piped = pipe;
-            any = true;
-            part.Clear();
-        }
-        return any;
+        if (command.Length is 0 or > 1_500 || ShellReader.Read(command) is not { } script) return false;
+        // A network path or a link makes even a look reach out, with the owner's sign-in.
+        // Asking for Win32_Product repairs every installed program.
+        if (script.Texts.Any(t => Remote().IsMatch(t) || EnvDrive().IsMatch(t) || t.Contains("win32_product", StringComparison.OrdinalIgnoreCase))) return false;
+        var calls = script.Calls.ConvertAll(c => c with { Name = Full(c.Name) });
+        // The text of files: only of files that are named here, and not of private ones. "List my keys | Get-Content" names none.
+        if (calls.Any(c => Reads(c) && Unnamed(c, calls)) || calls.Any(Reads) && script.Texts.Any(t => Private().IsMatch(t))) return false;
+        return calls.All(c => Allowed(c, script, request));
     }
 
-    private static bool Allowed(string name, List<(ShellTok Kind, string Text)> args, string request, bool piped)
-    {
-        name = name.ToLowerInvariant();
-        var texts = args.Where(a => a.Kind != ShellTok.Comma).Select(a => a.Text).ToList();
-        // A network path or a link makes even a look reach out, with the owner's sign-in.
-        if (texts.Any(t => Remote().IsMatch(t))) return false;
+    private static string Full(string name) => name.ToLowerInvariant() is var low && Aliases.TryGetValue(low, out var full) ? full : low;
+    private static bool Reads(ShellCall c) => c.Name is "get-content" or "select-string";
+    private static bool Unnamed(ShellCall c, List<ShellCall> all) => c.Args.Any(a => a.Kind is ShellTok.Value) || c.Piped && (c.Name == "get-content" || all.Any(o => o.Name is "get-childitem" or "get-item" or "get-itemproperty" or "resolve-path" or "convert-path" or "join-path"))
+        || c.Args.Any(a => a.Text.IndexOfAny(['\\', '/']) >= 0 && a.Text.IndexOfAny(['*', '?', '[']) is >= 0 and var star && star < a.Text.LastIndexOfAny(['\\', '/']));
 
-        if (Aliases.TryGetValue(name, out var full)) name = full;
-        if (Cmdlets.Contains(name) || AnyGet().IsMatch(name) && !NotSoReadOnly().IsMatch(name))
+    private static bool Allowed(ShellCall call, ShellReader script, string request)
+    {
+        var (name, args, piped) = call;
+        var texts = args.Where(a => a.Kind is ShellTok.Word or ShellTok.Text).Select(a => a.Text).ToList();
+        var computed = args.Any(a => a.Kind is ShellTok.Value or ShellTok.Block);
+        var shaping = Shaping.Contains(name);
+        if (shaping || Looking.Contains(name) || AnyGet().IsMatch(name) && !NotSoReadOnly().IsMatch(name))
         {
+            // "ForEach-Object Delete" calls Delete. Only blocks say what they do.
+            if (name == "foreach-object" && texts.Any(t => t.ToLowerInvariant() is not ("-process" or "-begin" or "-end"))) return false;
             foreach (var a in args)
                 if (a.Kind == ShellTok.Word && a.Text.Length > 1 && a.Text[0] == '-' && BannedParameter(a.Text) && !(name.StartsWith("test-", StringComparison.Ordinal) && a.Text.StartsWith("-comp", StringComparison.OrdinalIgnoreCase))) return false;
-            if (texts.Any(t => EnvDrive().IsMatch(t) || t.Contains("win32_product", StringComparison.OrdinalIgnoreCase))) return false; // asking for Win32_Product repairs every installed program
-            if (name is "get-content" or "select-string" or "get-itemproperty" or "get-itempropertyvalue" && texts.Any(t => Private().IsMatch(t))) return false;
-            if (name is "test-connection" or "test-netconnection" or "resolve-dnsname") return Hosts(texts, request);
-            return true;
+            if (name is "get-itemproperty" or "get-itempropertyvalue" && texts.Any(t => Private().IsMatch(t))) return false;
+            if (name is "test-connection" or "test-netconnection" or "resolve-dnsname") return !computed && Hosts(texts, request);
+            // A network path can be put together from harmless pieces.
+            return shaping || !(computed && script.Builds);
         }
+        if (computed) return false;
         var exe = name.EndsWith(".exe", StringComparison.Ordinal) ? name[..^4] : name;
         var line = string.Join(' ', texts).ToLowerInvariant();
         return exe switch
@@ -240,10 +245,37 @@ internal static partial class ShellRules
             "findstr" => piped && texts.Count(t => !t.StartsWith('/') || t.StartsWith("/c:", StringComparison.OrdinalIgnoreCase)) == 1 && texts.All(t => !t.StartsWith('/') || FindSwitch().IsMatch(t)),
             "ping" => !PingEndless().IsMatch(" " + line + " ") && Hosts(texts, request),
             "nslookup" or "tracert" or "pathping" => Hosts(texts, request),
-            "git" or "node" or "npm" or "python" or "py" or "dotnet" or "java" or "code" or "claude" or "docker" or "ffmpeg" or "gh" or "pip" or "pwsh" or "nvidia-smi" => texts.Count == 1 && line is "--version" or "-v" or "-version" || exe == "nvidia-smi" && line.Length == 0,
+            // -C names a folder. -c, the small one, would set an option that can start a program.
+            "git" when texts.Count > 0 => texts is ["-C", _, .. var rest] ? Git(rest) : Git(texts),
+            "node" or "npm" or "python" or "py" or "dotnet" or "java" or "code" or "claude" or "docker" or "ffmpeg" or "gh" or "pip" or "pwsh" or "nvidia-smi" => texts.Count == 1 && line is "--version" or "-v" or "-version" || exe == "nvidia-smi" && line.Length == 0,
             _ => false,
         };
     }
+
+    /// <summary>One new folder among the owner's own files, when they asked for a folder. Nothing that is there changes, so no question.</summary>
+    private static bool NewFolder(string command, string request)
+    {
+        if (!FolderWord().IsMatch(request) || ShellReader.Read(command)?.Calls is not { Count: 1 or 2 } calls) return false;
+        if (calls.Count == 2 && !(calls[1] is { Piped: true, Args.Count: 0 } && calls[1].Name.Equals("out-null", StringComparison.OrdinalIgnoreCase))) return false;
+        var name = calls[0].Name.ToLowerInvariant();
+        if (name is not ("mkdir" or "md" or "new-item" or "ni") || calls[0].Args.Any(a => a.Kind is not (ShellTok.Word or ShellTok.Text))) return false;
+        string? path = null, leaf = null, kind = name is "mkdir" or "md" ? "directory" : null, next = null;
+        foreach (var (tok, text) in calls[0].Args)
+        {
+            if (tok == ShellTok.Word && text.StartsWith('-')) { next = text.ToLowerInvariant(); if (next == "-force") next = null; else if (next is not ("-path" or "-name" or "-itemtype" or "-type")) return false; continue; }
+            switch (next)
+            {
+                case "-name" when leaf is null: leaf = text; break;
+                case "-itemtype" or "-type": kind = text.ToLowerInvariant(); break;
+                default: if (path is not null) return false; path = text; break;
+            }
+            next = null;
+        }
+        if (kind != "directory" || path is null) return false;
+        var whole = Home().Replace((leaf is null ? path : path.TrimEnd('\\', '/') + "\\" + leaf).ToLowerInvariant(), @"c:\users\me").Replace('/', '\\');
+        return UserPath().IsMatch(whole) && whole.IndexOfAny(['*', '?', '$', '%', ',']) < 0 && !whole.Contains("..", StringComparison.Ordinal) && !whole.Contains(@"\appdata", StringComparison.Ordinal) && whole.TrimEnd('\\').Split('\\').Length >= 4;
+    }
+    [GeneratedRegex(@"\b(?:folder|directory|ordner|verzeichnis|dossier|carpeta|cartella|pasta|map|mapp|mappe)s?\b", RegexOptions.IgnoreCase)] private static partial Regex FolderWord();
 
     /// <summary>PowerShell takes any clear beginning of a parameter's name, so the beginnings count too.</summary>
     private static bool BannedParameter(string word)
@@ -258,17 +290,20 @@ internal static partial class ShellRules
     {
         var said = request.ToLowerInvariant();
         return args.Where(a => a[..Math.Min(1, a.Length)] is not ("-" or "/") && !a.All(char.IsAsciiDigit)).All(a =>
-            a.ToLowerInvariant() is "8.8.8.8" or "8.8.4.4" or "1.1.1.1" or "1.0.0.1" or "google.com" or "www.google.com" or "microsoft.com" or "www.microsoft.com" or "cloudflare.com" or "github.com" or "localhost" or "a" or "aaaa" or "mx" or "ns" or "txt" or "detailed" or "quiet"
+            a.ToLowerInvariant() is "8.8.8.8" or "8.8.4.4" or "1.1.1.1" or "1.0.0.1" or "google.com" or "www.google.com" or "microsoft.com" or "www.microsoft.com" or "cloudflare.com" or "github.com" or "localhost" or "a" or "aaaa" or "mx" or "ns" or "txt" or "detailed" or "quiet" or "silentlycontinue" or "ignore"
             || HomeAddress().IsMatch(a) || a.Length > 3 && said.Contains(a.ToLowerInvariant(), StringComparison.Ordinal));
     }
 
     [GeneratedRegex(@"\\\\|//|://|::|^(?:-\w+:)?(?:https?|ftp|file):", RegexOptions.IgnoreCase)] private static partial Regex Remote();
     [GeneratedRegex(@"^(?:-\w+:)?(?:env|cert|wsman|variable|function):", RegexOptions.IgnoreCase)] private static partial Regex EnvDrive();
-    [GeneratedRegex(@"\.ssh\b|id_rsa|id_ed25519|\.pem$|\.pfx$|\.p12$|\.key$|\.kdbx?$|\.aws\b|\.azure\b|\.kube\b|\.gnupg|\.env\b|\.netrc|\.git-credentials|\.npmrc|\.pypirc|credential|password|passwd|passwort|secret|token|api.?key|wallet|\.claude\b|consolehost_history|unattend|winlogon|\\sam$|ntuser|\\appdata\\|^\$env:(?:local)?appdata|web\.config", RegexOptions.IgnoreCase)] private static partial Regex Private();
+    [GeneratedRegex(@"\.ssh\b|id_rsa|id_ed25519|\.pem$|\.pfx$|\.p12$|\.key$|\.kdbx?$|\.aws\b|\.azure\b|\.kube\b|\.gnupg|\.env\b|\.netrc|\.git-credentials|\.npmrc|\.pypirc|credential|password|passwd|passwort|secret|token|api.?key|wallet|\.claude\b|consolehost_history|unattend|winlogon|\\sam$|\w~\d|ntuser|\\appdata\\|^\$env:(?:local)?appdata|web\.config", RegexOptions.IgnoreCase)] private static partial Regex Private();
     [GeneratedRegex(@"^(?:[-/][a-z]+(?:\s+(?:tcp|udp|tcpv6|udpv6|ip|csv|list|table))?\s*)*$")] private static partial Regex NativeSwitches();
     [GeneratedRegex(@"(?:^|\s)\d+(?:\s|$)")] private static partial Regex IntervalArg();
     [GeneratedRegex(@"^(?:wlan|interface|advfirewall|winhttp|lan|mbn)(?: [a-z0-9]+)? show [a-z0-9 =-]+$")] private static partial Regex NetshShow();
     [GeneratedRegex(@"^/(?:[bielnrvx]+|c:.+)$", RegexOptions.IgnoreCase)] private static partial Regex FindSwitch();
     [GeneratedRegex(@"\s[-/]t\s")] private static partial Regex PingEndless();
+    /// <summary>What people type all day in a terminal. No switch that writes a file or starts another program.</summary>
+    private static bool Git(List<string> args) => args is ["--version"] or ["remote", "-v"] or ["stash", "list"] || args is ["status" or "log" or "diff" or "show" or "branch", .. var more] && more.All(a => GitSwitch().IsMatch(a));
+    [GeneratedRegex(@"^(?:-s|-sb|-v|-vv|-a|-p|-\d+|-n|\d+|--(?:short|stat|oneline|graph|all|decorate|cached|staged|name-only|show-current|branch|porcelain)|--(?:pretty|format)=.*|--date=[\w:%. -]+|HEAD[~^]?\d*)$")] private static partial Regex GitSwitch();
     [GeneratedRegex(@"^(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01])|127\.\d+)\.\d+\.\d+$|^192\.168\.\d+\.\d+$")] private static partial Regex HomeAddress();
 }
