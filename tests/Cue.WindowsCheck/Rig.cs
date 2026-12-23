@@ -165,7 +165,7 @@ internal sealed class Rig : IAsyncDisposable
     public async Task<(long Down, long Up)> SayAsync(string words, Action? midway = null)
     {
         var speech = await SpeechAsync(words);
-        var down = Stopwatch.GetTimestamp();
+        long down = Stopwatch.GetTimestamp(), up;
         Win32.Key(RightCtrl, false, 0);
         try
         {
@@ -174,8 +174,9 @@ internal sealed class Rig : IAsyncDisposable
             await mic.SayAsync(speech);
             await Task.Delay(150);
         }
-        finally { Win32.Key(RightCtrl, true, 0); }
-        return (down, Stopwatch.GetTimestamp());
+        // Before the key goes up: on a busy machine Cue has begun with the request before this thread gets to look at the clock again.
+        finally { up = Stopwatch.GetTimestamp(); Win32.Key(RightCtrl, true, 0); }
+        return (down, up);
     }
 
     /// <summary>When the overlay is really there, or 0. Start it before the key goes down.</summary>

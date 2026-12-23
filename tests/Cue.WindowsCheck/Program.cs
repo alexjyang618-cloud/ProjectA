@@ -21,7 +21,7 @@ internal static class Program
     {
         string Opt(string name, string or) => Array.IndexOf(args, name) is >= 0 and var i && i + 1 < args.Length ? args[i + 1] : or;
         var outDir = Path.GetFullPath(Opt("--out", "out/check"));
-        var only = Opt("--only", ""); var skip = Opt("--skip", "\0");
+        var only = Opt("--only", ""); var skip = Opt("--skip", "");
         Directory.CreateDirectory(outDir);
         using var log = new StreamWriter(Path.Combine(outDir, "log.txt")) { AutoFlush = true };
         Log.Sink = line => { lock (log) log.WriteLine(line); };
@@ -44,11 +44,12 @@ internal static class Program
             .Where(m => m.ReturnType == typeof(Task<(bool, string)>) && m.GetParameters() is [{ ParameterType: var p }] && p == typeof(string))
             .OrderBy(m => m.DeclaringType!.Name, StringComparer.Ordinal).ThenBy(m => m.MetadataToken).ToList();
         var rows = new List<Row>();
+        var left = new List<string>();
         var again = int.TryParse(Opt("--repeat", "1"), out var times) ? Math.Clamp(times, 1, 20) : 1;
         foreach (var m in checks.SelectMany(m => Enumerable.Repeat(m, again)))
         {
             var name = $"{m.DeclaringType!.Name}.{m.Name}";
-            if ((only.Length > 0 && !only.Split('|').Any(o => name.Contains(o, StringComparison.OrdinalIgnoreCase))) || skip.Split('|').Any(o => name.Contains(o, StringComparison.OrdinalIgnoreCase))) continue;
+            if ((only.Length > 0 && !only.Split('|').Any(o => name.Contains(o, StringComparison.OrdinalIgnoreCase))) || skip.Length > 0 && skip.Split('|').Any(o => name.Contains(o, StringComparison.OrdinalIgnoreCase))) { left.Add(m.DeclaringType.Name); continue; }
             var clock = Stopwatch.StartNew();
             bool ok; string note;
             try
@@ -70,6 +71,9 @@ internal static class Program
         File.WriteAllText(Path.Combine(outDir, "results.json"), JsonSerializer.Serialize(rows, new JsonSerializerOptions { WriteIndented = true }));
         var bad = rows.Count(r => !r.Ok);
         Console.WriteLine($"{rows.Count - bad} of {rows.Count} checks passed");
+        // A word in --only or --skip can fit the name of a check that was not meant. This shows it.
+        if (left.Count > 0) Console.WriteLine($"{left.Count} left out: {string.Join(", ", left.GroupBy(x => x).Select(g => $"{g.Count()} of {g.Key}"))}");
+        if (left.Any(l => rows.Any(r => r.Name.StartsWith(l + ".", StringComparison.Ordinal))) && Environment.GetEnvironmentVariable("CI") == "true") { Console.WriteLine("Some checks of a class ran and others were left out"); bad++; }
         // Hooks, audio and speech threads must not keep the run alive.
         Environment.Exit(bad == 0 && rows.Count > 0 ? 0 : 1);
         return 0;

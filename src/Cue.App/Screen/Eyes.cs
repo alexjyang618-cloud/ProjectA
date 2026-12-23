@@ -31,6 +31,8 @@ public sealed class Eyes : IEyes, IDisposable
     private readonly ConditionalWeakTable<IReadOnlyList<Control>, Reading> readings = [];
     /// <summary>Windows where the one question took too long lately, with the time to try it again.</summary>
     private readonly ConcurrentDictionary<nint, long> slow = new();
+    /// <summary>Windows that had nothing to show at the first look and got a second one.</summary>
+    private readonly ConcurrentDictionary<nint, bool> second = new();
     private volatile Reading? newest;
     private sealed record Before(Glance Glance, long At);
     private volatile Before? before;
@@ -81,7 +83,8 @@ public sealed class Eyes : IEyes, IDisposable
         public void Replace(List<Node> nodes) { lock (Nodes) { Nodes.Clear(); Nodes.AddRange(nodes); } }
     }
 
-    private async Task<ScreenState> ReadAsync(bool withText, int limitMs, CancellationToken ct)
+    /// <param name="patient">Something was just opened or pressed, so an empty window is rather a busy one.</param>
+    private async Task<ScreenState> ReadAsync(bool withText, int limitMs, CancellationToken ct, bool patient = false)
     {
         ct.ThrowIfCancellationRequested();
         var draft = new Draft();
@@ -94,7 +97,17 @@ public sealed class Eyes : IEyes, IDisposable
         draft.Stop = true;
         ct.ThrowIfCancellationRequested();
         if (work.IsFaulted) Log.Error("eyes", work.Exception!.InnerException!);
-        return Finish(draft);
+        var state = Finish(draft);
+        // The first Explorer window after a start answers, but takes seconds to say what is in it. Claude would see an empty window and
+        // spend a turn on it, so it is looked at once more. Once for a window: some never have anything to say.
+        if (patient && (draft.Way is "walked" or "no root") && state is { Partial: true, Blocked: false, Handle: not 0 } && state.Controls.All(c => c.Role == "window button") && second.TryAdd((nint)state.Handle, true))
+        {
+            if (second.Count > 200) second.Clear();
+            slow.TryRemove((nint)state.Handle, out _);
+            Log.Info("eyes", "nothing there yet, once more");
+            return await ReadAsync(withText, 2500, ct).ConfigureAwait(false);
+        }
+        return state;
     }
 
     private ScreenState Finish(Draft d)
@@ -353,7 +366,7 @@ public sealed class Eyes : IEyes, IDisposable
         ct.ThrowIfCancellationRequested();
         Log.Info("eyes", $"settled in {clock.ElapsedMilliseconds} ms");
         // A browser that never showed its page before may take what is left of the time.
-        return await ReadAsync(withText, Math.Clamp(limit - (int)clock.ElapsedMilliseconds, withText ? TextMs : HardMs, 2500), ct).ConfigureAwait(false);
+        return await ReadAsync(withText, Math.Clamp(limit - (int)clock.ElapsedMilliseconds, withText ? TextMs : HardMs, 2500), ct, patient: true).ConfigureAwait(false);
     }
 
     private void Settle(int limit, CancellationToken ct)

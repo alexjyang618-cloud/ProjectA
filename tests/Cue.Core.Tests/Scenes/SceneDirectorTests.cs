@@ -27,6 +27,9 @@ public sealed class SceneDirectorTests : IDisposable
         return s;
     }
 
+    /// <summary>For what would otherwise never end. It is a TimeoutException then, not the cancellation that a test looks for.</summary>
+    private static readonly TimeSpan Enough = TimeSpan.FromSeconds(30);
+
     [Fact]
     public async Task OpenShowsTheCardFirstThenEverythingAtOnce()
     {
@@ -55,15 +58,15 @@ public sealed class SceneDirectorTests : IDisposable
     {
         Thesis();
         store.Save(new Scene { Name = "Taxes" });
-        // The limits in this file leave room for a slow test machine: far above what is needed, well below the wait they rule out.
-        host.OnCapture = ct => Task.Delay(500, ct);
+        // What has to come first is held back until the test has seen it. A clock would say more about the test machine than about Cue.
+        var looked = new TaskCompletionSource();
+        host.OnCapture = ct => looked.Task.WaitAsync(ct);
         using var d = Director();
         await d.OpenAsync("taxes", None);
         stage.Log.Clear();
-        var clock2 = Stopwatch.StartNew();
         var open = d.OpenAsync("thesis", None);
         Assert.Single(stage.Titles);
-        Assert.True(clock2.ElapsedMilliseconds < 400, $"{clock2.ElapsedMilliseconds} ms");
+        looked.SetResult();
         await open;
     }
 
@@ -102,15 +105,14 @@ public sealed class SceneDirectorTests : IDisposable
     {
         Thesis();
         // Even a host that does not listen.
-        host.OnPlace = async (_, _) => { await Task.Delay(5000, None); return StepResult.Did("ok"); };
+        var never = new TaskCompletionSource<StepResult>();
+        host.OnPlace = (_, _) => never.Task;
         using var d = Director();
         using var cts = new CancellationTokenSource();
         var open = d.OpenAsync("thesis", cts.Token);
         await Task.Delay(80);
-        var t = Stopwatch.StartNew();
         cts.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => open);
-        Assert.True(t.ElapsedMilliseconds < 2000, $"{t.ElapsedMilliseconds} ms");
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => open.WaitAsync(Enough));
         // And the next request works.
         host.OnPlace = (_, _) => Task.FromResult(StepResult.Did("ok"));
         Assert.True((await d.OpenAsync("thesis", None)).Ok);
@@ -783,14 +785,14 @@ public sealed class SceneDirectorTests : IDisposable
     [Fact]
     public async Task ACancelledCurtainStopsAtOnce()
     {
-        host.OnPlace = async (_, _) => { await Task.Delay(5000, None); return StepResult.Did("late"); };
+        var late = new TaskCompletionSource<StepResult>();
+        host.OnPlace = (_, _) => late.Task;
         using var d = Director();
         d.Stage("Work");
         d.Put(new Step.Put(Slot.Left, PutKind.App, "Notepad"));
         using var cts = new CancellationTokenSource(50);
-        var t = Stopwatch.StartNew();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => d.CurtainAsync("", cts.Token));
-        Assert.True(t.ElapsedMilliseconds < 2000, $"{t.ElapsedMilliseconds} ms");
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => d.CurtainAsync("", cts.Token).WaitAsync(Enough));
+        late.SetResult(StepResult.Did("late"));
         Assert.Empty(store.Names);
     }
 
@@ -824,12 +826,12 @@ public sealed class SceneDirectorTests : IDisposable
     [Fact]
     public async Task PutsComeBackAtOnceEvenWhenTheHostIsSlow()
     {
-        host.OnPlace = async (_, ct) => { await Task.Delay(200, ct); return StepResult.Did("ok"); };
+        var slow = new TaskCompletionSource<StepResult>();
+        host.OnPlace = (_, ct) => slow.Task.WaitAsync(ct);
         using var d = Director();
         d.Stage("Work");
-        var t = Stopwatch.StartNew();
-        for (int n = 0; n < 4; n++) d.Put(new Step.Put(Slot.Full, PutKind.App, "App " + n));
-        Assert.True(t.ElapsedMilliseconds < 600, $"{t.ElapsedMilliseconds} ms");
+        await Task.Run(() => { for (int n = 0; n < 4; n++) d.Put(new Step.Put(Slot.Full, PutKind.App, "App " + n)); }).WaitAsync(Enough);
+        slow.SetResult(StepResult.Did("ok"));
         Assert.True((await d.CurtainAsync("", None)).Ok);
         Assert.Equal(4, host.Last.Values.Select(i => i.Place).Distinct().Count());
     }

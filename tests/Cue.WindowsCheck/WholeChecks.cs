@@ -427,6 +427,7 @@ public static class WholeChecks
             const int most = 40, warm = 8;
             var times = new List<(int Kind, double Ms)>();
             var late = 0;
+            var why = "";
             async Task<(double Mb, double Heap, int Handles, int Threads)> Weigh()
             {
                 await Task.Delay(1500);
@@ -442,7 +443,7 @@ public static class WholeChecks
                 {
                     // From the key coming up: how long somebody talks is not Cue's time.
                     from = (await rig.SayAsync("What time is it?")).Up;
-                    if (!await Rig.UntilAsync(() => rig.Began(from).Count > 0 && !rig.Conductor.Busy, 15)) late++;
+                    if (!await Rig.UntilAsync(() => rig.Began(from).Count > 0 && !rig.Conductor.Busy, 15)) { late++; why += $"; request {i}: {(rig.Began(from).Count > 0 ? "began" : "never began")}, {(rig.Conductor.Busy ? "still busy" : "not busy")}"; }
                 }
                 else if (!await Over(rig.Conductor.SubmitAsync(kind switch { 0 => "add one more line to it", 1 => "what is twelve times nine", _ => "tell me what is written here" }), 20)) late++;
                 times.Add((kind, Ms(from, Now)));
@@ -472,7 +473,7 @@ public static class WholeChecks
             var grew = end.Mb - start.Mb > 80 || end.Mb - half.Mb > 40 || end.Handles - half.Handles > 60 || end.Threads - half.Threads > 12;
             return (!grew && slower.Count == 0 && late == 0 && lines == (warm + most) / 4,
                 $"{all:0} s; memory {start.Mb:0}, {half.Mb:0}, {end.Mb:0} MB; .NET heap {start.Heap:0.0}, {half.Heap:0.0}, {end.Heap:0.0} MB; handles {start.Handles}, {half.Handles}, {end.Handles}; threads {start.Threads}, {half.Threads}, {end.Threads}; {string.Join(", ", per)}; "
-                + $"{late} did not end in time; {lines} of {(warm + most) / 4} lines written{(grew ? "; IT GREW" : "")}{(slower.Count > 0 ? "; SLOWER: " + string.Join(", ", slower) : "")}{rig.Errors}");
+                + $"{late} did not end in time{why}; {lines} of {(warm + most) / 4} lines written{(grew ? "; IT GREW" : "")}{(slower.Count > 0 ? "; SLOWER: " + string.Join(", ", slower) : "")}{rig.Errors}");
         });
     }
 

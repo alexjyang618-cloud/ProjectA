@@ -427,6 +427,50 @@ public static class ScreenInputChecks
         finally { Kill(process.Id); }
     }
 
+    /// <summary>
+    /// A window that is there but takes two seconds to say what is in it, as the first Explorer window after a start does: Cue looks
+    /// once more and finds the button, and does so only once for a window.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> SlowToSayWhatIsInIt(string outDir)
+    {
+        Sink(outDir);
+        var id = "cue-check-" + Guid.NewGuid().ToString("N");
+        using var go = new EventWaitHandle(false, EventResetMode.ManualReset, id + "-go");
+        using var slept = new EventWaitHandle(false, EventResetMode.ManualReset, id + "-slept");
+        var script = $$"""
+            Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
+            using System.Threading; using System.Windows.Forms;
+            public class LateButton : Button
+            {
+                static readonly EventWaitHandle go = EventWaitHandle.OpenExisting("{{id}}-go"), slept = EventWaitHandle.OpenExisting("{{id}}-slept");
+                static bool done;
+                protected override void WndProc(ref Message m)
+                {
+                    if (m.Msg == 0x3D && !done && go.WaitOne(0)) { done = true; slept.Set(); Thread.Sleep(2000); }
+                    base.WndProc(ref m);
+                }
+            }
+            '@
+            $f = New-Object System.Windows.Forms.Form; $f.Text = 'Cue slow window'; $f.Width = 500; $f.Height = 400
+            $b = New-Object LateButton; $b.Text = 'Save the day'; $b.Width = 200; $b.Height = 60; $b.Left = 100; $b.Top = 100
+            $f.Controls.Add($b); [System.Windows.Forms.Application]::Run($f)
+            """.ReplaceLineEndings("\r\n");
+        using var process = Process.Start(new ProcessStartInfo("powershell.exe") { ArgumentList = { "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script)) }, UseShellExecute = false })!;
+        try
+        {
+            var hwnd = await Until(() => Windows().FirstOrDefault(w => w.Title == "Cue slow window").Hwnd, 40_000);
+            if (hwnd == 0 || !await Front(hwnd)) return (false, "the test window did not open");
+            await Task.Delay(800);
+            go.Set();
+            var clock = Stopwatch.StartNew();
+            var state = await Eyes.SettleAsync(true, TimeSpan.FromSeconds(3), default);
+            var ms = clock.ElapsedMilliseconds;
+            var there = state.Controls.Any(c => c is { Role: "button", Label: "Save the day" });
+            return (state.Handle == hwnd && slept.WaitOne(0) && there && ms > 1700, $"{(slept.WaitOne(0) ? "it was busy" : "IT WAS NEVER BUSY, so this says nothing")}; after {ms} ms {state.Controls.Count} controls, the button is {(there ? "" : "not ")}there");
+        }
+        finally { Kill(process.Id); }
+    }
+
     // ---- what a day with real apps brings ---------------------------------------------------------------------------
 
     /// <summary>
