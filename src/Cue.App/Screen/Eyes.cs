@@ -166,6 +166,8 @@ public sealed class Eyes : IEyes, IDisposable
 
         var ui = uia.Value;
         var root = ui.Root(front.Hwnd);
+        // A window that has only just opened can be too busy for the first question. An empty screen would cost Claude a whole turn.
+        if (root is null && !Stop()) { Thread.Sleep(50); root = ui.Root(front.Hwnd); }
         var popups = front.Popups().Select(ui.Root).OfType<IUIAutomationElement>().ToList();
         d.Covers = front.Covers();
         if (root is null) { d.Way = "no root"; return; }
