@@ -6,6 +6,7 @@ using Microsoft.Win32;
 using NAudio.CoreAudioApi;
 using NAudio.CoreAudioApi.Interfaces;
 using NAudio.Wave;
+using System.Runtime.CompilerServices;
 
 namespace Cue.App.Voice;
 
@@ -61,7 +62,6 @@ internal sealed class Mic : IDisposable
     {
         this.chosen = chosen;
         thread = new Thread(Loop) { IsBackground = true, Name = "Cue microphone", Priority = ThreadPriority.Highest };
-        thread.SetApartmentState(ApartmentState.MTA);
         thread.Start();
     }
 
@@ -143,6 +143,7 @@ internal sealed class Mic : IDisposable
         Close();
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void Record(Take take)
     {
         var clock = Stopwatch.StartNew();
@@ -216,6 +217,7 @@ internal sealed class Mic : IDisposable
     }
 
     /// <summary>All sound that is waiting, to the take. False when there was none.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private unsafe bool Read(Take take)
     {
         var any = false;

@@ -5,6 +5,7 @@ using Cue.Core;
 using Cue.Core.Voice;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
+using System.Runtime.CompilerServices;
 
 namespace Cue.App.Voice;
 
@@ -31,6 +32,7 @@ internal sealed class Player : IDisposable
         new Thread(Run) { IsBackground = true, Name = "Cue voice", Priority = ThreadPriority.Highest }.Start();
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public void Add(float[] samples)
     {
         if (samples.Length == 0 || pieces.IsAddingCompleted) return;
@@ -49,6 +51,7 @@ internal sealed class Player : IDisposable
         pieces.CompleteAdding();
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private unsafe void Run()
     {
         AudioClient? client = null;

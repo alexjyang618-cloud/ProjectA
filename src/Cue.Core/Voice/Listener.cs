@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 
 namespace Cue.Core.Voice;
 
@@ -95,6 +96,7 @@ public sealed class Listener : IDisposable
     public TimeSpan Length { get { lock (key) return TimeSpan.FromSeconds((double)heard / Sound.Rate); } }
 
     /// <summary>The next sound, in any amount.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public void Hear(ReadOnlySpan<float> samples)
     {
         while (!samples.IsEmpty)
@@ -109,6 +111,7 @@ public sealed class Listener : IDisposable
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void HearFrame()
     {
         lock (key) if (closed || cancelled || heard >= Ms(MostMs)) return;
@@ -210,7 +213,8 @@ public sealed class Listener : IDisposable
                     words = HeardText.Clean(text, voiced * Frame >= Ms(200));
                     decodedTo = to;
                     if (finishing) continue;
-                    text = HeardText.Join(done, words);
+                    // The model ends every clip like a sentence. The owner is still talking, so no full stop yet.
+                    text = HeardText.Join(done, words).TrimEnd('.');
                     if (text.Length == 0 || text == shown) continue;
                     shown = text;
                 }

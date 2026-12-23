@@ -235,7 +235,8 @@ public sealed class Ears : IEars, IDisposable
             try
             {
                 var gateModel = new SileroGate(Path.Combine(models.HearingFolder, ModelFiles.Gate));
-                gateModel.Hear(new float[VoiceGate.Frame]);
+                // A pretend request, so that the first real one finds everything compiled and warm.
+                using (var rehearsal = new Listener(made.Decode, new DoubleGate(gateModel))) rehearsal.Hear(new float[Sound.Rate / 2]);
                 voices = gateModel;
             }
             catch (Exception e) when (!Native.Missing(e)) { Log.Error("ears", e); }      // loudness alone does as well

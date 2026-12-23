@@ -5,6 +5,7 @@ using Cue.Core;
 using Cue.Core.Voice;
 using Microsoft.Win32;
 using static Cue.App.Voice.Win32;
+using System.Runtime.CompilerServices;
 
 namespace Cue.App.Voice;
 
@@ -122,6 +123,7 @@ public sealed class Keys : IKeys, IDisposable
 
     // ---- the hook thread ------------------------------------------------------------------------------------------
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void Loop()
     {
         try
@@ -130,6 +132,7 @@ public sealed class Keys : IKeys, IDisposable
             PeekMessageW(out _, 0, 0, 0, 0);
             threadId = GetCurrentThreadId();
             Configure();
+            Rehearse();
             Install();
             SetPace();
             started.Set();
@@ -180,6 +183,22 @@ public sealed class Keys : IKeys, IDisposable
             var id = hotkeys.Count + 1;
             if (RegisterHotKey(0, id, mods, key.Main)) hotkeys[id] = key;
         }
+    }
+
+    /// <summary>.NET compiles code when it first runs. Better on a pretend key now than on the owner's first one.</summary>
+    private static void Rehearse()
+    {
+        var pretend = new KeyWatch(_ => false);
+        var ignored = new List<KeySignal>();
+        pretend.Configure(["rightctrl", "ctrl+win"], "ctrl+alt+space", ignored);
+        foreach (var vk in new uint[] { 0xA3, 0xA2, 0x5B, 0x41, KeySpec.Escape })
+        {
+            pretend.Key(vk, 0, true, 0, true, ignored);
+            pretend.Tick(200, ignored);
+            pretend.Key(vk, 0, false, 400, true, ignored);
+        }
+        pretend.Mouse(false, 500, true, ignored);
+        GetAsyncKeyState(0x41);
     }
 
     private void OnHotkey(int id)
@@ -245,6 +264,7 @@ public sealed class Keys : IKeys, IDisposable
         if (keyboard == 0 && now - lastInstall > 5000 || now - lastInstall > 600_000) Install();
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private unsafe nint OnKey(int code, nint wParam, nint lParam)
     {
         lastSeen = (uint)Environment.TickCount;
@@ -265,6 +285,7 @@ public sealed class Keys : IKeys, IDisposable
         return keep ? 1 : CallNextHookEx(keyboard, code, wParam, lParam);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private unsafe nint OnMouse(int code, nint wParam, nint lParam)
     {
         if (code == 0 && (int)wParam is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN or WM_XBUTTONDOWN or WM_MOUSEWHEEL)

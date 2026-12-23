@@ -235,7 +235,7 @@ public sealed class Mouth : IVoiceOut, IDisposable
     /// <summary>One piece from the voice of Windows, or null when there is no voice at all.</summary>
     internal async Task<(float[] Samples, int Rate)?> WindowsSound(string text, Settings s)
     {
-        await windowsTurn.WaitAsync(TimeSpan.FromSeconds(10));
+        if (!await windowsTurn.WaitAsync(TimeSpan.FromSeconds(10))) return null;
         try
         {
             windows ??= new SpeechSynthesizer();

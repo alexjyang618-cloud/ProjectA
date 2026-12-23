@@ -1,10 +1,16 @@
 // Adapted from OsmoDive (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
+using System.Runtime.CompilerServices;
+
 namespace Cue.Core.Voice;
 
 /// <summary>Sample layouts a Windows capture device can hand over.</summary>
 public enum SampleKind { Float32, Int16, Int24, Int32 }
 
 /// <summary>Turns capture buffers into mono float audio. No Windows calls, so it is tested anywhere.</summary>
+/// <remarks>
+/// AggressiveOptimization on the loops of the sound path, here and elsewhere: .NET otherwise improves a running loop in
+/// place, and the first time that stopped the playback loop for 1.5 seconds (measured). A microphone buffer holds 0.2.
+/// </remarks>
 public static class Sound
 {
     /// <summary>What the speech models hear: 16 kHz mono.</summary>
@@ -18,6 +24,7 @@ public static class Sound
     /// speakers or empty, and would bury the voice.
     /// </summary>
     /// <returns>How many samples were written.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static int ToMono(ReadOnlySpan<byte> data, SampleKind kind, int channels, Span<float> into)
     {
         channels = Math.Max(1, channels);
@@ -44,6 +51,7 @@ public static class Sound
         _ => BitConverter.ToInt32(b) / 2147483648f,
     };
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static float Rms(ReadOnlySpan<float> x)
     {
         if (x.IsEmpty) return 0;
@@ -52,6 +60,7 @@ public static class Sound
         return (float)Math.Sqrt(sum / x.Length);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static float Peak(ReadOnlySpan<float> x)
     {
         float peak = 0;
@@ -118,6 +127,7 @@ public sealed class Resampler
     }
 
     /// <summary>Takes the next samples and appends what is ready to 'into'. About 1 ms stays inside until more comes.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public void Add(ReadOnlySpan<float> input, List<float> into)
     {
         taken += input.Length;
@@ -139,6 +149,7 @@ public sealed class Resampler
         Make(into, total);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void Make(List<float> into, long until)
     {
         while (next < until)
