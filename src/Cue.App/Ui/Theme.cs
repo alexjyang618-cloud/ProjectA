@@ -27,7 +27,7 @@ internal sealed class Palette
     public static Palette Stage { get; } = new()
     {
         Blackout = Hex("#10131A"), Wings = Hex("#191E28"), Raised = Hex("#232A37"), Rail = Hex("#2C3442"), Edge = Hex("#6B7486"),
-        Limelight = Hex("#F4EFE6"), Dimmer = Hex("#ABB2C0"), Dust = Hex("#8A92A3"),
+        Limelight = Hex("#F4EFE6"), Dimmer = Hex("#ABB2C0"), Dust = Hex("#949CAC"),
         Amber = Hex("#FFBE86"), AmberHot = Hex("#FFD3AB"), OnAmber = Hex("#1A1209"), Link = Hex("#FFBE86"), Standby = Hex("#FF9384"),
     };
 
@@ -57,7 +57,9 @@ internal static class Theme
 {
     private static Palette? windows;
     /// <summary>The colours to use now. Follows high contrast; windows rebuild when <see cref="Changed"/> comes.</summary>
-    public static Palette Now => SystemParameters.HighContrast ? windows ??= Palette.FromWindows() : Palette.Stage;
+    public static Palette Now => Forced ?? (SystemParameters.HighContrast ? windows ??= Palette.FromWindows() : Palette.Stage);
+    /// <summary>For the checks: draw with these colours whatever Windows is set to.</summary>
+    internal static Palette? Forced { get; set; }
 
     /// <summary>High contrast went on or off, or its colours changed. On the UI thread.</summary>
     public static event Action? Changed;

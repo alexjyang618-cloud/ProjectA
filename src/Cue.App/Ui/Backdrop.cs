@@ -45,16 +45,25 @@ internal sealed class Backdrop : FrameworkElement
             return;
         }
         // Many thin layers instead of a blur effect: the same look at a fraction of the cost.
+        // Hollow, because the panel covers their middle, and the lamps make that part be drawn again every frame.
+        var hole = new RectangleGeometry(Rect.Inflate(panel, -8, -8), 10, 10);
         for (var k = 14; k >= 1; k--)
         {
             var spread = (Shade - 4) * Math.Pow(k / 14.0, 1.7);
             var r = panel;
             r.Inflate(spread, spread);
             r.Offset(0, 5);
-            dc.DrawRoundedRectangle(Shadow, null, r, 14 + spread, 14 + spread);
+            dc.DrawGeometry(Shadow, null, Ring(new(r, 14 + spread, 14 + spread), hole));
         }
         dc.DrawGeometry(now.Blackout, null, shape ??= Slab(panel, 18, 8));
         dc.DrawGeometry(null, Edge, Slab(Rect.Inflate(panel, -0.5, -0.5), 17.5, 7.5));
+    }
+
+    private static GeometryGroup Ring(RectangleGeometry outside, RectangleGeometry inside)
+    {
+        var g = new GeometryGroup { FillRule = FillRule.EvenOdd, Children = { outside, inside } };
+        g.Freeze();
+        return g;
     }
 
     /// <summary>A rectangle with one radius at the top and another at the bottom.</summary>

@@ -98,7 +98,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
     public void Title(TitleCard card) => Post("title", () =>
     {
         title.Open(card, Area.OfFront(), Calm);
-        if (window.IsVisible) window.Appear(area ?? Area.OfFront());     // the stage stays above the dark
+        if (window.IsVisible) window.Appear(window.Where ?? Area.OfFront());     // the stage stays above the dark
         Wake();
     });
 
@@ -118,6 +118,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
 
     /// <summary>For the checks.</summary>
     internal StageView View => window.View;
+    internal nint Handle => window.Handle;
 
     /// <summary>True while anything but a toast is on the stage.</summary>
     public bool Visible { get; private set; }
@@ -181,7 +182,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         view.Share = show.Progress ?? 1;
         if (same) { view.Act!.Update(show); view.Light(StageActs.Light(show)); }
         else view.Enter(StageActs.For(show, view, hands), StageActs.Light(show));
-        Reveal(was is Mode.Hidden);
+        Reveal(was is Mode.Hidden && !view.NoteUp);
         if (was != show.Mode && settings().Sounds)
         {
             if (show.Mode is Mode.Listening) Sounds.Play("listen");
@@ -190,13 +191,11 @@ public sealed class Stage : IStage, IAsker, IDisposable
         }
     }
 
-    private Area? area;
-
     /// <summary>Makes sure the window is there. The monitor is chosen when the stage lights up and kept until it goes dark.</summary>
     private void Reveal(bool fresh)
     {
-        if (fresh || area is null || !window.IsVisible) area = Area.OfFront();
-        window.Appear(area.Value);
+        window.Appear(!fresh && window.IsVisible && window.Where is { } here ? here : Area.OfFront());
+        window.View.Opacity = 1;
         Visible = window.View.Up;
         if (!clock.IsEnabled) { lastTick = Stopwatch.GetTimestamp(); clock.Start(); }
         Wake();
@@ -235,7 +234,8 @@ public sealed class Stage : IStage, IAsker, IDisposable
         var (onPanel, onNote) = window.Pointer();
         onPanel &= view.Act is { Live: true };
         if (onPanel != near) { near = onPanel; view.Act?.Near(near); }
-        nearNote = onNote;
+        // While Cue acts, its own clicks may land where a toast is: they belong to the app below.
+        nearNote = onNote && shown.Mode is not Mode.Acting;
         if (typing is null) window.Through = !(near || nearNote);
 
         if (question is { } q)
@@ -330,14 +330,15 @@ public sealed class Stage : IStage, IAsker, IDisposable
         shown = show;
         if (show.YesNo)
         {
-            view.Enter(StageActs.For(show, view, hands), Lamps.Waiting);
+            // The conductor may have shown the same question already: then it only comes alive.
+            if (view.Up && view.Act?.Takes(show) == true) view.Light(Lamps.Waiting);
+            else view.Enter(StageActs.For(show, view, hands), Lamps.Waiting);
             Reveal(fresh);
             keys?.Dispose();
             keys = new(yes => q.End(yes ? Yes : null));
         }
         else
         {
-            if (fresh) area = Area.OfFront();
             StartTyping(new(show.Line, "", [], q.End, () => q.End(null)));
             typing!.Box.TextChanged += (_, _) => q.Left = q.Limit;       // whoever is typing has time
         }
@@ -364,7 +365,6 @@ public sealed class Stage : IStage, IAsker, IDisposable
         if (typing is not null) { window.TakeFocus(); typing.Box.Focus(); return; }
         var view = window.View;
         view.Calm = Calm;
-        if (!view.Up) area = Area.OfFront();
         StartTyping(new("", draft, typedBefore, text => Try("submit", () => Send(text)), () => Try("close box", () => CloseBox(true))));
     }
 
@@ -427,7 +427,6 @@ public sealed class Stage : IStage, IAsker, IDisposable
     private sealed class Hands(Stage stage) : IActHands
     {
         public void Answer(bool yes) => stage.question?.End(yes ? Yes : null);
-        public void Reply(string text) => stage.question?.End(text);
         public void Close() { stage.Clear(); stage.Left?.Invoke(); }
         public void Copy(Show show) => ClipboardText.Put(show.Card.Trim().Length > 0 ? show.Card.Trim() : show.Line, show.Card.Trim().Length > 0);
     }
@@ -469,7 +468,10 @@ public sealed class Stage : IStage, IAsker, IDisposable
 
     // ---- the rest ----
 
-    /// <summary>Lays every kind of act out once and shows the empty window for one frame, so the first real one is quick.</summary>
+    /// <summary>
+    /// Lays every kind of act out once, and plays one through the real window at no opacity, so the first real one finds
+    /// everything loaded: code, fonts, styles, brushes, the window's own surface.
+    /// </summary>
     private void Rehearse()
     {
         if (gone || window.IsVisible || window.View.Up) return;
@@ -485,13 +487,29 @@ public sealed class Stage : IStage, IAsker, IDisposable
             act.Measure(new(500, 600));
             act.Arrange(new(0, 0, 500, 600));
         }
+        view.Opacity = 0;
+        view.Enter(StageActs.For(new() { Mode = Mode.Listening }, view, null), Lamps.Voice);
         window.Appear(Area.OfFront());
-        _ = ui.BeginInvoke(DispatcherPriority.ApplicationIdle, () => { if (view.Dark && typing is null) window.Hide(); });
+        _ = window.Pointer();
+        Wake();
+        // Two frames later it is over. A real Render in between simply takes the stage (Reveal gives it its opacity).
+        var over = new DispatcherTimer(DispatcherPriority.Input, ui) { Interval = TimeSpan.FromMilliseconds(80) };
+        over.Tick += (_, _) => Try("rehearsal", () =>
+        {
+            over.Stop();
+            if (gone || view.Opacity > 0) return;
+            view.Calm = true;
+            view.Leave();
+            view.Step(0.01);
+            window.Hide();
+            view.Opacity = 1;
+        });
+        over.Start();
     }
 
     private void OnTheme() => Try("theme", () =>
     {
-        Theme.Dress(window.View);
+        window.View.Redress();
         if (typing is null && question is null && shown.Mode is not Mode.Hidden) window.View.Enter(StageActs.For(shown, window.View, hands), StageActs.Light(shown));
         Wake();
     });

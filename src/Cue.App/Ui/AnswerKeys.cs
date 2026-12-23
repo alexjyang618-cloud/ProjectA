@@ -43,7 +43,8 @@ internal sealed class AnswerKeys : IDisposable
         return UiNative.CallNextHookEx(hook, code, w, l);
     }
 
-    private bool Handle(int message, UiNative.KBDLLHOOKSTRUCT key)
+    /// <summary>One key event. True: it was for the question, so the app below must not see it. Internal so a check can press keys without a keyboard.</summary>
+    internal bool Handle(int message, UiNative.KBDLLHOOKSTRUCT key)
     {
         // Only a real key press answers: a program that sends keys must not be able to say yes.
         if ((key.flags & UiNative.LLKHF_INJECTED) != 0) return false;

@@ -36,12 +36,12 @@ the only accent is one warm gel, after Rosco 02 "bastard amber", the colour that
 | Edge | `#6B7486` | outlines of controls that must be seen (3:1) |
 | Limelight | `#F4EFE6` | text |
 | Dimmer | `#ABB2C0` | second-rank text |
-| Dust | `#8A92A3` | hints, only on Blackout and Wings |
+| Dust | `#949CAC` | hints, only on Blackout and Wings |
 | Amber | `#FFBE86` | the lamps, links, the one main button, the selected thing |
 | Standby | `#FF9384` | trouble. Always with words, never alone |
 
-Every text colour has at least 4.5:1 on the surfaces it is used on. The lamps' wash never passes 18% behind text, which keeps
-second-rank text above 4.5:1 at full voice. Cue is dark on every desktop: a lit stage needs a dark house, and one look means
+Every text colour has at least 4.5:1 on the surfaces it is used on. The light lies in front of the words, as light does, and
+is thin where words are, so second-rank text keeps 4.5:1 at full voice. Cue is dark on every desktop: a lit stage needs a dark house, and one look means
 one thing to get right. In high contrast mode every colour comes from Windows and the wash is off.
 
 ## Type
@@ -74,7 +74,7 @@ Light moves, furniture does not. One thing moves at a time, and it moves for a r
 
 | What | How |
 |---|---|
-| Panel comes and goes | opacity and 10 units of rise, 60 ms spring (gone in about 150 ms) |
+| Panel comes and goes | opacity and 10 units of rise, 50 ms spring (gone in about 150 ms) |
 | Panel changes height | critically damped spring, 85 ms time constant, no overshoot, can be redirected at any moment |
 | Text changes | old out in 80 ms, new in over 140 ms, no slide |
 | Lamps | rise in 45 ms, fall in 160 ms, like a warm filament |

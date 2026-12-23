@@ -176,7 +176,7 @@ internal sealed class TitleShow : IDisposable
         window.View.Fill(card, w / area.Scale);
         window.View.Opacity = 0;
         window.View.Light(0, 0, calm);
-        Curtain(0);
+        Curtain(0, SWP_NOACTIVATE);
         foreach (var d in new[] { left, right, seamLeft, seamRight }) { d.Fade(0); d.Hide(false); d.Exclude(); }
         SetWindowDisplayAffinity(window.Hwnd, Stage.HideFromCapture ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
         var place = new RECT { Left = x, Top = y, Right = x + w, Bottom = y + h };
@@ -204,20 +204,19 @@ internal sealed class TitleShow : IDisposable
         left.Fade(fade); right.Fade(fade);
         var seam = gone <= 0 ? (byte)0 : (byte)Math.Round(230 * Math.Pow(1 - gone, 1.5));
         seamLeft.Fade(seam); seamRight.Fade(seam);
-        if (gone > 0) Curtain(gone);
+        if (gone > 0) Curtain(gone, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER);    // the order stays, or the dark would climb over the words and the stage
         window.View.Opacity = calm ? 1 : Ease.Between(0.05, 0.05 + Up, time) * (1 - Ease.Clamp((time - hold) / 0.2));
         window.View.Light(calm ? 1 : Ease.Out((time - 0.1) / 0.55), dt, calm);
     }
 
     /// <summary>Parts the dark from the middle: 0 is closed, 1 is open. The halves get narrower instead of moving, so nothing slides over the monitor next door.</summary>
-    private void Curtain(double open)
+    private void Curtain(double open, uint flags)
     {
         var s = area.Whole;
         var middle = s.Left + s.Width / 2;
         var away = (int)Math.Round(s.Width / 2.0 * open);
         var line = Math.Max(2, (int)Math.Round(2 * area.Scale));
         var batch = BeginDeferWindowPos(4);
-        const uint flags = SWP_NOACTIVATE;
         batch = left.Move(batch, s.Left, s.Top, Math.Max(1, middle - away - s.Left), s.Height, flags);
         batch = right.Move(batch, Math.Min(s.Right - 1, middle + away), s.Top, Math.Max(1, s.Right - middle - away), s.Height, flags);
         batch = seamLeft.Move(batch, Math.Max(s.Left, middle - away - line), s.Top, line, s.Height, flags);

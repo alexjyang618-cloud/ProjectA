@@ -81,6 +81,7 @@ public static class UiChecks
         new("asking-message", new() { Mode = Mode.Asking, Heard = "tell Mara I am late", Line = "Send this message to Mara?", Detail = Message, YesNo = true }),
         new("asking-short", new() { Mode = Mode.Asking, Line = "Empty the recycle bin?", YesNo = true }),
         new("asking-hidden-characters", new() { Mode = Mode.Asking, Line = "Open this address?", Detail = "https://exam\u200Bple.com/\u202Egnp.exe", YesNo = true }),
+        new("asking-long-small-screen", new() { Mode = Mode.Asking, Heard = "clean up my photos", Line = "Run this script?", Detail = string.Join('\n', Enumerable.Range(1, 40).Select(i => $"Move-Item \"D:\\Photos\\IMG_{i:0000}.jpg\" \"D:\\Photos\\2025\\\"")), YesNo = true }, Width: 640, Height: 440),
         new("error", new() { Mode = Mode.Error, Heard = "open my thesis scene", Line = "Claude Code is signed out. Open a terminal, run claude, and sign in." }),
     ];
 
@@ -102,6 +103,64 @@ public static class UiChecks
                 made++;
             }
         return Task.FromResult((true, $"{made} pictures"));
+    }
+
+    /// <summary>
+    /// High contrast: the same states with colours a high contrast theme of Windows uses, and once with whatever Windows
+    /// says now. Nothing may depend on a colour of Cue's own.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> HighContrastPictures(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        static SolidColorBrush B(byte r, byte g, byte b) => Palette.Solid(Color.FromRgb(r, g, b));
+        var (black, white, yellow, green, blue) = (B(0, 0, 0), B(255, 255, 255), B(255, 255, 0), B(0, 255, 0), B(0x1A, 0xEB, 0xFF));
+        var night = new Palette { Blackout = black, Wings = black, Raised = black, Rail = white, Edge = white, Limelight = white, Dimmer = white, Dust = white, Amber = blue, AmberHot = blue, OnAmber = black, Link = yellow, Standby = green, HighContrast = true };
+        try
+        {
+            foreach (var (name, palette) in new[] { ("dark", night), ("windows", Palette.FromWindows()) })
+            {
+                Theme.Forced = palette;
+                foreach (var state in new[] { "listening", "acting-trail", "answer-table", "asking-command", "error" })
+                {
+                    var s = States.First(x => x.Name == state);
+                    Pair(System.IO.Path.Combine(outDir, $"contrast-{name}-{state}.png"), s.Width, s.Height, 1, () =>
+                    {
+                        var view = Fresh(s.Width, s.Height);
+                        view.Enter(StageActs.For(s.Show, view, null), StageActs.Light(s.Show));
+                        return (view, () => view.Settle(1.35, s.Voice));
+                    });
+                }
+            }
+            Theme.Forced = night;
+            var window = new SettingsWindow(new PretendSettings());
+            window.Show();
+            foreach (var i in new[] { 0, 3 }) { window.Go(i); await Task.Delay(300); Window(System.IO.Path.Combine(outDir, $"contrast-settings-{i + 1}.png"), window, 1); }
+            window.Close();
+        }
+        finally { Theme.Forced = null; }
+        return (true, "12 pictures");
+    }
+
+    /// <summary>With reduced motion a new state is complete in its first frame, and nothing keeps drawing frames.</summary>
+    public static async Task<(bool Ok, string Note)> ReducedMotion(string outDir)
+    {
+        using var stage = new Stage(Dispatcher.CurrentDispatcher, () => new Settings { Sounds = false, ReducedMotion = true });
+        await Task.Delay(1200);
+        await FirstFrame(() => stage.Render(new() { Mode = Mode.Acting, Line = "Opening Spotify", Trail = ["One", "Two", "Three"] }));
+        var early = stage.View.Panel;
+        await Task.Delay(400);
+        var late = stage.View.Panel;
+        var frames = 0;
+        void Count(object? s, EventArgs e) => frames++;
+        // Subscribing makes WPF draw frames itself, so what is counted is whether the picture still changes.
+        var before = stage.View.Panel;
+        CompositionTarget.Rendering += Count;
+        await Task.Delay(300);
+        CompositionTarget.Rendering -= Count;
+        stage.Render(new());
+        await Task.Delay(120);
+        var gone = !stage.Visible && stage.View.Dark;
+        return (early == late && before == late && gone, $"first frame {early.Height:0}, later {late.Height:0} high; gone at once: {gone}");
     }
 
     /// <summary>The typed box, a question with a typed answer, and toasts with and without the stage.</summary>
@@ -181,6 +240,22 @@ public static class UiChecks
         async Task Shot(Show show, int wait = 450) { stage.Render(show); await Task.Delay(wait); Screen(System.IO.Path.Combine(outDir, $"live-{++n:00}-{show.Mode.ToString().ToLowerInvariant()}.png")); }
         await Shot(new() { Mode = Mode.Listening });
         await Shot(new() { Mode = Mode.Listening, Heard = "what is the weather in" });
+        // How smooth it is while the lamps follow a voice and the panel is there: frames in one second.
+        var frames = 0;
+        var gaps = new List<double>();
+        var last = TimeSpan.Zero;
+        void Count(object? s, EventArgs e)
+        {
+            var at = ((RenderingEventArgs)e).RenderingTime;
+            if (at == last) return;
+            if (last != TimeSpan.Zero) gaps.Add((at - last).TotalMilliseconds);
+            last = at; frames++;
+        }
+        CompositionTarget.Rendering += Count;
+        await Task.Delay(1000);
+        CompositionTarget.Rendering -= Count;
+        gaps.Sort();
+        var smooth = $"{frames} frames in a second, the slowest 5% took {(gaps.Count == 0 ? 0 : gaps[(int)(gaps.Count * 0.95)]):0} ms";
         await Shot(new() { Mode = Mode.Listening, Heard = LongWords });
         talk.Change(Timeout.Infinite, Timeout.Infinite);
         await Shot(new() { Mode = Mode.Thinking, Heard = "what is the weather in Boston this week" });
@@ -201,7 +276,7 @@ public static class UiChecks
         }
         await Task.Delay(1200);
         var worst = first.Max();
-        return (worst < 50, $"first frame after Render: {string.Join(", ", first.Select(f => f.ToString("0")))} ms (limit 50); {n} screen pictures");
+        return (worst < 50, $"first frame after Render: {string.Join(", ", first.Select(f => f.ToString("0")))} ms (limit 50); {smooth}; {n} screen pictures");
     }
 
     /// <summary>Questions end the right way: the buttons, being stopped, a second question waiting, Hidden, and time of the typed one.</summary>
@@ -224,8 +299,12 @@ public static class UiChecks
         Press(stage, "Yes");
         if (!await yes.WaitAsync(TimeSpan.FromSeconds(2))) wrong.Add("the Yes button did not say yes");
 
+        stage.Render(new() { Mode = Mode.Asking, Line = "Empty the recycle bin?", YesNo = true });     // shown by the conductor first
+        await Task.Delay(200);
+        var act = Acting(stage);
         var no = stage.ConfirmAsync("Empty the recycle bin?", null, default);
         await Task.Delay(300);
+        if (Acting(stage) != act) wrong.Add("the same question was built twice");
         Press(stage, "No");
         if (await no.WaitAsync(TimeSpan.FromSeconds(2))) wrong.Add("the No button said yes");
 
@@ -246,12 +325,85 @@ public static class UiChecks
         Type(stage, "Sam Ortiz");
         if (await words.WaitAsync(TimeSpan.FromSeconds(2)) != "Sam Ortiz") wrong.Add("the typed answer did not arrive");
 
-        if (AnswerKeys.Means(200, 9999, false, false)) wrong.Add("an Enter right after the question counts");
-        if (AnswerKeys.Means(2000, 300, false, false)) wrong.Add("an Enter while typing counts");
-        if (!AnswerKeys.Means(2000, 9999, false, false)) wrong.Add("a plain Enter does not count");
+        // Enter and Esc as the keyboard hook sees them. (Keys sent by a program are ignored on purpose, so SendInput cannot test this.)
+        const int down = UiNative.WM_KEYDOWN, up = UiNative.WM_KEYUP;
+        const uint enter = 0x0D, esc = 0x1B, letter = 0x41;
+        async Task Keyboard(string what, bool? expected, bool keepsLast, params (int Message, uint Key, uint Flags, int WaitMs)[] presses)
+        {
+            bool? said = null;
+            var kept = false;
+            using var k = new AnswerKeys(yes => said = yes);
+            foreach (var p in presses) { await Task.Delay(p.WaitMs); kept = k.Handle(p.Message, new() { vkCode = p.Key, flags = p.Flags }); }
+            if (said != expected || kept != keepsLast) wrong.Add($"{what}: answer {said?.ToString() ?? "none"}, kept from the app {kept}");
+        }
+        await Keyboard("Enter after a moment", true, true, (down, enter, 0, 1300), (up, enter, 0, 0));
+        await Keyboard("Enter at once", null, false, (down, enter, 0, 50));
+        await Keyboard("Enter sent by a program", null, false, (down, enter, UiNative.LLKHF_INJECTED, 1300));
+        await Keyboard("Enter while typing", null, false, (down, letter, 0, 1300), (up, letter, 0, 0), (down, enter, 0, 200));
+        await Keyboard("Esc at once", false, true, (down, esc, 0, 20), (up, esc, 0, 0));
+        await Keyboard("a letter", null, false, (down, letter, 0, 1300));
         stage.Render(new());
         await Task.Delay(300);
-        return (wrong.Count == 0, wrong.Count == 0 ? "yes, no, stopped, waiting, hidden and typed all end right" : string.Join("; ", wrong));
+        return (wrong.Count == 0, wrong.Count == 0 ? "yes, no, stopped, waiting, hidden and typed all end right; Enter and Esc count only when they are meant" : string.Join("; ", wrong));
+    }
+
+    /// <summary>
+    /// The overlay never takes the focus, lets clicks through while Cue acts, takes them on a card only while the pointer is
+    /// on it, and an answer waits as long as the pointer is there.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> FocusAndPointer(string outDir)
+    {
+        var other = new Window { Width = 500, Height = 300, Left = 100, Top = 100, Title = "The app below", Content = new TextBox() };
+        other.Show();
+        other.Activate();
+        await Task.Delay(400);
+        using var stage = new Stage(Dispatcher.CurrentDispatcher, () => new Settings { Sounds = false });
+        await Task.Delay(1200);
+        var wrong = new List<string>();
+        var left = 0;
+        stage.Left += () => left++;
+        var hwnd = stage.Handle;
+        long Style() => UiNative.GetWindowLongPtr(hwnd, UiNative.GWL_EXSTYLE);
+        bool Through() => (Style() & UiNative.WS_EX_TRANSPARENT) != 0;
+        void Point(double x, double y) => System.Windows.Forms.Cursor.Position = new((int)x, (int)y);
+        (double X, double Y) Middle()
+        {
+            UiNative.GetWindowRect(hwnd, out var r);
+            var scale = VisualTreeHelper.GetDpi(stage.View).DpiScaleX;
+            var p = stage.View.Panel;
+            return (r.Left + (p.Left + p.Width / 2) * scale, r.Top + (p.Top + p.Height / 2) * scale);
+        }
+        Point(5, 5);
+
+        foreach (var show in new Show[] { new() { Mode = Mode.Listening }, new() { Mode = Mode.Acting, Line = "Opening Spotify" }, new() { Mode = Mode.Answer, Line = "Eight fluid ounces." } })
+        {
+            stage.Render(show);
+            await Task.Delay(300);
+            if (!other.IsActive) { wrong.Add($"{show.Mode} took the focus"); other.Activate(); }
+            if (!Through()) wrong.Add($"{show.Mode} catches the pointer although it is elsewhere");
+        }
+        if ((Style() & UiNative.WS_EX_NOACTIVATE) == 0 || (Style() & UiNative.WS_EX_TOOLWINDOW) == 0) wrong.Add("the overlay can be activated or shows in Alt+Tab");
+
+        stage.Render(new() { Mode = Mode.Acting, Line = "Pressing play" });
+        await Task.Delay(300);
+        var (x, y) = Middle();
+        Point(x, y);
+        await Task.Delay(200);
+        if (!Through()) wrong.Add("a click of Cue's own would hit the overlay");
+
+        stage.Render(new() { Mode = Mode.Answer, Line = "Eight." });           // this one leaves after 4 seconds
+        await Task.Delay(600);
+        (x, y) = Middle();
+        Point(x, y);
+        await Task.Delay(200);
+        if (Through()) wrong.Add("the pointer goes through the card it is on");
+        await Task.Delay(5500);
+        if (!stage.Visible) wrong.Add("the answer left while the pointer was on it");
+        Point(5, 5);
+        await Task.Delay(5500);
+        if (stage.Visible || left != 1) wrong.Add($"the answer did not leave by itself (Left came {left} times)");
+        other.Close();
+        return (wrong.Count == 0, wrong.Count == 0 ? "no focus taken, clicks go through, a card waits for the pointer and then leaves" : string.Join("; ", wrong));
     }
 
     /// <summary>The typed box opens with the focus, keeps an unsent line, sends, remembers, and gives the focus back.</summary>

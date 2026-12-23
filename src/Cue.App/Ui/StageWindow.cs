@@ -15,7 +15,8 @@ internal sealed class StageWindow : Window
 {
     private nint hwnd;
     private bool through = true, typing;
-    private Area? area;
+    /// <summary>The monitor it stands on. Follows when screens come or go.</summary>
+    public Area? Where { get; private set; }
 
     public StageView View { get; } = new();
 
@@ -71,7 +72,7 @@ internal sealed class StageWindow : Window
                 return MA_NOACTIVATE;
             case WM_DPICHANGED:
                 // WPF resizes the window to Windows' suggestion. Put it back where it belongs afterwards.
-                Dispatcher.BeginInvoke(() => { if (area is { } a) Place(a, true); });
+                Dispatcher.BeginInvoke(() => { if (Where is { } a) Place(a, true); });
                 break;
             case WM_DISPLAYCHANGE:
                 Dispatcher.BeginInvoke(() => { if (IsVisible) Place(Area.OfFront(), true); });
@@ -93,7 +94,7 @@ internal sealed class StageWindow : Window
     /// <summary>The strip in physical pixels, so every monitor scale works.</summary>
     private void Place(Area where, bool force = false)
     {
-        area = where;
+        Where = where;
         var work = where.Work;
         var width = Math.Min(work.Width, (int)Math.Ceiling((StageView.Wide + 2 * Backdrop.Shade + 16) * where.Scale));
         // Three quarters of the screen are enough for any card; a small screen gives all it has.

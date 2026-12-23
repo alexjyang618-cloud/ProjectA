@@ -98,10 +98,10 @@ internal static class MarkdownView
             Add(plain.Inlines, l.Inside);
             return plain;
         }
-        var link = new Hyperlink { Foreground = Theme.Now.Link, Focusable = false, Cursor = System.Windows.Input.Cursors.Hand, TextDecorations = null, ToolTip = new ToolTip { Content = new TextBlock { Text = url, TextWrapping = TextWrapping.Wrap } } };
+        var link = new Hyperlink { Foreground = Theme.Now.Link, Focusable = false, Cursor = System.Windows.Input.Cursors.Hand, TextDecorations = Theme.Now.HighContrast ? TextDecorations.Underline : null, ToolTip = new ToolTip { Content = new TextBlock { Text = url, TextWrapping = TextWrapping.Wrap } } };
         Add(link.Inlines, l.Inside);
         link.MouseEnter += (_, _) => link.TextDecorations = TextDecorations.Underline;
-        link.MouseLeave += (_, _) => link.TextDecorations = null;
+        link.MouseLeave += (_, _) => link.TextDecorations = Theme.Now.HighContrast ? TextDecorations.Underline : null;
         link.Click += (_, _) => Open(url);
         AutomationProperties.SetName(link, Markdown.Words(l.Inside));
         return link;

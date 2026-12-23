@@ -217,7 +217,7 @@ internal static class Parts
         w.FontFamily = Theme.Text;
         w.FontSize = 14.5;
         w.Width = width; w.Height = height;
-        w.MinWidth = 640; w.MinHeight = 460;
+        w.MinWidth = 560; w.MinHeight = 380;
         w.WindowStartupLocation = WindowStartupLocation.Manual;
         try { if (Assets.Bytes("icon") is { } ico) w.Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new System.IO.MemoryStream(ico), System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad); }
         catch (Exception e) { Log.Error("window icon", e); }
@@ -271,9 +271,22 @@ internal sealed class Meter : StackPanel
         words.Margin = new(0, 8, 0, 0);
         AutomationProperties.SetLiveSetting(words, AutomationLiveSetting.Polite);
         Children.Add(words);
-        Loaded += (_, _) => Start();
-        Unloaded += (_, _) => Stop();
+        Loaded += (_, _) =>
+        {
+            if (Window.GetWindow(this) is { } w && w != home) { home = w; w.StateChanged += OnState; }
+            Start();
+        };
+        Unloaded += (_, _) =>
+        {
+            if (home is { } w) w.StateChanged -= OnState;
+            home = null;
+            Stop();
+        };
     }
+
+    private Window? home;
+    /// <summary>A minimized window does not listen.</summary>
+    private void OnState(object? sender, EventArgs e) { if (home?.WindowState == WindowState.Minimized) Stop(); else if (!on) Start(); }
 
     /// <summary>Starts, or starts again with another microphone.</summary>
     public void Start()
@@ -287,7 +300,7 @@ internal sealed class Meter : StackPanel
         Parts.Run(async () =>
         {
             var problem = await model.StartMeterAsync(which());
-            if (!on) return;
+            if (!on) { model.StopMeter(); return; }     // the page went away while the microphone was opening
             words.Text = problem ?? (Heard ? "Cue hears you." : "Say something. The lights follow your voice.");
             words.Foreground = problem is null ? Theme.Now.Dimmer : Theme.Now.Standby;
             lamps.Mode = problem is null ? Lamps.Voice : Lamps.Trouble;

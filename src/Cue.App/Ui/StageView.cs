@@ -45,13 +45,20 @@ internal sealed class StageView : Canvas
         Background = null;                       // nothing drawn means the pointer goes through
         boards.Clip = curtain;
         stage.Children.Add(panel);
-        stage.Children.Add(lamps);
         stage.Children.Add(boards);
+        stage.Children.Add(lamps);               // light lies in front of what it falls on
         note.Children.Add(notePanel);
         Children.Add(note);
         Children.Add(stage);
         AutomationProperties.SetName(this, "Cue");
         SizeChanged += (_, _) => { Refit(); Place(); };
+    }
+
+    /// <summary>New colours (high contrast came or went). The act has to be made again by whoever made it.</summary>
+    public void Redress()
+    {
+        Theme.Dress(this);
+        foreach (var e in new UIElement[] { panel, notePanel, lamps }) e.InvalidateVisual();
     }
 
     /// <summary>Things that travel or fade show at once.</summary>

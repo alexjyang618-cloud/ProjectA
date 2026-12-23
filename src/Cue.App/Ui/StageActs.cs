@@ -12,7 +12,8 @@ internal static class StageActs
         Mode.Thinking when show.Line.Length == 0 && show.Trail.Count == 0 => new WordsAct(show),
         Mode.Thinking or Mode.Acting => new DoingAct(show),
         Mode.Asking when show.YesNo => new ConfirmAct(show, yes => hands?.Answer(yes)),
-        Mode.Asking => new TypeAct(show.Line, "", [], text => hands?.Reply(text), () => hands?.Close()),
+        // Without someone waiting for a typed answer (Stage.AskAsync brings the box) the question is only shown.
+        Mode.Asking => new DoingAct(show),
         Mode.Error => new ErrorAct(show, () => hands?.Close()),
         _ => new AnswerAct(show, view.Fits(show.Card.Trim().Length > 0 || show.Line.Length > AnswerAct.LongLine), () => hands?.Close(), s => hands?.Copy(s)),
     };
@@ -33,7 +34,6 @@ internal static class StageActs
 internal interface IActHands
 {
     void Answer(bool yes);
-    void Reply(string text);
     void Close();
     void Copy(Show show);
 }

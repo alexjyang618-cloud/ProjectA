@@ -138,7 +138,7 @@ internal sealed class DoingAct : Act
         Update(show);
     }
 
-    public override bool Takes(Show show) => show.Mode is Mode.Acting or Mode.Thinking && (show.Heard == heard || show.Heard.Length == 0);
+    public override bool Takes(Show show) => (show.Mode is Mode.Acting or Mode.Thinking || (show.Mode is Mode.Asking && !show.YesNo)) && (show.Heard == heard || show.Heard.Length == 0);
 
     public override void Update(Show show)
     {
@@ -182,6 +182,7 @@ internal sealed class AnswerAct : Act
         // A very long spoken line reads better as a card than as a wall of large type.
         if (text.Length == 0 && line.Length > LongLine) (text, line) = (line, "");
         card = text.Length > 0;
+        if (!card && line.Length == 0) line = "Done.";
 
         Button? copier = null;
         copier = Sign(Signs.Copy, "Copy the answer", () => { copy(show); Copied(copier!); });
