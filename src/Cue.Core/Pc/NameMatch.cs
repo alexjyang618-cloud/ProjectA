@@ -95,7 +95,7 @@ public static class NameMatch
                 // "photo" for "Photos". The less of the word was said, the less sure.
                 if (s.Length >= 3 && run.Length > s.Length && run.StartsWith(s, StringComparison.Ordinal) && (to == from || run.Length - s.Length < 4))
                     best = Math.Max(best, 0.66 + 0.2 * s.Length / run.Length - rest);
-                if (s.Length >= 4 && run.Length >= 4 && Math.Abs(run.Length - s.Length) <= 3 && s[0] is var c && (c == run[0] || Same(c, run[0])))
+                if (s.Length >= 4 && run.Length >= 4 && Math.Abs(run.Length - s.Length) <= 3 && (s[0] == run[0] || Same(s[0], run[0]) || Words.Sound(s)[0] == Words.Sound(run)[0]))
                 {
                     var alike = Words.Alike(s, run);
                     if (alike >= 0.77) best = Math.Max(best, 0.5 + 0.38 * alike - rest);
@@ -111,7 +111,7 @@ public static class NameMatch
     }
 
     /// <summary>Letters that speech recognition swaps at the start of a name.</summary>
-    private static bool Same(char a, char b) => (a, b) is ('f', 'p') or ('p', 'f') or ('c', 'k') or ('k', 'c') or ('s', 'c') or ('c', 's') or ('s', 'z') or ('z', 's') or ('j', 'g') or ('g', 'j');
+    private static bool Same(char a, char b) => (a, b) is ('j', 'g') or ('g', 'j') or ('s', 'c') or ('c', 's') or ('b', 'p') or ('p', 'b');
 
     /// <summary>What the words outside the matched part cost. Version numbers and makers cost almost nothing.</summary>
     private static double Rest(List<string> name, int from, int to)

@@ -46,7 +46,9 @@ internal static class PcNative
     [DllImport("user32.dll")] public static extern bool GetWindowRect(nint hwnd, out RECT rect);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int w, int h, uint flags);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool PostMessageW(nint hwnd, uint msg, nint wParam, nint lParam);
-    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern nint SendMessageTimeoutW(nint hwnd, uint msg, nint wParam, string lParam, uint flags, uint ms, out nint result);
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern nint SendMessageTimeoutW(nint hwnd, uint msg, nint wParam, string? lParam, uint flags, uint ms, out nint result);
+    [StructLayout(LayoutKind.Sequential)] private struct WINDOWPLACEMENT { public uint length, flags, showCmd; public POINT min, max; public RECT normal; }
+    [DllImport("user32.dll")] private static extern bool SetWindowPlacement(nint hwnd, ref WINDOWPLACEMENT placement);
     [DllImport("user32.dll")] public static extern nint MonitorFromWindow(nint hwnd, uint flags);
     [StructLayout(LayoutKind.Sequential)] private struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
     [DllImport("user32.dll")] private static extern bool GetMonitorInfoW(nint monitor, ref MONITORINFO info);
@@ -58,7 +60,7 @@ internal static class PcNative
     public const int GWL_STYLE = -16, GWL_EXSTYLE = -20;
     public const long WS_THICKFRAME = 0x40000, WS_MAXIMIZEBOX = 0x10000, WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000, WS_EX_NOACTIVATE = 0x8000000;
     public const int SW_MAXIMIZE = 3, SW_MINIMIZE = 6, SW_RESTORE = 9;
-    public const uint SWP_NOSIZE = 0x1, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_NOOWNERZORDER = 0x200;
+    public const uint SWP_NOSIZE = 0x1, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_NOOWNERZORDER = 0x200, SWP_ASYNCWINDOWPOS = 0x4000;
     public const uint WM_CLOSE = 0x10, WM_SYSCOMMAND = 0x112, WM_SETTINGCHANGE = 0x1A, SMTO_ABORTIFHUNG = 0x2;
     public const nint SC_MONITORPOWER = 0xF170, HWND_BROADCAST = 0xFFFF;
     public const int ERROR_ACCESS_DENIED = 5, ERROR_CANCELLED = 1223, ERROR_NO_ASSOCIATION = 1155;
@@ -74,6 +76,16 @@ internal static class PcNative
 
     /// <summary>The window as people see it, without the invisible resize border and shadow. Null when DWM will not say.</summary>
     public static RECT? Frame(nint hwnd) => DwmGetWindowAttribute(hwnd, 9, out RECT r, Marshal.SizeOf<RECT>()) == 0 && r.Width > 0 && r.Height > 0 ? r : null;
+
+    /// <summary>
+    /// Turns a minimized or maximized window into a normal one at this place, in one go: without the stop at its old place, and also
+    /// when it was maximized before it was minimized. Does not wait for the app.
+    /// </summary>
+    public static void MakeNormal(nint hwnd, RECT place)
+    {
+        var p = new WINDOWPLACEMENT { length = (uint)Marshal.SizeOf<WINDOWPLACEMENT>(), flags = 4, showCmd = 1, min = new() { X = -1, Y = -1 }, max = new() { X = -1, Y = -1 }, normal = place };
+        SetWindowPlacement(hwnd, ref p);
+    }
 
     /// <summary>The screen without the taskbar, of the monitor this window is on (or was on, when it is minimized).</summary>
     public static RECT WorkArea(nint hwnd)

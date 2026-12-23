@@ -158,8 +158,7 @@ public static class FindRank
 
     /// <summary>Folders not worth walking into: programs' own data and code dependencies.</summary>
     public static bool SkipFolder(string name) =>
-        name.StartsWith('.') || name.StartsWith('$') || name.ToLowerInvariant() is "appdata" or "node_modules" or "__pycache__" or "site-packages" or "venv" or "programdata" or "windows" or "program files"
-            or "program files (x86)" or "obj" or "winsxs" or "system volume information" or "locallow" or "application data";
+        name.StartsWith('.') || name.StartsWith('$') || name.ToLowerInvariant() is "appdata" or "locallow" or "application data" or "node_modules" or "__pycache__" or "site-packages" or "venv";
 
     // ---- text ----
 

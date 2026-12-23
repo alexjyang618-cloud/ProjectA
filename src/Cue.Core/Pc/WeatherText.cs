@@ -57,7 +57,8 @@ public static class WeatherText
             sb.Append(gone switch { 0 => "Today", 1 => "Tomorrow", _ => d.Date.ToString("dddd", Plain) }).Append(d.Date.ToString(" (d MMM)", Plain));
             sb.Append(Plain, $": {Sky(d.Code)}, {Round(d.Low)} to {Round(d.High)}{deg}{Chance(d, ", ")}");
             if (d.Rain >= (u.Inches ? 0.05 : 1)) sb.Append(Plain, $" ({d.Rain:0.##} {u.Rain})");
-            if (d.Snow > 0.5) sb.Append(Plain, $", {(u.Inches ? d.Snow / 2.54 : d.Snow):0.#} {(u.Inches ? "in" : "cm")} of snow");
+            // The service gives snow in inches when rain is in inches, else in centimetres.
+            if (d.Snow >= (u.Inches ? 0.2 : 0.5)) sb.Append(Plain, $", {d.Snow:0.#} {(u.Inches ? "in" : "cm")} of snow");
             if (d.Wind >= (u.Miles ? 20 : 32)) sb.Append(Plain, $", wind up to {Round(d.Wind)} {u.Wind}");
             if (gone == 0 && d.Sunset is { } set) sb.Append(Plain, $", sunrise {d.Sunrise?.ToString("HH:mm", Plain)}, sunset {set.ToString("HH:mm", Plain)}");
             sb.Append('\n');

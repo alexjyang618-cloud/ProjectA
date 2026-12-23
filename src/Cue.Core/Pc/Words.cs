@@ -51,7 +51,8 @@ public static class Words
         return Math.Max(plain, sound);
     }
 
-    private static string Sound(string s)
+    /// <summary>The same letters for the same sounds: "photo" and "foto", "quick" and "kwik".</summary>
+    internal static string Sound(string s)
     {
         s = s.Replace("ph", "f").Replace("ck", "k").Replace("qu", "kw").Replace("x", "ks").Replace("ce", "se").Replace("ci", "si").Replace("cy", "sy")
             .Replace('c', 'k').Replace('z', 's').Replace('y', 'i');

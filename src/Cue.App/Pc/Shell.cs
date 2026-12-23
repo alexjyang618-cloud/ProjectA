@@ -19,6 +19,21 @@ public sealed class Shell : IShell, IDisposable
         apps = new AppIndex(folders.Local);
         forecast = new Forecast(settings);
         apps.Changed += () => AppsChanged?.Invoke();
+        _ = Task.Run(WarmAsync);
+    }
+
+    /// <summary>The first use of each part is many times slower than the second. It happens here, before anyone waits for it. Changes nothing.</summary>
+    private async Task WarmAsync()
+    {
+        await Task.Delay(1500);
+        foreach (var (part, touch) in new (string, Func<Task>)[]
+        {
+            ("words", () => { apps.Catalog.Find("warm up"); SettingsPages.Find("warm up"); Sites.Home("warm up"); return Task.CompletedTask; }),
+            ("windows", () => { foreach (var w in Desk.All()) { Desk.ExeOf(w); Desk.AppIdOf(w); } return Task.CompletedTask; }),
+            ("sound", () => { Sound.Volume(null, VolumeMove.Set); return Task.CompletedTask; }),
+            ("media", NowPlaying.WarmAsync),
+        })
+            try { await touch(); } catch (Exception e) { Log.Error("warm." + part, e); }
     }
 
     public IReadOnlyList<string> Apps => apps.Names;
@@ -171,16 +186,16 @@ public sealed class Shell : IShell, IDisposable
 
     // ---- web ----
 
-    private static async Task<StepResult> WebAsync(SiteHit hit, string query, CancellationToken ct)
+    private async Task<StepResult> WebAsync(SiteHit hit, string query, CancellationToken ct)
     {
         var words = Words.Short(query);
         var done = words.Length == 0 ? $"opened {hit.Name}" : hit.Searched ? $"searched {hit.Name} for \"{words}\"" : $"opened {hit.Name}; it takes no search from outside, so the words are not in yet";
         // Spotify and the like: their own app when it is installed.
-        if (hit.AppUrl is { } app && Launcher.Handles(app[..app.IndexOf(':')])) return await Launcher.PageAsync(app, done + " in its app", ct);
+        if (hit.AppUrl is { } app && (Launcher.Handles(app[..app.IndexOf(':')]) || apps.Catalog.Find(hit.Name).Score >= 0.985)) return await Launcher.PageAsync(app, done + " in its app", ct);
         return await Launcher.PageAsync(hit.Url, done, ct);
     }
 
-    private static async Task<StepResult> GoAsync(string url, CancellationToken ct)
+    private async Task<StepResult> GoAsync(string url, CancellationToken ct)
     {
         if (Sites.Address(url) is { } address) return await Launcher.PageAsync(address, $"opened {Sites.HostOf(address)}", ct);
         return Sites.Home(url) is { } site ? await WebAsync(site, "", ct) : StepResult.Miss($"\"{Words.Short(url, 60)}\" is not a web address");

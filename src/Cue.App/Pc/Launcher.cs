@@ -173,7 +173,7 @@ internal static class Launcher
             }
             await Task.Delay(clock.ElapsedMilliseconds < 1000 ? 20 : 60, ct);
         }
-        return start.IsCompleted ? StepResult.Did($"opened {name}") : Waiting(false, name);
+        return start.IsCompleted ? StepResult.Did($"asked Windows to open {name}; no window for it has appeared yet") : Waiting(false, name);
     }
 
     // ---- pages ----
@@ -182,7 +182,10 @@ internal static class Launcher
     /// <param name="done">What the result says: "searched YouTube for ...".</param>
     public static async Task<StepResult> PageAsync(string url, string done, CancellationToken ct)
     {
-        var exe = HandlerOf(url[..url.IndexOf(':')]);
+        var scheme = url[..url.IndexOf(':')];
+        var exe = HandlerOf(scheme);
+        // Store apps have no program there; "spotify" belongs to spotify.exe all the same.
+        if (exe.Length == 0 && scheme is not ("http" or "https")) exe = scheme + ".exe";
         bool Mine(nint w) => exe.Length > 0 && Desk.ExeOf(w) == exe && !Desk.AppIdOf(w).Contains("_crx_", StringComparison.Ordinal);
         var before = Desk.All();
         var top = before.FirstOrDefault(Mine);
@@ -196,7 +199,7 @@ internal static class Launcher
             if (start.IsCompleted)
             {
                 // Without a known browser there is nothing to look for.
-                if (exe.Length == 0 && clock.ElapsedMilliseconds > 800) break;
+                if (exe.Length == 0 && clock.ElapsedMilliseconds > 800) return StepResult.Did(done);
                 var now = Desk.All().FirstOrDefault(Mine);
                 // The page is there when the browser has another window or another title; a page that looks the same gets a moment.
                 if (now != 0 && (now != top || Title(now) != title || clock.ElapsedMilliseconds > 900))
@@ -213,7 +216,7 @@ internal static class Launcher
             }
             await Task.Delay(25, ct);
         }
-        return start.IsCompleted ? StepResult.Did(done) : Waiting(false, "the browser");
+        return start.IsCompleted ? StepResult.Did($"{done}, but no window for it has appeared yet") : Waiting(false, "the browser");
     }
 
     /// <summary>True when an installed app takes addresses of this scheme, such as "spotify".</summary>

@@ -20,6 +20,9 @@ internal static class NowPlaying
         return await KeyAsync(what, ct);
     }
 
+    /// <summary>Loads what the first press would otherwise wait for.</summary>
+    public static async Task WarmAsync() => await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+
     private static Status StatusOf(Session s) { try { return s.GetPlaybackInfo().PlaybackStatus; } catch (Exception) { return Status.Closed; } }
 
     /// <summary>Pause and skip mean what is playing now. Play means what Windows last played.</summary>

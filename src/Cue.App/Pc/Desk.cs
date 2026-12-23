@@ -95,7 +95,7 @@ internal static class Desk
 
         // Joining the front window's thread shares its right to choose. Never with a hung one: that would hang this thread too.
         var front = GetForegroundWindow();
-        if (front != 0 && !IsHungAppWindow(front))
+        if (front != 0 && Responds(front, 200))
         {
             uint theirs = GetWindowThreadProcessId(front, out _), mine = GetCurrentThreadId();
             var joined = theirs != 0 && theirs != mine && AttachThreadInput(mine, theirs, true);
@@ -110,6 +110,9 @@ internal static class Desk
         SwitchToThisWindow(Goal(), true);
         return Took(150);
     }
+
+    /// <summary>The window's thread takes messages. Asking hung apps this way costs at most the given time.</summary>
+    private static bool Responds(nint w, uint ms) => SendMessageTimeoutW(w, 0, 0, null, SMTO_ABORTIFHUNG, ms, out _) != 0;
 
     internal static bool Until(Func<bool> done, int ms)
     {
@@ -166,8 +169,11 @@ internal static class Desk
         if (IsShell(h)) return StepResult.Miss("that is part of Windows, not an app window");
         if (!PostMessageW(h, WM_CLOSE, 0, 0))
             return Marshal.GetLastWin32Error() == ERROR_ACCESS_DENIED ? Admin(w, "close") : StepResult.Miss($"{Name(w)} could not be asked to close");
-        if (await UntilAsync(() => !IsWindow(h) || !IsWindowVisible(h), 1500, ct)) return StepResult.Did($"closed {Name(w)}");
-        if (IsHungAppWindow(h)) return Hung(w);
+        bool Gone() => !IsWindow(h) || !IsWindowVisible(h);
+        // A window that takes no more input has a question of its own open.
+        await UntilAsync(() => Gone() || !IsWindowEnabled(h), 1500, ct);
+        if (Gone()) return StepResult.Did($"closed {Name(w)}");
+        if (IsWindowEnabled(h) && !await Task.Run(() => Responds(h, 250), ct)) return Hung(w);
         // Never force it: what holds it open is most likely a question about unsaved work, so the owner gets to see that.
         await RaiseAsync(h, ct);
         return StepResult.Did(IsWindowEnabled(h) ? $"asked {Name(w)} to close; it is still open and may be asking whether to save" : $"asked {Name(w)} to close; it is asking a question first, probably whether to save");
@@ -188,8 +194,9 @@ internal static class Desk
         var (w, miss) = Pick(number, seen);
         if (w is null) return miss!;
         var h = (nint)w.Handle;
-        if (IsHungAppWindow(h)) return Hung(w);
         if (Blocked(h)) return Admin(w, "move");
+        // An app that is still loading answers late; one that has not answered by now would not move either.
+        if (!await Task.Run(() => Responds(h, 1500), ct)) return Hung(w);
 
         if (slot == Slot.Full && (Style(h) & WS_MAXIMIZEBOX) != 0)
         {
@@ -198,16 +205,14 @@ internal static class Desk
             await RaiseAsync(h, ct);
             return full ? StepResult.Did($"maximized {Name(w)}") : StepResult.Miss($"{Name(w)} did not let itself be maximized");
         }
-        // Twice at most: a window that was minimized while maximized comes back maximized first.
-        for (int i = 0; i < 2 && (IsIconic(h) || IsZoomed(h)); i++)
-        {
-            var was = IsIconic(h);
-            ShowWindowAsync(h, SW_RESTORE);
-            await UntilAsync(() => was ? !IsIconic(h) : !IsZoomed(h), 800, ct);
-        }
-        await RaiseAsync(h, ct);
         var area = WorkArea(h);
         var goal = SlotMap.Place(slot, new Box(area.Left, area.Top, area.Width, area.Height));
+        if (IsIconic(h) || IsZoomed(h))
+        {
+            MakeNormal(h, new RECT { Left = (int)goal.X, Top = (int)goal.Y, Right = (int)goal.Right, Bottom = (int)goal.Bottom });
+            if (!await UntilAsync(() => !IsIconic(h) && !IsZoomed(h), 350, ct)) { ShowWindowAsync(h, SW_RESTORE); await UntilAsync(() => !IsIconic(h), 500, ct); }
+        }
+        await RaiseAsync(h, ct);
         var got = await FitAsync(h, goal, area, ct);
         if (got is not { } frame) return Blocked(h) ? Admin(w, "move") : StepResult.Miss($"{Name(w)} did not let itself be moved");
         var small = frame.W > goal.W + 4 || frame.H > goal.H + 4;
@@ -229,35 +234,46 @@ internal static class Desk
     internal static async Task<Box?> FitAsync(nint h, Box goal, RECT area, CancellationToken ct)
     {
         var fixedSize = (Style(h) & WS_THICKFRAME) == 0;
-        Box? last = null;
-        for (int i = 0; i < 5; i++)
+        // Asynchronous, so a window that stops answering in the middle cannot hold this thread.
+        const uint flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
+        Box? before = null;
+        for (int i = 0; i < 4; i++)
         {
-            if (!GetWindowRect(h, out var outer)) return null;
-            var frame = Frame(h) ?? outer;
+            // Some apps maximize themselves again when they come back.
+            if (IsZoomed(h)) { ShowWindowAsync(h, SW_RESTORE); await UntilAsync(() => !IsZoomed(h), 500, ct); }
+            if (Look() is not { } at) return null;
             // A window without a resize border keeps its size and sits in the middle of the slot.
-            var want = fixedSize ? new Box(goal.MidX - frame.Width / 2.0, goal.MidY - frame.Height / 2.0, frame.Width, frame.Height) : goal;
-            int l = Border(frame.Left - outer.Left), t = Border(frame.Top - outer.Top), r = Border(outer.Right - frame.Right), b = Border(outer.Bottom - frame.Bottom);
-            var flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | (fixedSize ? SWP_NOSIZE : 0);
-            if (!SetWindowPos(h, 0, (int)want.X - l, (int)want.Y - t, (int)want.W + l + r, (int)want.H + t + b, flags)) return null;
-            await Task.Delay(i == 0 ? 15 : 45, ct);
-            if (!GetWindowRect(h, out outer)) return null;
-            frame = Frame(h) ?? outer;
-            last = new Box(frame.Left, frame.Top, frame.Width, frame.Height);
-            if (Near(last.Value, want)) return last;
+            var want = fixedSize ? new Box(Math.Round(goal.MidX - at.Frame.W / 2), Math.Round(goal.MidY - at.Frame.H / 2), at.Frame.W, at.Frame.H) : goal;
+            if (Near(at.Frame, want)) return at.Frame;
+            // Asked twice with the same outcome: this is as close as the app goes.
+            if (i > 1 && at.Frame == before) break;
+            before = at.Frame;
+            int l = Border(at.Frame.X - at.Outer.X), t = Border(at.Frame.Y - at.Outer.Y), r = Border(at.Outer.Right - at.Frame.Right), b = Border(at.Outer.Bottom - at.Frame.Bottom);
+            if (!SetWindowPos(h, 0, (int)want.X - l, (int)want.Y - t, (int)want.W + l + r, (int)want.H + t + b, flags | (fixedSize ? SWP_NOSIZE : 0))) return null;
+            if (await UntilAsync(() => Look() is { } now && Near(now.Frame, want), 150, ct)) return Look()?.Frame;
         }
-        // It has a smallest size over the slot's. Keep all of it on the screen, against the slot's side.
-        if (last is { } now && GetWindowRect(h, out var rect))
+        // It has a smallest size over the slot's. Keep all of it on the screen, against the slot's side. Some windows take
+        // their size a moment later than their place, so this looks again too.
+        for (int i = 0; i < 4; i++)
         {
-            var x = goal.Right >= area.Right - 1 && goal.X > area.Left + 1 ? area.Right - now.W : Math.Min(goal.X, Math.Max(area.Left, area.Right - now.W));
-            var y = goal.Bottom >= area.Bottom - 1 && goal.Y > area.Top + 1 ? area.Bottom - now.H : Math.Min(goal.Y, Math.Max(area.Top, area.Bottom - now.H));
-            SetWindowPos(h, 0, (int)Math.Max(x, area.Left) - (int)(now.X - rect.Left), (int)Math.Max(y, area.Top) - (int)(now.Y - rect.Top), 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSIZE);
-            await Task.Delay(30, ct);
-            if (Frame(h) is { } end) last = new Box(end.Left, end.Top, end.Width, end.Height);
+            if (Look() is not { } at) return null;
+            var x = goal.Right >= area.Right - 1 && goal.X > area.Left + 1 ? area.Right - at.Frame.W : Math.Min(goal.X, area.Right - at.Frame.W);
+            var y = goal.Bottom >= area.Bottom - 1 && goal.Y > area.Top + 1 ? area.Bottom - at.Frame.H : Math.Min(goal.Y, area.Bottom - at.Frame.H);
+            x = Math.Max(x, area.Left); y = Math.Max(y, area.Top);
+            if (i > 0 && Math.Abs(at.Frame.X - x) <= 2 && Math.Abs(at.Frame.Y - y) <= 2) return at.Frame;
+            SetWindowPos(h, 0, (int)x - Border(at.Frame.X - at.Outer.X), (int)y - Border(at.Frame.Y - at.Outer.Y), 0, 0, flags | SWP_NOSIZE);
+            await Task.Delay(60, ct);
         }
-        return last;
+        return Look()?.Frame;
 
+        (Box Frame, Box Outer)? Look()
+        {
+            if (!GetWindowRect(h, out var o)) return null;
+            var f = Frame(h) ?? o;
+            return (new(f.Left, f.Top, f.Width, f.Height), new(o.Left, o.Top, o.Width, o.Height));
+        }
         // While a window is still changing, the two rectangles can disagree by a lot; no real border is that wide.
-        static int Border(int px) => px is >= 0 and <= 40 ? px : 0;
+        static int Border(double px) => px is >= 0 and <= 40 ? (int)px : 0;
         static bool Near(Box a, Box b) => Math.Abs(a.X - b.X) <= 2 && Math.Abs(a.Y - b.Y) <= 2 && Math.Abs(a.Right - b.Right) <= 2 && Math.Abs(a.Bottom - b.Bottom) <= 2;
     }
 

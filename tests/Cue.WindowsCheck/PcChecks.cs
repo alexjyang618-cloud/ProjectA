@@ -74,6 +74,35 @@ public static class PcChecks
         return (ok, $"{first.Apps.Count} names in {scan} ms, {cached} from the cache in {load} ms; first: {string.Join(", ", first.Apps.Take(8))}");
     }
 
+    /// <summary>What an installer does: a new shortcut in the Start menu. It has to turn up by itself, and open with its arguments.</summary>
+    public static async Task<(bool Ok, string Note)> ANewShortcutIsSeenAndOpens(string outDir)
+    {
+        using var shell = NewShell(outDir, "pc-shortcut");
+        if (!await Names(shell)) return (false, "no app names after 30 s");
+        await Task.Delay(1000);
+        var name = "Quokka Painter " + Random.Shared.Next(100, 999);
+        var text = Path.Combine(Path.GetFullPath(outDir), name + " text.txt");
+        await File.WriteAllTextAsync(text, "made by a check of Cue");
+        var link = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), name + ".lnk");
+        Directory.CreateDirectory(Path.GetDirectoryName(link)!);
+        nint w = 0;
+        try
+        {
+            var made = await Do(shell, new Step.Run($"$s = (New-Object -ComObject WScript.Shell).CreateShortcut('{link}'); $s.TargetPath = \"$env:windir\\system32\\notepad.exe\"; $s.Arguments = '\"{text}\"'; $s.Save()"));
+            if (!File.Exists(link)) return (false, $"the shortcut could not be made: {made.Data}");
+            var clock = Stopwatch.StartNew();
+            await Desk.UntilAsync(() => shell.Apps.Contains(name), 15_000, None);
+            var seen = clock.ElapsedMilliseconds;
+            if (!shell.Apps.Contains(name)) return (false, "the new shortcut was not noticed within 15 s");
+            var before = Desk.All().ToHashSet();
+            var r = await Do(shell, new Step.Open(name.ToLowerInvariant().Replace("quokka", "kwokka")));
+            w = Desk.All().FirstOrDefault(h => !before.Contains(h));
+            var named = w != 0 && await Desk.UntilAsync(() => PcNative.Title(w).Contains(name, StringComparison.OrdinalIgnoreCase), 4000, None);
+            return (r.Ok && named && Desk.InFront(w), $"noticed after {seen} ms; {r.Fact}; window {(w != 0 ? PcNative.Title(w) : "not there")}");
+        }
+        finally { File.Delete(link); await Close(w); }
+    }
+
     public static async Task<(bool Ok, string Note)> OpensFocusesAndSnapsNotepad(string outDir)
     {
         using var shell = NewShell(outDir);
@@ -133,6 +162,83 @@ public static class PcChecks
         if (!gone) await Close(pad);
         var late = await Do(shell, new Step.Focus(NumberOf(seen, pad)), seen);
         return (gone && !late.Ok, $"{small.Fact}; {back.Fact}; {close.Fact}; then: {late.Fact}");
+    }
+
+    /// <summary>Starts a small window made by PowerShell. The script gets a form in $f and decides what it does.</summary>
+    private static async Task<(nint Window, Process Process)> Form(string title, string script)
+    {
+        var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe")) { UseShellExecute = false, CreateNoWindow = true };
+        foreach (var a in new[]
+        {
+            "-NoLogo", "-NoProfile", "-STA", "-Command",
+            $"Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form; $f.Text = '{title}'; $f.Width = 500; $f.Height = 400; $f.StartPosition = 'CenterScreen'; {script}",
+        }) info.ArgumentList.Add(a);
+        var p = Process.Start(info)!;
+        nint w = 0;
+        await Desk.UntilAsync(() => (w = Desk.All().FirstOrDefault(h => PcNative.Title(h) == title)) != 0, 20_000, None);
+        await Task.Delay(400);
+        return (w, p);
+    }
+
+    /// <summary>Windows that hang, ask questions, or do not take every size: each gets an honest answer in time.</summary>
+    public static async Task<(bool Ok, string Note)> DifficultWindowsAreHandled(string outDir)
+    {
+        using var shell = NewShell(outDir);
+        var notes = new List<string>();
+        var wrong = new List<string>();
+        var running = new List<Process>();
+        async Task<(StepResult Result, long Ms)> On(nint w, Func<int, Step> step)
+        {
+            var seen = Seen();
+            var clock = Stopwatch.StartNew();
+            var r = seen.Windows.Any(o => o.Handle == w) ? await Do(shell, step(NumberOf(seen, w)), seen) : StepResult.Miss("not in the list");
+            notes.Add($"{r.Fact} ({clock.ElapsedMilliseconds} ms)");
+            return (r, clock.ElapsedMilliseconds);
+        }
+        try
+        {
+            // Asks before it closes.
+            var (asks, p1) = await Form("Cue asks", "$f.add_FormClosing({ [void][System.Windows.Forms.MessageBox]::Show($f, 'Save?', 'Cue question') }); [void]$f.ShowDialog()");
+            running.Add(p1);
+            var close = await On(asks, n => new Step.Close(n));
+            if (asks == 0 || !close.Result.Ok || !close.Result.Fact.Contains("asking a question") || !PcNative.IsWindow(asks)) wrong.Add("the window with a question");
+            var behind = await On(asks, n => new Step.Focus(n));
+            if (!behind.Result.Ok) wrong.Add("focus on a window behind its own dialog");
+            p1.Kill(true);
+
+            // Larger than the slot, fixed, and minimized while maximized.
+            var (large, p2) = await Form("Cue large", "$f.MinimumSize = New-Object System.Drawing.Size 1100, 700; $f.ShowDialog()");
+            running.Add(p2);
+            PcNative.ShowWindowAsync(large, PcNative.SW_MAXIMIZE);
+            await Task.Delay(400);
+            PcNative.ShowWindowAsync(large, PcNative.SW_MINIMIZE);
+            await Task.Delay(400);
+            var right = await On(large, n => new Step.Snap(n, Slot.BottomRight));
+            var area = PcNative.WorkArea(large);
+            var f = PcNative.Frame(large) ?? default;
+            if (!right.Result.Ok || PcNative.IsIconic(large) || PcNative.IsZoomed(large) || f.Right > area.Right + 2 || f.Bottom > area.Bottom + 2 || f.Left < area.Left - 2) wrong.Add($"the large window at {f.Left},{f.Top} {f.Width}x{f.Height}, minimized {PcNative.IsIconic(large)}, maximized {PcNative.IsZoomed(large)}");
+            p2.Kill(true);
+
+            var (still, p3) = await Form("Cue fixed", "$f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.ShowDialog()");
+            running.Add(p3);
+            var was = PcNative.Frame(still) ?? default;
+            var left = await On(still, n => new Step.Snap(n, Slot.Left));
+            f = PcNative.Frame(still) ?? default;
+            if (!left.Result.Ok || f.Width != was.Width || Math.Abs(f.Left + f.Width / 2 - (area.Left + area.Width / 4)) > 3) wrong.Add($"the fixed window at {f.Left},{f.Top} {f.Width}x{f.Height}");
+            p3.Kill(true);
+
+            // Stops answering for good. Windows calls it hung after five seconds.
+            var (hung, p4) = await Form("Cue hung", "$f.Show(); [System.Windows.Forms.Application]::DoEvents(); [System.Threading.Thread]::Sleep(90000)");
+            running.Add(p4);
+            foreach (var wait in new[] { 0, 6000 })
+            {
+                await Task.Delay(wait);
+                foreach (var step in new Func<int, Step>[] { n => new Step.Snap(n, Slot.Left), n => new Step.Focus(n), n => new Step.Minimize(n), n => new Step.Close(n) })
+                    if ((await On(hung, step)).Ms > 7000) wrong.Add($"a hung window held Cue up after {wait} ms");
+            }
+            return (wrong.Count == 0, (wrong.Count > 0 ? "WRONG: " + string.Join("; ", wrong) + ". " : "") + string.Join("; ", notes));
+        }
+        finally { foreach (var p in running) { try { p.Kill(true); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { } p.Dispose(); } }
     }
 
     public static async Task<(bool Ok, string Note)> FindSeesANewFile(string outDir)

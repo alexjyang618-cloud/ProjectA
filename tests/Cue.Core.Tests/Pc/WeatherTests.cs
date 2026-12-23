@@ -62,7 +62,7 @@ public class WeatherTests
             {
                 time = Enumerable.Range(0, 8).Select(d => start.AddDays(d).ToString("yyyy-MM-dd")),
                 weather_code = new int?[] { 73, 0, 3, 61, 95, 2, 45, null }, temperature_2m_max = new double?[] { 38.4, 41, 39, 44, 50, 51, 48, null }, temperature_2m_min = new double?[] { 28.6, 30, 25, 33, 40, 41, 38, null },
-                precipitation_probability_max = new int?[] { 60, 0, 5, 80, 90, null, 10, null }, precipitation_sum = new double?[] { 0.12, 0, 0, 0.4, 1, 0, 0, null }, snowfall_sum = new double?[] { 3, 0, 0, 0, 0, 0, 0, null },
+                precipitation_probability_max = new int?[] { 60, 0, 5, 80, 90, null, 10, null }, precipitation_sum = new double?[] { 0.12, 0, 0, 0.4, 1, 0, 0, null }, snowfall_sum = new double?[] { 1.2, 0, 0, 0, 0, 0, 0, null },
                 wind_speed_10m_max = new double?[] { 18, 9, 8, 25, 30, 5, 5, null }, sunrise = Enumerable.Range(0, 8).Select(d => start.AddDays(d).ToString("yyyy-MM-dd") + "T07:10"), sunset = Enumerable.Range(0, 8).Select(d => start.AddDays(d).ToString("yyyy-MM-dd") + "T16:15"),
             },
         });

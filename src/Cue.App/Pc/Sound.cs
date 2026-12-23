@@ -20,6 +20,7 @@ internal static class Sound
                 var now = (int)Math.Round(sound.MasterVolumeLevelScalar * 100);
                 if (move is VolumeMove.Mute) { sound.Mute = true; return StepResult.Did("muted the sound"); }
                 if (move is VolumeMove.Unmute) { sound.Mute = false; return StepResult.Did($"turned the sound back on, at {now}%"); }
+                if (move is VolumeMove.Set && level is null) return StepResult.Did(sound.Mute ? $"the sound is muted; the volume is at {now}%" : $"the volume is at {now}%");
                 var next = VolumeMath.Next(now, level, move);
                 sound.MasterVolumeLevelScalar = next / 100f;
                 // Asking for a volume means wanting to hear something.

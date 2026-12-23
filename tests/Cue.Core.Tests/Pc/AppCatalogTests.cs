@@ -62,6 +62,8 @@ public class AppCatalogTests
     [InlineData("photo shop", "Adobe Photoshop 2025")]
     [InlineData("photoshop", "Adobe Photoshop 2025")]
     [InlineData("lightroom", "Adobe Lightroom")]
+    [InlineData("fotoshop", "Adobe Photoshop 2025")]
+    [InlineData("kwik assist", "Quick Assist")]
     [InlineData("vlc", "VLC media player")]
     [InlineData("seven zip", "7-Zip File Manager")]
     [InlineData("one password", "1Password")]
