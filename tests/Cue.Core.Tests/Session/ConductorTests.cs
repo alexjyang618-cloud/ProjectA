@@ -798,7 +798,7 @@ public class ConductorTests
                 var r = new Random(seed * 100 + t);
                 for (var i = 0; i < 40; i++)
                 {
-                    switch (r.Next(14))
+                    switch (r.Next(17))
                     {
                         case 0 or 1 or 2: rig.Keys.Down(); break;
                         case 3 or 4: rig.Keys.Up(); break;
@@ -810,7 +810,10 @@ public class ConductorTests
                         case 10: rig.Ears.Finish("yes"); break;
                         case 11: rig.Ears.Hear("some words here now"); break;
                         case 12: _ = rig.Conductor.SubmitAsync("type a poem about it"); break;
-                        case 13: rig.Keys.Box(); break;
+                        case 13: rig.Keys.Box(); rig.Conductor.Typing(true); break;
+                        case 14: rig.Conductor.Typing(false); break;
+                        case 15: rig.Stage.Silent(); break;
+                        case 16: rig.Stage.Answer.TrySetResult("Sam"); rig.Stage.Answer = new(TaskCreationOptions.RunContinuationsAsynchronously); break;
                     }
                     if (r.Next(3) == 0) await Task.Delay(1);
                     if (t == 0) rig.Time.Advance(TimeSpan.FromMilliseconds(20));

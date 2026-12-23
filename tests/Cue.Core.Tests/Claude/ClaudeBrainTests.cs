@@ -31,7 +31,8 @@ public sealed class ClaudeBrainTests : IDisposable
     {
         brain?.Dispose();
         Network.Pretend = null;
-        foreach (var d in new[] { folders.Roaming, folders.Local }) if (Directory.Exists(d)) Directory.Delete(d, true);
+        // A process that is just starting may still write its files there. They lie in the temporary folder, so one left behind does no harm.
+        foreach (var d in new[] { folders.Roaming, folders.Local }) try { if (Directory.Exists(d)) Directory.Delete(d, true); } catch (IOException) { }
     }
 
     private static readonly TurnLimits Fast = new(TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(3));

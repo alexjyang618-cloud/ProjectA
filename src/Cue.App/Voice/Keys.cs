@@ -279,7 +279,11 @@ public sealed class Keys : IKeys, IDisposable
         if (code != 0) return CallNextHookEx(keyboard, code, wParam, lParam);
         var k = (KBDLLHOOKSTRUCT*)lParam;
         // Cue's own typing. Keys that other programs send (PowerToys, AutoHotkey, a screen keyboard) are the owner's.
-        if (k->ExtraInfo == OwnInput) return CallNextHookEx(keyboard, code, wParam, lParam);
+        if (k->ExtraInfo == OwnInput)
+        {
+            if ((int)wParam is not (WM_KEYDOWN or WM_SYSKEYDOWN)) watch.Lifted(k->VkCode);
+            return CallNextHookEx(keyboard, code, wParam, lParam);
+        }
         var keep = false;
         try
         {

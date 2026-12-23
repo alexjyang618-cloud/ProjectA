@@ -128,7 +128,7 @@ internal static class UiNative
     }
 
     private static void Tap((ushort Key, uint Flags)[] keys) =>
-        SendInput((uint)keys.Length, [.. keys.Select(k => new INPUT { type = 1, u = new() { ki = new() { wVk = k.Key, dwFlags = k.Flags } } })], Marshal.SizeOf<INPUT>());
+        SendInput((uint)keys.Length, [.. keys.Select(k => new INPUT { type = 1, u = new() { ki = new() { wVk = k.Key, dwFlags = k.Flags, dwExtraInfo = Input.Hands.Tag } } })], Marshal.SizeOf<INPUT>());
 
     /// <summary>A dark title bar in the colour of the window, and the round corners of Windows 11. Older Windows ignores what it does not know.</summary>
     public static void DarkTitle(nint hwnd, uint captionBgr)

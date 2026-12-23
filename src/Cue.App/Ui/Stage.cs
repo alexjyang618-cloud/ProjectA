@@ -18,8 +18,12 @@ public sealed class Stage : IStage, IAsker, IDisposable
 
     /// <summary>The owner typed a request and pressed Enter. On the UI thread, after the app that had the focus has it back.</summary>
     public event Action<string>? Submitted;
-    /// <summary>The stage went dark by itself: an answer's time was up, or the owner closed it. On the UI thread.</summary>
+    /// <summary>The stage went dark by itself: an answer's time was up, or nothing new came for minutes. On the UI thread.</summary>
     public event Action? Left;
+    /// <summary>The owner put an answer away with its button: whoever still reads it aloud is done too. On the UI thread.</summary>
+    public event Action? Closed;
+    /// <summary>The owner opened the box for a request of their own, or put it away without sending. On the UI thread.</summary>
+    public event Action<bool>? Typing;
 
     private static readonly TimeSpan AskLimit = TimeSpan.FromSeconds(45), TypeLimit = TimeSpan.FromSeconds(120), Forgotten = TimeSpan.FromMinutes(3);
     private const int Remembered = 20;
@@ -218,6 +222,9 @@ public sealed class Stage : IStage, IAsker, IDisposable
         Wake();
     }
 
+    /// <summary>It had its time: it must not come back when the typed box is put away.</summary>
+    private void Forget() { latest = new(); Clear(); }
+
     private void Clear()
     {
         Visible = kept = false;
@@ -233,6 +240,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         static int Words(string s) => s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
         return show.Mode switch
         {
+            _ when show.More => 0,
             Mode.Answer when show.Card.Trim().Length > 0 => Math.Clamp(7 + Words(show.Line) * 0.25 + Words(show.Card) * 0.3, 12, 75),
             Mode.Answer => Math.Clamp(2.8 + Words(show.Line) * 0.33, 4, 20),
             Mode.Error => Math.Clamp(5 + Words(show.Line) * 0.4, 8, 20),
@@ -272,12 +280,12 @@ public sealed class Stage : IStage, IAsker, IDisposable
             else if (speaking) left = Math.Max(left, Math.Min(total, 3));
             else left -= dt;
             view.Share = Math.Clamp(left / total, 0, 1);
-            if (left <= 0) { Clear(); Left?.Invoke(); }
+            if (left <= 0) { Forget(); Left?.Invoke(); }
         }
         else if (typing is null && shown.Mode is not Mode.Hidden && Stopwatch.GetElapsedTime(changedAt, now) > Forgotten)
         {
             Log.Info("stage", $"nothing new for {Forgotten.TotalMinutes} minutes in {shown.Mode}, going dark");
-            Clear(); Left?.Invoke();
+            Forget(); Left?.Invoke();
         }
 
         if (noteLeft > 0 && !nearNote)
@@ -404,6 +412,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         var view = window.View;
         view.Calm = Calm;
         StartTyping(new("", draft, typedBefore, text => Try("submit", () => Send(text)), () => Try("close box", () => CloseBox(true))));
+        Typing?.Invoke(true);
     }
 
     private void StartTyping(TypeAct act)
@@ -448,6 +457,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         StopTyping(giveBack);
         // A request may have gone on behind the box.
         Put(latest.Mode is Mode.Listening or Mode.Asking ? new() : latest);
+        Typing?.Invoke(false);
     }
 
     private async void Send(string text)
@@ -474,7 +484,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
     private sealed class Hands(Stage stage) : IActHands
     {
         public void Answer(bool yes) => stage.question?.End(yes ? Yes : null);
-        public void Close() { stage.Clear(); stage.Left?.Invoke(); }
+        public void Close() { stage.Forget(); stage.Closed?.Invoke(); }
         public void Copy(Show show) => ClipboardText.Put(show.Card.Trim().Length > 0 ? show.Card.Trim() : show.Line, show.Card.Trim().Length > 0);
     }
 

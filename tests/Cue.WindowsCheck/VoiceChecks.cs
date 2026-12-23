@@ -470,8 +470,9 @@ public static class VoiceChecks
         mouth.Say("One.");
         mouth.Say("Two.");
         await Task.Delay(2500);
-        var balanced = events.Count(e => e.On) == events.Count(e => !e.On);
-        return (all is [(true, _), (false, _)] && first < 500 && quiet < 100 && levels > 10 && balanced, $"first sound after {first:0} ms, silent {quiet:0} ms after Stop, {levels} levels, starts and ends match: {balanced}");
+        // Each line tells its first sound, and the end is told once all is silent.
+        var ended = !events.Last().On && events.Count(e => e.On) >= events.Count(e => !e.On);
+        return (all is [(true, _), (false, _)] && first < 500 && quiet < 100 && levels > 10 && ended, $"first sound after {first:0} ms, silent {quiet:0} ms after Stop, {levels} levels, the end came last: {ended}");
     }
 
     private static bool HasSpeakers() { using var all = new MMDeviceEnumerator(); return all.HasDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia); }

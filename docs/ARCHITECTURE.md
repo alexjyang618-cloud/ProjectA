@@ -38,6 +38,15 @@ It answers in half a second because it hardly thinks, so now and then it stops h
 
 Words said while a request runs: a plain command ("volume 20") is done beside it, "okay" changes nothing, "wait" and "no" stop it, and anything else is joined with it, so that both get done and "no, tell Mia instead" is understood.
 
+## When several things happen at once
+
+- The conductor decides what the stage shows. Scenes tell it how far they are and do not draw themselves, so nothing covers the owner's words or a question. The stage keeps its own clock only for answers that are finished (not `Show.More`).
+- A request holds still (`Gate`) while the owner talks or has the typing box open: a click would take the focus away.
+- Cue opens the microphone by itself only after an open question to an owner who tapped, once its own voice was heard and is silent. A typed answer closes it again, and a tap at that moment means "listen", not "cancel".
+- "Volume 20" or "great" leaves a question before something risky open. A plain command beside a request has `Safety` rules of its own, because the rules start over at other words.
+- Cue lets go of Ctrl, Shift, Alt and Win before each input of its own. `KeyWatch.Lifted` keeps that from looking like the owner letting go of the talk key.
+- The lock screen and sleep end what runs.
+
 ## Latency budget
 
 | From | To | Target |

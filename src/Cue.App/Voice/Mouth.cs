@@ -36,7 +36,7 @@ public sealed class Mouth : IVoiceOut, ISpeaks, IDisposable
 
     /// <summary>0 to 1, about 30 times a second while speaking.</summary>
     public event Action<double>? Level;
-    /// <summary>True when the first sound is heard, false when the voice ends or is stopped.</summary>
+    /// <summary>True at the first sound of each line, false when the voice ends or is stopped and no other line can be heard.</summary>
     public event Action<bool>? Speaking;
 
     internal Mouth(Func<Settings> settings, SpeechModels models, OtherSound? others = null)
@@ -219,16 +219,14 @@ public sealed class Mouth : IVoiceOut, ISpeaks, IDisposable
         }
     }
 
-    /// <summary>A new line can start before the old one has ended: from outside that is one stretch of speaking.</summary>
+    /// <summary>A new line can start before the old one has ended: silence is only told when both are over.</summary>
     private void Sounding(bool on)
     {
-        bool tell;
         lock (gate)
         {
             sounding += on ? 1 : -1;
-            tell = on ? sounding == 1 : sounding == 0;
+            if (!on && sounding > 0) return;
         }
-        if (!tell) return;
         if (others is not null) others.Speaking = on;
         Tell(Speaking, on);
     }

@@ -74,12 +74,14 @@ internal sealed class CueApp : IDisposable
         ears = new Ears(Now, models, others) { Apps = () => shell.Apps, Scenes = () => scenes.Names };
         mouth = new Mouth(Now, models, others);
         host = new SceneHost(folders);
-        director = new SceneDirector(scenes, host, stage, clock, Now, BriefAsync);
+        director = new SceneDirector(scenes, host, new Backstage(this), clock, Now, BriefAsync);
         conductor = new Conductor(keys, ears, eyes, new Hands(eyes), shell, brain, prompt, new StepReader(), new Safety(), new TierPolicy(Now, ledger),
             director, mouth, stage, stage, clock, Now, folders);
 
         stage.Submitted += text => _ = conductor.SubmitAsync(text);
-        stage.Left += () => { if (conductor.Busy) conductor.Cancel(); };
+        stage.Left += conductor.WentDark;
+        stage.Closed += conductor.Cancel;
+        stage.Typing += conductor.Typing;
         conductor.TypeBoxWanted += stage.ToggleTypeBox;
         mouth.Level += stage.Level;
         keys.Escape += stage.Dismiss;
@@ -100,6 +102,7 @@ internal sealed class CueApp : IDisposable
         // At the very first start the list comes a second after Claude's first process, which was told of no apps.
         shell.AppsChanged += () => brain.Warm(Tier.Quick);
         SystemEvents.SessionSwitch += OnSession;
+        SystemEvents.PowerModeChanged += OnPower;
 
         Show();
         brain.Warm(Tier.Quick);
@@ -246,6 +249,9 @@ internal sealed class CueApp : IDisposable
         if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteDisconnect) conductor.Cancel();
     }
 
+    /// <summary>The lid was closed. A request must not go on clicking when the PC wakes up, perhaps the next morning.</summary>
+    private void OnPower(object sender, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Suspend) conductor.Cancel(); }
+
     private void Show()
     {
         if (closed) return;
@@ -292,6 +298,7 @@ internal sealed class CueApp : IDisposable
         if (closed) return;
         closed = true;
         SystemEvents.SessionSwitch -= OnSession;
+        SystemEvents.PowerModeChanged -= OnPower;
         void Try(Action a) { try { a(); } catch (Exception e) { Log.Error("close", e); } }
         // What the owner notices first: keys, sound and windows.
         Try(tray.Dispose); Try(conductor.Dispose); Try(keys.Dispose); Try(mouth.Dispose); Try(stage.Dispose); Try(others.Dispose);
@@ -300,5 +307,17 @@ internal sealed class CueApp : IDisposable
         var rest = Task.Run(() => { Try(meter.Dispose); Try(ears.Dispose); Try(models.Dispose); Try(brain.Dispose); Try(director.Dispose); Try(host.Dispose); Try(shell.Dispose); Try(eyes.Dispose); });
         rest.Wait(TimeSpan.FromSeconds(4));
         Log.Info("start", "closed");
+    }
+
+    /// <summary>
+    /// The stage as the scenes see it. Windows of a scene come up one by one for seconds; how far that is must not wipe the words of
+    /// an owner who is talking meanwhile, a question, or "Stopped". The conductor knows about these.
+    /// </summary>
+    private sealed class Backstage(CueApp cue) : IStage
+    {
+        public void Render(Show show) => cue.conductor.Progress(show);
+        public void Level(double level) => cue.stage.Level(level);
+        public void Title(TitleCard card) => cue.stage.Title(card);
+        public void Toast(string title, string text) => cue.stage.Toast(title, text);
     }
 }

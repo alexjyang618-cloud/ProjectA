@@ -215,7 +215,8 @@ internal sealed class FakeStage : IStage, IAsker, IVoiceOut, ISpeaks
 {
     public event Action<bool>? Speaking;
     /// <summary>The voice has said everything.</summary>
-    public void Silent() { Speaking?.Invoke(true); Speaking?.Invoke(false); }
+    public void Silent() { Sound(true); Sound(false); }
+    public void Sound(bool on) => Speaking?.Invoke(on);
     public readonly ConcurrentQueue<Show> Shows = new();
     public readonly ConcurrentQueue<(string Title, string Text)> Toasts = new();
     public readonly ConcurrentQueue<string> Said = new();

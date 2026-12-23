@@ -40,7 +40,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         return async (quiet, ct) =>
         {
             using var glance = new Glance(tools.Eyes, tools.Time);
-            return await new Job(tools, quiet, new Run(0, words, true), glance, ct).BesideAsync(instant).ConfigureAwait(false);
+            // With rules of its own: they start over at other words, and would forget what the long request must not give away.
+            return await new Job(tools with { Safety = new Language.Safety() }, quiet, new Run(0, words, true), glance, ct).BesideAsync(instant).ConfigureAwait(false);
         };
     }
 
@@ -99,6 +100,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         {
             var lane = "instant";
             t.Safety.Begin();
+            // What the first half of a joined request wrote down goes to Claude again, and is as private as before.
+            foreach (var note in run.Facts.Where(f => f.StartsWith("note: ", StringComparison.Ordinal))) t.Safety.Gave(note);
             try
             {
                 var latest = glance.Latest;
@@ -598,7 +601,9 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             host.Acting(run, true, owns);
             var target = aimed switch { Step.Click c => on.Find(c.N), Step.Type { N: { } n } => on.Find(n), _ => null };
             var before = now;
+            run.Under = Words.Doing(aimed, on);
             var result = await DoAsync(aimed, on).ConfigureAwait(false);
+            run.Under = "";
             host.Acting(run, false, owns);
             var effect = Effects.Of(aimed, target);
             // In a text it takes away a letter. Anywhere else it may delete a file or a message, and bring up a question.

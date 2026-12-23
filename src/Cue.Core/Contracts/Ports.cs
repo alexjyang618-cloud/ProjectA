@@ -52,7 +52,7 @@ public interface IVoiceOut
     void Stop();
 }
 
-/// <summary>A voice that tells when it is heard: true at the first sound, false when it falls silent, also when it was stopped.</summary>
+/// <summary>A voice that tells when it is heard: true at the first sound of each line, false when it falls silent, also when it was stopped.</summary>
 public interface ISpeaks
 {
     event Action<bool>? Speaking;
