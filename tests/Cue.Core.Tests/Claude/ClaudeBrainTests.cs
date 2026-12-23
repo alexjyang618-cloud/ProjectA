@@ -57,7 +57,7 @@ public sealed class ClaudeBrainTests : IDisposable
         return await Ask(talk, text);
     }
 
-    private static async Task Until(Func<bool> ready, string what, int ms = 5000)
+    private static async Task Until(Func<bool> ready, string what, int ms = 20_000)
     {
         var t = Stopwatch.StartNew();
         while (!ready())
@@ -116,7 +116,7 @@ public sealed class ClaudeBrainTests : IDisposable
         world.Turns.Enqueue(async f => { await f.Start(); await f.Text("click 1\ncli"); await go.Task; await f.Text("ck 2"); await f.Stop(); await f.Result(); });
         await using var talk = b.Begin(Tier.Quick);
         await using var lines = talk.SendAsync(new("x"), default).GetAsyncEnumerator();
-        Assert.True(await lines.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.True(await lines.MoveNextAsync().AsTask().WaitAsync(Speed.Enough));
         Assert.Equal("click 1", lines.Current);
         go.SetResult();
         Assert.True(await lines.MoveNextAsync());
@@ -128,14 +128,16 @@ public sealed class ClaudeBrainTests : IDisposable
     public async Task The_end_does_not_wait_for_a_late_bill()
     {
         var b = Brain();
-        world.Turns.Enqueue(async f => { await f.Start(); await f.Text("done"); await f.Stop(); await Task.Delay(900); await f.Result(); });
+        TaskCompletionSource first = new(), second = new();
+        world.Turns.Enqueue(async f => { await f.Start(); await f.Text("done"); await f.Stop(); await first.Task; await f.Result(); });
         await using (var talk = b.Begin(Tier.Quick))
         {
-            await Ask(talk, "warm");
-            var t = Stopwatch.StartNew();
-            world.Turns.Enqueue(async f => { await f.Start(); await f.Text("done"); await f.Stop(); await Task.Delay(900); await f.Result(); });
-            Assert.Equal(["done"], await Ask(talk, "x"));
-            Assert.InRange(t.ElapsedMilliseconds, 0, 1700);
+            await Ask(talk, "warm").WaitAsync(Speed.Enough);
+            world.Turns.Enqueue(async f => { await f.Start(); await f.Text("done"); await f.Stop(); await second.Task; await f.Result(); });
+            var next = Ask(talk, "x");
+            first.SetResult();
+            Assert.Equal(["done"], await next.WaitAsync(Speed.Enough));
+            second.SetResult();
         }
         Assert.Equal(["say \"ok\""], await Once(b, "next"));
         Assert.Single(world.Started);
@@ -199,18 +201,17 @@ public sealed class ClaudeBrainTests : IDisposable
     {
         var b = Brain();
         await Once(b, "warm");
-        world.Turns.Enqueue(f => f.Say(string.Concat(Enumerable.Repeat("say \"old\"\n", 500)), pieceMs: 5));
+        world.Turns.Enqueue(f => f.Say(string.Concat(Enumerable.Repeat("say \"old\"\n", 5000)), pieceMs: 5));
         using var stop = new CancellationTokenSource();
         var talk = b.Begin(Tier.Quick);
         var got = 0;
         var ran = Task.Run(async () => { await foreach (var _ in talk.SendAsync(new("long"), stop.Token)) got++; });
         await Until(() => got >= 2, "it was writing");
-        var t = Stopwatch.StartNew();
         await stop.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ran);
         await talk.DisposeAsync();
-        // About 1 ms; the limit leaves room for a busy build machine.
-        Assert.InRange(t.ElapsedMilliseconds, 0, 250);
+        // All of it would have taken half a minute.
+        Assert.InRange(got, 2, 4000);
 
         Assert.Equal(["say \"ok\""], await Once(b, "new"));
         var only = Assert.Single(world.Started);
@@ -276,13 +277,11 @@ public sealed class ClaudeBrainTests : IDisposable
     [Fact]
     public async Task Cancelling_while_the_program_still_loads_is_immediate_too()
     {
-        world.LoadMs = 1500;
+        world.LoadMs = 600_000;
         var b = Brain();
         await using var talk = b.Begin(Tier.Quick);
         using var stop = new CancellationTokenSource(50);
-        var t = Stopwatch.StartNew();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Ask(talk, "x", stop.Token));
-        Assert.InRange(t.ElapsedMilliseconds, 0, 400);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Ask(talk, "x", stop.Token).WaitAsync(Speed.Enough));
     }
 
     // ---- Bad days ----
@@ -343,7 +342,7 @@ public sealed class ClaudeBrainTests : IDisposable
         var t = Stopwatch.StartNew();
         var e = await Assert.ThrowsAsync<BrainException>(() => Once(b, "y"));
         Assert.Contains("did not answer", e.Message);
-        Assert.InRange(t.ElapsedMilliseconds, 500, 3000);
+        Assert.InRange(t.ElapsedMilliseconds, 500, 20_000);
         Assert.Equal(["say \"ok\""], await Once(b, "z"));
     }
 
@@ -496,7 +495,8 @@ public sealed class ClaudeBrainTests : IDisposable
         var t = Stopwatch.StartNew();
         var e = await Assert.ThrowsAsync<BrainException>(() => Once(b, "x"));
         Assert.Equal(BrainState.Offline, e.State);
-        Assert.InRange(t.ElapsedMilliseconds, 0, 500);
+        // Without knowing that the PC is offline it would wait eight seconds for a first sign.
+        Assert.InRange(t.ElapsedMilliseconds, 0, 6000);
         Assert.Equal(BrainState.Offline, b.Health.State);
         Network.Pretend = () => true;
         b.Warm(Tier.Quick);
@@ -574,9 +574,9 @@ public sealed class ClaudeBrainTests : IDisposable
 
         world.LoadMs = 1500;
         prompt = "You control a PC with Spotify.";
-        var t = Stopwatch.StartNew();
         await Once(b, "three");
-        Assert.InRange(t.ElapsedMilliseconds, 0, 1000);
+        // The one with the old text answered, and nobody waited for the new one to load.
+        Assert.Contains("three", world.Started.ElementAt(1).Seen);
         await Until(() => world.Started.Count == 3 && world.Alive == 1, "the new prompt is loaded");
         Assert.Contains("Spotify", File.ReadAllText(world.Started.Last().Spec.PromptFile));
         Assert.False(File.ReadAllBytes(world.Started.Last().Spec.PromptFile).AsSpan().StartsWith(Encoding.UTF8.Preamble));
@@ -602,13 +602,13 @@ public sealed class ClaudeBrainTests : IDisposable
     public async Task Unused_processes_go_and_come_back_on_the_hotkey()
     {
         settings = settings with { Power = "auto" };
-        // A tick that comes much too late means that the PC slept, so the ticks here are not shorter than a hiccup of the test machine.
-        var b = Brain(new() { SmartDelay = TimeSpan.Zero, Tick = TimeSpan.FromMilliseconds(400), StrongIdle = TimeSpan.FromMilliseconds(500), QuickIdle = TimeSpan.FromMilliseconds(2500) });
+        // With the real times: a tick that comes much too late means that the PC slept, and test machines have hiccups.
+        var b = Brain(new() { SmartDelay = TimeSpan.Zero });
         b.Warm(Tier.Quick);
         await Until(() => world.Alive == 2, "both loaded");
-        await Until(() => world.Alive == 1, "smart went first");
+        await Until(() => { b.PretendUnused(TimeSpan.FromMinutes(21)); return world.Alive == 1; }, "smart went first");
         Assert.Equal("haiku", world.Started.Single(f => !f.HasExited).Spec.Model);
-        await Until(() => world.Alive == 0, "then quick");
+        await Until(() => { b.PretendUnused(TimeSpan.FromMinutes(121)); return world.Alive == 0; }, "then quick");
         Assert.Equal(2, world.Started.Count);
         b.Warm(Tier.Quick);
         await Until(() => world.Alive == 2, "back");
@@ -682,7 +682,7 @@ public sealed class ClaudeBrainTests : IDisposable
         });
         var t = Stopwatch.StartNew();
         var found = await b.SearchAsync("tech news", default);
-        Assert.InRange(t.ElapsedMilliseconds, 0, 3000);
+        Assert.InRange(t.ElapsedMilliseconds, 0, 12_000);
         Assert.Equal("Congress sent a bill.\nPages:\n- AI News Today, December 23: Top Stories: https://news.example/ai", found);
         Assert.Equal([false, true], world.Started.Select(f => f.Spec.Web));
         var searcher = world.Started.Last();

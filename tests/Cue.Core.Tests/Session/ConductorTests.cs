@@ -684,7 +684,7 @@ public class ConductorTests
         var done = rig.Conductor.SubmitAsync("save this for me and tell me");
         await rig.Until(() => done.IsCompleted);
         Assert.Single(rig.Pc.Did);
-        await rig.Conductor.SubmitAsync("   ").WaitAsync(TimeSpan.FromSeconds(5));
+        await rig.Conductor.SubmitAsync("   ").WaitAsync(Speed.Enough);
     }
 
     [Theory]

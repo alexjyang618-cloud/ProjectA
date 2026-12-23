@@ -198,13 +198,9 @@ public class SafetyTests
         ScreenState Big(int n) => On("chrome.exe", "Page", $"https://site{n}.example/", [.. Enumerable.Range(1, 220).Select(i => C(i, "link", "A link with some words " + i * n))]) with { Text = string.Concat(Enumerable.Range(0, 2_000).Select(_ => words.Next(9999) + " wörd ")) };
         for (var n = 1; n <= 24; n++) safety.Check(new Step.Scroll(1), Big(n), null, "x", Default);
         var page = Big(99);
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        safety.Check(new Step.Go("https://other.example/a/b/c/some-words-in-the-path?x=1&y=2"), page, null, "x", Default);
-        Assert.InRange(clock.ElapsedMilliseconds, 0, 1_500);
-        clock.Restart();
-        for (var i = 0; i < 100; i++) safety.Check(new Step.Click(5, "A link"), page, null, "x", Default);
+        Speed.Under(1_500, () => safety.Check(new Step.Go("https://other.example/a/b/c/some-words-in-the-path?x=1&y=2"), page, null, "x", Default));
         // Mostly far below a millisecond; the limit is wide because test machines are busy.
-        Assert.InRange(clock.ElapsedMilliseconds, 0, 1_500);
+        Speed.Under(1_500, () => { for (var i = 0; i < 100; i++) safety.Check(new Step.Click(5, "A link"), page, null, "x", Default); });
     }
 
     [Fact]

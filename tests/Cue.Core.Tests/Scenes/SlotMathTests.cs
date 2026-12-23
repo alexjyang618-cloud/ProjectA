@@ -101,13 +101,14 @@ public class SlotMathTests
     {
         var slots = Enum.GetValues<Slot>();
         var random = new Random(7);
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        for (int n = 0; n < 300; n++)
+        Speed.Under(3000, () =>
         {
-            var wanted = Enumerable.Range(0, 4 + n % 3).Select(_ => (Slot?)slots[random.Next(slots.Length)]).ToArray();
-            NoneClash(SlotMath.Arrange(wanted));
-        }
-        Assert.True(clock.ElapsedMilliseconds < 3000, $"{clock.ElapsedMilliseconds} ms");
+            for (int n = 0; n < 300; n++)
+            {
+                var wanted = Enumerable.Range(0, 4 + n % 3).Select(_ => (Slot?)slots[random.Next(slots.Length)]).ToArray();
+                NoneClash(SlotMath.Arrange(wanted));
+            }
+        });
     }
 
     [Fact]

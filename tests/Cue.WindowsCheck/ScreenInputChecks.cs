@@ -638,12 +638,16 @@ public static class ScreenInputChecks
         {
             hwnd = await Until(() => Windows().FirstOrDefault(w => w.Title.StartsWith(name, StringComparison.OrdinalIgnoreCase)).Hwnd, 20_000);
             if (hwnd == 0 || !await Front(hwnd)) return (false, "the folder did not open");
+            // The first folder window after a start of Windows can stand still for longer than anybody should wait for one look: the test
+            // machines took more than five seconds. SlowToSayWhatIsInIt says how long Cue waits; this is about what it sees and does then.
+            var looks = 1;
             var state = await Eyes.SettleAsync(true, TimeSpan.FromSeconds(3), default);
+            for (; looks < 8 && !state.Controls.Any(c => c.Label.StartsWith("Tax letter", StringComparison.Ordinal)); looks++) state = await Eyes.SettleAsync(true, TimeSpan.FromSeconds(3), default);
             var row = state.Controls.FirstOrDefault(c => c.Role is "listitem" or "row" && c.Label.StartsWith("Holiday pictures", StringComparison.Ordinal));
             var file = state.Controls.Any(c => c.Role is "listitem" or "row" && c.Label.StartsWith("Tax letter", StringComparison.Ordinal));
             var opened = row is null ? StepResult.Miss("no row") : await Hands.DoAsync(new Step.Click(row.N, "Holiday pictures", ClickKind.Double), state, null, default);
             var title = await TitleUntil(hwnd, "Holiday pictures");
-            return (state.App == "File Explorer" && file && opened.Ok && title.Contains("Holiday pictures"), $"{state.Controls.Count} controls in {state.ReadMs:0} ms, {opened.Fact}, title \"{title}\"; {string.Join(", ", state.Controls.Where(c => c.Role is not "button").Take(14).Select(c => $"{c.Role} \"{c.Label}\""))}");
+            return (state.App == "File Explorer" && file && opened.Ok && title.Contains("Holiday pictures"), $"{state.Controls.Count} controls in {state.ReadMs:0} ms{(looks > 1 ? $" at look {looks}" : "")}, {opened.Fact}, title \"{title}\"; {string.Join(", ", state.Controls.Where(c => c.Role is not "button").Take(14).Select(c => $"{c.Role} \"{c.Label}\""))}");
         }
         finally
         {
@@ -659,7 +663,8 @@ public static class ScreenInputChecks
         var state = await Eyes.LookAsync(false, default);
         await Hands.DoAsync(new Step.Key(["ctrl", "shift", "s"]), state, null, default);
         var dialog = await Eyes.SettleAsync(false, TimeSpan.FromSeconds(4), default);
-        for (int i = 0; i < 20 && dialog.Handle == hwnd; i++) { await Task.Delay(150); dialog = await Eyes.LookAsync(false, default); }
+        // Notepad stands still while Windows loads the first window of this kind.
+        for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < 25 && (dialog.Handle == hwnd || !dialog.Controls.Any(c => c.IsField)); await Task.Delay(150)) dialog = await Eyes.LookAsync(false, default);
         await Picture(outDir, "save.jpg", false);
         var field = dialog.Controls.FirstOrDefault(c => c.IsField && c.Label.StartsWith("File name", StringComparison.Ordinal));
         var typed = field is null ? StepResult.Miss("no field for the name") : await Hands.DoAsync(new Step.Type(field.N, "another name"), dialog, null, default);

@@ -128,7 +128,7 @@ public class StepReaderTests
         var more = new TaskCompletionSource();
         async IAsyncEnumerable<string> Slow() { yield return "volume 40"; await more.Task; yield return "done"; }
         await using var e = new StepReader().ReadAsync(Slow(), null, default).GetAsyncEnumerator();
-        Assert.True(await e.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.True(await e.MoveNextAsync().AsTask().WaitAsync(Speed.Enough));
         Assert.Equal(new Step.Volume(40), e.Current);
         more.SetResult();
         Assert.True(await e.MoveNextAsync());

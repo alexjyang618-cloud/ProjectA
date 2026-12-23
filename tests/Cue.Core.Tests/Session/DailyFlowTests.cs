@@ -41,7 +41,7 @@ public class DailyFlowTests
         await rig.Until(() => !rig.Conductor.Busy && rig.Stage.Said.Count == 1);
         rig.Stage.Sound(true);
         var hushed = rig.Stage.Hushed;
-        await rig.Conductor.SubmitAsync("open the paint thing and draw a cat").WaitAsync(TimeSpan.FromSeconds(5));
+        await rig.Conductor.SubmitAsync("open the paint thing and draw a cat").WaitAsync(Speed.Enough);
         Assert.True(rig.Stage.Hushed > hushed);
         rig.Stage.Sound(false);
         await Rig.Calm();

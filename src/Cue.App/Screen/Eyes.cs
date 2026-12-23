@@ -135,7 +135,7 @@ public sealed class Eyes : IEyes, IDisposable
         if (known.Count > 500) known.Clear();
         var isNew = state.Handle != 0 && known.TryAdd((nint)state.Handle, true);
         // The buttons of the frame come from Windows and not from the app.
-        var busy = state is { Partial: true, Blocked: false } && (draft.Way is "walked" or "no root" or "hung") && state.Controls.Count(c => c.Role != "window button") < 5;
+        var busy = state is { Partial: true, Blocked: false } && (draft.Way is "none" or "walked" or "no root" or "hung") && state.Controls.Count(c => c.Role != "window button") < 5;
         return (state, busy, isNew);
     }
 

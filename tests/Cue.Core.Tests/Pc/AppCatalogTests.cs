@@ -288,8 +288,6 @@ public class AppCatalogTests
     {
         var many = AppCatalog.Build(Laptop.SelectMany(n => new[] { n, n + " Two", n + " Extra Tools" }).Select(n => new AppEntry(n, AppKind.Shell, "id." + n)));
         many.Find("warm up");
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        for (int i = 0; i < 10; i++) many.Find("visual studio kode");
-        Assert.True(clock.ElapsedMilliseconds < 1000, $"{clock.ElapsedMilliseconds / 10.0} ms each");
+        Speed.Under(1000, () => { for (int i = 0; i < 10; i++) many.Find("visual studio kode"); });
     }
 }

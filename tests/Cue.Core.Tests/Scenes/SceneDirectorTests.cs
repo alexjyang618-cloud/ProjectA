@@ -27,8 +27,8 @@ public sealed class SceneDirectorTests : IDisposable
         return s;
     }
 
-    /// <summary>For what would otherwise never end. It is a TimeoutException then, not the cancellation that a test looks for.</summary>
-    private static readonly TimeSpan Enough = TimeSpan.FromSeconds(30);
+    /// <summary>When it runs out, that is a TimeoutException and not the cancellation that a test looks for.</summary>
+    private static readonly TimeSpan Enough = Speed.Enough;
 
     [Fact]
     public async Task OpenShowsTheCardFirstThenEverythingAtOnce()
@@ -758,7 +758,7 @@ public sealed class SceneDirectorTests : IDisposable
         d.Put(new Step.Put(Slot.Left, PutKind.App, "Notepad"));
         await Until(() => stage.Log.OfType<string>().Contains("place Notepad"));
         d.Abandon();
-        await stopped.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await stopped.Task.WaitAsync(Speed.Enough);
         Assert.False((await d.CurtainAsync("", None)).Ok);
         Assert.Empty(store.Names);
     }

@@ -263,7 +263,7 @@ public class SmallPartsTests
             for (var i = 0; i < 500; i++)
                 box.Post(() => { most = Math.Max(most, ++inside); n++; if (n % 100 == 0) { inside--; throw new InvalidOperationException(); } inside--; });
         })));
-        var done = new TaskCompletionSource(); box.Post(done.SetResult); await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var done = new TaskCompletionSource(); box.Post(done.SetResult); await done.Task.WaitAsync(Speed.Enough);
         Assert.Equal((4000, 1), (n, most));
         var order = new List<int>();
         box.Post(() => { box.Post(() => order.Add(2)); order.Add(1); });

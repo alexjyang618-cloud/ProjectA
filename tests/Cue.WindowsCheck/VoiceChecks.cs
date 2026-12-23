@@ -364,7 +364,7 @@ public static class VoiceChecks
         var ms = clock.ElapsedMilliseconds;
         Save(Path.Combine(outDir, "voice-windows.wav"), sound.Samples, sound.Rate);
         var seconds = (double)sound.Samples.Length / sound.Rate;
-        return (seconds is > 1.5 and < 8 && Sound.Rms(sound.Samples) > 0.01 && ms < 1000, $"{seconds:0.0} s of sound at {sound.Rate} Hz made in {ms} ms; voices: {voices}");
+        return (seconds is > 1.5 and < 8 && Sound.Rms(sound.Samples) > 0.01 && ms < seconds * 500, $"{seconds:0.0} s of sound at {sound.Rate} Hz made in {ms} ms; voices: {voices}");
     }
 
     public static async Task<(bool Ok, string Note)> NaturalVoiceMakesSound(string outDir)

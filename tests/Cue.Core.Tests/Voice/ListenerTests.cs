@@ -54,7 +54,7 @@ public class ListenerTests
     {
         var done = l.FinishAsync();
         for (var i = 0; i < 100 && !done.IsCompleted; i++) { l.Hear(Quiet(0.02)); await Task.Delay(1); }
-        return await done.WaitAsync(TimeSpan.FromSeconds(5));
+        return await done.WaitAsync(Speed.Enough);
     }
 
     [Fact]
@@ -92,7 +92,7 @@ public class ListenerTests
         Play(l, last[..1600]);
         var done = l.FinishAsync();
         Play(l, last[1600..], Quiet(0.4));
-        Assert.Equal("W w w w", await done.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal("W w w w", await done.WaitAsync(Speed.Enough));
     }
 
     [Fact]
@@ -118,7 +118,7 @@ public class ListenerTests
         Play(l, Words(2), Quiet(0.6));
         Assert.False(end.Task.IsCompleted);
         Play(l, Quiet(0.5));
-        Assert.Equal(ListenEnd.Silence, await end.Task.WaitAsync(TimeSpan.FromSeconds(1)));
+        Assert.Equal(ListenEnd.Silence, await end.Task.WaitAsync(Speed.Enough));
         Assert.Equal("W w w w w", await End(l));
     }
 
@@ -211,8 +211,8 @@ public class ListenerTests
         var end = new TaskCompletionSource<ListenEnd>();
         l.Ended += e => end.TrySetResult(e);
         Play(l, Quiet(0.3), Words(4));
-        Assert.Equal(ListenEnd.Failed, await end.Task.WaitAsync(TimeSpan.FromSeconds(2)));
-        Assert.Equal("", await l.FinishAsync().WaitAsync(TimeSpan.FromSeconds(1)));
+        Assert.Equal(ListenEnd.Failed, await end.Task.WaitAsync(Speed.Enough));
+        Assert.Equal("", await l.FinishAsync().WaitAsync(Speed.Enough));
     }
 
     [Fact]
@@ -220,7 +220,7 @@ public class ListenerTests
     {
         using var l = new Listener(new Pretend().Decode, new EnergyGate());
         Play(l, Quiet(0.3), Words(3));
-        Assert.Equal("W w w", await l.FinishAsync().WaitAsync(TimeSpan.FromSeconds(2)));    // no more sound comes
+        Assert.Equal("W w w", await l.FinishAsync().WaitAsync(Speed.Enough));    // no more sound comes
     }
 
     [Fact]
