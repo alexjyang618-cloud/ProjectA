@@ -1,0 +1,627 @@
+using System.Diagnostics;
+using Cue.Core.Scenes;
+
+namespace Cue.Core.Tests.Scenes;
+
+public sealed class SceneDirectorTests : IDisposable
+{
+    private readonly Temp temp = new();
+    private readonly FakeClock clock = new();
+    private readonly FakeStage stage = new();
+    private readonly FullHost host;
+    private readonly SceneStore store;
+    private Settings settings = new();
+    private Func<SceneBrief, CancellationToken, Task<string>>? brief;
+
+    public SceneDirectorTests() { host = new FullHost(stage); store = temp.Empty(); }
+    public void Dispose() => temp.Dispose();
+
+    private SceneDirector Director(SceneDirector.Limits? limits = null) => new(store, host, stage, clock, () => settings, brief) { Within = limits ?? new() };
+
+    private static readonly CancellationToken None = CancellationToken.None;
+
+    private Scene Thesis(params SceneItem[] items)
+    {
+        var s = new Scene { Name = "Thesis", Items = items.Length > 0 ? items : [Make.Word(), Make.Page("https://a.example/", "A")], LeftOff = "You had Chapter 2.docx open.", Wrapped = clock.Now.AddDays(-1), Mood = new() { Volume = 30 } };
+        store.Save(s);
+        return s;
+    }
+
+    [Fact]
+    public async Task OpenShowsTheCardFirstThenEverythingAtOnce()
+    {
+        Thesis();
+        host.OnPlace = async (i, ct) => { await Task.Delay(120, ct); return StepResult.Did("opened"); };
+        using var d = Director();
+        var r = await d.OpenAsync("my thesis", None);
+        Assert.Equal(StepResult.Did("opened the scene \"Thesis\""), r);
+        var card = Assert.IsType<TitleCard>(stage.Log.First());
+        Assert.Equal("Thesis", card.Name);
+        Assert.Equal("You had Chapter 2.docx open. Last here yesterday.", card.LeftOff);
+        Assert.Equal(2, host.MostAtOnce);
+        Assert.Equal(30, Assert.Single(host.Moods).Volume);
+        var log = stage.Log.OfType<string>().ToList();
+        Assert.Equal("clear", log[0]);
+        Assert.False(Assert.Single(host.Cleared).Close);
+        Assert.Equal(1, stage.Shows[^1].Progress);
+        Assert.Equal(["A", "Chapter 2.docx"], stage.Shows[^1].Trail.Order());
+        Assert.Equal(2, Assert.Single(host.Finished).Count);
+        Assert.Equal("Thesis", d.Current);
+        Assert.Equal((clock.Now, 1), (store.Get("Thesis")!.Opened!.Value, store.Get("Thesis")!.TimesOpened));
+    }
+
+    [Fact]
+    public async Task TheCardIsThereWithin100Ms()
+    {
+        Thesis();
+        store.Save(new Scene { Name = "Taxes" });
+        host.OnCapture = ct => Task.Delay(500, ct);
+        using var d = Director();
+        await d.OpenAsync("taxes", None);
+        stage.Log.Clear();
+        var clock2 = Stopwatch.StartNew();
+        var open = d.OpenAsync("thesis", None);
+        Assert.Single(stage.Titles);
+        Assert.True(clock2.ElapsedMilliseconds < 100, $"{clock2.ElapsedMilliseconds} ms");
+        await open;
+    }
+
+    [Fact]
+    public async Task WhatFailsIsSaidPlainlyAndTheRestStillOpens()
+    {
+        Thesis(Make.Word(), Make.Page("https://a.example/", "A"), Make.App("Notion"));
+        host.OnPlace = (i, _) => i.What == "Notion" ? Task.FromResult(StepResult.Miss("Notion is not installed.")) : i.Kind == PutKind.File ? throw new InvalidOperationException("boom") : Task.FromResult(StepResult.Did("ok"));
+        using var d = Director();
+        var r = await d.OpenAsync("thesis", None);
+        Assert.True(r.Ok);
+        Assert.Equal("opened the scene \"Thesis\", but Chapter 2.docx could not be opened and Notion is not installed", r.Fact);
+        Assert.Equal("https://a.example/", Assert.Single(host.Placed).What);
+    }
+
+    [Fact]
+    public async Task WhenNothingOpensThatIsAMiss()
+    {
+        Thesis(Make.App("Notion"));
+        host.OnPlace = (_, _) => Task.FromResult(StepResult.Miss("Notion is not installed"));
+        using var d = Director();
+        Assert.Equal(StepResult.Miss("Notion is not installed."), await d.OpenAsync("thesis", None));
+    }
+
+    [Fact]
+    public async Task AHungPartCostsOnlyItself()
+    {
+        Thesis();
+        host.OnPlace = async (i, _) => { if (i.Kind == PutKind.File) await Task.Delay(Timeout.Infinite, None); return StepResult.Did("ok"); };
+        using var d = Director(new() { Place = TimeSpan.FromMilliseconds(150) });
+        Assert.Equal("opened the scene \"Thesis\", but Chapter 2.docx did not open in time", (await d.OpenAsync("thesis", None)).Fact);
+    }
+
+    [Fact]
+    public async Task ACancelledOpenStopsAtOnce()
+    {
+        Thesis();
+        // Even a host that does not listen.
+        host.OnPlace = async (_, _) => { await Task.Delay(5000, None); return StepResult.Did("ok"); };
+        using var d = Director();
+        using var cts = new CancellationTokenSource();
+        var open = d.OpenAsync("thesis", cts.Token);
+        await Task.Delay(80);
+        var t = Stopwatch.StartNew();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => open);
+        Assert.True(t.ElapsedMilliseconds < 100, $"{t.ElapsedMilliseconds} ms");
+        // And the next request works.
+        host.OnPlace = (_, _) => Task.FromResult(StepResult.Did("ok"));
+        Assert.True((await d.OpenAsync("thesis", None)).Ok);
+    }
+
+    [Fact]
+    public async Task UnknownNamesAreAnsweredWithTheOnesThereAre()
+    {
+        Thesis();
+        store.Save(new Scene { Name = "Laptop shopping" });
+        store.Save(new Scene { Name = "Gift shopping" });
+        using var d = Director();
+        Assert.Equal("There is no scene called \"cooking\". You have Thesis, Gift shopping and Laptop shopping.", (await d.OpenAsync("cooking", None)).Fact);
+        Assert.StartsWith("Did you mean ", (await d.OpenAsync("shopping", None)).Fact);
+        Assert.Empty(stage.Titles);
+    }
+
+    [Fact]
+    public async Task GoingToAnotherSceneRemembersTheOldOne()
+    {
+        Thesis();
+        store.Save(new Scene { Name = "Taxes" });
+        using var d = Director();
+        await d.OpenAsync("thesis", None);
+        clock.Now = clock.Now.AddMinutes(2);
+        host.Desktop = [Make.Word(@"C:\t\Chapter 3.docx")];
+        await d.OpenAsync("taxes", None);
+        var old = store.Get("Thesis")!;
+        Assert.Equal(@"C:\t\Chapter 3.docx", Assert.Single(old.Items).What);
+        Assert.Equal("You had Chapter 3.docx open.", old.LeftOff);
+        Assert.Equal((clock.Now, TimeSpan.FromMinutes(2)), (old.Wrapped, old.TimeSpent));
+        Assert.Equal("Taxes", d.Current);
+    }
+
+    [Fact]
+    public async Task OpeningTheOpenSceneOnlyPutsThingsBack()
+    {
+        Thesis();
+        using var d = Director();
+        await d.OpenAsync("thesis", None);
+        await d.OpenAsync("thesis", None);
+        Assert.Equal(1, store.Get("Thesis")!.TimesOpened);
+        Assert.Null(host.OnCapture);
+        Assert.Equal(4, host.Placed.Count);
+    }
+
+    [Fact]
+    public async Task WrapBringsTheSceneUpToDateAndPutsItAway()
+    {
+        Thesis(Make.Word(), Make.Page("https://a.example/", "A", "https://b.example/"), Make.App("Slack", "slack.exe"));
+        using var d = Director();
+        await d.OpenAsync("thesis", None);
+        clock.Now = clock.Now.AddMinutes(2);
+        host.Desktop =
+        [
+            Make.Word(place: Make.RightHalf),
+            // The other tabs could not be read this time; they are known from before.
+            Make.Page("https://a.example/", "A"),
+            Make.Folder(@"C:\Users\me\Thesis\Figures"),
+            Make.App("Settings", "systemsettings.exe"),
+            Make.App("Slack", "slack.exe", min: true),
+            Make.App("Steam", "steam.exe", min: true),
+        ];
+        var r = await d.WrapAsync("", None);
+        Assert.Equal(StepResult.Did("put away the scene \"Thesis\" after 2 min"), r);
+        var s = store.Get("Thesis")!;
+        Assert.Equal([@"C:\Users\me\Thesis\Chapter 2.docx", "https://a.example/", @"C:\Users\me\Thesis\Figures", "Slack"], s.Items.Select(i => i.What));
+        Assert.Equal(Make.RightHalf, s.Items[0].Place);
+        Assert.Equal(["https://b.example/"], s.Items[1].Tabs);
+        Assert.True(s.Items[3].Minimized);
+        Assert.Equal("You had Chapter 2.docx, the Figures folder and 2 tabs open.", s.LeftOff);
+        Assert.Equal((clock.Now, TimeSpan.FromMinutes(2)), (s.Wrapped, s.TimeSpent));
+        Assert.Null(d.Current);
+        var clear = host.Cleared.Last();
+        Assert.Empty(clear.Keep);
+        Assert.False(clear.Close);
+    }
+
+    [Fact]
+    public async Task WrapNamesTheFileThatWasSaved()
+    {
+        var file = Path.Combine(temp.Root, "essay.docx");
+        File.WriteAllText(file, "x");
+        File.SetLastWriteTime(file, clock.Now.AddMinutes(1));
+        Thesis();
+        using var d = Director();
+        await d.OpenAsync("thesis", None);
+        clock.Now = clock.Now.AddMinutes(2);
+        host.Desktop = [Make.Word(), Make.Word(file)];
+        await d.WrapAsync("", None);
+        Assert.Equal("You were working on essay.docx, with Chapter 2.docx open.", store.Get("Thesis")!.LeftOff);
+    }
+
+    [Fact]
+    public async Task ClosingOnWrapOnlyAsksTheScenesOwnWindows()
+    {
+        Thesis();
+        using var d = Director();
+        d.CloseOnWrap = true;
+        await d.OpenAsync("thesis", None);
+        var other = Make.App("Steam", "steam.exe", min: true);
+        host.Desktop = [Make.Word(), other];
+        await d.WrapAsync("", None);
+        var clear = host.Cleared.Last();
+        Assert.True(clear.Close);
+        Assert.Equal([other], clear.Keep);
+        // When the desktop could not be read, nothing is closed.
+        await d.OpenAsync("thesis", None);
+        host.OnCapture = _ => throw new InvalidOperationException();
+        await d.WrapAsync("", None);
+        Assert.False(host.Cleared.Last().Close);
+        Assert.Single(store.Get("Thesis")!.Items);
+    }
+
+    [Fact]
+    public async Task APartThatDidNotOpenStaysInTheScene()
+    {
+        Thesis();
+        host.OnPlace = (i, _) => Task.FromResult(i.Kind == PutKind.File ? StepResult.Miss("Chapter 2.docx is on a drive that is not connected") : StepResult.Did("ok"));
+        using var d = Director();
+        await d.OpenAsync("thesis", None);
+        host.Desktop = [Make.Page("https://a.example/", "A")];
+        await d.WrapAsync("", None);
+        Assert.Equal(["https://a.example/", @"C:\Users\me\Thesis\Chapter 2.docx"], store.Get("Thesis")!.Items.Select(i => i.What));
+    }
+
+    [Fact]
+    public async Task AnEmptyOrMinimisedDesktopDoesNotRuinTheScene()
+    {
+        Thesis();
+        using var d = Director();
+        await d.OpenAsync("thesis", None);
+        await d.WrapAsync("", None);
+        Assert.Equal(2, store.Get("Thesis")!.Items.Count);
+        await d.OpenAsync("thesis", None);
+        host.Desktop = [Make.Word(min: true)];
+        await d.WrapAsync("", None);
+        Assert.False(Assert.Single(store.Get("Thesis")!.Items).Minimized);
+    }
+
+    [Fact]
+    public async Task AFileKeepsItsPathWhenOnlyItsTitleCouldBeRead()
+    {
+        Thesis();
+        using var d = Director();
+        await d.OpenAsync("thesis", None);
+        host.Desktop = [new() { Kind = PutKind.App, What = "Word", Exe = "winword.exe", Title = "Chapter 2.docx - Word", Place = Make.RightHalf }];
+        await d.WrapAsync("", None);
+        var item = Assert.Single(store.Get("Thesis")!.Items);
+        Assert.Equal((PutKind.File, @"C:\Users\me\Thesis\Chapter 2.docx", Make.RightHalf), (item.Kind, item.What, item.Place!.Value));
+    }
+
+    [Fact]
+    public async Task ASceneSurvivesARestartOfCue()
+    {
+        Thesis();
+        using (var d = Director()) await d.OpenAsync("thesis", None);
+        using var next = Director();
+        clock.Now = clock.Now.AddHours(1);
+        Assert.Equal("Thesis", next.Current);
+        // After a restart of the PC other things are open: they must not replace the scene.
+        host.Desktop = [Make.App("Steam", "steam.exe")];
+        await next.WrapAsync("", None);
+        Assert.Equal(2, store.Get("Thesis")!.Items.Count);
+        using var later = Director();
+        Assert.Null(later.Current);
+    }
+
+    [Fact]
+    public async Task ASceneFromYesterdayIsNotOpenAnyMore()
+    {
+        Thesis();
+        using (var d = Director()) await d.OpenAsync("thesis", None);
+        clock.Now = clock.Now.AddDays(1);
+        using var next = Director();
+        Assert.Null(next.Current);
+        Assert.Equal("No scene is open. Say \"save this as\" and a name first, and Cue will remember it.", (await next.WrapAsync("", None)).Fact);
+    }
+
+    [Fact]
+    public async Task ClaudesNoteReplacesCuesOwn()
+    {
+        SceneBrief? asked = null;
+        brief = (b, _) => { asked = b; return Task.FromResult("\"You were rewriting the introduction in Chapter 2.docx.\""); };
+        Thesis();
+        using var d = Director();
+        await d.OpenAsync("thesis", None);
+        clock.Now = clock.Now.AddMinutes(2);
+        host.Desktop = [Make.Word(), Make.Page("https://a.example/x?token=1", "A")];
+        await d.WrapAsync("", None);
+        await d.Background;
+        Assert.Equal("You were rewriting the introduction in Chapter 2.docx.", store.Get("Thesis")!.LeftOff);
+        Assert.Equal(("Thesis", TimeSpan.FromMinutes(2), "You had Chapter 2.docx open."), (asked!.Scene, asked.ThisTime, asked.LastNote));
+        Assert.DoesNotContain(asked.Items, i => i.Name.Contains("token"));
+    }
+
+    [Theory, InlineData("throw"), InlineData("empty"), InlineData("slow"), InlineData("saver")]
+    public async Task WithoutClaudesNoteCueWritesItsOwn(string how)
+    {
+        var asked = false;
+        brief = async (_, ct) =>
+        {
+            asked = true;
+            if (how == "throw") throw new BrainException(BrainState.LimitReached, "x");
+            if (how == "slow") await Task.Delay(Timeout.Infinite, None);
+            return how == "saver" ? "You were asked to save usage." : "";
+        };
+        if (how == "saver") settings = new() { Power = "saver" };
+        Thesis();
+        using var d = Director(new() { Brief = TimeSpan.FromMilliseconds(100) });
+        await d.OpenAsync("thesis", None);
+        host.Desktop = [Make.Word()];
+        Assert.True((await d.WrapAsync("", None)).Ok);
+        await d.Background;
+        Assert.Equal("You had Chapter 2.docx open.", store.Get("Thesis")!.LeftOff);
+        Assert.Equal(how != "saver", asked);
+    }
+
+    [Fact]
+    public async Task ALateNoteNeverOverwritesANewVisit()
+    {
+        var answer = new TaskCompletionSource<string>();
+        brief = (_, _) => answer.Task;
+        Thesis();
+        using var d = Director();
+        await d.OpenAsync("thesis", None);
+        clock.Now = clock.Now.AddMinutes(1);
+        host.Desktop = [Make.Word()];
+        await d.WrapAsync("", None);
+        clock.Now = clock.Now.AddMinutes(1);
+        await d.OpenAsync("thesis", None);
+        answer.SetResult("You were somewhere else entirely.");
+        await d.Background;
+        Assert.Equal("You had Chapter 2.docx open.", store.Get("Thesis")!.LeftOff);
+    }
+
+    [Fact]
+    public async Task SaveRemembersTheDesktop()
+    {
+        host.Desktop = [Make.Word(), Make.Page("https://a.example/", "1040 instructions"), Make.App("Cue", "cue.exe"), Make.App("Steam", "steam.exe", min: true)];
+        using var d = Director();
+        var r = await d.SaveAsync("my taxes scene", None);
+        Assert.Equal(StepResult.Did("saved the scene \"Taxes\" with Chapter 2.docx and 1040 instructions"), r);
+        Assert.Equal("Taxes", d.Current);
+        Assert.Equal(["Chapter 2.docx", "1040 instructions"], store.Get("Taxes")!.Items.Select(i => i.Title));
+        // Again, inside the scene: the same scene, not a second one.
+        host.Desktop = [Make.Word()];
+        Assert.StartsWith("updated the scene \"Taxes\"", (await d.SaveAsync("", None)).Fact);
+        Assert.Equal(["Taxes"], store.Names);
+        Assert.Single(store.Get("Taxes")!.Items);
+    }
+
+    [Fact]
+    public async Task SaveWithoutANameTakesOneFromTheDocument()
+    {
+        host.Desktop = [Make.Page("https://a.example/", "A"), Make.Word()];
+        using var d = Director();
+        await d.SaveAsync("", None);
+        Assert.Equal("Chapter 2", d.Current);
+    }
+
+    [Fact]
+    public async Task SaveOverAnOldSceneKeepsItsMoodAndHistory()
+    {
+        Thesis();
+        host.Desktop = [Make.App("Slack", "slack.exe")];
+        using var d = Director();
+        await d.SaveAsync("thesis", None);
+        var s = store.Get("Thesis")!;
+        Assert.Equal((30, "You had Chapter 2.docx open.", "Slack"), (s.Mood.Volume, s.LeftOff, Assert.Single(s.Items).What));
+    }
+
+    [Fact]
+    public async Task SaveSaysWhenThereIsNothing()
+    {
+        using var d = Director();
+        Assert.Equal("Nothing is open that a scene could remember.", (await d.SaveAsync("x", None)).Fact);
+        host.OnCapture = ct => Task.Delay(Timeout.Infinite, None);
+        using var slow = Director(new() { Capture = TimeSpan.FromMilliseconds(50) });
+        Assert.False((await slow.SaveAsync("x", None)).Ok);
+        Assert.Empty(store.Names);
+    }
+
+    [Fact]
+    public async Task DeleteWantsTheRightName()
+    {
+        Thesis();
+        using var d = Director();
+        await d.OpenAsync("thesis", None);
+        Assert.Equal("There is no scene called \"theses\". Say \"delete Thesis\" if you mean that one.", (await d.DeleteAsync("theses", None)).Fact);
+        Assert.Equal("deleted the scene \"Thesis\"", (await d.DeleteAsync("the thesis scene", None)).Fact);
+        Assert.Empty(d.Names);
+        Assert.Null(d.Current);
+    }
+
+    [Fact]
+    public async Task HoursWithTheLidClosedDoNotCount()
+    {
+        Thesis();
+        using var d = Director();
+        await d.OpenAsync("thesis", None);
+        clock.Now = clock.Now.AddHours(9);
+        host.Desktop = [Make.Word()];
+        await d.WrapAsync("", None);
+        Assert.Equal(TimeSpan.FromMinutes(1), store.Get("Thesis")!.TimeSpent);
+    }
+
+    [Fact]
+    public async Task AHostWithoutExtrasWorksToo()
+    {
+        Thesis();
+        var plain = new FakeHost(stage);
+        using var d = new SceneDirector(store, plain, stage, clock, () => settings);
+        Assert.True((await d.OpenAsync("thesis", None)).Ok);
+        Assert.Equal(2, plain.Placed.Count);
+    }
+
+    [Fact]
+    public async Task AStageThatThrowsDoesNotStopTheScene()
+    {
+        Thesis();
+        using var d = new SceneDirector(store, host, new BrokenStage(), clock, () => settings);
+        Assert.True((await d.OpenAsync("thesis", None)).Ok);
+    }
+
+    private sealed class BrokenStage : IStage
+    {
+        public void Render(Show show) => throw new InvalidOperationException();
+        public void Level(double level) { }
+        public void Title(TitleCard card) => throw new InvalidOperationException();
+        public void Toast(string title, string text) { }
+    }
+
+    // ---- building a scene live ------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task ANewSceneOpensWhileClaudeIsStillWriting()
+    {
+        using var d = Director();
+        d.Stage("laptop shopping");
+        Assert.Equal(new TitleCard("Laptop shopping", "New scene", Accents.For("Laptop shopping")), stage.Titles[^1]);
+        d.Put(new Step.Put(Slot.Left, PutKind.Url, "https://a.example/"));
+        await Until(() => host.Placed.Count == 1);
+        d.Put(new Step.Put(Slot.Right, PutKind.Web, "youtube", "best laptops"));
+        d.Put(new Step.Put(Slot.Right, PutKind.App, "Notepad"));
+        var r = await d.CurtainAsync("Everything is up.", None);
+        Assert.Equal("set up the new scene \"Laptop shopping\" with a.example, best laptops and Notepad", r.Fact);
+        Assert.Equal(SlotMath.Of(Slot.Left), host.Last["https://a.example/"].Place);
+        // Both wanted the right side; the first of them glides up to make room.
+        Assert.Equal(1.0, host.Last.Values.Sum(i => i.Place!.Value.W * i.Place.Value.H), 6);
+        Assert.Equal(["Laptop shopping"], store.Names);
+        var s = store.Get("Laptop shopping")!;
+        Assert.True(SceneStore.IsNew(s));
+        Assert.Equal(host.Last.Values.Select(i => i.Place).Order(BoxOrder), s.Items.Select(i => i.Place).Order(BoxOrder));
+        Assert.Equal("Laptop shopping", d.Current);
+        Assert.Equal(("Everything is up.", 1.0), (stage.Shows[^1].Line, stage.Shows[^1].Progress));
+        Assert.Single(host.Cleared);
+    }
+
+    private static readonly Comparer<Box?> BoxOrder = Comparer<Box?>.Create((a, b) => (a!.Value.X, a.Value.Y).CompareTo((b!.Value.X, b.Value.Y)));
+
+    [Fact]
+    public async Task ASecondSceneWithTheSameNameGetsANumber()
+    {
+        using var d = Director();
+        for (int n = 0; n < 2; n++)
+        {
+            d.Stage("Laptop shopping");
+            d.Put(new Step.Put(Slot.Full, PutKind.App, "Notepad"));
+            await d.CurtainAsync("", None);
+        }
+        Assert.Equal(["Laptop shopping", "Laptop shopping 2"], store.Names.Order());
+    }
+
+    [Fact]
+    public async Task ABadPutIsSaidAndTheRestOpens()
+    {
+        using var d = Director();
+        d.Stage("Work");
+        d.Put(new Step.Put(Slot.Left, PutKind.File, @"C:\x\setup.exe"));
+        d.Put(new Step.Put(Slot.Left, PutKind.App, "Notion"));
+        d.Put(new Step.Put(Slot.Right, PutKind.App, "Notepad"));
+        d.Put(new Step.Put(Slot.Right, PutKind.App, "notepad"));
+        host.OnPlace = (i, _) => Task.FromResult(i.What == "Notion" ? StepResult.Miss("Notion is not installed") : StepResult.Did("ok"));
+        var r = await d.CurtainAsync("Done.", None);
+        Assert.True(r.Ok);
+        Assert.Equal("set up the new scene \"Work\" with Notepad, but Notion is not installed and 'setup.exe' is a program, and a scene only opens documents, folders and installed apps", r.Fact.Replace("\"setup.exe\"", "'setup.exe'"));
+        Assert.Equal("Notepad", Assert.Single(store.Get("Work")!.Items).What);
+    }
+
+    [Fact]
+    public async Task WhatFailsLeavesNoHole()
+    {
+        host.OnPlace = async (i, ct) => { await Task.Delay(i.What == "Notion" ? 60 : 5, ct); return i.What == "Notion" ? StepResult.Miss("Notion is not installed") : StepResult.Did("ok"); };
+        using var d = Director();
+        d.Stage("Work");
+        foreach (var app in new[] { "Notepad", "Notion", "Word", "Excel" }) d.Put(new Step.Put(Slot.Left, PutKind.App, app));
+        Assert.True((await d.CurtainAsync("", None)).Ok);
+        Assert.Equal(1, host.Last.Values.Sum(i => i.Place!.Value.W * i.Place.Value.H), 6);
+        Assert.Equal(host.Last.Values.Select(i => i.Place).Order(BoxOrder), store.Get("Work")!.Items.Select(i => i.Place).Order(BoxOrder));
+    }
+
+    [Fact]
+    public async Task ProgressNeverGoesBack()
+    {
+        Thesis([.. Enumerable.Range(0, 8).Select(n => Make.App("App " + n))]);
+        host.OnPlace = async (_, _) => { await Task.Yield(); return StepResult.Did("ok"); };
+        using var d = Director();
+        for (int n = 0; n < 20; n++)
+        {
+            stage.Log.Clear();
+            await d.OpenAsync("thesis", None);
+            var steps = stage.Shows.Select(s => s.Progress!.Value).ToList();
+            Assert.Equal(steps.Order(), steps);
+            Assert.Equal(1, steps[^1]);
+        }
+    }
+
+    [Fact]
+    public async Task WhenNothingOpensNoSceneIsSaved()
+    {
+        using var d = Director();
+        host.OnPlace = (_, _) => Task.FromResult(StepResult.Miss("Notion is not installed"));
+        d.Stage("Work");
+        d.Put(new Step.Put(Slot.Left, PutKind.App, "Notion"));
+        Assert.Equal(StepResult.Miss("Notion is not installed."), await d.CurtainAsync("Done.", None));
+        Assert.Empty(store.Names);
+        Assert.False((await d.CurtainAsync("Done.", None)).Ok);
+        Assert.Null(d.Current);
+    }
+
+    [Fact]
+    public async Task PutsWithoutAStageStillMakeAScene()
+    {
+        using var d = Director();
+        d.Put(new Step.Put(Slot.Full, PutKind.App, "Notepad"));
+        Assert.True((await d.CurtainAsync("", None)).Ok);
+        Assert.Equal("Untitled", d.Current);
+    }
+
+    [Fact]
+    public async Task AbandonStopsAndSavesNothing()
+    {
+        var stopped = new TaskCompletionSource();
+        host.OnPlace = async (_, ct) => { try { await Task.Delay(Timeout.Infinite, ct); } catch (OperationCanceledException) { stopped.TrySetResult(); throw; } return StepResult.Did("never"); };
+        using var d = Director();
+        d.Stage("Work");
+        d.Put(new Step.Put(Slot.Left, PutKind.App, "Notepad"));
+        await Until(() => stage.Log.OfType<string>().Contains("place Notepad"));
+        d.Abandon();
+        await stopped.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False((await d.CurtainAsync("", None)).Ok);
+        Assert.Empty(store.Names);
+    }
+
+    [Fact]
+    public async Task ACancelledCurtainStopsAtOnce()
+    {
+        host.OnPlace = async (_, _) => { await Task.Delay(5000, None); return StepResult.Did("late"); };
+        using var d = Director();
+        d.Stage("Work");
+        d.Put(new Step.Put(Slot.Left, PutKind.App, "Notepad"));
+        using var cts = new CancellationTokenSource(50);
+        var t = Stopwatch.StartNew();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => d.CurtainAsync("", cts.Token));
+        Assert.True(t.ElapsedMilliseconds < 300, $"{t.ElapsedMilliseconds} ms");
+        Assert.Empty(store.Names);
+    }
+
+    [Fact]
+    public async Task ANewSceneRemembersTheOneBefore()
+    {
+        Thesis();
+        using var d = Director();
+        await d.OpenAsync("thesis", None);
+        clock.Now = clock.Now.AddMinutes(2);
+        host.Desktop = [Make.App("Slack", "slack.exe")];
+        d.Stage("Work");
+        d.Put(new Step.Put(Slot.Left, PutKind.App, "Notepad"));
+        await d.CurtainAsync("", None);
+        Assert.Equal("Slack", Assert.Single(store.Get("Thesis")!.Items).What);
+        Assert.Equal("Work", d.Current);
+    }
+
+    [Fact]
+    public async Task TheFifthWindowGoesToTheSecondScreen()
+    {
+        host.Monitors = 2;
+        using var d = Director();
+        d.Stage("Work");
+        for (int n = 0; n < 6; n++) d.Put(new Step.Put(Slot.Left, PutKind.Url, $"https://{n}.example/"));
+        await d.CurtainAsync("", None);
+        Assert.Equal([4, 2], store.Get("Work")!.Items.GroupBy(i => i.Monitor).OrderBy(g => g.Key).Select(g => g.Count()));
+        foreach (var screen in host.Last.Values.GroupBy(i => i.Monitor)) Assert.Equal(1, screen.Sum(i => i.Place!.Value.W * i.Place.Value.H), 6);
+    }
+
+    [Fact]
+    public async Task PutsComeBackAtOnceEvenWhenTheHostIsSlow()
+    {
+        host.OnPlace = async (_, ct) => { await Task.Delay(200, ct); return StepResult.Did("ok"); };
+        using var d = Director();
+        d.Stage("Work");
+        var t = Stopwatch.StartNew();
+        for (int n = 0; n < 4; n++) d.Put(new Step.Put(Slot.Full, PutKind.App, "App " + n));
+        Assert.True(t.ElapsedMilliseconds < 100, $"{t.ElapsedMilliseconds} ms");
+        Assert.True((await d.CurtainAsync("", None)).Ok);
+        Assert.Equal(4, host.Last.Values.Select(i => i.Place).Distinct().Count());
+    }
+
+    private static async Task Until(Func<bool> what)
+    {
+        for (int n = 0; n < 400 && !what(); n++) await Task.Delay(5);
+        Assert.True(what());
+    }
+}
