@@ -274,7 +274,7 @@ public static class VoiceChecks
 
     // ---- speech ---------------------------------------------------------------------------------------------------
 
-    private static readonly Lazy<SpeechModels> Models = new(() =>
+    internal static readonly Lazy<SpeechModels> Models = new(() =>
     {
         var folder = Environment.GetEnvironmentVariable("CUE_CHECK_MODELS") is { Length: > 0 } f ? f : Path.Combine(Path.GetTempPath(), "cue-check");
         return new SpeechModels(new DataFolders(folder, folder));
@@ -320,7 +320,7 @@ public static class VoiceChecks
     }
 
     /// <summary>Speech of a synthetic voice, 16 kHz, with a little room noise around it.</summary>
-    private static async Task<(float[] Speech, string Voice)> Speak(string text)
+    internal static async Task<(float[] Speech, string Voice)> Speak(string text)
     {
         (float[] Samples, int Rate)? made = null;
         try

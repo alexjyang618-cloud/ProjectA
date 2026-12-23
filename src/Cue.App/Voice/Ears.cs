@@ -33,7 +33,7 @@ public sealed class Ears : IEars, IDisposable
 
     private readonly Func<Settings> settings;
     private readonly SpeechModels models;
-    private readonly Mic mic;
+    private readonly IMic mic;
     private readonly OtherSound? others;
     private readonly Lock gate = new();
     private readonly ManualResetEventSlim loaded = new();       // set when loading is over, well or not
@@ -56,13 +56,13 @@ public sealed class Ears : IEars, IDisposable
     internal Func<IReadOnlyList<string>> Apps { get; init; } = () => [];
     internal Func<IReadOnlyList<string>> Scenes { get; init; } = () => [];
 
-    internal Ears(Func<Settings> settings, SpeechModels models, OtherSound? others = null)
+    internal Ears(Func<Settings> settings, SpeechModels models, OtherSound? others = null, IMic? mic = null)
     {
         (this.settings, this.models, this.others) = (settings, models, others);
         Win32.FullSpeed();
         chosenMic = settings().Microphone;
-        mic = new Mic(() => chosenMic);
-        mic.Changed += Tell;
+        this.mic = mic ?? new Mic(() => chosenMic);
+        this.mic.Changed += Tell;
         models.Changed += OnModels;
         SystemEvents.PowerModeChanged += OnPower;
         SystemEvents.SessionSwitch += OnSession;

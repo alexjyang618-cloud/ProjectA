@@ -19,6 +19,9 @@
     <Using Include="System.IO" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../Cue.Core.Tests/Claude/FakeClaude.cs" Link="FakeClaude.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../../src/Cue.App/Cue.App.csproj" />
   </ItemGroup>
 </Project>

@@ -50,7 +50,7 @@ internal sealed class CueApp : IDisposable
 
     public event Action? Quit;
 
-    public CueApp(Dispatcher ui, DataFolders folders, LogFile log, bool quiet)
+    public CueApp(Dispatcher ui, DataFolders folders, LogFile log, bool quiet, Pretend? pretend = null)
     {
         (this.ui, this.folders) = (ui, folders);
         home = new SettingsHome(folders.Roaming);
@@ -66,15 +66,16 @@ internal sealed class CueApp : IDisposable
         ledger = new UsageLedger(folders, clock);
         shell = new Shell(Now, folders);
         var prompt = new Prompt();
-        brain = new ClaudeBrain(Now, folders, () => prompt.System(home.Now, shell.Apps), ledger);
+        string Rules() => prompt.System(home.Now, shell.Apps);
+        brain = pretend?.Brain(Now, folders, Rules, ledger) ?? new ClaudeBrain(Now, folders, Rules, ledger);
         eyes = new Eyes(home.Now);
         models = new SpeechModels(folders);
         others = new OtherSound(folders.Local, () => home.Now.QuietOthers);
         scenes = new SceneStore(folders);
-        ears = new Ears(Now, models, others) { Apps = () => shell.Apps, Scenes = () => scenes.Names };
+        ears = new Ears(Now, models, others, pretend?.Mic) { Apps = () => shell.Apps, Scenes = () => scenes.Names };
         mouth = new Mouth(Now, models, others);
         host = new SceneHost(folders);
-        director = new SceneDirector(scenes, host, stage, clock, Now, BriefAsync);
+        director = new SceneDirector(scenes, host, new Backstage(this), clock, Now, BriefAsync);
         conductor = new Conductor(keys, ears, eyes, new Hands(eyes), shell, brain, prompt, new StepReader(), new Safety(), new TierPolicy(Now, ledger),
             director, mouth, stage, stage, clock, Now, folders);
 
@@ -107,6 +108,15 @@ internal sealed class CueApp : IDisposable
         if (home.Now.SpeechWanted && !(models.Installed && models.VoiceInstalled)) model.SetUpSpeech();
         Log.Info("start", "all parts are up");
     }
+
+    // For the checks, which look at the same parts the owner uses.
+    internal Conductor Conductor => conductor;
+    internal Stage Stage => stage;
+    internal Eyes Eyes => eyes;
+    internal Shell Shell => shell;
+    internal Ears Ears => ears;
+    internal SceneStore Scenes => scenes;
+    internal UsageLedger Ledger => ledger;
 
     public static string Version { get; } = typeof(CueApp).Assembly.GetName().Version?.ToString(3) ?? "";
 
@@ -245,4 +255,19 @@ internal sealed class CueApp : IDisposable
         rest.Wait(TimeSpan.FromSeconds(4));
         Log.Info("start", "closed");
     }
+
+    /// <summary>
+    /// The stage as the scenes see it. Windows of a scene come up one by one for seconds; how far that is must not wipe the words of
+    /// an owner who is talking meanwhile.
+    /// </summary>
+    private sealed class Backstage(CueApp cue) : IStage
+    {
+        public void Render(Show show) { if (!cue.conductor.Listening) cue.stage.Render(show); }
+        public void Level(double level) => cue.stage.Level(level);
+        public void Title(TitleCard card) => cue.stage.Title(card);
+        public void Toast(string title, string text) => cue.stage.Toast(title, text);
+    }
 }
+
+/// <summary>What the checks put in the place of the world outside: Claude's program and the microphone. Everything else is always the real thing.</summary>
+internal sealed record Pretend(Func<Func<Settings>, DataFolders, Func<string>, UsageLedger, ClaudeBrain> Brain, IMic Mic);

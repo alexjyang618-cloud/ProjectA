@@ -635,7 +635,7 @@ public static class ScreenInputChecks
 
     // ---- helpers ---------------------------------------------------------------------------------------------------
 
-    private static async Task<(bool Ok, string Note)> WithNotepad(string outDir, string text, Func<nint, Func<long>, Task<(bool Ok, string Note)>> check)
+    internal static async Task<(bool Ok, string Note)> WithNotepad(string outDir, string text, Func<nint, Func<long>, Task<(bool Ok, string Note)>> check)
     {
         Sink(outDir);
         var name = $"cue-check-{Guid.NewGuid().ToString("N")[..8]}";
@@ -722,7 +722,7 @@ public static class ScreenInputChecks
 
     /// <param name="ready">A control that is there when the page is.</param>
     /// <param name="inside">Folders for the page, for an address that Cue knows.</param>
-    private static async Task<(bool Ok, string Note)> WithEdge(string outDir, Func<nint, long, Task<(bool Ok, string Note)>> check, string? page = null, string ready = "Press me", string inside = "", params string[] options)
+    internal static async Task<(bool Ok, string Note)> WithEdge(string outDir, Func<nint, long, Task<(bool Ok, string Note)>> check, string? page = null, string ready = "Press me", string inside = "", params string[] options)
     {
         Sink(outDir);
         var folder = Path.Combine(Path.GetTempPath(), "cue-check-" + Guid.NewGuid().ToString("N")[..8]);
@@ -794,7 +794,7 @@ public static class ScreenInputChecks
     private static string Some(ScreenState s) => string.Join(", ", s.Controls.Take(12).Select(c => $"{c.N} {c.Role} \"{c.Label}\""));
     private static string Line(string s) => Choose.Clean(s, 90);
 
-    private static async Task<bool> Front(nint hwnd)
+    internal static async Task<bool> Front(nint hwnd)
     {
         for (int i = 0; i < 20; i++)
         {
@@ -828,7 +828,7 @@ public static class ScreenInputChecks
         return text;
     }
 
-    private static string TextOf(nint hwnd)
+    internal static string TextOf(nint hwnd)
     {
         try
         {
@@ -863,7 +863,7 @@ public static class ScreenInputChecks
         return list;
     }
 
-    private static string TitleOf(nint hwnd) { var sb = new StringBuilder(512); _ = GetWindowTextW(hwnd, sb, sb.Capacity); return sb.ToString(); }
+    internal static string TitleOf(nint hwnd) { var sb = new StringBuilder(512); _ = GetWindowTextW(hwnd, sb, sb.Capacity); return sb.ToString(); }
     private static int PidOf(nint hwnd) { GetWindowThreadProcessId(hwnd, out var pid); return pid; }
 
     private static void Kill(int pid)

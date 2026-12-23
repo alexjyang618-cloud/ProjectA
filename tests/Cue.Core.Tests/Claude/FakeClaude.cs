@@ -83,7 +83,7 @@ internal sealed class FakeClaude : IChild
                 Seen.Enqueue(text);
                 Interlocked.Increment(ref Turns);
                 interrupt = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                var turn = world.Turns.TryDequeue(out var t) ? t : f => f.Say("say \"ok\"\n");
+                var turn = world.Turns.TryDequeue(out var t) ? t : f => world.Otherwise(f, text);
                 _ = Task.Run(async () =>
                 {
                     try { await turn(this); }
@@ -158,6 +158,8 @@ internal sealed class FakeClaude : IChild
 internal sealed class World
 {
     public ConcurrentQueue<Func<FakeClaude, Task>> Turns { get; } = new();
+    /// <summary>What a turn does when nothing waits in Turns. It gets what the process was told.</summary>
+    public Func<FakeClaude, string, Task> Otherwise { get; set; } = (f, _) => f.Say("say \"ok\"\n");
     public ConcurrentQueue<FakeClaude> Started { get; } = new();
     public string? DieAtStart { get; set; }
     public bool IgnoresInterrupt { get; set; }

@@ -308,7 +308,7 @@ public static class SceneChecks
     // ---- the props -----------------------------------------------------------------------------------------------------------
 
     /// <summary>A few pages on this machine, so that no check depends on the internet: /two is called "Cue page two".</summary>
-    private sealed class Site : IDisposable
+    internal sealed class Site : IDisposable
     {
         private readonly System.Net.HttpListener listener = new();
         private readonly int port;
@@ -341,7 +341,7 @@ public static class SceneChecks
         public void Dispose() => listener.Close();
     }
 
-    private sealed class Props : IAsyncDisposable
+    internal sealed class Props : IAsyncDisposable
     {
         public required SceneHost Host { get; init; }
         public required DataFolders Folders { get; init; }
@@ -426,12 +426,12 @@ public static class SceneChecks
         StagingNative.SetWindowPos(hwnd, 0, (int)want.X - (seen.Left - all.Left), (int)want.Y - (seen.Top - all.Top), (int)want.W + all.Width - seen.Width, (int)want.H + all.Height - seen.Height, StagingNative.SWP_NOZORDER | StagingNative.SWP_NOACTIVATE);
     }
 
-    private static Box Place(nint hwnd) => SlotMath.ToFraction(Desk.ToBox(StagingNative.Frame(hwnd)), Desk.Screens()[0].Work);
+    internal static Box Place(nint hwnd) => SlotMath.ToFraction(Desk.ToBox(StagingNative.Frame(hwnd)), Desk.Screens()[0].Work);
 
     /// <summary>The largest distance between two places on any side, as a share of the screen.</summary>
-    private static double Off(Box? a, Box? b) => a is not { } x || b is not { } y ? 1 : new[] { x.X - y.X, x.Y - y.Y, x.Right - y.Right, x.Bottom - y.Bottom }.Max(Math.Abs);
+    internal static double Off(Box? a, Box? b) => a is not { } x || b is not { } y ? 1 : new[] { x.X - y.X, x.Y - y.Y, x.Right - y.Right, x.Bottom - y.Bottom }.Max(Math.Abs);
 
-    private static async Task<bool> Until(Func<bool> what, int seconds)
+    internal static async Task<bool> Until(Func<bool> what, int seconds)
     {
         for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < seconds; await Task.Delay(100)) if (what()) return true;
         return what();

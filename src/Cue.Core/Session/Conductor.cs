@@ -109,6 +109,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
 
     /// <summary>A request is running. From any thread.</summary>
     public bool Busy => Volatile.Read(ref active) is not null;
+    /// <summary>The owner is talking, so the stage belongs to their words. From any thread.</summary>
+    public bool Listening => Volatile.Read(ref listen) is not null;
 
     /// <summary>The type key was pressed and the screen behind it is being read: show the typing box now. Raised on the thread the key came on.</summary>
     public event Action? TypeBoxWanted;
@@ -526,7 +528,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
 
     void IRunHost.Changed(Run run) => box.Post(() =>
     {
-        if (active is { Question: null } a && a.Run == run && listen is null) Render(run.Show());
+        if (active is { Question: null } a && a.Run == run && listen is null) Render(Current(a));
     });
 
     void IRunHost.Acting(Run run, bool sending, bool owns)
@@ -587,7 +589,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
 
     private static Show Current(Active a) => a.Question is { } q
         ? a.Run.Show() with { Mode = Mode.Asking, Line = q.What, Detail = q.Detail, YesNo = q.YesNo }
-        : a.Run.Show();
+        : a.Run.Show() with { More = true };
 
     private void ShowListening(Listen l) => Render(new Show { Mode = l.Finishing ? Mode.Thinking : Mode.Listening, Heard = l.Heard, Line = active?.Question?.What ?? l.About });
 
