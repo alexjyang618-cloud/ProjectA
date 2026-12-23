@@ -46,9 +46,11 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
     public string? Recorded { get; private set; }
 
     /// <summary>Entries that name no key are left out. With none left, right Ctrl works, so the owner is never locked out.</summary>
-    public void Configure(IEnumerable<string> talkKeys, string typeKey, List<KeySignal> to)
+    /// <param name="off">Cue is paused: no key means anything. An empty list would not say that.</param>
+    public void Configure(IEnumerable<string> talkKeys, string typeKey, List<KeySignal> to, bool off = false)
     {
         Reset(to);
+        if (off) { (talks, type) = ([], null); return; }
         talks = [.. talkKeys.Select(KeySpec.Parse).OfType<KeySpec>().Distinct()];
         if (talks.Length == 0) talks = [KeySpec.Parse("rightctrl")!];
         type = KeySpec.Parse(typeKey);

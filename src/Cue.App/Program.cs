@@ -42,6 +42,8 @@ internal static class Program
         TaskScheduler.UnobservedTaskException += (_, e) => { Log.Error("task", e.Exception.InnerException ?? e.Exception); e.SetObserved(); };
         try
         {
+            // Programs that Cue opens may inherit this folder and hold on to it. Cue's own could then not be replaced by an update.
+            Environment.CurrentDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             // Set first: everything made on this thread afterwards posts its events here.
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };

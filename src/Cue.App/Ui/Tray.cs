@@ -77,17 +77,19 @@ public sealed class Tray : IDisposable
 
     private void Fill()
     {
-        problem.Text = Short(state.Problem ?? "", 70);
+        problem.Text = Short(state.Problem ?? "", 70).Replace("&", "&&");
         problem.Visible = state.Problem is not null;
-        talk.Text = "Talk"; talk.ShortcutKeyDisplayString = "Hold " + state.TalkKey; talk.Enabled = !state.Paused;
-        type.Text = "Type"; type.ShortcutKeyDisplayString = state.TypeKey;
+        // A key that does nothing now is not shown.
+        var works = !state.Paused && !state.Waiting;
+        talk.Text = "Talk"; talk.ShortcutKeyDisplayString = works ? "Hold " + state.TalkKey : ""; talk.Enabled = !state.Paused;
+        type.Text = "Type"; type.ShortcutKeyDisplayString = works ? state.TypeKey : "";
         scenes.DropDownItems.Clear();
         foreach (var name in state.Scenes.Take(20)) scenes.DropDownItems.Add(Item(Short(name, 48).Replace("&", "&&"), () => OpenScene?.Invoke(name)));
         if (state.Scenes.Count == 0) scenes.DropDownItems.Add(new Forms.ToolStripMenuItem("No scenes yet. Say \"save this as a scene\".") { Enabled = false });
         ((Forms.ToolStripDropDownMenu)scenes.DropDown).ShowImageMargin = false;
         usage.Text = state.UsageToday; usage.Visible = state.UsageToday.Length > 0;
         pause.Text = state.Paused ? "Resume" : "Pause";
-        icon.Text = Short(state.Problem is { } p ? "Cue: " + p : state.Paused ? "Cue is paused. Right-click to resume." : $"Cue: hold {state.TalkKey} and speak", 120);
+        icon.Text = Short(state.Problem is { } p ? "Cue: " + p : state.Paused ? "Cue is paused. Right-click to resume." : state.Waiting ? "Cue: finish the welcome window first" : $"Cue: hold {state.TalkKey} and speak", 120);
         Redraw();
     }
 

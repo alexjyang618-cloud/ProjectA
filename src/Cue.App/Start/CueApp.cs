@@ -61,7 +61,7 @@ internal sealed class CueApp : IDisposable
         // First what the owner sees and presses.
         stage = new Stage(ui, Now);
         waiting = !home.Now.Onboarded;
-        keys = new Keys(ui, () => paused || recording || waiting ? home.Now with { TalkKeys = [], TypeKey = "" } : home.Now);
+        keys = new Keys(ui, Now, () => paused || recording || waiting);
 
         ledger = new UsageLedger(folders, clock);
         shell = new Shell(Now, folders);
@@ -96,14 +96,18 @@ internal sealed class CueApp : IDisposable
         model = new OwnerModel(this, ui, home, brain, ledger, models, ears, mouth, keys, scenes, conductor, meter, log.Folder);
         home.Changed += OnSettings;
         ledger.Changed += Show; brain.HealthChanged += _ => Show(); ears.Changed += Show; models.Changed += Show; keys.HealthChanged += Show; scenes.Changed += Show;
+        models.Progress += OnProgress;
+        // At the very first start the list comes a second after Claude's first process, which was told of no apps.
+        shell.AppsChanged += () => brain.Warm(Tier.Quick);
         SystemEvents.SessionSwitch += OnSession;
 
         Show();
         brain.Warm(Tier.Quick);
         if (home.Now.StartWithWindows) _ = Task.Run(Autostart.Refresh);
         if (!home.Now.Onboarded) ShowWelcome();
-        else if (!quiet) stage.Toast("Cue is ready", $"Hold {KeyWords.Either(home.Now.TalkKeys)} and speak.");
-        if (home.Now.Onboarded && Place.Temporary && folders == DataFolders.Default) _ = Task.Run(Place.Settle);
+        else if (!quiet) stage.Toast("Cue is ready", HowToAsk());
+        if (home.Now.Onboarded && Place.Temporary && folders == DataFolders.Default)
+            _ = Task.Run(() => { if (!Place.Settle()) stage.Toast("Cue", "This Cue could not take the place of the older one, which starts next time. Restart the PC, then start this one again."); });
         if (home.Now.SpeechWanted && !(models.Installed && models.VoiceInstalled)) model.SetUpSpeech();
         Log.Info("start", "all parts are up");
     }
@@ -113,14 +117,17 @@ internal sealed class CueApp : IDisposable
     /// <summary>Cue was started once more: that is how an owner without a key asks for it.</summary>
     public void Knocked()
     {
-        if (welcome is not null) welcome.Bring(); else conductor.Type();
+        if (welcome is not null || !home.Now.Onboarded) ShowWelcome(); else conductor.Type();
     }
 
     public void OpenScene(string name) => _ = conductor.SubmitAsync($"open the {name} scene");
 
     // ---- windows ----
 
-    public void ShowSettings() => ui.BeginInvoke(() =>
+    public void ShowSettings() => ShowSettings(null);
+
+    /// <param name="page">Null: where it is, or the first.</param>
+    private void ShowSettings(int? page) => ui.BeginInvoke(() =>
     {
         if (settingsWindow is null)
         {
@@ -128,9 +135,10 @@ internal sealed class CueApp : IDisposable
             settingsWindow.Closed += (_, _) => { settingsWindow = null; Recording(false); meter.Stop(); };
         }
         settingsWindow.Bring();
+        if (page is { } p) settingsWindow.Go(p);
     });
 
-    public void ShowWelcome() => ui.BeginInvoke(() =>
+    private void ShowWelcome(int? page = null) => ui.BeginInvoke(() =>
     {
         if (welcome is null)
         {
@@ -138,13 +146,31 @@ internal sealed class CueApp : IDisposable
             welcome.Closed += (_, _) => { welcome = null; meter.Stop(); };
         }
         welcome.Bring();
+        if (page is { } p) welcome.Go(p);
     });
 
-    /// <summary>The line in the menu about something that does not work. The welcome window can repair Claude and speech.</summary>
+    /// <summary>The line in the menu about something that does not work: opens the page where that is put right. In the order of <see cref="Problem"/>.</summary>
     private void Fix()
     {
-        if (brain.Health.State is BrainState.NotInstalled or BrainState.SignedOut || !models.Installed || ears.Damaged) ShowWelcome(); else ShowSettings();
+        const int claude = 0, speech = 2, talking = 0, thisPc = 6;
+        if (brain.Health.State is BrainState.NotInstalled or BrainState.SignedOut) ShowWelcome(claude);
+        else if (brain.Health.State is not (BrainState.Ready or BrainState.Starting)) ShowSettings(thisPc);
+        else if (keys.Problem is null && (!models.Installed || ears.Damaged)) ShowWelcome(speech);
+        else ShowSettings(talking);
     }
+
+    /// <summary>What an owner can do right now to be heard. The download of speech may still run, or never have been started.</summary>
+    private string HowToAsk() => models.Installed ? $"Hold {KeyWords.Either(home.Now.TalkKeys)} and speak."
+        : home.Now.SpeechWanted && models.Problem(ModelKind.Hearing) is null ? $"Speech is still being downloaded. Until it is there, press {KeyWords.Say(home.Now.TypeKey)} and type."
+        : $"Press {KeyWords.Say(home.Now.TypeKey)} and type. To speak, set up speech: right-click the icon by the clock.";
+
+    /// <summary>The download of speech is over, well or not. The window that showed it may be closed long since.</summary>
+    public void SpeechOver(bool there) => ui.BeginInvoke(() =>
+    {
+        if (closed || welcome is not null) return;
+        if (there) stage.Toast("Cue can hear you now", HowToAsk());
+        else if (models.Problem(ModelKind.Hearing) is { } why) stage.Toast("Speech", why + " To try again, right-click the icon by the clock.");
+    });
 
     // ---- keys on and off ----
 
@@ -157,7 +183,11 @@ internal sealed class CueApp : IDisposable
     public void Keep()
     {
         if (folders != DataFolders.Default) return;
-        _ = Task.Run(() => { if (Place.Settle()) stage.Toast("Cue is ready", "You find it in the Start menu and by the clock."); });
+        _ = Task.Run(() =>
+        {
+            var where = Place.Settle() ? " Cue is in the Start menu, and by the clock behind the small arrow." : " Cue could not copy itself to your programs, so leave its folder where it is.";
+            stage.Toast("Cue is ready", HowToAsk() + where);
+        });
     }
 
     private void Pause(bool on)
@@ -181,6 +211,19 @@ internal sealed class CueApp : IDisposable
             // Chosen by name, so it is wanted: get it.
             if (after.Voice.StartsWith("natural", StringComparison.OrdinalIgnoreCase) && !models.VoiceInstalled) _ = models.InstallAsync(ModelKind.Voice);
         }
+        // What Claude is told and which model it is follow from the settings. Loaded now, the next request has them.
+        if (!waiting) brain.Warm(Tier.Quick);
+        Show();
+    }
+
+    private long progressAt;
+
+    /// <summary>The menu shows how far the download is. Every two seconds is often enough for that.</summary>
+    private void OnProgress(ModelProgress p)
+    {
+        var now = Environment.TickCount64;
+        if (now - Interlocked.Read(ref progressAt) < 2000) return;
+        Interlocked.Exchange(ref progressAt, now);
         Show();
     }
 
@@ -194,7 +237,7 @@ internal sealed class CueApp : IDisposable
     {
         if (closed) return;
         var s = home.Now;
-        tray.Update(new TrayState(scenes.Names, UsageToday(), paused, Problem(), KeyWords.Say(s.TalkKeys.FirstOrDefault() ?? ""), KeyWords.Say(s.TypeKey)));
+        tray.Update(new TrayState(scenes.Names, UsageToday(), paused, Problem(), KeyWords.Either(s.TalkKeys), KeyWords.Say(s.TypeKey), waiting));
         model?.Tell();
     }
 
@@ -212,7 +255,7 @@ internal sealed class CueApp : IDisposable
         if (waiting) return null;
         if (brain.Health is { State: not (BrainState.Ready or BrainState.Starting) } h) return SettingsWindow.ClaudeWords(h);
         if (keys.Problem is { } k) return k;
-        if (models.Running(ModelKind.Hearing) is { } r) return r.Text;
+        if (!models.Installed && (models.Running(ModelKind.Hearing)?.Text ?? models.Problem(ModelKind.Hearing)) is { } r) return r;
         // Loading takes two seconds at every start and is no problem.
         return ears is { Ready: false, Starting: false, Problem: { } e } ? e : null;
     }

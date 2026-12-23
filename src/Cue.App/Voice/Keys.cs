@@ -22,6 +22,7 @@ public sealed class Keys : IKeys, IDisposable
 
     private readonly Dispatcher ui;
     private readonly Func<Settings> settings;
+    private readonly Func<bool>? off;
     private readonly Thread thread;
     private readonly ManualResetEventSlim started = new();
     private volatile uint threadId;
@@ -68,9 +69,10 @@ public sealed class Keys : IKeys, IDisposable
         }
     }
 
-    public Keys(Dispatcher ui, Func<Settings> settings)
+    /// <param name="off">True while the talk and type keys must do nothing. Call <see cref="Reload"/> when it changes.</param>
+    public Keys(Dispatcher ui, Func<Settings> settings, Func<bool>? off = null)
     {
-        (this.ui, this.settings) = (ui, settings);
+        (this.ui, this.settings, this.off) = (ui, settings, off);
         (keyProc, mouseProc) = (OnKey, OnMouse);
         watch = new KeyWatch(vk => (GetAsyncKeyState((int)vk) & 0x8000) != 0);
         thread = new Thread(Loop) { IsBackground = true, Name = "Cue keys", Priority = ThreadPriority.Highest };
@@ -171,12 +173,14 @@ public sealed class Keys : IKeys, IDisposable
     private void Configure()
     {
         var s = settings();
-        watch.Configure(s.TalkKeys, s.TypeKey, signals);
+        var asleep = off?.Invoke() == true;
+        watch.Configure(s.TalkKeys, s.TypeKey, signals, asleep);
         // While an administrator's window is in front, Windows keeps keys from the hook but still answers registered
         // hotkeys. So combinations work there too: as a tap, because nobody tells when they are let go. When the hook does
         // see the key it keeps it, and the hotkey stays silent.
         foreach (var id in hotkeys.Keys) UnregisterHotKey(0, id);
         hotkeys.Clear();
+        if (asleep) return;
         // To a registered hotkey AltGr is Ctrl+Alt: "ł" and a quick space behind it would lose the space.
         const Mods ctrlAlt = Mods.Ctrl | Mods.Alt;
         var altGr = HasAltGr();

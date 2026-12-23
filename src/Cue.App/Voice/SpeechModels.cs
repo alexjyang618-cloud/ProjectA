@@ -84,7 +84,8 @@ public sealed class SpeechModels : IDisposable
             problems.Remove(kind);
             var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var made = Task.Run(() => Install(ModelFiles.For(kind), cancel.Token), CancellationToken.None);
-            jobs[kind] = new Job { Task = made, Cancel = cancel };
+            // Until the server answers, which can take a while: what was started must not look as if it had not been.
+            jobs[kind] = new Job { Task = made, Cancel = cancel, Now = new(kind, ModelStage.Downloading, 0, 0, ModelFiles.For(kind).Size, "Starting the download") };
             return made;
         }
     }

@@ -14,7 +14,7 @@ You need Windows 11 (or 10), about 2 GB of free disk space, and a Claude plan.
 
 After that Cue sits by the clock. Settings has a switch to start it with Windows.
 
-To update, download the new zip, unzip it and start the new `Cue.exe`: it takes over from the old one. To remove Cue, quit it and delete `%LOCALAPPDATA%\Programs\Cue`, `%LOCALAPPDATA%\Cue` and `%APPDATA%\Cue` (the last one holds your scenes and settings).
+To update, download the new zip, unzip it in your Downloads folder and start the new `Cue.exe`: it takes over from the old one. To remove Cue, quit it and delete `%LOCALAPPDATA%\Programs\Cue`, `%LOCALAPPDATA%\Cue` and `%APPDATA%\Cue` (the last one holds your scenes and settings).
 
 ## Use it
 

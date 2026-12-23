@@ -49,6 +49,19 @@ public class KeyWatchTests
         Assert.Equal(4, b.Passed.Count);        // right Ctrl still works as Ctrl
     }
 
+    /// <summary>"Pause" in the menu passed an empty list, which means "right Ctrl, so that nobody is locked out".</summary>
+    [Fact]
+    public void Paused_no_key_means_anything_and_every_key_reaches_the_other_programs()
+    {
+        var b = new Board();
+        b.Watch.Configure(["rightctrl", "ctrl+win"], "ctrl+alt+space", b.Signals, off: true);
+        b.Down(RCtrl).Up(RCtrl, 600).Down(LCtrl).Down(Win).Up(Win, 600).Up(LCtrl).Down(LCtrl).Down(LAlt).Down(Space).Up(Space).Up(LAlt).Up(LCtrl);
+        Assert.Equal("", b.Got);
+        Assert.Equal(12, b.Passed.Count);
+        b.Watch.Configure([], "", b.Signals);
+        Assert.Equal("TalkDown TalkUp", b.Down(RCtrl).Up(RCtrl, 600).Got);
+    }
+
     [Fact]
     public void Auto_repeat_is_one_press()
     {

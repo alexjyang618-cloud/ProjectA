@@ -27,6 +27,7 @@ public static class VoiceChecks
     {
         public Keys Keys { get; }
         public readonly ConcurrentQueue<(string What, long At)> Heard = [];
+        public volatile bool Off;
         private readonly Dispatcher ui;
 
         public Rig(Settings settings)
@@ -36,7 +37,7 @@ public static class VoiceChecks
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
             ui = ready.Task.Result;
-            Keys = new Keys(ui, () => settings);
+            Keys = new Keys(ui, () => settings, () => Off);
             void Note(string what) => Heard.Enqueue((what, Stopwatch.GetTimestamp()));
             Keys.TalkDown += () => Note("down");
             Keys.TalkUp += () => Note("up");
@@ -90,6 +91,22 @@ public static class VoiceChecks
         var hold = await rig.Got();
         await Press(80, RightCtrl);
         return Same("down up | down tap", hold + " | " + await rig.Got(), $"key to event {delay:0.0} ms");
+    }
+
+    /// <summary>"Pause" in the menu: the talk key and the type key do nothing until "Resume".</summary>
+    public static async Task<(bool Ok, string Note)> KeysPausedDoNothing(string outDir)
+    {
+        using var rig = new Rig(new Settings()) { Off = true };
+        rig.Keys.Reload();
+        await Task.Delay(100);
+        await Press(500, RightCtrl);
+        await Press(40, LeftCtrl, LeftAlt, Space);
+        var paused = await rig.Got();
+        rig.Off = false;
+        rig.Keys.Reload();
+        await Task.Delay(100);
+        await Press(500, RightCtrl);
+        return Same(" | down up", $"{paused} | {await rig.Got()}");
     }
 
     public static async Task<(bool Ok, string Note)> KeysShortcutAborts(string outDir)
