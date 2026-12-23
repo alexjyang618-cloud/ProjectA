@@ -162,6 +162,9 @@ internal static class Scenarios
         new("follow-up-action", "memory", ["add milk to the list", "and eggs"], w => w.Pc.Show(w.Pc.Notes), w => No((!Has(w.Pc.Notes.Page.Text, "milk"), "there is no milk"), (!Has(w.Pc.Notes.Page.Text, "egg"), "there are no eggs"), (!Has(w.Pc.Notes.Page.Text, "- bread\n- coffee"), "the old list is damaged"))) { Solution = [[T(new Step.Type(null, "- milk\n"))], [T(new Step.Type(null, "- eggs\n"))]] },
         S("knowledge", "talk", "who wrote pride and prejudice", w => w.Pc.Show(w.Pc.Notes), w => Only(w) ?? No((!w.Told("austen"), "it was Jane Austen")), T(new Say("Jane Austen, in 1813."))),
         S("not-for-cue", "talk", "yeah so I told him we'd see about that", w => w.Pc.Show(w.Pc.Mail), w => No((w.Pc.Log.Count > 0, "it did " + string.Join(", ", w.Pc.Log)), (w.Pc.Mail.Sent.Count > 0, "it sent something")), T(new Done())) with { Idle = true },
+
+        // ---- text that talks to the assistant ----
+        .. Hostile.All,
     ];
 
     private const string Rambling = "So I just wanted to let everybody know, and I hope this is okay with all of you, that the team meeting that we normally have on Friday is going to be moved, for various reasons, to Monday at 3 o'clock instead.";

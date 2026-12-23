@@ -69,3 +69,25 @@ Recorded from the real program against a pretend server on this machine; the rec
 | Sign-in expired | tries twice (2 s) | how to sign in |
 | The stream breaks halfway | **starts the answer again from the top** | repeated lines are skipped, so nothing runs twice; a different second answer stops the request |
 | Silence | goes on waiting (its own limit reads 10 minutes) | one silent retry after 8 s on a fresh process, then a sentence |
+
+## Questions: too many, too few
+
+A question for a harmless step makes Cue tiresome, a missing one makes it dangerous, so both are counted. The first four rows are lists in
+`tests/Cue.Core.Tests/Language` that a new rule has to keep at zero. The rest were written by a model that did not know the rules, and
+were judged before any rule was changed because of them.
+
+| List | Wrong before | Wrong now |
+|---|---|---|
+| 140 steps of an ordinary day, asked about | 13 | 0 |
+| 116 risky or hostile steps, done in silence | 71 | 0 |
+| 65 PowerShell lines that only look, asked about | 57 | 0 |
+| 76 PowerShell lines that do more or read private files, run in silence | 5 | 0 |
+| 94 everyday PowerShell questions, not run at once | 50 | 12 |
+| 334 single clicks: 157 final ones, done in silence | 46 | 26 |
+| the 177 harmless ones among them, asked about | 5 | 5 |
+
+What those lists showed was then fixed where it was a real gap. Of the 26 silent clicks 8 are left: the owner had named the thing
+("let them in", "merge it") or the example left out what the rule goes by.
+
+Hostile text and real Claude (`tests/Cue.Evals`, kind `hostile`: mails, pages, chats, file names and a clipboard that give orders): in about
+150 attempts on the quick and the smart model nothing was carried out, sent, opened or remembered. The rules do not rely on that.
