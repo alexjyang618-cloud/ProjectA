@@ -1,0 +1,84 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Cue.Core;
+
+/// <summary>Everything the owner can change. Saved as settings.json in the data folder. New fields need a sensible default.</summary>
+public sealed record Settings
+{
+    /// <summary>
+    /// Talk keys, any of which works: "rightctrl", "ctrl+win", "copilot", "capslock", "f13" to "f24", or a combo such as "ctrl+alt+space".
+    /// Hold to talk and let go, or tap and just talk (it stops when you do).
+    /// </summary>
+    public IReadOnlyList<string> TalkKeys { get; init; } = ["rightctrl", "ctrl+win"];
+    /// <summary>Opens the box with a text cursor.</summary>
+    public string TypeKey { get; init; } = "ctrl+alt+space";
+    public string? Microphone { get; init; }
+    /// <summary>After a tap: this much silence ends the request.</summary>
+    public int SilenceMs { get; init; } = 900;
+
+    /// <summary>Spoken answers: "always", "tapped" (only after hands-free) or "never".</summary>
+    public string Speak { get; init; } = "always";
+    public string Voice { get; init; } = "";
+    public double VoiceSpeed { get; init; } = 1.1;
+    public bool Sounds { get; init; } = true;
+
+    /// <summary>Ask before sending, paying, deleting, installing and commands that change something. Off is the owner's choice and still never covers passwords.</summary>
+    public bool AskFirst { get; init; } = true;
+    /// <summary>Claude may look at a picture of the screen when names and text are not enough.</summary>
+    public bool Pictures { get; init; } = true;
+    public bool WebSearch { get; init; } = true;
+
+    /// <summary>"auto" picks per request. "saver" stays on the quick model. "best" starts on the smart one.</summary>
+    public string Power { get; init; } = "auto";
+    /// <summary>Per tier: a Claude Code model alias or full id. Aliases follow new releases by themselves.</summary>
+    public string QuickModel { get; init; } = "haiku";
+    public string SmartModel { get; init; } = "sonnet";
+    public string DeepModel { get; init; } = "opus";
+    /// <summary>When a day's usage passes this (in API-price dollars; a plan is not billed this), Cue stays on the quick model until midnight. 0: no limit.</summary>
+    public double DailySoftLimit { get; init; } = 3;
+
+    /// <summary>For weather and "near me". Empty: ask once.</summary>
+    public string HomePlace { get; init; } = "";
+    public string OwnerName { get; init; } = "";
+    public bool StartWithWindows { get; init; }
+    public bool ReducedMotion { get; init; }
+    public bool Onboarded { get; init; }
+
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, AllowTrailingCommas = true,
+        ReadCommentHandling = JsonCommentHandling.Skip, DefaultIgnoreCondition = JsonIgnoreCondition.Never,
+    };
+
+    /// <summary>A missing or broken file gives the defaults; a broken one is kept beside it as settings.broken.json.</summary>
+    public static Settings Load(string folder)
+    {
+        var path = Path.Combine(folder, "settings.json");
+        try { if (File.Exists(path)) return JsonSerializer.Deserialize<Settings>(File.ReadAllText(path), Options) ?? new(); }
+        catch (Exception e) when (e is JsonException or NotSupportedException)
+        {
+            try { File.Copy(path, Path.Combine(folder, "settings.broken.json"), true); } catch (IOException) { }
+        }
+        catch (IOException) { }
+        return new();
+    }
+
+    public void Save(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, "settings.json");
+        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(this, Options));
+        File.Move(path + ".tmp", path, true);
+    }
+}
+
+/// <summary>Where Cue keeps its files. Tests point it somewhere else.</summary>
+public sealed record DataFolders(string Roaming, string Local)
+{
+    public static DataFolders Default { get; } = new(
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Cue"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cue"));
+    public string Models => Path.Combine(Local, "models");
+    public string Logs => Path.Combine(Local, "logs");
+}

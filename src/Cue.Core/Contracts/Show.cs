@@ -1,0 +1,41 @@
+namespace Cue.Core;
+
+public enum Mode { Hidden, Listening, Thinking, Acting, Answer, Asking, Error }
+
+/// <summary>
+/// What the overlay shows. The conductor (Session/) sends a new one whenever something changes; the window renders the
+/// newest and animates between them. Every field is final text.
+/// </summary>
+public sealed record Show
+{
+    public Mode Mode { get; init; }
+    /// <summary>The owner's words so far, live while listening.</summary>
+    public string Heard { get; init; } = "";
+    /// <summary>The short line: "Opening Spotify", or the spoken answer.</summary>
+    public string Line { get; init; } = "";
+    /// <summary>The longer answer in Markdown, or empty.</summary>
+    public string Card { get; init; } = "";
+    /// <summary>Steps so far in plain words, newest last, for the small trail under the line.</summary>
+    public IReadOnlyList<string> Trail { get; init; } = [];
+    /// <summary>Asking only: Yes/No buttons when true, a text answer when false.</summary>
+    public bool YesNo { get; init; }
+    /// <summary>Asking only: the exact thing to be approved, such as a command or a message.</summary>
+    public string Detail { get; init; } = "";
+    /// <summary>Acting only: how far a scene is, 0 to 1.</summary>
+    public double? Progress { get; init; }
+    public Tier? Tier { get; init; }
+}
+
+/// <summary>The scene title card, over the whole screen for a moment while windows glide into place.</summary>
+public sealed record TitleCard(string Name, string LeftOff, string Accent);
+
+public interface IStage
+{
+    /// <summary>From any thread.</summary>
+    void Render(Show show);
+    /// <summary>0 to 1, about 30 times a second while listening or speaking; drives the waveform.</summary>
+    void Level(double level);
+    void Title(TitleCard card);
+    /// <summary>A small message that is not part of a request: a timer rang, an update, a problem.</summary>
+    void Toast(string title, string text);
+}

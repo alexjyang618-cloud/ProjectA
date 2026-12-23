@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/Cue.Core/Cue.Core.csproj" />
+  <Project Path="src/Cue.App/Cue.App.csproj" />
+  <Project Path="tests/Cue.Core.Tests/Cue.Core.Tests.csproj" />
+</Solution>
