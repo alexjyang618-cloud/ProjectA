@@ -1,0 +1,220 @@
+// Adapted from OsmoDive (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
+using System.IO;
+using Cue.Core;
+using static Cue.App.Screen.ScreenNative;
+
+namespace Cue.App.Screen;
+
+/// <summary>
+/// A top-level window and the program it belongs to. Store apps run inside ApplicationFrameHost.exe, so AppPid and Exe
+/// name the real app inside. Only Win32 calls that a hung app cannot block.
+/// </summary>
+internal sealed record AppWindow(nint Hwnd, int Pid, int AppPid, string Exe, string App, string Title, bool IsDesktop)
+{
+    private const string FrameHost = "applicationframehost.exe";
+    public bool Framed { get; private init; }
+
+    // ---- what counts as a real window ------------------------------------------------------------------------------
+
+    /// <summary>The taskbar, the tray and task view. They get the front for a moment on the way to something else.</summary>
+    private static readonly HashSet<string> Passing = new(StringComparer.Ordinal)
+    {
+        "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland",
+        "XamlExplorerHostIslandWindow", "MultitaskingViewFrame", "ForegroundStaging", "TaskListThumbnailWnd", "TaskListOverlayWnd",
+        "MSTaskSwWClass", "Windows.UI.Input.InputSite.WindowClass", "TaskSwitcherWnd",
+    };
+
+    private static bool Desktop(string cls) => cls is "Progman" or "WorkerW";
+
+    public static bool Own(nint hwnd) => ScreenNative.Pid(hwnd) == Environment.ProcessId;
+
+    /// <summary>Something the owner works in: an app window, an open Start menu or search box, or the desktop itself.</summary>
+    public static bool Real(nint hwnd)
+    {
+        if (hwnd == 0 || !IsWindow(hwnd) || Own(hwnd) || Passing.Contains(ClassName(hwnd))) return false;
+        return IsWindowVisible(hwnd) && !Cloaked(hwnd);
+    }
+
+    /// <summary>
+    /// The window the owner is working in. Cue's own windows and the taskbar never count: then it is the last real one
+    /// (<paramref name="last"/>), else the topmost app window, else the desktop.
+    /// </summary>
+    public static AppWindow? Front(nint last)
+    {
+        var now = GetForegroundWindow();
+        // Between two windows Windows reports none for a few milliseconds.
+        for (int n = 0; now == 0 && n < 4; n++) { Thread.Sleep(10); now = GetForegroundWindow(); }
+        if (Real(now)) return Of(Home(now));
+        if (Real(last) && !IsIconic(last)) return Of(last);
+        nint top = 0, desk = 0;
+        EnumWindows((h, _) =>
+        {
+            if (Listed(h) && !IsIconic(h)) { top = h; return false; }
+            if (desk == 0 && ClassName(h) == "Progman") desk = h;
+            return true;
+        }, 0);
+        return top != 0 ? Of(top) : desk != 0 ? Of(desk) : null;
+    }
+
+    /// <summary>A menu or drop-down that took the keyboard belongs to the window that opened it. A dialog has a title bar and stands for itself.</summary>
+    private static nint Home(nint hwnd)
+    {
+        for (int n = 0; n < 6; n++)
+        {
+            var owner = GetWindow(hwnd, GW_OWNER);
+            if (owner == 0 || !IsWindowVisible(owner) || Own(owner)) return hwnd;
+            var style = Style(hwnd);
+            if ((style & WS_CAPTION) == WS_CAPTION || (style & WS_POPUP) == 0 || ScreenNative.Title(hwnd).Length > 0) return hwnd;
+            hwnd = owner;
+        }
+        return hwnd;
+    }
+
+    public static AppWindow? Of(nint hwnd, bool wait = true)
+    {
+        if (hwnd == 0) return null;
+        var pid = ScreenNative.Pid(hwnd);
+        if (pid == 0 || pid == Environment.ProcessId) return null;
+        var path = ExePath(pid);
+        var app = pid;
+        var framed = string.Equals(Path.GetFileName(path ?? ""), FrameHost, StringComparison.OrdinalIgnoreCase);
+        var title = ScreenNative.Title(hwnd);
+        if (framed)
+        {
+            // The real Store app is a child window of another process. A minimized one has none; its title is its name.
+            var inner = 0;
+            EnumChildWindows(hwnd, (child, _) => { var p = ScreenNative.Pid(child); if (p == pid || p == 0) return true; inner = p; return false; }, 0);
+            if (inner != 0) { app = inner; path = ExePath(inner) ?? path; }
+        }
+        var exe = Path.GetFileName(path ?? "").ToLowerInvariant();
+        var desktop = Desktop(ClassName(hwnd));
+        var name = desktop ? "Desktop" : framed && !AppNames.IsKnown(exe) && title.Length is > 0 and <= 40 ? title : AppNames.Of(path, wait);
+        return new AppWindow(hwnd, pid, app, exe, name, desktop ? "" : title, desktop) { Framed = framed };
+    }
+
+    // ---- the list of open windows ----------------------------------------------------------------------------------
+
+    /// <summary>What Alt+Tab would show.</summary>
+    private static bool Listed(nint h)
+    {
+        if (!IsWindowVisible(h) || Own(h)) return false;
+        var ex = ExStyle(h);
+        var asked = (ex & WS_EX_APPWINDOW) != 0;
+        if (!asked && ((ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) != 0 || GetWindow(h, GW_OWNER) != 0)) return false;
+        if (Cloaked(h)) return false;
+        var cls = ClassName(h);
+        if (Passing.Contains(cls) || Desktop(cls) || cls == "Windows.UI.Core.CoreWindow") return false;
+        return ScreenNative.Title(h).Length > 0;
+    }
+
+    public static IReadOnlyList<OpenWindow> List(AppWindow? front, int most = 24)
+    {
+        var handles = new List<nint>();
+        if (front is { IsDesktop: false }) handles.Add(front.Hwnd);
+        EnumWindows((h, _) => { if (h != front?.Hwnd && Listed(h)) handles.Add(h); return handles.Count < most; }, 0);
+        var list = new List<OpenWindow>();
+        foreach (var h in handles)
+        {
+            var w = front is not null && h == front.Hwnd ? front : Of(h, wait: false);
+            if (w is null) continue;
+            var small = IsIconic(h);
+            var box = Bounds(h);
+            if (small)
+            {
+                // A minimized window sits far off screen; the place it returns to says more.
+                var p = new WINDOWPLACEMENT { length = System.Runtime.InteropServices.Marshal.SizeOf<WINDOWPLACEMENT>() };
+                if (GetWindowPlacement(h, ref p)) box = ToBox(p.rcNormalPosition);
+            }
+            list.Add(new OpenWindow(list.Count + 1, h, w.App, Choose.Clean(w.Title, 100), box, small, front is not null && h == front.Hwnd));
+        }
+        return list;
+    }
+
+    // ---- menus and drop-downs --------------------------------------------------------------------------------------
+
+    private static readonly HashSet<string> NeverPopup = new(StringComparer.Ordinal) { "SysShadow", "IME", "MSCTFIME UI", "Default IME", "GDI+ Window" };
+    private static readonly HashSet<string> MenuClasses = new(StringComparer.Ordinal)
+    {
+        "#32768", "ComboLBox", "Xaml_WindowedPopupClass", "Microsoft.UI.Content.PopupWindowSiteBridge", "Net UI Tool Window", "MsoCommandBarPopup",
+    };
+
+    /// <summary>
+    /// Open menus, drop-downs and pop-ups of this app that lie above its window: a known menu class, or a pop-up window
+    /// that the front window (or its process) owns. Tooltips never count.
+    /// </summary>
+    public List<nint> Popups(int most = 5)
+    {
+        var found = new List<nint>();
+        if (IsDesktop) return found;
+        var bounds = Bounds(Hwnd);
+        EnumWindows((h, _) =>
+        {
+            // From the top of the pile down: everything before this window is above it.
+            if (h == Hwnd) return false;
+            if (!IsWindowVisible(h) || Own(h)) return true;
+            var pid = ScreenNative.Pid(h);
+            if (pid != Pid && pid != AppPid) return true;
+            var cls = ClassName(h);
+            if (Passing.Contains(cls) || Desktop(cls) || NeverPopup.Contains(cls) || cls.StartsWith("tooltips_class", StringComparison.Ordinal)) return true;
+            var box = Bounds(h);
+            if (box.W < 20 || box.H < 14 || Cloaked(h)) return true;
+            var popup = (Style(h) & WS_POPUP) != 0;
+            var menu = MenuClasses.Contains(cls);
+            // A second normal window of the same app is not a popup, even when it lies on top.
+            if (menu ? !Framed || OwnedBy(h) : popup && (OwnedBy(h) || !Framed && ScreenNative.Title(h).Length == 0 && box.Hits(bounds))) found.Add(h);
+            return found.Count < most;
+        }, 0);
+        return found;
+    }
+
+    private bool OwnedBy(nint h)
+    {
+        var owner = GetWindow(h, GW_OWNER);
+        for (int n = 0; n < 8 && owner != 0; n++)
+        {
+            if (owner == Hwnd) return true;
+            owner = GetWindow(owner, GW_OWNER);
+        }
+        return false;
+    }
+
+    // ---- what lies on top ------------------------------------------------------------------------------------------
+
+    /// <summary>Places of other apps' windows that lie above this one, such as an always-on-top player. Cue's own are left out: they hide in pictures and let clicks through.</summary>
+    public List<Box> Covers()
+    {
+        var covers = new List<Box>();
+        if (IsDesktop) return covers;
+        EnumWindows((h, _) =>
+        {
+            if (h == Hwnd) return false;
+            if (!IsWindowVisible(h) || Own(h) || (ExStyle(h) & 0x20) != 0) return true;
+            var pid = ScreenNative.Pid(h);
+            if (pid == Pid || pid == AppPid || Cloaked(h)) return true;
+            var box = Bounds(h);
+            if (!box.Empty) covers.Add(box);
+            return covers.Count < 12;
+        }, 0);
+        return covers;
+    }
+
+    /// <summary>Cue's own visible windows, such as the overlay.</summary>
+    public static List<(nint Hwnd, Box Box)> Ours()
+    {
+        var found = new List<(nint, Box)>();
+        EnumWindows((h, _) =>
+        {
+            if (Own(h) && IsWindowVisible(h) && !Cloaked(h) && Bounds(h) is { Empty: false } box) found.Add((h, box));
+            return found.Count < 20;
+        }, 0);
+        return found;
+    }
+
+    /// <summary>Windows that show web content: Chrome, Edge and every app built on them.</summary>
+    public List<nint> WebViews()
+    {
+        var found = new List<nint>();
+        EnumChildWindows(Hwnd, (h, _) => { if (IsWindowVisible(h) && ClassName(h) == "Chrome_RenderWidgetHostHWND") found.Add(h); return found.Count < 6; }, 0);
+        return found;
+    }
+}
