@@ -13,7 +13,7 @@ internal static class AppMatch
         ["vscode"] = ["Visual Studio Code"], ["visualstudiocode"] = ["VS Code"],
         ["word"] = ["Microsoft Word"], ["excel"] = ["Microsoft Excel"], ["powerpoint"] = ["Microsoft PowerPoint"], ["outlook"] = ["Outlook (classic)", "Outlook (new)", "Microsoft Outlook"],
         ["teams"] = ["Microsoft Teams"], ["store"] = ["Microsoft Store"],
-        ["explorer"] = ["File Explorer"], ["files"] = ["File Explorer"], ["fileexplorer"] = ["Windows Explorer", "Explorer"],
+        ["explorer"] = ["File Explorer"], ["files"] = ["File Explorer"], ["filemanager"] = ["File Explorer"], ["fileexplorer"] = ["Windows Explorer", "Explorer"],
         ["cmd"] = ["Command Prompt"], ["terminal"] = ["Windows Terminal"], ["calc"] = ["Calculator"], ["snippingtool"] = ["Snip & Sketch"],
     };
 

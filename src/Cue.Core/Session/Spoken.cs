@@ -254,6 +254,13 @@ internal static partial class Spoken
             if (hour > 23 || minute > 59) return null;
             i++;
         }
+        else if (Minutes(w, ref i) is { } off)
+        {
+            // "five to six", "ten minutes past four"
+            if (Hour(w, ref i) is not { } h || h is < 1 or > 12) return null;
+            hour = off < 0 ? (h == 1 ? 12 : h - 1) : h;
+            minute = off < 0 ? 60 + off : off;
+        }
         else
         {
             if (Hour(w, ref i) is not { } h || h is < 0 or > 23) return null;
@@ -271,6 +278,20 @@ internal static partial class Spoken
         else if (i < w.Length && w[i] == "oclock") i++;
         at = i;
         return new(hour, minute, sure);
+    }
+
+    /// <summary>Minutes before (negative) or after an hour: "five to", "20 past". Only when an hour follows.</summary>
+    private static int? Minutes(string[] w, ref int at)
+    {
+        var i = at;
+        if (Number(w, ref i) is not { } n || n != Math.Floor(n) || n is < 1 or > 29) return null;
+        if (i < w.Length && w[i] is "minutes" or "minute") i++;
+        if (i + 1 >= w.Length || w[i] is not ("to" or "past" or "before" or "after")) return null;
+        var before = w[i] is "to" or "before";
+        var hour = ++i;
+        if (Hour(w, ref hour) is not (>= 1 and <= 12)) return null;
+        at = i;
+        return before ? -(int)n : (int)n;
     }
 
     private static int? Hour(string[] w, ref int i)

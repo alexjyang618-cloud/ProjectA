@@ -85,11 +85,11 @@ internal static class Sums
         switch (w[at])
         {
             case "plus": at++; return '+';
-            case "+": signs = true; at++; return '+';
+            case "+": at++; return '+';
             case "minus": at++; return '-';
             case "-": case "–": signs = true; at++; return '-';
             case "times": at++; return '*';
-            case "x": case "*": signs = true; at++; return '*';
+            case "x": case "*": at++; return '*';
             case "multiplied" when Next(1, "by", at): at += 2; return '*';
             case "divided" when Next(1, "by", at): at += 2; return '/';
             case "/": signs = true; at++; return '/';

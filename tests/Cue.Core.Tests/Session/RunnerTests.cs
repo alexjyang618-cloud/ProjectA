@@ -605,7 +605,23 @@ public class RunnerTests
         await rig.Ask("how long is left on my timer");
         Assert.Matches("^Tea: 4 minutes.* left. Call: at 4:00 PM.$", rig.Stage.Now.Line);
         await rig.Ask("cancel my timers");
+        Assert.Equal("Call", rig.Conductor.Timers.All.Single().Label);
+        await rig.Ask("cancel the reminder");
         Assert.Empty(rig.Conductor.Timers.All);
+    }
+
+    [Fact]
+    public async Task Of_several_timers_only_the_named_one_is_cancelled()
+    {
+        using var rig = new Rig();
+        rig.Conductor.Timers.Add(rig.Time.Now.AddMinutes(9), "Pasta", false);
+        rig.Conductor.Timers.Add(rig.Time.Now.AddMinutes(4), "Tea", false);
+        await rig.Ask("cancel the timer");
+        Assert.Contains("cancel all timers", rig.Stage.Now.Line);
+        Assert.Equal(2, rig.Conductor.Timers.All.Count);
+        await rig.Ask("cancel the pasta timer");
+        Assert.Equal("Tea", rig.Conductor.Timers.All.Single().Label);
+        Assert.Empty(rig.Prompt.Turns);
     }
 
     [Fact]

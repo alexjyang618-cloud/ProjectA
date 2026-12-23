@@ -93,6 +93,7 @@ public class RouterTests
     [InlineData("skip")]
     [InlineData("pause the download")]
     [InlineData("stop the timer and the music")]
+    [InlineData("stop the music and the timer")]
     public void Unsure_about_media_goes_to_claude(string words) => Assert.Null(router.Match(words, Browser));
 
     // ---- apps and sites ----
@@ -101,6 +102,7 @@ public class RouterTests
     [InlineData("open spotify", "Spotify")]
     [InlineData("Open Spotify.", "Spotify")]
     [InlineData("hey could you open spotify for me please", "Spotify")]
+    [InlineData("open up excel", "Excel")]
     [InlineData("launch chrome", "Google Chrome")]
     [InlineData("open google chrome", "Google Chrome")]
     [InlineData("open word", "Word")]
@@ -177,6 +179,7 @@ public class RouterTests
     [InlineData("google best pizza in Boston", "google", "best pizza in Boston")]
     [InlineData("search google for tom and jerry", "google", "tom and jerry")]
     [InlineData("search the web for apocalypse now", "google", "apocalypse now")]
+    [InlineData("search youtube for the beatles", "youtube", "the beatles")]
     [InlineData("search amazon for a usb c cable please", "amazon", "a usb c cable")]
     [InlineData("look up Ada Lovelace on Wikipedia", "wikipedia", "Ada Lovelace")]
     [InlineData("find running shoes on amazon", "amazon", "running shoes")]
@@ -190,6 +193,9 @@ public class RouterTests
     [InlineData("search my mail for the invoice")]
     [InlineData("search this page for cats")]
     [InlineData("google it")]
+    [InlineData("google this error")]
+    [InlineData("search youtube for this song")]
+    [InlineData("look up the author on wikipedia")]
     [InlineData("search google for cats in a new tab")]
     [InlineData("find the tax pdf on my computer")]
     [InlineData("find my notes")]
@@ -259,6 +265,21 @@ public class RouterTests
     }
 
     [Fact]
+    public void More_after_something_else_is_not_more_scrolling()
+    {
+        One("scroll down"); One("what does this say");
+        Assert.Null(One("more"));
+    }
+
+    [Theory]
+    [InlineData("cancel the timer", "timer", "", false)]
+    [InlineData("cancel all my timers", "timer", "", true)]
+    [InlineData("cancel my reminders", "reminder", "", true)]
+    [InlineData("cancel the pasta timer", "timer", "pasta", false)]
+    [InlineData("turn off the alarm", "alarm", "", false)]
+    public void Cancelling_timers(string words, string kind, string label, bool all) => Assert.Equal(new TimerPick(kind, label, all), router.Match(words, null)?.Timers);
+
+    [Fact]
     public void Editing()
     {
         Assert.Equal(new Step.Key(["ctrl", "z"]), One("undo that"));
@@ -312,6 +333,7 @@ public class RouterTests
     [InlineData("set a pasta timer for eight minutes", 480, "Pasta")]
     [InlineData("set a timer for eight minutes for the pasta", 480, "Pasta")]
     [InlineData("start a 25 minute timer called focus", 1500, "Focus")]
+    [InlineData("set another timer for ten minutes", 600, "")]
     public void Timer(string words, int seconds, string label) => Assert.Equal(new Step.Timer(TimeSpan.FromSeconds(seconds), label), One(words));
 
     [Theory]
@@ -323,6 +345,8 @@ public class RouterTests
     public void Unsure_about_timers_goes_to_claude(string words) => Assert.Null(router.Match(words, Browser));
 
     [Theory]
+    [InlineData("remind me at five to six to go home", "2026-12-23 17:55", "Go home")]
+    [InlineData("remind me at 10 past four to call", "2026-12-23 16:10", "Call")]
     [InlineData("remind me at five pm to call mom", "2026-12-23 17:00", "Call mom")]
     [InlineData("Remind me to call mom at 5 p.m.", "2026-12-23 17:00", "Call mom")]
     [InlineData("remind me to call mom at five", "2026-12-23 17:00", "Call mom")]
@@ -334,6 +358,7 @@ public class RouterTests
     [InlineData("remind me on friday at noon about the rent", "2026-12-25 12:00", "The rent")]
     [InlineData("remind me at 1 pm to call", "2026-12-24 13:00", "Call")]
     [InlineData("set an alarm for 7:15 am", "2026-12-24 07:15", "Alarm")]
+    [InlineData("wake me up at seven in the morning", "2026-12-24 07:00", "Alarm")]
     public void Reminders(string words, string at, string label) => Assert.Equal(new Step.Remind(DateTime.Parse(at, System.Globalization.CultureInfo.InvariantCulture), label), One(words));
 
     [Theory]
@@ -344,6 +369,12 @@ public class RouterTests
     [InlineData("remind me every day at nine to stretch")]
     [InlineData("remind me to meet sam at five in the park")]
     [InlineData("remind me at 25 to call")]
+    [InlineData("remind me next week at 5 pm")]
+    [InlineData("remind me to call mom next week at 5 pm")]
+    [InlineData("remind me to call mom next friday at 5 pm")]
+    [InlineData("remind me about the meeting at 4 pm")]
+    [InlineData("wake me up at seven")]
+    [InlineData("set an alarm for seven")]
     public void Unsure_about_reminders_goes_to_claude(string words) => Assert.Null(router.Match(words, Browser));
 
     [Theory]
@@ -359,6 +390,7 @@ public class RouterTests
     [InlineData("what's 3 plus 4 times 2", "3 plus 4 times 2 is 11.")]
     [InlineData("what's the square root of 144", "The square root of 144 is 12.")]
     [InlineData("what scenes do I have", "You have Thesis and Deep work.")]
+    [InlineData("7 x 8", "7 x 8 is 56.")]
     public void Answers(string words, string answer)
     {
         var said = Assert.IsType<Step.Say>(One(words)).Text;
@@ -394,6 +426,9 @@ public class RouterTests
         Assert.Null(One("save this as taxes", Plain));
         Assert.Null(One("save this as a pdf"));
         Assert.Null(One("save this as report.docx"));
+        Assert.Null(One("save this as an image"));
+        Assert.Null(One("save this as it is"));
+        Assert.Null(One("save this as sam's resume"));
         Assert.Null(One("delete my thesis scene"));
         Assert.Null(One("that's a wrap"));
         scenes.Current = "Thesis";

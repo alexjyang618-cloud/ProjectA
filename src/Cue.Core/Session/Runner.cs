@@ -97,18 +97,8 @@ internal sealed class Runner(Tools tools, IRunHost host)
         {
             switch (instant.Act)
             {
-                case InstantAct.CancelTimers:
-                {
-                    var all = t.Timers.All;
-                    foreach (var item in all) t.Timers.Cancel(item.Id);
-                    return Say(all.Count switch { 0 => "No timer is running.", 1 => "Your timer is off.", var n => $"All {n} timers and reminders are off." });
-                }
-                case InstantAct.TimersLeft:
-                {
-                    var at = t.Clock.Now;
-                    var all = t.Timers.All.Take(5).Select(x => (x.Label.Length > 0 ? x.Label + ": " : x.Reminder ? "Reminder: " : "") + (x.Reminder ? Spoken.Say(x.At, at) : Spoken.Say(x.At - at) + " left")).ToList();
-                    return Say(all.Count == 0 ? "No timer is running." : string.Join(". ", all) + ".");
-                }
+                case InstantAct.CancelTimers: return Say(CancelTimers(instant.Timers ?? new TimerPick("timer", "", false)));
+                case InstantAct.TimersLeft: return Say(t.Timers.All.Count == 0 ? "No timer is running." : Left(t.Timers.All));
             }
             // Only steps in the front window need to know the screen. The rest does not wait for it.
             var touches = instant.Steps.Any(s => s is Step.Key or Step.Scroll or Step.Focus or Step.Close or Step.Snap or Step.Minimize);
@@ -122,6 +112,22 @@ internal sealed class Runner(Tools tools, IRunHost host)
                 if (flow == Flow.Again) return null;
             }
             return Finished();
+        }
+
+        private string Left(IReadOnlyList<TimerItem> items)
+        {
+            var at = t.Clock.Now;
+            return string.Join(". ", items.Take(5).Select(x => (x.Label.Length > 0 ? x.Label + ": " : x.Reminder ? "Reminder: " : "") + (x.Reminder ? Spoken.Say(x.At, at) : Spoken.Say(x.At - at) + " left"))) + ".";
+        }
+
+        private string CancelTimers(TimerPick pick)
+        {
+            var mine = pick.Of(t.Timers.All);
+            if (mine.Count == 0) return pick.Label.Length > 0 ? $"There is no {pick.Label} {pick.Kind}." : $"There is no {pick.Kind}.";
+            if (mine.Count > 1 && !pick.All) return $"There are {mine.Count}: {Left(mine)} Say which one, or \"cancel all {pick.Kind}s\".";
+            foreach (var item in mine) t.Timers.Cancel(item.Id);
+            if (mine.Count > 1) return $"All {mine.Count} {pick.Kind}s are off.";
+            return mine[0].Label is { Length: > 0 } label and not "Alarm" ? $"The {pick.Kind} for {label} is off." : $"The {pick.Kind} is off.";
         }
 
         private static Step Renumbered(Step step, ScreenState then, ScreenState now)

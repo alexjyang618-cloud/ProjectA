@@ -5,8 +5,15 @@ namespace Cue.Core.Session;
 
 public enum InstantAct { None, CancelTimers, TimersLeft }
 
+/// <summary>Which timers a request means. Kind is "timer", "reminder" or "alarm"; Label is a word of its name, or empty.</summary>
+public sealed record TimerPick(string Kind, string Label, bool All)
+{
+    public IReadOnlyList<TimerItem> Of(IReadOnlyList<TimerItem> all) =>
+        [.. all.Where(t => (t.Reminder ? t.Label == "Alarm" ? "alarm" : "reminder" : "timer") == Kind && (Label.Length == 0 || t.Label.Contains(Label, StringComparison.OrdinalIgnoreCase)))];
+}
+
 /// <summary>A request that needs no AI: steps to run at once, or something only Cue itself can do.</summary>
-public sealed record Instant(IReadOnlyList<Step> Steps, InstantAct Act = InstantAct.None);
+public sealed record Instant(IReadOnlyList<Step> Steps, InstantAct Act = InstantAct.None, TimerPick? Timers = null);
 
 /// <summary>
 /// Commands that run without Claude: exact, safe phrases with one meaning, as speech recognition writes them. Anything with a
@@ -70,6 +77,7 @@ public sealed partial class Router
             if (found is Step.Scroll { ToEnd: false } s) lastScroll = (clock.Now, s.Notches); else lastScroll = null;
             return found switch { Step step => new Instant([step]), Instant i => i, _ => null };
         }
+        lastScroll = null;
         return null;
     }
 
@@ -94,12 +102,12 @@ public sealed partial class Router
         When($"(turn |crank )?{sound} up( a bit| a little| a little bit| some)?|turn up {sound}( a bit| a little)?|turn it up( a bit| a little| a little bit| some)?|(a bit |a little |make it )?louder|raise {sound}|increase {sound}", new Step.Volume(null, VolumeMove.Up));
         When($"(turn )?{sound} down( a bit| a little| a little bit| some)?|turn down {sound}( a bit| a little)?|turn it down( a bit| a little| a little bit| some)?|(a bit |a little |make it )?(quieter|softer)|lower {sound}|decrease {sound}", new Step.Volume(null, VolumeMove.Down));
         // In a call "mute" is the microphone, not the speakers.
-        When($"mute|mute it|mute (the |my )?(pc|computer|laptop|speakers?|volume|sound|audio)|turn (the )?sound off|turn off (the )?sound", (_, now) => Calling(now, "mute it") ? null : new Step.Volume(null, VolumeMove.Mute));
-        When($"unmute|unmute it|unmute (the |my )?(pc|computer|laptop|speakers?|volume|sound|audio)|turn (the )?sound (back )?on|turn (the )?sound on again", (_, now) => Calling(now, "unmute it") ? null : new Step.Volume(null, VolumeMove.Unmute));
+        When($"mute|mute it|mute (the |my )?(pc|computer|laptop|speakers?|volume|sound|audio)|turn {sound} off|turn off {sound}|{sound} off", (_, now) => Calling(now, "mute it") ? null : new Step.Volume(null, VolumeMove.Mute));
+        When($"unmute|unmute it|unmute (the |my )?(pc|computer|laptop|speakers?|volume|sound|audio)|turn {sound} (back )?on|turn {sound} on again", (_, now) => Calling(now, "unmute it") ? null : new Step.Volume(null, VolumeMove.Unmute));
 
         const string track = "(song|track)";
         const string playing = "(the |this |my )?(music|song|track|video|playback|podcast|spotify)";
-        When($"pause|pause (it|that|this)|(pause|stop) {playing}", new Step.Media(MediaKey.Pause));
+        When($"pause|pause (it|that|this)|(pause|stop) {playing}|stop playing", new Step.Media(MediaKey.Pause));
         When($"play|resume|unpause|(resume|unpause|continue) {playing}|keep playing|continue playing|resume playing", new Step.Media(MediaKey.Play));
         When($"(play |go to |skip to )?(the )?next {track}|skip (this |the )?{track}", new Step.Media(MediaKey.Next));
         When($"(play |go to |go back to )?(the )?previous {track}|go back (a|one) {track}", new Step.Media(MediaKey.Previous));
@@ -132,7 +140,7 @@ public sealed partial class Router
     private void Scrolling()
     {
         const int normal = 9, bit = 4, lot = 25;
-        When("(scroll|go|page) (?<way>up|down)(?<much> more| a bit| a little| a little bit| a lot| slowly)?|scroll (a bit|a little) (?<way>up|down)", (m, now) =>
+        When("(scroll|go|page) (?<way>up|down)(?<much> more| a bit| a little| a little bit| a lot| slowly| a bit more| a little more)?|scroll (a bit|a little) (?<way>up|down)", (m, now) =>
         {
             if (now.Low.StartsWith("go ", StringComparison.Ordinal)) return null;
             var n = now.Low.Contains("a lot") ? lot : now.Low.Contains("a bit") || now.Low.Contains("a little") ? bit : normal;
@@ -178,7 +186,7 @@ public sealed partial class Router
         When("save this as (?<s>.+)", (m, now) =>
         {
             var name = m.Groups["s"].Value;
-            if (Named(name) is null && (now.Screen is not { } s || Editors.Contains(s.Exe) || name.StartsWith("a ", StringComparison.Ordinal) || Suffix().IsMatch(name))) return null;
+            if (Named(name) is null && (now.Screen is not { } s || Editors.Contains(s.Exe) || NoName().IsMatch(name) || name.Count(c => c == ' ') > 2)) return null;
             return Save(name);
         });
         When("(and )?that's a wrap|that is a wrap|thats a wrap|(it's|its) a wrap|wrap (it|this) up|wrap up (this |the )?scene", (_, _) => scenes!.Current is { } c ? new Step.Scene(SceneAct.Wrap, c) : null);
@@ -221,7 +229,7 @@ public sealed partial class Router
         When("show (me )?(the |my )?desktop|go to (the |my )?desktop|minimi[sz]e (everything|all|all windows|all my windows|all the windows)", new Step.System("showdesktop"));
         When("minimi[sz]e (?<a>.+)", (m, now) => now.Screen is { } s && AppMatch.Window(m.Groups["a"].Value, s.Windows, false) is { } w ? new Step.Minimize(w.N) : null);
         When("(close|quit|exit) (?<a>.+)", (m, now) => now.Screen is { } s && AppMatch.Window(m.Groups["a"].Value, s.Windows, false) is { } w ? new Step.Close(w.N) : null);
-        When("(switch|change|go back|go) (over )?to (?<a>.+)|focus( on)? (?<a>.+)", (m, now) =>
+        When("(switch|change|go back|go) (over )?to (?<a>.+)|focus( on)? (?<a>.+)|show me (?<a>.+)", (m, now) =>
         {
             var name = Bare(m.Groups["a"].Value);
             if (now.Screen is { } s && AppMatch.Window(name, s.Windows, true) is { } w) return new Step.Focus(w.N);
@@ -247,8 +255,8 @@ public sealed partial class Router
         When($"lock|lock {pc}|lock it", new Step.System("lock"));
         When($"put {pc} to sleep", new Step.System("sleep"));
         When("(take |grab |capture )?(a )?(screenshot|screen shot|screen capture)", new Step.System("screenshot"));
-        When("(turn on |switch to |enable |use |go )?dark mode( on)?|turn dark mode on|turn off light mode", new Step.System("darkmode"));
-        When("(turn on |switch to |enable |use |go )?light mode( on)?|turn light mode on|turn off dark mode|turn dark mode off", new Step.System("lightmode"));
+        When("(turn on |switch to |enable |use |go )?dark mode( on)?|turn dark mode on|turn off light mode|light mode off", new Step.System("darkmode"));
+        When("(turn on |switch to |enable |use |go )?light mode( on)?|turn light mode on|turn off dark mode|turn dark mode off|dark mode off", new Step.System("lightmode"));
         When("empty (the |my )?(recycle bin|recycling bin|trash)", new Step.System("emptybin"));
         const string light = "(the |my )?((screen )?brightness|screen)( level)?";
         When($"(set |put |turn |change )?{light}(( up| down)? to| at)? {N}", (m, now) => now.Low.Contains("brightness") && Percent(m.Groups["n"].Value) is { } n ? new Step.Brightness(n) : null);
@@ -266,18 +274,23 @@ public sealed partial class Router
         {
             if (Spoken.Length(m.Groups["t"].Value) is not { } t || t > TimeSpan.FromDays(1)) return null;
             var label = m.Groups["m"].Success ? m.Groups["m"].Value : m.Groups["l"].Value.Trim();
+            if (label is "another" or "new" or "second" or "quick" or "kitchen") label = "";
             // "make tea and set a timer": there was more to it.
             return Second().IsMatch(label) || label.Split(' ').Length > 3 ? null : new Step.Timer(t, Spoken.Upper(label));
         });
         When("(set |start |make |give me |create )?(a |an )?(?<t>.+?) timer( (for|called|named) (the |my |a )?(?<m>[a-z][a-z ]+))?", (m, _) =>
             Spoken.Length(Plural(m.Groups["t"].Value)) is { } t && t <= TimeSpan.FromDays(1) && !Second().IsMatch(m.Groups["m"].Value) ? new Step.Timer(t, Spoken.Upper(m.Groups["m"].Value)) : null);
         When("time (me )?(for )?(?<t>.+)", (m, _) => Spoken.Length(m.Groups["t"].Value) is { } t && t <= TimeSpan.FromDays(1) ? new Step.Timer(t, "") : null);
-        When("(cancel|stop|delete|clear|remove|turn off|end) (the |my |all |all my |all the |that )?(timers?|alarms?|reminders?)", (_, _) => new Instant([], InstantAct.CancelTimers));
+        When("(cancel|stop|delete|clear|remove|turn off|end) (?<a>all |both )?(of )?(the |my |that )?(?<k>timer|alarm|reminder)(?<s>s)?", (m, _) =>
+            new Instant([], InstantAct.CancelTimers, new TimerPick(m.Groups["k"].Value, "", m.Groups["a"].Success || m.Groups["s"].Success)));
+        When("(cancel|stop|delete|remove|turn off|end) (the |my )?(?<l>[a-z]+( [a-z]+)?) (?<k>timer|reminder)", (m, _) =>
+            Second().IsMatch(m.Groups["l"].Value) ? null : new Instant([], InstantAct.CancelTimers, new TimerPick(m.Groups["k"].Value, m.Groups["l"].Value, false)));
         When("how (much time|much longer|long|many minutes) (is |are )?(left|remaining|to go)( on (the |my )?timers?)?|(what|which) (timers?|reminders?|alarms?) (do i have|are (running|set|on|there)|did i set)|(list|show)( me)? (my |the |all my )?(timers?|reminders?|alarms?)|how('s| is) (the |my )timer( doing| looking)?|(check |what's )(the |my )(timer|timers|reminders)", (_, _) => new Instant([], InstantAct.TimersLeft));
 
-        When("remind me (to |that |about )?(?<w>.+)", (_, now) => Reminder(Reminding().Replace(now.Text, "")));
+        When("remind me (to |that |about )?(?<w>.+)", (_, now) => Reminder(Reminding().Replace(now.Text, ""), now.Low.StartsWith("remind me about ", StringComparison.Ordinal)));
+        // "An alarm for seven" may be meant for the morning or the evening, and a wrong one is only noticed when it is too late.
         When("(set |make )?(an |a |the |my )?alarm (for |at )?(?<w>.+)|wake me( up)? (?<w>.+)", (m, _) =>
-            At(m.Groups["w"].Value) is { } at ? new Step.Remind(at, "Alarm") : null);
+            Certain().IsMatch(m.Groups["w"].Value) && At(m.Groups["w"].Value) is { } at ? new Step.Remind(at, "Alarm") : null);
 
         When("what time is it|what's the time|what is the time|whats the time|tell me the time|(the |current )?time|what time it is|do you know what time it is|(have you )?got the time", (_, _) => new Step.Say("It is " + clock.Now.ToString("h:mm tt", CultureInfo.InvariantCulture) + "."));
         When("what('s| is)?( the| today's| todays)? date( today| is it| is it today)?|whats the date( today)?|what day is it( today)?|what day is today|what('s| is) today|today's date|the date", (_, _) =>
@@ -297,7 +310,7 @@ public sealed partial class Router
     /// The moment may come first ("at five pm to call mom") or last ("call mom at five pm"). A long tail that reads as a moment
     /// wins over a short one: "tomorrow at five pm", not "at five pm".
     /// </summary>
-    private Step? Reminder(string text)
+    private Step? Reminder(string text, bool about)
     {
         var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         for (var n = Math.Min(8, words.Length - 1); n >= 1; n--)
@@ -306,6 +319,8 @@ public sealed partial class Router
             var rest = words[n..];
             if (rest.Length > 1 && rest[0].ToLowerInvariant() is "to" or "that" or "about" && At(head) is { } at) return Remind(at, string.Join(' ', rest[1..]));
         }
+        // "Remind me about the meeting at four": the meeting is at four. When to say so is another question.
+        if (about) return null;
         for (var n = 1; n < words.Length; n++)
             if (words.Length - n <= 8 && Moment().IsMatch(words[n]) && At(string.Join(' ', words[n..])) is { } at) return Remind(at, string.Join(' ', words[..n]));
         return null;
@@ -361,14 +376,14 @@ public sealed partial class Router
     private void Places()
     {
         object? Search(string site, string what) =>
-            Searchable.TryGetValue(Spoken.Compact(site), out var known) && what.Trim() is { Length: > 0 } q && !Second().IsMatch(q) && !Elsewhere().IsMatch(q) ? new Step.Web(known, q) : null;
+            Searchable.TryGetValue(Spoken.Compact(site), out var known) && what.Trim() is { Length: > 0 } q && !Second().IsMatch(q) && !Elsewhere().IsMatch(q) && !Pointing().IsMatch(q) ? new Step.Web(known, q) : null;
         // The query keeps the owner's own spelling, so these read the text and not the lower-case copy.
         When("(search|find|look up|look|google|check|browse).*", (_, now) =>
             SearchFor().Match(now.Text) is { Success: true } a && Search(a.Groups["s"].Value, a.Groups["q"].Value) is { } x ? x
             : SearchOn().Match(now.Text) is { Success: true } b && Search(b.Groups["s"].Value, b.Groups["q"].Value) is { } y ? y
             : GoogleIt().Match(now.Text) is { Success: true } c ? Search("google", c.Groups["q"].Value) : null);
 
-        When("(go to|open|open up|visit|pull up|bring up|take me to|show me|navigate to|launch|start|run|fire up) (?<x>.+)", (m, now) =>
+        When("(go to|open up|open|visit|pull up|bring up|take me to|show me|navigate to|launch|start|run|fire up) (?<x>.+)", (m, now) =>
         {
             var what = m.Groups["x"].Value;
             if (Address(what) is { } url) return new Step.Go(url);
@@ -401,6 +416,9 @@ public sealed partial class Router
     /// <summary>Where a search should open: a choice this table cannot make.</summary>
     [GeneratedRegex(@" (in|on|with|using|to) (a |the |my )?(new |other |second |left |right |private |incognito )*(tab|window|monitor|screen|chrome|edge|firefox|brave|browser|spotify|phone|tv|reddit|youtube|amazon|wikipedia|github|side)$", RegexOptions.IgnoreCase)]
     private static partial Regex Elsewhere();
+    /// <summary>"This song", "the author": only the screen says what that is.</summary>
+    [GeneratedRegex(@"^(it|this|that|these|those|him|her|them|his|their|my|our)\b|\b(this|these|those)\b|^the (same|author|title|name|names|address|company|product|song|artist|album|band|book|movie|film|show|word|words|error|message|price|place|person|man|woman|guy|item|article|recipe|selection|selected|highlighted|first|second|last)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex Pointing();
     [GeneratedRegex(@"^(?:search|look on|look up on|find on|check|browse)(?: on| in)? (?<s>.+?) for (?<q>.+)$", RegexOptions.IgnoreCase | RegexOptions.ExplicitCapture)] private static partial Regex SearchFor();
     [GeneratedRegex(@"^(?:search|look up|find|look)(?: for)? (?<q>.+) (?:on|in) (?<s>\S+(?: \S+)?)$", RegexOptions.IgnoreCase | RegexOptions.ExplicitCapture)] private static partial Regex SearchOn();
     [GeneratedRegex(@"^google (?<q>(?!it$|that$|this$|maps|docs|drive|sheets|slides|calendar|photos|chrome).+)$", RegexOptions.IgnoreCase | RegexOptions.ExplicitCapture)] private static partial Regex GoogleIt();
@@ -412,6 +430,9 @@ public sealed partial class Router
     [GeneratedRegex(@"\b(second|minute|hour)$")] private static partial Regex Compound();
     [GeneratedRegex(@"^remind me (to |that |about )?", RegexOptions.IgnoreCase)] private static partial Regex Reminding();
     [GeneratedRegex(@"^(in|at|on|by|tomorrow|today|tonight|this|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$", RegexOptions.IgnoreCase)] private static partial Regex Moment();
-    [GeneratedRegex(@"\b(tomorrow|tonight|(at|by) (noon|midnight|\d{1,2}(:\d\d)?( ?[ap]\.?m\.?)?)|in \w+ (minutes?|hours?)|every)$|^every\b", RegexOptions.IgnoreCase)] private static partial Regex Leftover();
-    [GeneratedRegex(@"\.(docx?|xlsx?|pptx?|pdf|txt|md|png|jpe?g|csv)$|\b(pdf|document|file|draft|copy|template|jpeg|png)\b", RegexOptions.IgnoreCase)] private static partial Regex Suffix();
+/// <summary>Words that still say when, so the moment was not read in full.</summary>
+    [GeneratedRegex(@"\b(today|tomorrow|tonight|morning|afternoon|evening|weekend|(next|this|every|each|last) \w+|next|this|every|on|by|at|in|(at|by) (noon|midnight|\d{1,2}(:\d\d)?( ?[ap]\.?m\.?)?)|in \w+ (minutes?|hours?|days?|weeks?))$|^(every|each|next|later)\b", RegexOptions.IgnoreCase)] private static partial Regex Leftover();
+    /// <summary>"Save this as ..." a file, a picture, or "as it is": nothing a scene would be called.</summary>
+    [GeneratedRegex(@"^(a|an|it|is|we|you|he|she|they|before|usual|always|discussed|well|soon|my|this|that)\b|'s\b|\.\w{2,4}$|\b(pdf|document|file|draft|copy|template|jpe?g|png|image|picture|photo|screenshot|bookmark|favou?rites?|default|contact|resume|cv|note|word|excel|csv)\b", RegexOptions.IgnoreCase)] private static partial Regex NoName();
+    [GeneratedRegex(@"\b([ap]\.?m\b|noon|midnight|morning|afternoon|evening|tonight|1[3-9]:\d\d|2[0-3]:\d\d)|^in\b|\d ?[ap]m\b", RegexOptions.IgnoreCase)] private static partial Regex Certain();
 }
