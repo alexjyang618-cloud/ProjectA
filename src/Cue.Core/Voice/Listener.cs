@@ -210,7 +210,7 @@ public sealed class Listener : IDisposable
                         pauses.RemoveAll(p => p <= to);
                         continue;
                     }
-                    words = HeardText.Clean(text, voiced * Frame >= Ms(200));
+                    words = HeardText.Clean(text, voiced * VoiceGate.FrameMs);
                     decodedTo = to;
                     if (finishing) continue;
                     // The model ends every clip like a sentence. The owner is still talking, so no full stop yet.

@@ -59,6 +59,8 @@ internal static class Program
             }
             catch (TimeoutException) { (ok, note) = (false, "ran out of time"); }
             catch (Exception e) { (ok, note) = (false, (e is TargetInvocationException { InnerException: { } inner } ? inner : e).ToString()); }
+            // Windows' screen reader takes over the keyboard on pages. Nothing Cue does may switch it on, and later checks must not suffer.
+            if (NarratorCame()) (ok, note) = (false, "NARRATOR CAME UP during this check. " + note);
             var row = new Row(name, ok, note, Math.Round(clock.Elapsed.TotalSeconds, 2));
             rows.Add(row);
             Console.WriteLine($"{(ok ? "PASS" : "FAIL")} {name} ({row.Seconds:0.0} s) {note.ReplaceLineEndings("\n       ")}");
@@ -70,6 +72,15 @@ internal static class Program
         // Hooks, audio and speech threads must not keep the run alive.
         Environment.Exit(bad == 0 && rows.Count > 0 ? 0 : 1);
         return 0;
+    }
+
+    /// <summary>True when Narrator runs. It is ended, with the window that welcomes to it.</summary>
+    public static bool NarratorCame()
+    {
+        var came = false;
+        foreach (var p in new[] { "Narrator", "NarratorQuickStart" }.SelectMany(Process.GetProcessesByName))
+            using (p) { came = true; try { p.Kill(); p.WaitForExit(2000); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { } }
+        return came;
     }
 
     /// <summary>The whole primary screen as a PNG.</summary>

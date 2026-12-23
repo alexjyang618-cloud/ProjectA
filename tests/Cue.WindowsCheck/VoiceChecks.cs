@@ -118,6 +118,46 @@ public static class VoiceChecks
         return Same("down abort | down abort", right + " | " + await rig.Got());
     }
 
+    /// <summary>Which keys bring up Windows' screen reader? In one run it was there after the key checks, and nobody had asked for it.</summary>
+    public static async Task<(bool Ok, string Note)> KeysNeverStartNarrator(string outDir)
+    {
+        Program.NarratorCame();
+        var said = new List<string>();
+        var ok = true;
+        async Task Try(string what, bool cue, Func<Task> press)
+        {
+            using (var rig = cue ? new Rig(new Settings()) : null) { await press(); await Task.Delay(1500); }
+            var came = Program.NarratorCame();
+            ok &= !came || !cue;
+            said.Add($"{what}: {(came ? "NARRATOR" : "no")}");
+            if (StartIsOpen()) await Press(30, Escape);
+            await Task.Delay(300);
+        }
+        await Try("Ctrl+Win without Cue", false, () => Press(600, LeftCtrl, LeftWin));
+        await Try("Ctrl+Win and a key without a meaning, without Cue", false, async () => { Down(LeftCtrl); Down(LeftWin); await Task.Delay(100); Win32.MeaninglessKey(); await Task.Delay(300); Up(LeftWin); Up(LeftCtrl); });
+        await Try("hold right Ctrl", true, () => Press(600, RightCtrl));
+        await Try("hold Ctrl+Win", true, () => Press(600, LeftCtrl, LeftWin));
+        await Try("tap Ctrl+Win", true, () => Press(80, LeftWin, LeftCtrl));
+        await Try("Ctrl+Win with repeats", true, async () => { Down(LeftCtrl); for (var i = 0; i < 20; i++) { Down(LeftWin); await Task.Delay(33); } Up(LeftWin); Up(LeftCtrl); });
+        await Try("Ctrl+Win+F14", true, () => Press(60, LeftCtrl, LeftWin, F14));
+        await Try("Copilot key", true, () => Press(600, LeftWin, LeftShift, F23));
+        await Try("Ctrl+Alt+Space", true, () => Press(60, LeftCtrl, LeftAlt, Space));
+        await Try("Esc while holding", true, async () => { Down(RightCtrl); await Task.Delay(400); await Press(40, Escape); Up(RightCtrl); });
+        using (var rig = new Rig(new Settings()))
+        {
+            using var stop = new CancellationTokenSource(4000);
+            var recording = rig.Keys.RecordAsync(stop.Token);
+            await Task.Delay(100);
+            await Press(200, LeftCtrl, LeftWin);
+            await recording;
+            await Task.Delay(1500);
+            var came = Program.NarratorCame();
+            ok &= !came;
+            said.Add($"recording Ctrl+Win: {(came ? "NARRATOR" : "no")}");
+        }
+        return (ok, string.Join("; ", said));
+    }
+
     public static async Task<(bool Ok, string Note)> KeysCtrlWinKeepsStartClosed(string outDir)
     {
         // First without Cue: does Start open here at all? Otherwise the check below proves nothing.

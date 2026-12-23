@@ -33,6 +33,12 @@ public class HeardTextTests
     [InlineData("Thank you.")]
     public void Lone_words_from_silence_are_dropped(string raw) => Assert.Equal("", HeardText.Clean(raw, sure: false));
 
+    /// <summary>A spoken "No." to a question of Cue was thrown away: it is shorter than 200 ms.</summary>
+    [Theory]
+    [InlineData("No.", 120, "No.")] [InlineData("yes", 100, "Yes")] [InlineData("Stop.", 150, "Stop.")]
+    [InlineData("No.", 40, "")] [InlineData("Yeah.", 150, "")] [InlineData("Okay.", 150, "")] [InlineData("Yeah.", 260, "Yeah.")]
+    public void A_quick_answer_counts_and_a_noise_does_not(string raw, double voicedMs, string want) => Assert.Equal(want, HeardText.Clean(raw, voicedMs));
+
     [Fact]
     public void Real_words_survive_even_when_faint() => Assert.Equal("Next song", HeardText.Clean("Next song", sure: false));
 

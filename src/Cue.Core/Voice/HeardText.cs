@@ -24,6 +24,9 @@ public static partial class HeardText
         return char.ToUpperInvariant(s[0]) + s[1..];
     }
 
+    /// <param name="voicedMs">How long a voice was heard. Less than 200 ms is no sentence, but a quick "no" to a question of Cue is that short.</param>
+    public static string Clean(string raw, double voicedMs) => Clean(raw, voicedMs >= 200 || voicedMs >= 90 && Quick().IsMatch(raw.Trim()));
+
     /// <summary>Puts the parts of a long take together. A full stop that only marks the cut goes away when the sentence goes on.</summary>
     public static string Join(string a, string b)
     {
@@ -77,6 +80,7 @@ public static partial class HeardText
     [GeneratedRegex(@"(?<=\p{L})[$€£](?=\d)")] private static partial Regex GluedSign();
     // "Remind me at 5.30": a time when "at" or "until" stands before it or am/pm behind.
     [GeneratedRegex(@"(?<=\b(?:at|until|till|by|before|after|around|from) )(\d{1,2})\.([0-5]\d)(?![\d%]|\.\d)|(?<![\d.])(?<1>\d{1,2})\.(?<2>[0-5]\d)(?= ?[ap]\.?m\b)", RegexOptions.IgnoreCase)] private static partial Regex DottedTime();
+    [GeneratedRegex(@"^(?:yes|yep|no|nope|nah|stop)[\s.,!]*$", RegexOptions.IgnoreCase)] private static partial Regex Quick();
     [GeneratedRegex(@"\s+([,.!?;:])")] private static partial Regex SpaceBefore();
     [GeneratedRegex(@"([,.!?])(?:\s*[,.])+(?=\s|$)")] private static partial Regex Doubled();
     [GeneratedRegex(@"^(?:yeah|yep|yes|okay|ok|oh|ah|no|so|right|you|thank you|thanks|bye|hi|hey|hello|the|i|and|it|what|huh|well)[\s.,!?]*$", RegexOptions.IgnoreCase)] private static partial Regex Empty();

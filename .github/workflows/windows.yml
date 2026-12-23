@@ -56,7 +56,7 @@ jobs:
           $env:CUE_CHECK_MODELS = "$env:LOCALAPPDATA\Cue"
           # The runner's own console sits on the desktop and would be the front window.
           (New-Object -ComObject Shell.Application).MinimizeAll()
-          dotnet run --project tests/Cue.WindowsCheck -c Release -r win-x64 --no-self-contained -- --out out/check
+          dotnet run --project tests/Cue.WindowsCheck -c Release -r win-x64 --no-self-contained -- --out out/check $(if (Test-Path ci/only.txt) { "--only"; (Get-Content ci/only.txt -TotalCount 1).Trim() })
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: always()
