@@ -79,7 +79,7 @@ public static class AppChecks
             Place.Copy(from, to);
             var exe = Path.Combine(to, "Cue.exe");
             static bool Marked(string file) { try { return File.ReadAllText(file + ":Zone.Identifier").Length > 0; } catch (IOException) { return false; } }
-            var clean = Marked(Path.Combine(from, "Cue.exe")) && !Marked(exe);
+            var kept = Marked(Path.Combine(from, "Cue.exe")) && Marked(exe);
             File.WriteAllText(Path.Combine(from, "Cue.exe"), "two"); File.Delete(Path.Combine(from, "runtimes", "a.dll"));
             // The older Cue is still on its way out, or a virus scanner is looking.
             var held = File.Open(exe, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -90,7 +90,7 @@ public static class AppChecks
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
             string target = shell.CreateShortcut(link).TargetPath;
             var passing = Place.Passing(from) && Place.Passing(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Cue-win-x64")) && !Place.Passing(@"C:\Users\sam\Apps\Cue") && !Place.Passing(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads2"));
-            return Task.FromResult((whole && clean && passing && Path.GetFileName(target) == "Cue.exe", $"copied and replaced, also while a file was held: {whole}; only the download is marked as from the internet: {clean}; passing places known: {passing}; the shortcut points to {Path.GetFileName(target)}"));
+            return Task.FromResult((whole && kept && passing && Path.GetFileName(target) == "Cue.exe", $"copied and replaced, also while a file was held: {whole}; the copy keeps the note that it came from the internet: {kept}; passing places known: {passing}; the shortcut points to {Path.GetFileName(target)}"));
         }
         finally { try { Directory.Delete(root, true); } catch (IOException) { } }
     }

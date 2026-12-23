@@ -54,11 +54,9 @@ internal static class Place
         {
             var target = Path.Combine(fresh, Path.GetRelativePath(from, file));
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            // The bytes, as an installer writes them. File.Copy also takes along the "came from the internet" note that Windows keeps
-            // beside the download, and then "Start with Windows" can bring up its warning at every start.
-            using var source = File.OpenRead(file);
-            using var copy = File.Create(target);
-            source.CopyTo(copy);
+            // This takes along the "came from the internet" note that Windows keeps beside a download. Whether Windows should stop
+            // warning about Cue is for the owner to decide; the README says how.
+            File.Copy(file, target);
         }
         if (Directory.Exists(old)) Directory.Delete(old, true);
         if (Directory.Exists(to)) Move(to, old);

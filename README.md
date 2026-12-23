@@ -9,7 +9,7 @@ Cue opens apps, writes and sends mail, clicks through pages, finds files, answer
 You need Windows 11 (or 10), about 2 GB of free disk space, and a Claude plan.
 
 1. Download `Cue-win-x64` from the newest run on the [Actions page](../../actions/workflows/windows.yml) and unzip it. Your Downloads folder is fine: at the end of the welcome Cue puts a copy into your programs folder (`%LOCALAPPDATA%\Programs\Cue`) and itself into the Start menu.
-2. Start `Cue.exe`. Windows may warn about an unknown publisher, because the program is not signed: choose **More info**, then **Run anyway**.
+2. Start `Cue.exe`. Windows may warn about an unknown publisher, because the program is not signed: choose **More info**, then **Run anyway**. If it asks again later, right-click the zip, choose **Properties**, tick **Unblock**, and unzip it once more.
 3. The welcome window checks Claude Code, your microphone and the speech model (a 760 MB download, once). If Claude Code is missing or signed out, it says what to do.
 
 After that Cue sits by the clock. Settings has a switch to start it with Windows.
