@@ -523,7 +523,7 @@ public static class UiChecks
         if (stage.Visible || left != 1) wrong.Add($"the answer did not leave by itself (Left came {left} times)");
 
         // The words before a long card stay until the request is done, and have their whole time then.
-        stage.Render(new() { Mode = Mode.Answer, Line = "Eight.", Unfinished = true });
+        stage.Render(new() { Mode = Mode.Answer, Line = "Eight.", More = true });
         await Task.Delay(5500);
         if (!stage.Visible || left != 1) wrong.Add("an answer went away while its request still ran");
         stage.Render(new() { Mode = Mode.Answer, Line = "Eight." });

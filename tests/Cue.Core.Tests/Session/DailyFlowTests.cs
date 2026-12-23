@@ -301,10 +301,10 @@ public class DailyFlowTests
         rig.Brain.Then(new Step.Say("Here is the plan."), card.Task, new Step.Card("# The plan"), new Step.Done());
         rig.Speak("write me a long plan for the week");
         await rig.Until(() => rig.Stage.Now.Line == "Here is the plan.");
-        Assert.True(rig.Stage.Now.Unfinished);
+        Assert.True(rig.Stage.Now.More);
         card.SetResult();
         await rig.Until(() => !rig.Conductor.Busy);
-        Assert.Equal(("# The plan", false), (rig.Stage.Now.Card, rig.Stage.Now.Unfinished));
+        Assert.Equal(("# The plan", false), (rig.Stage.Now.Card, rig.Stage.Now.More));
     }
 
     // ---- scenes ----

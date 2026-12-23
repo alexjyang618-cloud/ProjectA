@@ -555,7 +555,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         LetGo(a);
         Record(a.Run, end.Kind switch { EndKind.Failed => "failed: " + end.Line, EndKind.Declined => "the owner said no", EndKind.Stopped => "stopped", _ => "" });
         var failed = end.Kind == EndKind.Failed;
-        var last = a.Run.Show() with { Mode = failed ? Mode.Error : Mode.Answer, Line = end.Line, Unfinished = false };
+        var last = a.Run.Show() with { Mode = failed ? Mode.Error : Mode.Answer, Line = end.Line };
         // The owner is talking: what they say comes first. If it was nothing, this is still shown.
         if (listen is not null) { parked = last; return; }
         if (failed) Speak(a.Run, end.Line);
@@ -590,7 +590,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
 
     void IRunHost.Changed(Run run) => box.Post(() =>
     {
-        if (active is { Question: null } a && a.Run == run && listen is null) Render(run.Show());
+        if (active is { Question: null } a && a.Run == run && listen is null) Render(Current(a));
     });
 
     void IRunHost.Acting(Run run, bool sending, bool owns)
@@ -656,7 +656,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
 
     private static Show Current(Active a) => a.Question is { } q
         ? a.Run.Show() with { Mode = Mode.Asking, Line = q.What, Detail = q.Detail, YesNo = q.YesNo }
-        : a.Run.Show();
+        : a.Run.Show() with { More = true };
 
     private void ShowListening(Listen l) => Render(new Show { Mode = l.Finishing ? Mode.Thinking : Mode.Listening, Heard = l.Heard, Line = active?.Question?.What ?? l.About });
 

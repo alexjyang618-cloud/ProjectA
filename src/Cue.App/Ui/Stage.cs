@@ -240,8 +240,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         static int Words(string s) => s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
         return show.Mode switch
         {
-            // The words that come before a long card: they stay until it is written.
-            _ when show.Unfinished => 0,
+            _ when show.More => 0,
             Mode.Answer when show.Card.Trim().Length > 0 => Math.Clamp(7 + Words(show.Line) * 0.25 + Words(show.Card) * 0.3, 12, 75),
             Mode.Answer => Math.Clamp(2.8 + Words(show.Line) * 0.33, 4, 20),
             Mode.Error => Math.Clamp(5 + Words(show.Line) * 0.4, 8, 20),

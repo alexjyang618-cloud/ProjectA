@@ -52,38 +52,13 @@ public class KeyWatchTests
         Assert.Equal(4, b.Passed.Count);        // right Ctrl still works as Ctrl
     }
 
+    /// <summary>"Pause" in the menu gives an empty list. A list that only holds nonsense is a broken settings file.</summary>
     [Fact]
-    public void Without_any_keys_nothing_talks_to_a_paused_cue_and_with_a_broken_entry_right_ctrl_does()
+    public void Without_keys_nothing_is_heard_but_with_a_wrong_name_right_ctrl_works()
     {
-        Assert.Equal("", new Board([], "").Down(RCtrl).Up(RCtrl, 600).Got);
-        Assert.Equal("TalkDown TalkUp", new Board(["no such key"], "").Down(RCtrl).Up(RCtrl, 600).Got);
-    }
-
-    [Theory]
-    [InlineData("rightctrl", new uint[] { RCtrl })]
-    [InlineData("ctrl+win", new uint[] { LCtrl, Win })]
-    [InlineData("copilot", new uint[] { Win, LShift, F23 })]
-    public void A_click_of_cues_own_does_not_end_the_talk_of_a_key_that_is_still_held(string key, uint[] keys)
-    {
-        var b = new Board([key]);
-        foreach (var k in keys) b.Down(k);
-        b.Tick(200);
-        foreach (var k in keys) if (KeySpec.ModOf(k) != Mods.None) b.Lift(k);
-        Assert.Equal("TalkDown", b.Tick(100).Tick(100).Tick(100).Got.Replace(" Mask", ""));
-        b.Up(keys[^1], 100);
-        Assert.Equal("TalkUp", b.Got);
-    }
-
-    [Theory]
-    [InlineData(0xAEu)]     // quieter
-    [InlineData(0xB3u)]     // play, pause
-    [InlineData(0xFFu)]     // brightness, on many laptops
-    public void The_volume_keys_are_no_takeover_and_no_shortcut(uint vk)
-    {
-        var b = new Board { Acting = true };
-        Assert.Equal("", b.Down(vk).Up(vk).Got);
-        Assert.Equal("TalkDown TalkUp", b.Down(RCtrl).Down(vk, 200).Up(vk).Up(RCtrl, 400).Got);
-        Assert.Equal("TookOver", b.Down(C).Got);
+        var paused = new Board([], "");
+        Assert.Equal("", paused.Down(RCtrl).Up(RCtrl, 600).Down(LCtrl).Down(Win).Up(Win, 600).Up(LCtrl).Down(LCtrl).Down(LAlt).Down(Space).Got);
+        Assert.Equal("TalkDown TalkUp", new Board(["no such key"]).Down(RCtrl).Up(RCtrl, 600).Got);
     }
 
     [Fact]
@@ -378,4 +353,33 @@ public class KeyWatchTests
     [Fact]
     public void With_no_usable_talk_key_right_ctrl_still_works() =>
         Assert.Equal("TalkDown TalkUp", new Board(["banana", ""]).Down(RCtrl).Up(RCtrl, 600).Got);
+
+    // ---- while Cue acts ----
+
+    [Theory]
+    [InlineData("rightctrl", new uint[] { RCtrl })]
+    [InlineData("ctrl+win", new uint[] { LCtrl, Win })]
+    [InlineData("copilot", new uint[] { Win, LShift, F23 })]
+    public void A_click_of_cues_own_does_not_end_the_talk_of_a_key_that_is_still_held(string key, uint[] keys)
+    {
+        var b = new Board([key]);
+        foreach (var k in keys) b.Down(k);
+        b.Tick(200);
+        foreach (var k in keys) if (KeySpec.ModOf(k) != Mods.None) b.Lift(k);
+        Assert.Equal("TalkDown", b.Tick(100).Tick(100).Tick(100).Got.Replace(" Mask", ""));
+        b.Up(keys[^1], 100);
+        Assert.Equal("TalkUp", b.Got);
+    }
+
+    [Theory]
+    [InlineData(0xAEu)]     // quieter
+    [InlineData(0xB3u)]     // play, pause
+    [InlineData(0xFFu)]     // brightness, on many laptops
+    public void The_volume_keys_are_no_takeover_and_no_shortcut(uint vk)
+    {
+        var b = new Board { Acting = true };
+        Assert.Equal("", b.Down(vk).Up(vk).Got);
+        Assert.Equal("TalkDown TalkUp", b.Down(RCtrl).Down(vk, 200).Up(vk).Up(RCtrl, 400).Got);
+        Assert.Equal("TookOver", b.Down(C).Got);
+    }
 }

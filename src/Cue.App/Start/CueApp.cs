@@ -74,7 +74,7 @@ internal sealed class CueApp : IDisposable
         ears = new Ears(Now, models, others) { Apps = () => shell.Apps, Scenes = () => scenes.Names };
         mouth = new Mouth(Now, models, others);
         host = new SceneHost(folders);
-        director = new SceneDirector(scenes, host, new SceneStage(stage, show => conductor?.Progress(show)), clock, Now, BriefAsync);
+        director = new SceneDirector(scenes, host, new Backstage(this), clock, Now, BriefAsync);
         conductor = new Conductor(keys, ears, eyes, new Hands(eyes), shell, brain, prompt, new StepReader(), new Safety(), new TierPolicy(Now, ledger),
             director, mouth, stage, stage, clock, Now, folders);
 
@@ -196,15 +196,6 @@ internal sealed class CueApp : IDisposable
     /// <summary>The lid was closed. A request must not go on clicking when the PC wakes up, perhaps the next morning.</summary>
     private void OnPower(object sender, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Suspend) conductor.Cancel(); }
 
-    /// <summary>The stage as scenes see it. How far they are goes through the conductor, which knows when the owner is talking or being asked.</summary>
-    private sealed class SceneStage(Stage stage, Action<Show> progress) : IStage
-    {
-        public void Render(Show show) => progress(show);
-        public void Level(double level) => stage.Level(level);
-        public void Title(TitleCard card) => stage.Title(card);
-        public void Toast(string title, string text) => stage.Toast(title, text);
-    }
-
     private void Show()
     {
         if (closed) return;
@@ -260,5 +251,17 @@ internal sealed class CueApp : IDisposable
         var rest = Task.Run(() => { Try(meter.Dispose); Try(ears.Dispose); Try(models.Dispose); Try(brain.Dispose); Try(director.Dispose); Try(host.Dispose); Try(shell.Dispose); Try(eyes.Dispose); });
         rest.Wait(TimeSpan.FromSeconds(4));
         Log.Info("start", "closed");
+    }
+
+    /// <summary>
+    /// The stage as the scenes see it. Windows of a scene come up one by one for seconds; how far that is must not wipe the words of
+    /// an owner who is talking meanwhile, a question, or "Stopped". The conductor knows about these.
+    /// </summary>
+    private sealed class Backstage(CueApp cue) : IStage
+    {
+        public void Render(Show show) => cue.conductor.Progress(show);
+        public void Level(double level) => cue.stage.Level(level);
+        public void Title(TitleCard card) => cue.stage.Title(card);
+        public void Toast(string title, string text) => cue.stage.Toast(title, text);
     }
 }

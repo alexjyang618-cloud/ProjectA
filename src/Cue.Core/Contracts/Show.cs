@@ -24,8 +24,8 @@ public sealed record Show
     /// <summary>Acting only: how far a scene is, 0 to 1.</summary>
     public double? Progress { get; init; }
     public Tier? Tier { get; init; }
-    /// <summary>The request still runs, so more is coming: an answer stays until then, however long its card takes to write.</summary>
-    public bool Unfinished { get; init; }
+    /// <summary>The request still runs, so this stays until something newer comes: an answer whose longer half is being written has no time limit yet.</summary>
+    public bool More { get; init; }
 }
 
 /// <summary>The scene title card, over the whole screen for a moment while windows glide into place.</summary>

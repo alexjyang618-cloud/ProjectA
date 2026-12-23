@@ -47,8 +47,8 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
     public string? Recorded { get; private set; }
 
     /// <summary>
-    /// Entries that name no key are left out. With none left, right Ctrl works, so the owner is never locked out. No entries at
-    /// all: Cue is paused, or not set up yet, and no key talks to it.
+    /// Entries that name no key are left out. With none left, right Ctrl works, so the owner is never locked out. An empty list is
+    /// something else: Cue is paused, and no key means anything.
     /// </summary>
     public void Configure(IReadOnlyCollection<string> talkKeys, string typeKey, List<KeySignal> to)
     {
