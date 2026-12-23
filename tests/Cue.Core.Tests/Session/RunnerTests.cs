@@ -112,7 +112,53 @@ public class RunnerTests
         rig.Brain.Then(new Step.Type(2, "Sam"), new Step.Type(4, "notes"), Save);
         await rig.Ask(Long);
         Assert.Equal(3, rig.Pc.Did.Count);
-        Assert.Equal(0, rig.Pc.Settles);
+        // One at the end: did the last click bring up a question?
+        Assert.Equal(1, rig.Pc.Settles);
+    }
+
+    [Fact]
+    public async Task A_question_that_the_last_click_brings_up_is_not_left_open()
+    {
+        using var rig = new Rig();
+        rig.Pc.OnStep = (s, _) =>
+        {
+            if (s is Step.Click { Label: "Save" }) rig.Pc.Screen = Screens.Of("Notepad", "notepad.exe", 101, "Confirm Save As", ("text", "notes.txt already exists. Do you want to replace it?"), ("button", "Yes"), ("button", "No"));
+            else rig.Pc.Screen = Screens.Editor();
+            return StepResult.Did("ok");
+        };
+        rig.Brain.Then(Save, new Step.Done()).Then(new Step.Click(2, "Yes"), new Step.Done());
+        await rig.Ask(Long);
+        Assert.Equal([Save, new Step.Click(2, "Yes")], rig.Pc.Steps);
+        Assert.Contains(rig.FactsOf(1), f => f.Contains("waits for an answer"));
+        Assert.Single(rig.Brain.Begun);
+        Assert.Equal(2, rig.Prompt.Turns.Count);
+    }
+
+    [Fact]
+    public async Task The_stronger_model_hears_that_it_took_over()
+    {
+        using var rig = new Rig();
+        rig.Brain.Then(new Step.Hard()).Then(new Step.Say("Here it is."));
+        await rig.Ask(Long);
+        Assert.Contains(rig.FactsOf(1), f => f.Contains("a stronger model took over"));
+        Assert.Equal([Tier.Quick, Tier.Smart], rig.Brain.Begun);
+    }
+
+    [Fact]
+    public async Task A_web_search_is_shown_while_it_runs()
+    {
+        using var rig = new Rig();
+        var found = new TaskCompletionSource();
+        rig.Brain.Then(found.Task, new Step.Say("112 to 104."));
+        rig.Speak(Long);
+        await rig.Until(() => rig.Brain.Last is not null);
+        rig.Brain.Last!.Do(BrainActivity.Searching);
+        await rig.Until(() => rig.Stage.Now is { Mode: Mode.Thinking, Line: "Searching the web" });
+        found.SetResult();
+        await rig.Until(() => rig.Stage.Now.Line == "112 to 104.");
+        rig.Brain.Last.Do(BrainActivity.Searching);
+        await Rig.Calm();
+        Assert.Equal("112 to 104.", rig.Stage.Now.Line);
     }
 
     [Theory]

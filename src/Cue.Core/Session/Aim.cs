@@ -80,6 +80,16 @@ internal static class Aim
             || (s.App.Length > 2 && name.Contains(Spoken.Compact(s.App), StringComparison.Ordinal));
     }
 
+    private static readonly HashSet<string> Refusing = ["cancel", "no", "dontsave", "notnow", "dontallow", "keep", "goback", "abort"];
+
+    /// <summary>A question came up that was not there before: a way to say no, and beside it another button.</summary>
+    public static bool Asks(ScreenState before, ScreenState now)
+    {
+        static IEnumerable<string> Ways(ScreenState s) => s.Controls.Where(c => c.Role == "button").Select(c => Spoken.Compact(c.Label)).Where(Refusing.Contains);
+        var known = now.Handle == before.Handle ? Ways(before).ToHashSet() : [];
+        return Ways(now).Any(w => !known.Contains(w)) && now.Controls.Count(c => c.Role == "button") > 1;
+    }
+
     /// <summary>One number for how a screen looks, to notice when nothing changes.</summary>
     public static int Looks(ScreenState s)
     {

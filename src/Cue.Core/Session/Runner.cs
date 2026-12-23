@@ -168,7 +168,11 @@ internal sealed class Runner(Tools tools, IRunHost host)
                     await LookAgainAsync().ConfigureAwait(false);
                     continue;
                 }
-                if (flow == Flow.End) return end ?? await CloseSceneAsync().ConfigureAwait(false) ?? Finished();
+                if (flow == Flow.End)
+                {
+                    if (end is null && turns < MaxTurns && await QuestionLeftAsync(feed).ConfigureAwait(false)) continue;
+                    return end ?? await CloseSceneAsync().ConfigureAwait(false) ?? Finished();
+                }
                 if (Stuck() is { } stuck) return stuck;
                 // Claude's answer has to be read to its end before the next turn; the screen settles meanwhile.
                 var finishing = talk is null ? null : feed.FinishAsync(TimeSpan.FromSeconds(4));
@@ -177,10 +181,40 @@ internal sealed class Runner(Tools tools, IRunHost host)
             }
         }
 
+        /// <summary>
+        /// "click Delete, done": Claude could not know that the click brings up "Move this file to the bin?". Then the request is
+        /// not finished, and Claude gets to see the question.
+        /// </summary>
+        private async Task<bool> QuestionLeftAsync(Feed last)
+        {
+            if (!changed || arrival is not { Step: Step.Click or Step.Key or Step.Point } was) return false;
+            await SettleAsync(false).ConfigureAwait(false);
+            if (!Aim.Asks(was.Before, now)) return false;
+            run.Know("the last step brought up a window that waits for an answer: answer it when the REQUEST already says how, otherwise tell the owner in a say");
+            planned = run.Screen = now;
+            arrival = null;
+            if (!await last.FinishAsync(TimeSpan.FromSeconds(4)).WaitAsync(Token).ConfigureAwait(false)) Retire();
+            return true;
+        }
+
+        private IBrainTalk Begin()
+        {
+            var made = t.Brain.Begin(tier);
+            if (made is IBrainActivity busy) busy.Activity += what =>
+            {
+                // Only while nothing else is shown: a search can take five seconds, and silence looks like a fault.
+                var words = what switch { BrainActivity.Searching => "Searching the web", BrainActivity.ReadingPage => "Reading a page", BrainActivity.Retrying => "Claude is busy. Trying again", _ => "" };
+                if (words.Length == 0 || !ReferenceEquals(talk, made) || run.Mode != Mode.Thinking) return;
+                run.Line = words;
+                host.Changed(run);
+            };
+            return made;
+        }
+
         private Feed Send()
         {
             var first = talk is null;
-            if (talk is null) { feed = null; talk = t.Brain.Begin(tier); told = 0; }
+            if (talk is null) { feed = null; talk = Begin(); told = 0; }
             // A picture costs as much as a long page of text, so each conversation gets it once.
             var show = picture is not null && !pictureOld && !ReferenceEquals(sawPicture, talk) ? picture : null;
             if (show is not null) sawPicture = talk;
@@ -282,6 +316,8 @@ internal sealed class Runner(Tools tools, IRunHost host)
         {
             if (capped || t.Policy.Escalate(tier) is not { } next || next == tier) return false;
             tier = next;
+            // The prompt knows these words: without them the stronger model may hand over once more.
+            run.Know("a stronger model took over: that is you");
             // A new conversation gets everything that is known so far.
             Retire();
             run.Tier = tier; run.Line = line; run.Mode = Mode.Thinking;

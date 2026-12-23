@@ -124,11 +124,15 @@ internal sealed class FakeBrain(FakePrompt prompt) : IBrain
 
     public FakeBrain Then(params object[] lines) { script.Enqueue(_ => lines); return this; }
     public FakeBrain Then(Func<TurnInput, IEnumerable<object>> turn) { script.Enqueue(turn); return this; }
-    public IBrainTalk Begin(Tier tier) { Begun.Enqueue(tier); return new Talk(this, prompt, tier); }
+    public IBrainTalk Begin(Tier tier) { Begun.Enqueue(tier); return Last = new Talk(this, prompt, tier); }
     public void Warm(Tier tier) => Warmed.Enqueue(tier);
 
-    private sealed class Talk(FakeBrain brain, FakePrompt prompt, Tier tier) : IBrainTalk
+    public volatile Talk? Last;
+
+    public sealed class Talk(FakeBrain brain, FakePrompt prompt, Tier tier) : IBrainTalk, IBrainActivity
     {
+        public event Action<BrainActivity>? Activity;
+        public void Do(BrainActivity what) => Activity?.Invoke(what);
         public Tier Tier => tier;
         public TurnUsage? LastUsage => null;
         public ValueTask DisposeAsync() { Interlocked.Increment(ref brain.Disposed); return ValueTask.CompletedTask; }

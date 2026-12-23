@@ -310,7 +310,8 @@ public static partial class StepParser
         _ => null,
     };
 
-    private static string? System(string rest) => SlotMarks().Replace(rest, "") switch
+    /// <summary>The quick model now and then writes the kind of the argument too: "system kind: darkmode".</summary>
+    private static string? System(string rest) => SlotMarks().Replace(rest[(rest.LastIndexOf(':') + 1)..], "") switch
     {
         "lock" => "lock",
         "sleep" => "sleep",
