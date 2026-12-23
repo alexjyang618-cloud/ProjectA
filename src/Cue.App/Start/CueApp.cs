@@ -180,6 +180,12 @@ internal sealed class CueApp : IDisposable
     /// <summary>The welcome window reached its last page, or was closed: the talk key works from now on.</summary>
     public void Ready() { waiting = false; keys.Reload(); Show(); }
 
+    /// <summary>The welcome window was closed before its end. Without a word it would look as if Cue were gone.</summary>
+    public void Later()
+    {
+        if (!home.Now.Onboarded) stage.Toast("Cue is still here", "It sits by the clock, behind the small arrow. Start Cue again to go on with the setup.");
+    }
+
     /// <summary>The owner is through the welcome window and keeps Cue.</summary>
     public void Keep()
     {

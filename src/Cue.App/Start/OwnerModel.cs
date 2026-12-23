@@ -191,7 +191,7 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
     public void Finish(bool completed)
     {
         app.Ready();
-        if (!completed) return;
+        if (!completed) { app.Later(); return; }
         home.Change(s => s with { Onboarded = true });
         app.Keep();
     }

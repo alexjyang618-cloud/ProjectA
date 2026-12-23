@@ -234,7 +234,7 @@ public sealed class SpeechModels : IDisposable
         try { free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(part))!).AvailableFreeSpace; }
         catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { return; }
         var need = m.Size - Math.Min(have, m.Size) + 300_000_000;     // and some air for Windows
-        if (free < need) throw new ModelProblem($"There is not enough free disk space. {m.Title} needs {need / 1_000_000} MB more.");
+        if (free < need) throw new ModelProblem($"There is not enough free disk space. {m.Title} needs {(need - free) / 1_000_000 + 1} MB more.");
     }
 
     // ---- single files ----------------------------------------------------------------------------------------------
