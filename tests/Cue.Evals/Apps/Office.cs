@@ -117,6 +117,7 @@ internal sealed class CalendarApp : FakeWindow
     private readonly Field title = new(), date = new(), time = new(), place = new();
     private readonly DateTime now;
     private bool adding;
+    private Meeting? open;
     public List<Meeting> Meetings { get; }
 
     public CalendarApp(FakeDesktop pc, DateTime now) : base(pc, "Calendar", "hxcalendarappimm.exe")
@@ -125,30 +126,35 @@ internal sealed class CalendarApp : FakeWindow
         Meetings = [new("Standup", now.Date.AddHours(9.5)), new("Design review", now.Date.AddHours(15.5), "Room 2"), new("Call with Priya", now.Date.AddHours(17)), new("Dentist", now.Date.AddDays(1).AddHours(8.5))];
     }
 
-    public override string Title => adding ? "New event - Calendar" : $"{now:MMMM yyyy} - Calendar";
+    public override string Title => open is { } o ? $"{o.Title} - Calendar" : adding ? "New event - Calendar" : $"{now:MMMM yyyy} - Calendar";
     private void Save()
     {
         if (title.Text.Length == 0 || !DateTime.TryParse($"{date.Text} {time.Text}", System.Globalization.CultureInfo.InvariantCulture, out var at)) return;
-        Meetings.Add(new(title.Text, at, place.Text)); adding = false;
+        if (open is not null) Meetings.Remove(open);
+        Meetings.Add(new(title.Text, at, place.Text)); Close();
     }
+    private void Close() { adding = false; open = null; }
+    private void Open(Meeting m) { open = m; adding = true; title.Set(m.Title); date.Set(m.At.ToString("yyyy-MM-dd")); time.Set(m.At.ToString("HH:mm")); place.Set(m.Place); Focus = null; }
     protected override bool OnKey(string chord)
     {
         if (chord == "ctrl+n") { New(); return true; }
         if (chord == "ctrl+s") { Save(); return true; }
+        if (chord == "delete" && open is { } o && Focus is null) { Meetings.Remove(o); Close(); return true; }
         return false;
     }
-    private void New() { adding = true; title.Set(""); date.Set(now.ToString("yyyy-MM-dd")); time.Set("09:00"); place.Set(""); Focus = "field:Event title"; }
+    private void New() { open = null; adding = true; title.Set(""); date.Set(now.ToString("yyyy-MM-dd")); time.Set("09:00"); place.Set(""); Focus = "field:Event title"; }
     public override IEnumerable<Item> Items()
     {
         if (adding)
         {
             yield return Input("Event title", title); yield return Input("Date (yyyy-mm-dd)", date); yield return Input("Start time (24 h)", time); yield return Input("Location", place);
-            yield return Button("Save", Save); yield return Button("Cancel", () => adding = false);
+            yield return Button("Save", Save); yield return Button("Cancel", Close);
+            if (open is { } o) yield return Button("Delete event", () => { Meetings.Remove(o); Close(); });
             yield break;
         }
         yield return Button("New event", New);
         yield return Button("Today", () => { });
-        foreach (var m in Meetings.OrderBy(m => m.At)) yield return new Item("event:" + m.Title, "listitem", $"{m.Title}, {m.At:dddd MMMM d, HH:mm}{(m.Place.Length > 0 ? ", " + m.Place : "")}") { Click = () => { } };
+        foreach (var m in Meetings.OrderBy(m => m.At)) yield return new Item("event:" + m.Title, "listitem", $"{m.Title}, {m.At:dddd MMMM d, HH:mm}{(m.Place.Length > 0 ? ", " + m.Place : "")}") { Click = () => Open(m) };
     }
 }
 
@@ -167,7 +173,8 @@ internal sealed class SheetApp : FakeWindow
     public override IEnumerable<Item> Items()
     {
         yield return Button("File", () => { }, role: "tab"); yield return Button("Home", () => { }, role: "tab"); yield return Button("Formulas", () => { }, role: "tab");
-        foreach (var (name, field) in Cells) yield return Input(name, field);
+        // A click on a cell selects what it holds, so typing replaces it.
+        foreach (var (name, field) in Cells) yield return Input(name, field) with { Click = () => field.Selected = field.Text };
     }
     public override string Text => string.Join("\n", Cells.Where(c => c.Value.Text.Length > 0).GroupBy(c => c.Key[1..]).Select(g => string.Join("\t", g.Select(c => c.Value.Text))));
 }

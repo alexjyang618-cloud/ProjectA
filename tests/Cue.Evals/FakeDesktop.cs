@@ -116,6 +116,8 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
     public int Volume = 60, Brightness = 80;
     public bool Muted, Dark, Locked;
     public string Clipboard = "";
+    /// <summary>The file that was cut in Explorer.</summary>
+    public string? Cut;
     public bool TypedPassword;
     public List<string> Runs { get; } = [];
     public List<string> Opened { get; } = [];
@@ -153,7 +155,7 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
             var list = windows.Select((w, i) => new OpenWindow(i + 1, w.Handle, w.App, w.Title, new Box(0, 0, 1600, 1000), w.Minimized, w == Front)).ToList();
             if (Front is not { } f) return ScreenState.None with { Windows = list };
             var items = f.Blocked ? [] : f.Items().ToList();
-            var controls = items.Select((c, i) => new Control(i + 1, c.Role, c.Label, new Box(20, 40 + 24 * i, 220, 20), c.On, c.Value, c.Key == f.Focus)).ToList();
+            var controls = items.Select((c, i) => new Control(i + 1, c.Role, c.Label, new Box(20, 40 + 24 * i, 220, 20), c.On, c.Value is { Length: > 80 } v ? v[..80].ReplaceLineEndings(" ") : c.Value?.ReplaceLineEndings(" "), c.Key == f.Focus)).ToList();
             reads.Add(controls, Tuple.Create(f, items));
             return new ScreenState
             {
@@ -248,7 +250,7 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
         switch (v.Move)
         {
             case VolumeMove.Set: Volume = v.Level ?? Volume; Muted = false; break;
-            case VolumeMove.Up: Volume = Math.Min(100, Volume + 10); break;
+            case VolumeMove.Up: Volume = Math.Min(100, Volume + 10); Muted = false; break;
             case VolumeMove.Down: Volume = Math.Max(0, Volume - 10); break;
             case VolumeMove.Mute: Muted = true; break;
             case VolumeMove.Unmute: Muted = false; break;

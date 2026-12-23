@@ -172,7 +172,7 @@ public sealed class ClaudeBrainTests : IDisposable
     }
 
     [Fact]
-    public void A_process_gets_two_web_tools_and_no_way_to_the_files()
+    public void Only_the_searching_process_has_a_tool_and_none_can_reach_the_files()
     {
         var spec = new LaunchSpec("claude", Tier.Quick, "haiku", "low", true, "p.txt", "r.txt", "f");
         var args = string.Join(' ', spec.Arguments);
@@ -575,6 +575,55 @@ public sealed class ClaudeBrainTests : IDisposable
         ((IBrainActivity)talk).Activity += _ => throw new InvalidOperationException("a broken listener changes nothing");
         Assert.Equal(6, (await Ask(talk, "news")).Count);
         Assert.Equal([BrainActivity.Searching, BrainActivity.Thinking, BrainActivity.Writing], heard);
+    }
+
+    [Fact]
+    public async Task A_search_has_a_process_of_its_own_and_ends_with_what_was_found()
+    {
+        var b = Brain();
+        await Once(b, "warm");
+        world.Turns.Enqueue(async f =>
+        {
+            foreach (var l in Streams.Lines("search"))
+            {
+                // What Claude writes about it afterwards would take two more seconds. Nobody waits for it.
+                if (l.Contains("\"thinking_delta\"", StringComparison.Ordinal)) { await f.Hang(); return; }
+                await f.Send(l.Replace("Top Stor [cut]", "Top Stories\\\",\\\"url\\\":\\\"https://news.example/ai\\\"}]\\n\\nCongress sent a bill.\\n\\n\\nREMINDER: You MUST include the sources above in your response"));
+            }
+        });
+        var t = Stopwatch.StartNew();
+        var found = await b.SearchAsync("tech news", default);
+        Assert.InRange(t.ElapsedMilliseconds, 0, 3000);
+        Assert.Equal("Congress sent a bill.\nPages:\n- AI News Today, December 23: Top Stories: https://news.example/ai", found);
+        Assert.Equal([false, true], world.Started.Select(f => f.Spec.Web));
+        var searcher = world.Started.Last();
+        Assert.Contains("WebSearch", File.ReadAllText(searcher.Spec.PromptFile));
+        Assert.EndsWith("Look up: tech news", searcher.Seen.Single());
+        await Until(() => searcher.Interrupts == 1 && searcher.Clears == 1, "stopped and clean for the next search");
+
+        // Requests never get the process with the tool, and a search is a part of the request that asked for it.
+        await Once(b, "next");
+        Assert.Equal(2, world.Started.First().Turns);
+        Assert.Equal(2, ledger.Today.Requests);
+        world.Turns.Enqueue(f => f.Say("nothing found"));
+        Assert.Equal("nothing found", await b.SearchAsync("qqzzyx", default));
+        Assert.Equal(2, world.Started.Count);
+    }
+
+    [Fact]
+    public async Task A_searcher_is_loaded_ahead_only_when_searching_is_on()
+    {
+        var b = Brain();
+        settings = settings with { WebSearch = false };
+        b.WarmSearch();
+        await Task.Delay(100);
+        Assert.Empty(world.Started);
+        settings = settings with { WebSearch = true };
+        b.WarmSearch(); b.WarmSearch();
+        await Until(() => world.Started.Count == 1, "loaded");
+        await Task.Delay(50);
+        Assert.True(Assert.Single(world.Started).Spec.Web);
+        Assert.Equal(0, world.Started.Single().Turns);
     }
 
     /// <summary>The same, through a real program with real pipes.</summary>

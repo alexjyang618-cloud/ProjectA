@@ -19,6 +19,8 @@ internal static class ClaudeEnvironment
         ("CLAUDE_CODE_DISABLE_ATTACHMENTS", "1"),
         // A note about the folder and the platform, about 270 tokens with every request. The prompt says what matters.
         ("CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO", "1"),
+        // The date comes with our own text, with the time and the time zone.
+        ("CLAUDE_CODE_DISABLE_CURRENT_DATE", "1"),
         ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"),
         ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
         // The default of 10 tries takes minutes. Three take about 4 seconds, long enough for Wi-Fi to come back after sleep.

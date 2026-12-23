@@ -48,6 +48,8 @@ public sealed partial class StepReader : IStepReader
                 if (OpenQuote().IsMatch(line)) { open = [line]; continue; }
                 var steps = StepParser.ParseLine(line);
                 if (steps.Count == 0) { prose.Add(line.Trim()); dropped?.Invoke(line); continue; }
+                // "I can't control lights from this PC." and then done: the sentence was the answer.
+                if (!any && steps[0] is Step.Done) foreach (var step in FromProse(prose)) yield return step;
                 foreach (var step in steps) { any = true; yield return step; }
             }
         }
@@ -72,8 +74,8 @@ public sealed partial class StepReader : IStepReader
 
     internal static IEnumerable<Step> FromProse(IReadOnlyList<string> prose)
     {
-        // Lines that look like broken steps are not an answer.
-        if (prose.Count == 0 || !prose.Any(p => p.Split(' ').Length >= 3) || prose.Any(p => BrokenStep().IsMatch(p))) yield break;
+        // Lines that look like broken steps are not an answer, and neither is a plan: "I need to open it first, so I'll click it."
+        if (prose.Count == 0 || !prose.Any(p => p.Split(' ').Length >= 3) || prose.Any(Broken) || Plan().IsMatch(prose[^1])) yield break;
         var all = string.Join('\n', prose);
         var plain = Spaces().Replace(Marks().Replace(all, ""), " ").Trim();
         if (plain.Length == 0) yield break;
@@ -82,6 +84,9 @@ public sealed partial class StepReader : IStepReader
         yield return new Step.Say(stop.Success && stop.Length <= 220 ? stop.Value.Trim() : "Here is what I found.");
         yield return new Step.Card(all);
     }
+
+    /// <summary>It was meant to be a step.</summary>
+    internal static bool Broken(string line) => BrokenStep().IsMatch(line.Trim());
 
     /// <summary>A card or write block that is being collected.</summary>
     private sealed class Block(bool card, string? first, bool oneLine)
@@ -150,9 +155,11 @@ public sealed partial class StepReader : IStepReader
     [GeneratedRegex(@"(?:^|[^\\])""\s*\.?\s*$")] private static partial Regex ClosingQuote();
     [GeneratedRegex(@"^\s*end[\s_-]?(?:card|write)\s*[.""]?\s*$", RegexOptions.IgnoreCase)] private static partial Regex EndLine();
     [GeneratedRegex(@"^\s*```[\w-]*\s*$")] private static partial Regex Fence();
-    [GeneratedRegex(@"^(?:(?:done|look|read|see|hard)|(?:say|ask|key|click|double|right|type|open|note|copy|remember|web|run|find)\s+(?:\w+\s+)?(?:"".*""|[a-z0-9+]+))$")] private static partial Regex SureStep();
+    [GeneratedRegex(@"^(?:(?:done|look|read|see|hard)|(?:say|ask|key|click|double|right|type|open|note|copy|remember|web|run|find|search)\s+(?:\w+\s+)?(?:"".*""|[a-z0-9+]+))$")] private static partial Regex SureStep();
     /// <summary>A lower-case verb followed by a number or a quote: a step with a mistake in it, not a sentence.</summary>
-    [GeneratedRegex(@"^(?:click|double|right|type|key|press|scroll|drag|point|wait|focus|close|snap|minimize|web|go|volume|media|brightness|system|run|timer|remind|scene|put|open|find)\s+(?:[""“\d(]|\S+$)")] private static partial Regex BrokenStep();
+    [GeneratedRegex(@"^(?:click|double|right|type|key|press|scroll|drag|point|wait|focus|close|snap|minimize|web|go|volume|media|brightness|system|run|timer|remind|scene|put|place|open|find|search)\s+(?:[""“\d(]|\S+$)")] private static partial Regex BrokenStep();
+    /// <summary>The writer says what they are about to do.</summary>
+    [GeneratedRegex(@"\b(?:I['’]ll|I will|I['’]m going to|let me|I need to|I['’]d need to|I have to|I should|the next step) (?!tell|let you|leave|stop|say|know|stay)", RegexOptions.IgnoreCase)] private static partial Regex Plan();
     [GeneratedRegex(@"(?m)^\s*(?:#{1,6}\s+|[-*•]\s+|>\s+)|\*\*|__|`")] private static partial Regex Marks();
     [GeneratedRegex(@"\s+")] private static partial Regex Spaces();
     [GeneratedRegex(@"^.+?[.!?](?=\s|$)")] private static partial Regex FirstSentence();

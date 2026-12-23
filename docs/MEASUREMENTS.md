@@ -19,7 +19,8 @@ dotnet test tests/Cue.Core.Tests -c Release --filter Live --logger "console;verb
 | a question about a picture (1280x800) | quick | 0.41 s | 0.41 s | $0.0004 |
 | | smart | 0.53 s | 0.54 s | $0.0073 |
 | the second turn of a request | quick | 0.46 s | 0.49 s | $0.0001 |
-| a web search | quick | 5.0 to 5.7 s | 5.7 to 11 s | $0.012 to $0.035 |
+| a web search, in the same process (before) | quick | 5.0 to 5.7 s | 5.7 to 11 s | $0.012 to $0.035 |
+| `SearchAsync`, a process of its own | quick | | 4.5 to 5.1 s | $0.012 |
 | | smart | 4.5 s | 4.5 s | $0.046 |
 
 Middle time to the first word over all of them: 0.4 s on both. When quick thinks first (about a third of the requests), 0.7 to 1.4 s.
@@ -34,6 +35,33 @@ Middle time to the first word over all of them: 0.4 s on both. When quick thinks
 | `interrupt` stops a turn in about 5 ms and the process stays good. The caller is free after about 1 ms. | Cancel means interrupt, then `/clear`. The process is ended only when it does not react within 1.5 s. |
 | A waiting process: 150 MB, 0.3 to 0.5 % of one core. | One quick and one smart wait. Smart ends after 20 unused minutes, quick after 2 hours. The hotkey brings them back. |
 | Claude Code adds a note about the folder and platform to every request, about 270 tokens. | Switched off. |
+
+## Tools make the quick model think
+
+60 first turns, three times each, the same text, with and without web tools in the process (`--tools`), 2026-12-23:
+
+| Tools | First line: middle | 9 of 10 within | Turns with thinking | Output tokens | Tokens in |
+|---|---|---|---|---|---|
+| WebSearch, WebFetch | 0.80 s | 1.55 s | 118 of 180 | 19,700 | 4,200 |
+| none | 0.49 s | 0.90 s | 19 of 180 | 7,400 | 2,540 |
+
+With tools it also called one for nothing in 1 to 20 % of the answers, depending on the request, after it had already answered (`WebSearch("placeholder")`): 5 s and a cent, and sometimes a second, apologetic answer. Neither `--thinking disabled`, `--max-thinking-tokens 0` nor `alwaysThinkingEnabled: false` changes how much it thinks.
+
+So the processes that act have no tools. `search "words"` is a step like `find`: a second process, which has only WebSearch, passes on what the tool found, and is stopped before it writes about it (that would take another 2 s).
+
+Claude Code puts a note with the owner's email address in front of the first message, and after `/clear` a few lines about that command. There is no switch for either. Once in about 2,000 answers the quick model took the request itself for a part of that note, so Cue's text begins after a line of its own (`=== CUE ===`). The date it adds is switched off.
+
+## The evals
+
+`tests/Cue.Evals`, real Claude on a pretend PC, three attempts each:
+
+| | Scenarios | Passed | First step: middle | 9 of 10 within | Per scenario |
+|---|---|---|---|---|---|
+| before, tools in the process | 70 | 210 of 210 | 0.82 s | 1.58 s | $0.0005 |
+| the same scenarios now | 70 | 210 of 210 | 0.57 s | 0.98 s | $0.0002 |
+| all scenarios now | 155 | 464 of 465 | 0.53 s | 0.90 s | $0.0003 |
+
+One run costs $0.11 to $0.22; the difference is how often the stronger model is asked. The last four runs of all scenarios passed 457, 463, 462 and 464 of 465. Without the prompt and the runner of today, taking the tools away alone brought the 70 scenarios down to 191 of 210: less thinking means more slips. The stronger model gets nearly all of these right as well, for about 13 times the price and 0.3 s more to the first step.
 
 ## Effort
 

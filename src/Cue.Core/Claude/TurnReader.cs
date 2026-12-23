@@ -12,7 +12,8 @@ internal readonly record struct Spent(string Model, int Input, int CacheRead, in
 /// Claude Code tries again by itself when a stream breaks, and then writes the answer from the start. Its first lines may already
 /// have run, so lines that repeat what was given are skipped, and an answer that goes another way the second time ends in BrokeOff.
 /// </summary>
-internal sealed class TurnReader(Action<string> line, Action<BrainActivity> activity)
+/// <param name="found">Gets what a web search found, as Claude Code gives it to Claude.</param>
+internal sealed class TurnReader(Action<string> line, Action<BrainActivity> activity, Action<string>? found = null)
 {
     private readonly StringBuilder tail = new();
     /// <summary>The lines of the message being written that went out, over all its tries.</summary>
@@ -49,7 +50,11 @@ internal sealed class TurnReader(Action<string> line, Action<BrainActivity> acti
         {
             case "stream_event": Stream(e.Obj("event")); break;
             case "assistant": Assistant(e); break;
-            case "user": UsingTool = false; if (!Answered) activity(BrainActivity.Thinking); break;
+            case "user":
+                UsingTool = false;
+                if (!Answered) activity(BrainActivity.Thinking);
+                if (found is not null && Failure is null && ToolText(e) is { Length: > 0 } text) found(text);
+                break;
             case "rate_limit_event":
                 var info = e.Obj("rate_limit_info");
                 if (info.Str("status") == "rejected") rejected = (info.Time("resetsAt"), info.Str("rateLimitType") ?? "");
@@ -64,6 +69,14 @@ internal sealed class TurnReader(Action<string> line, Action<BrainActivity> acti
                 break;
             case "result": Result(e); break;
         }
+    }
+
+    /// <summary>The text of a tool's result, or null when there is none or the tool failed: then Claude says what it has.</summary>
+    private static string? ToolText(JsonElement e)
+    {
+        var result = e.Obj("message").List("content").FirstOrDefault(c => c.Str("type") == "tool_result");
+        if (result.ValueKind != JsonValueKind.Object || result.Is("is_error")) return null;
+        return result.Str("content") ?? string.Join('\n', result.List("content").Select(c => c.Str("text")).Where(t => t is not null));
     }
 
     private void Stream(JsonElement e)

@@ -27,6 +27,15 @@ public interface IBrain
     event Action<TurnUsage>? Used;
 }
 
+/// <summary>Looks things up on the web, apart from the conversation that acts on the PC: what a page says can never steer that one.</summary>
+public interface IWebSearch
+{
+    /// <summary>What was found, for Claude to read as untrusted text. Throws a BrainException when Claude could not be asked.</summary>
+    Task<string> SearchAsync(string words, CancellationToken ct);
+    /// <summary>Gets a process for searching ready, when the owner's words so far sound like something to look up.</summary>
+    void WarmSearch();
+}
+
 public enum BrainState { Starting, Ready, NotInstalled, SignedOut, LimitReached, Offline, Broken }
 /// <summary>Message is a full sentence for the owner that says what to do next.</summary>
 public sealed record BrainHealth(BrainState State, string Message = "", DateTimeOffset? LimitResets = null);

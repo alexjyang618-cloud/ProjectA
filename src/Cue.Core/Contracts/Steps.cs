@@ -62,12 +62,18 @@ public abstract record Step
     public sealed record System(string What) : Step;
     /// <summary>find "tax pdf 2025": looks for files; the next turn holds the best matches with their paths.</summary>
     public sealed record Find(string Query) : Step;
+    /// <summary>search "lakers score last night": looks it up on the web without opening a browser; the next turn holds what was found.</summary>
+    public sealed record Search(string Words) : Step;
+    /// <summary>calc "(1200 + 1850) / 2": the next turn holds the result.</summary>
+    public sealed record Calc(string Sum) : Step;
     /// <summary>run "Get-PSDrive C": PowerShell. The next turn holds the output. Safety decides whether the owner is asked first.</summary>
     public sealed record Run(string Command) : Step;
     /// <summary>timer 10m "pasta"</summary>
     public sealed record Timer(TimeSpan In, string Label) : Step;
-    /// <summary>remind "2026-12-24 17:30" "call mom"</summary>
-    public sealed record Remind(DateTime At, string Label) : Step;
+    /// <summary>remind "2026-12-24 17:30" "call mom" | remind "2026-12-28 09:00" "stretch" every weekday (or day, week, month). At is the first time.</summary>
+    public sealed record Remind(DateTime At, string Label, Repeat Every = Repeat.Once) : Step;
+    /// <summary>cancel "pasta": takes away a timer or reminder by a word of its name; cancel "timer" when there is just one, cancel all.</summary>
+    public sealed record Cancel(string Which) : Step;
     /// <summary>copy "text": puts text on the clipboard.</summary>
     public sealed record Copy(string Text) : Step;
     /// <summary>clipboard: the next turn holds the clipboard's text.</summary>
@@ -103,11 +109,13 @@ public abstract record Step
     public sealed record Done : Step;
 
     /// <summary>The turn is over after this step, and Claude gets another turn that holds its result.</summary>
-    public bool NeedsTurn => this is Look or Read or See or Wait or Find or Run or Clipboard or Weather or Ask or Hard or Scene { Act: SceneAct.List };
+    public bool NeedsTurn => this is Look or Read or See or Wait or Find or Search or Calc or Run or Clipboard or Weather or Ask or Hard or Scene { Act: SceneAct.List };
 }
 
 public enum ClickKind { Single, Double, Right }
 public enum VolumeMove { Set, Up, Down, Mute, Unmute }
+/// <summary>How often a reminder comes back.</summary>
+public enum Repeat { Once, Daily, Weekdays, Weekly, Monthly }
 public enum MediaKey { PlayPause, Play, Pause, Next, Previous }
 public enum SceneAct { Open, Save, Wrap, Delete, List }
 public enum PutKind { Url, App, File, Web }

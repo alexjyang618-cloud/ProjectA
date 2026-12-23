@@ -20,6 +20,9 @@ internal sealed class World : IStage, IAsker, IVoiceOut, IClock
     /// <summary>What the pretend owner does with questions.</summary>
     public Func<string, bool> Yes { get; set; } = _ => true;
     public Func<string, string?> Reply { get; set; } = _ => "the first one";
+    /// <summary>What a web search finds, and what was searched for.</summary>
+    public Func<string, string> Web { get; set; } = _ => "nothing was found";
+    public List<string> Searches { get; } = [];
     /// <summary>Runs before the first request, for facts and timers.</summary>
     public List<string> Known { get; } = [];
 

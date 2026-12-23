@@ -61,7 +61,7 @@ internal sealed class ClaudeProcess
 
     public LiveTurn Send(BrainTurn turn, TurnLimits limits, Action<BrainActivity>? activity, Action<TurnUsage>? used)
     {
-        var live = new LiveTurn(limits, activity, used);
+        var live = new LiveTurn(limits, activity, used, Spec.Web);
         Post(live, Message(Guard(turn.Text), turn.Picture));
         return live;
     }

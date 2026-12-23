@@ -12,10 +12,10 @@ internal sealed record RunEnd(EndKind Kind, string Line)
 /// One request, from the owner's words to its end: what is shown of it and what was done. The runner writes it; the conductor
 /// reads it from other threads, so its lists are replaced and never changed.
 /// </summary>
-internal sealed class Run(int id, string request, bool aloud)
+internal sealed class Run(int id, string request, bool aloud, bool handsFree = false)
 {
     private volatile IReadOnlyList<string> trail = [];
-    private volatile IReadOnlyList<string> facts = [];
+    private volatile IReadOnlyList<string> facts = [], hints = [];
     private volatile string line = "", card = "", said = "", answers = "";
     private volatile ScreenState screen = ScreenState.None;
     private int recorded;
@@ -24,6 +24,8 @@ internal sealed class Run(int id, string request, bool aloud)
     public string Request { get; } = request;
     /// <summary>Answers of this request are spoken.</summary>
     public bool Aloud { get; } = aloud;
+    /// <summary>The owner tapped and talked, so their hands may be busy: a question of Cue's opens the microphone by itself.</summary>
+    public bool HandsFree { get; } = handsFree;
     public Gate Gate { get; } = new();
 
     public Mode Mode { get; set; } = Mode.Thinking;
@@ -46,7 +48,21 @@ internal sealed class Run(int id, string request, bool aloud)
 
     public void Did(string what) => trail = [.. trail.TakeLast(39), what];
     public void Know(string fact) => facts = [.. facts, Words.Cut(fact, 700)];
+    /// <summary>A fact about this conversation, not about the PC: later requests have no use for it.</summary>
+    public void Hint(string fact) { Know(fact); hints = [.. hints, facts[^1]]; }
     public void Answered(string answer) => answers = answers.Length == 0 ? answer : answers + "\n" + answer;
+
+    /// <summary>All is done that Claude had to do; only its last word is missing.</summary>
+    public bool Settled { get; set; }
+
+    /// <summary>Takes over what an unfinished request has done, so that this one can finish both.</summary>
+    public void Continue(Run before)
+    {
+        trail = before.trail;
+        facts = before.facts; hints = before.hints;
+        answers = before.answers;
+        screen = before.screen;
+    }
 
     public Show Show() => new() { Mode = Mode, Heard = Request, Line = Line, Card = Card, Trail = Trail, Tier = Tier };
 
@@ -56,8 +72,8 @@ internal sealed class Run(int id, string request, bool aloud)
     /// <summary>One line for later requests: what was done, what was said, how it ended.</summary>
     public string Outcome(string ending)
     {
-        var parts = facts.Where(f => !f.StartsWith("note:", StringComparison.Ordinal)).TakeLast(5).ToList();
-        if (Said.Length > 0) parts.Add("said: " + Words.Cut(Said, 140));
+        var parts = facts.Where(f => !f.StartsWith("note:", StringComparison.Ordinal) && !hints.Contains(f)).TakeLast(5).ToList();
+        if (Said.Length > 0) parts.Add("said: " + (Said.Length > 140 && Said.EndsWith('?') ? "…" + Said[^139..] : Words.Cut(Said, 140)));
         else if (Card.Length > 0) parts.Add("wrote an answer: " + Words.Cut(Card.ReplaceLineEndings(" "), 140));
         if (ending.Length > 0) parts.Add(ending);
         return parts.Count == 0 ? "nothing was done" : string.Join("; ", parts.Select(p => Words.Cut(p, 150)));

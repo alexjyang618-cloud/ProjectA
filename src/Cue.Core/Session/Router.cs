@@ -11,7 +11,7 @@ public enum InstantAct { None, CancelTimers, TimersLeft }
 public sealed record TimerPick(string Kind, string Label, bool All)
 {
     public IReadOnlyList<TimerItem> Of(IReadOnlyList<TimerItem> all) =>
-        [.. all.Where(t => (t.Reminder ? t.Label == "Alarm" ? "alarm" : "reminder" : "timer") == Kind && (Label.Length == 0 || t.Label.Contains(Label, StringComparison.OrdinalIgnoreCase)))];
+        [.. all.Where(t => t.Kind == Kind && (Label.Length == 0 || t.Label.Contains(Label, StringComparison.OrdinalIgnoreCase)))];
 }
 
 /// <summary>A request that needs no AI: steps to run at once, or something only Cue itself can do.</summary>
@@ -52,8 +52,24 @@ public sealed partial class Router
         ["stop", "cancel", "never mind", "nevermind", "forget it", "stop it", "stop that", "cancel that", "cancel it", "abort", "stop stop", "no stop", "wait stop", "stop stop stop",
          "no no stop", "stop talking", "be quiet", "quiet", "shut up", "stop everything", "never mind that", "no never mind", "nothing", "stop cue"];
 
+    /// <summary>These mean "stop" only while Cue is doing something.</summary>
+    private static readonly HashSet<string> Halts =
+        ["wait", "wait wait", "wait a second", "wait a minute", "hold on", "hang on", "no", "no no", "no no no", "no wait", "wait no", "no dont", "dont", "dont do that", "not that", "enough", "thats enough", "thats wrong", "wrong"];
+
+    /// <summary>"No, the other one", "tell Mia instead": the words replace the request that runs. Others come on top of it.</summary>
+    public static bool Replaces(string words) => Instead().IsMatch(Spoken.Clean(words));
+
+    private static readonly HashSet<string> Nods =
+        ["thanks", "thank you", "thank you so much", "thank you very much", "thanks a lot", "many thanks", "thats all", "that is all", "okay", "ok", "okay thanks", "okay thank you", "alright", "all right", "great", "great thanks", "good", "good job", "perfect", "cool",
+         "nice", "awesome", "wonderful", "got it", "well done", "okay great", "okay cool", "okay good"];
+
     /// <summary>"stop", "cancel", "never mind": ends what runs.</summary>
-    public static bool IsStop(string words) => StopWords.Contains(Spoken.Phrase(Spoken.Clean(words)));
+    /// <param name="busy">Something is running, so "wait" and "no" mean it too.</param>
+    public static bool IsStop(string words, bool busy = false) =>
+        StopWords.Contains(Spoken.Phrase(Spoken.Clean(words))) || busy && Halts.Contains(string.Join(' ', Spoken.Tokens(words)));
+
+    /// <summary>"Thanks", "okay": nothing to do, and no reason to stop what runs.</summary>
+    public static bool IsNod(string words) => Nods.Contains(string.Join(' ', Spoken.Tokens(words)).Replace(" cue", "", StringComparison.Ordinal));
 
     /// <summary>A spoken answer to a yes-or-no question. Null: it was neither, so it is not taken for a yes.</summary>
     public static bool? YesOrNo(string words)
@@ -68,7 +84,8 @@ public sealed partial class Router
     /// <param name="screen">What is in front, or null when it is not known yet. Commands that depend on it then give null.</param>
     public Instant? Match(string words, ScreenState? screen)
     {
-        var text = Spoken.Clean(words);
+        // "No, volume ten": what comes after it is the command.
+        var text = Spoken.Clean(Correcting().Replace(Spoken.Clean(words), ""));
         if (text.Length is 0 or > 200) return null;
         var now = new Now(screen, Spoken.Phrase(text), text);
         foreach (var (when, then) in rules)
@@ -137,6 +154,13 @@ public sealed partial class Router
         Page("(refresh|reload)( (the |this )?page| it| this)?", "f5");
         Page("go back|(go )?back (a|one) page|go back to the (last|previous) page", "alt", "left");
         Page("go forward|(go )?forward (a|one) page", "alt", "right");
+        Page("zoom in( a bit| a little| more)?", "ctrl", "plus");
+        Page("zoom out( a bit| a little| more)?", "ctrl", "-");
+        Page("reset (the )?zoom|normal zoom|zoom to (100|a hundred|one hundred)( ?%| percent)?", "ctrl", "0");
+        Page("(open )?(a )?new (browser )?window", "ctrl", "n");
+        When("(open )?(a |an )?(new )?(private|incognito) (window|tab|browser window)|go incognito", (_, now) => now.Screen?.Exe is "chrome.exe" or "msedge.exe" or "brave.exe" ? new Step.Key(["ctrl", "shift", "n"]) : null);
+        string[] places = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"];
+        When($"(go to |switch to |open |show )(the |my )?(?<n>{string.Join('|', places)}|last) tab", (m, now) => IsBrowser(now.Screen) ? new Step.Key(["ctrl", m.Groups["n"].Value == "last" ? "9" : (Array.IndexOf(places, m.Groups["n"].Value) + 1).ToString(CultureInfo.InvariantCulture)]) : null);
     }
 
     private void Scrolling()
@@ -163,9 +187,13 @@ public sealed partial class Router
         // Right after Cue did something, "undo" may mean that, and that is not always Ctrl+Z.
         When("undo|undo (that|it|this)", (_, _) => recent.All.LastOrDefault() is { } last && clock.Now - last.At < TimeSpan.FromSeconds(60) ? null : new Step.Key(["ctrl", "z"]));
         When("redo|redo (that|it|this)", new Step.Key(["ctrl", "y"]));
-        When("copy|copy (that|this|it)|copy (the )?selection|copy (the )?selected text", new Step.Key(["ctrl", "c"]));
+        // Right after an answer, and with nothing selected, "copy that" means the answer. Whether something is selected has to be known first.
+        string? Answered() => recent.All.LastOrDefault() is { Answer.Length: > 0 } last && clock.Now - last.At < TimeSpan.FromSeconds(90) ? last.Answer : null;
+        When("copy (that|it|this|the answer)|copy that (for me|down)", (_, now) => now.Screen is { Selection: null } && Answered() is { } answer ? new Step.Copy(answer) : null);
+        When("copy|copy (that|this|it)|copy (the )?selection|copy (the )?selected text", (_, now) => now.Screen is null && now.Low != "copy" && Answered() is not null ? null : new Step.Key(["ctrl", "c"]));
         When("paste|paste (that|this|it)( here| in| in here)?|paste here", new Step.Key(["ctrl", "v"]));
         When("select all|select everything", new Step.Key(["ctrl", "a"]));
+        When("save|save (it|this|the file|the document|my work|the changes)", (_, now) => now.Screen is { } s && Editors.Contains(s.Exe) ? new Step.Key(["ctrl", "s"]) : null);
         When("(press|hit) (the )?(?<k>enter|return|escape|tab|space|space bar|spacebar)( key)?", (m, _) => new Step.Key([m.Groups["k"].Value switch
         {
             "return" => "enter", "escape" => "esc", "space bar" or "spacebar" => "space", var k => k,
@@ -433,6 +461,9 @@ public sealed partial class Router
     private static partial Regex Yes();
     [GeneratedRegex(@"^(no|nope|nah|dont|do not|not now|not yet|cancel|stop|never mind|nevermind|wait|hold on|no way|leave it|forget it)( (no|dont|do not|do it|do that|send it|stop|cancel|wait|never mind|leave it|not now|not yet|thanks|thank you))*$")]
     private static partial Regex No();
+    [GeneratedRegex(@"^(oh )?(no|nope|not|actually|wait|stop|cancel|never ?mind|forget|i mean|i meant|sorry|scratch|rather|hold on|hang on|don't|do not|wrong)\b|\binstead\b", RegexOptions.IgnoreCase)]
+    private static partial Regex Instead();
+    [GeneratedRegex(@"^(?:(?:(?:oh|uh|wait) )*(?:no|wait|sorry|actually)\s*,\s*|actually )+(?=\S)", RegexOptions.IgnoreCase)] private static partial Regex Correcting();
     /// <summary>The start of a second thing to do.</summary>
     [GeneratedRegex(@"\b(then|after that|afterwards|also|once|when you|before you)\b|(,| and| &) (please )?(click|open|close|play|send|type|scroll|go|find|select|press|show|tell|read|like|follow|message|copy|paste|write|make|put|pick|choose|add|buy|order|watch|start|stop|pause|summari[sz]e|save|download|email|text|call|set|turn|switch|give|compare|check|look|search|explain|let|remind)\b", RegexOptions.IgnoreCase)]
     private static partial Regex Second();

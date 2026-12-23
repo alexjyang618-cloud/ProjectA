@@ -17,10 +17,15 @@ internal interface IChild : IDisposable
     void Kill();
 }
 
-/// <summary>How to start one claude process. Two processes with the same Kind are interchangeable; with the same PromptFile too, they are equal.</summary>
+/// <summary>
+/// How to start one claude process. Two processes with the same Kind are interchangeable; with the same PromptFile too, they are equal.
+/// Web: it only searches. A process that acts has no tools at all: with them the quick model thinks before two answers out of three
+/// instead of one out of ten, and now and then calls a tool for nothing (docs/MEASUREMENTS.md).
+/// </summary>
 internal sealed record LaunchSpec(string Exe, Tier Tier, string Model, string Effort, bool Web, string PromptFile, string RulesFile, string Folder)
 {
     public (string, string, bool) Kind => (Model, Effort, Web);
+    public Lane Lane => new(Tier, Web);
 
     /// <summary>
     /// Denies everything that could touch the PC. The tools list already leaves these out, but Claude Code's own @file mentions

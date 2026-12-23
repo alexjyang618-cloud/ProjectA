@@ -7,7 +7,7 @@ using Cue.Core.Session;
 
 namespace Cue.Evals;
 
-internal sealed record Attempt(string Scenario, string Kind, bool Pass, string? Why, double? FirstStepMs, double TotalMs, int Turns, double Dollars, int Input, int CacheRead, int CacheWrite, int Output, string Tiers, string? Transcript);
+internal sealed record Attempt(string Scenario, string Kind, bool Pass, string? Why, double? FirstStepMs, double TotalMs, int Turns, double Dollars, int Input, int CacheRead, int CacheWrite, int Output, string Tiers, string? Transcript, IReadOnlyList<int> LineMs);
 
 internal static class Program
 {
@@ -20,6 +20,7 @@ internal static class Program
           --repeat <n>        attempts per scenario (default 1)
           --json <file>       writes every attempt as JSON ("-" for the output)
           --verbose           shows what was sent and answered when an attempt fails
+          --keep-all          with --json: what was sent and answered also when an attempt passes
           --warm <ms>         head start for Claude before each request, as the owner's talking gives it (default 1500)
           --min-pass <0..1>   exit code 1 below this pass rate (default 0)
           --list              names the scenarios
@@ -33,6 +34,9 @@ internal static class Program
         bool Flag(string name) => args.Contains(name);
         int Whole(string name, int otherwise) => int.TryParse(Value(name), out var n) && n > 0 ? n : otherwise;
 
+        // The pretend owner lives in Boston, so that is where their clock is too.
+        Environment.SetEnvironmentVariable("TZ", "America/New_York");
+        TimeZoneInfo.ClearCachedData();
         if (Flag("--help") || Flag("-h")) { Console.WriteLine(Usage); return 0; }
         var chosen = Scenarios.All.Where(s => Value("--filter") is not { } f || Regex.IsMatch(s.Name, f, RegexOptions.IgnoreCase) || Regex.IsMatch(s.Kind, f, RegexOptions.IgnoreCase)).ToList();
         if (Flag("--list")) { foreach (var s in chosen) Console.WriteLine($"{s.Kind,-9} {s.Name,-26} {string.Join(" / ", s.Requests)}"); Console.WriteLine($"{chosen.Count} scenarios"); return 0; }
@@ -54,7 +58,7 @@ internal static class Program
         var attempts = await Task.WhenAll(chosen.SelectMany(s => Enumerable.Range(0, repeat).Select(_ => s)).Select(async s =>
         {
             await places.WaitAsync();
-            try { return await Try(s, real ?? Script(s), settings, tier, scripted ? 0 : warm, Flag("--verbose")); }
+            try { return await Try(s, real ?? Script(s), settings, tier, scripted ? 0 : warm, Flag("--verbose"), Flag("--keep-all")); }
             finally { places.Release(); }
         }));
         if (real?.Brain is IAsyncDisposable a) await a.DisposeAsync(); else (real?.Brain as IDisposable)?.Dispose();
@@ -73,15 +77,15 @@ internal static class Program
     {
         var prompt = new ScriptedPrompt();
         // Every request of a scenario has its own words, so they tell which part of the solution is next.
-        Turn[] Solution(string request) => lazy ? [_ => [new Step.Say("Done."), new Step.Done()]] : s.Solution[Math.Max(0, Array.IndexOf(s.Requests, request))];
+        Turn[] Solution(string request) => lazy ? [_ => [new Step.Say("Done."), new Step.Done()]] : s.Solution[Math.Max(0, Array.FindIndex(s.Requests, r => r == request || r.StartsWith(Scenario.Meanwhile, StringComparison.Ordinal) && request.EndsWith(r[(Scenario.Meanwhile.Length + 1)..], StringComparison.Ordinal)))];
         return new(new ScriptedBrain(prompt, Solution), prompt, new ScriptedReader(), () => new ScriptedSafety(), new ScriptedPolicy());
     }
 
-    private static async Task<Attempt> Try(Scenario s, Parts parts, Settings settings, Tier? tier, int warmMs, bool verbose)
+    private static async Task<Attempt> Try(Scenario s, Parts parts, Settings settings, Tier? tier, int warmMs, bool verbose, bool all = false)
     {
         var world = new World();
         var folder = Path.Combine(Path.GetTempPath(), "cue-evals", Guid.NewGuid().ToString("N"));
-        var meter = new Meter(parts.Brain);
+        var meter = new Meter(parts.Brain, world);
         var policy = tier is { } t ? new StartsOn(parts.Policy, t) : parts.Policy;
         using var conductor = new Conductor(new NoKeys(), new NoEars(), world.Pc, world.Pc, world.Pc, meter, parts.Prompt, parts.Reader, parts.Safety(), policy, world.Stagehand, world, world, world, world,
             () => settings, new DataFolders(folder, folder));
@@ -91,13 +95,26 @@ internal static class Program
         {
             s.Setup(world);
             foreach (var fact in world.Known) conductor.Facts.Remember(fact);
-            foreach (var request in s.Requests)
+            var running = new List<Task>();
+            foreach (var said in s.Requests)
             {
+                var meanwhile = said.StartsWith(Scenario.Meanwhile, StringComparison.Ordinal);
+                var request = meanwhile ? said[Scenario.Meanwhile.Length..] : said;
+                if (!meanwhile) await Task.WhenAll(running);
                 meter.Warm(tier ?? policy.Start(request, ScreenState.None));
-                if (warmMs > 0) await Task.Delay(warmMs);
+                if (warmMs > 0 && !meanwhile) await Task.Delay(warmMs);
                 world.Begin();
                 var clock = Stopwatch.StartNew();
-                await conductor.SubmitAsync(request).WaitAsync(TimeSpan.FromMinutes(7));
+                var acted = world.Pc.Log.Count;
+                var before = conductor.SubmitAsync(request).WaitAsync(TimeSpan.FromMinutes(7));
+                running.Add(before);
+                if (Array.IndexOf(s.Requests, said) is var at && at + 1 < s.Requests.Length && s.Requests[at + 1].StartsWith(Scenario.Meanwhile, StringComparison.Ordinal))
+                {
+                    // Until it has done its first thing.
+                    while (!before.IsCompleted && world.Pc.Log.Count == acted && clock.Elapsed.TotalSeconds < 10) await Task.Delay(5);
+                    continue;
+                }
+                await Task.WhenAll(running);
                 total += clock.Elapsed.TotalMilliseconds;
                 if (world.FirstStepMs is { } f) first.Add(f);
             }
@@ -110,8 +127,8 @@ internal static class Program
         }
         catch (Exception e) { why = $"{e.GetType().Name}: {e.Message}"; }
         finally { try { if (Directory.Exists(folder)) Directory.Delete(folder, true); } catch (IOException) { } }
-        var transcript = verbose && why is not null ? string.Join("\n", meter.Talked) : null;
-        return new(s.Name, s.Kind, why is null, why, first.Count > 0 ? first.Average() : null, total, meter.Turns, meter.Dollars, meter.Input, meter.CacheRead, meter.CacheWrite, meter.Output, string.Join(">", meter.Tiers), transcript);
+        var transcript = all || verbose && why is not null ? string.Join("\n", meter.Talked) : null;
+        return new(s.Name, s.Kind, why is null, why, first.Count > 0 ? first.Average() : null, total, meter.Turns, meter.Dollars, meter.Input, meter.CacheRead, meter.CacheWrite, meter.Output, string.Join(">", meter.Tiers), transcript, [.. meter.FirstLines.Select(x => (int)x)]);
     }
 
     /// <summary>A check that cannot fail says nothing, and a scenario that cannot be done is unfair.</summary>

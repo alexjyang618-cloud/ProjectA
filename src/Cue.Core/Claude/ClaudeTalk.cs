@@ -4,7 +4,7 @@ using System.Text;
 namespace Cue.Core.Claude;
 
 /// <summary>One request's conversation, on a process borrowed from the brain. One turn at a time.</summary>
-internal sealed class ClaudeTalk(ClaudeBrain brain, Tier tier, Task<ClaudeProcess> process, TimeSpan startLimit) : IBrainTalk, IBrainActivity
+internal sealed class ClaudeTalk(ClaudeBrain brain, Lane lane, Task<ClaudeProcess> process, TimeSpan startLimit) : IBrainTalk, IBrainActivity
 {
     private readonly List<(string Text, string Answer)> past = [];
     private Task<ClaudeProcess> process = process;
@@ -14,7 +14,7 @@ internal sealed class ClaudeTalk(ClaudeBrain brain, Tier tier, Task<ClaudeProces
     private bool counted;
     private int disposed;
 
-    public Tier Tier => tier;
+    public Tier Tier => lane.Tier;
     public TurnUsage? LastUsage { get; private set; }
     public event Action<BrainActivity>? Activity;
 
@@ -32,7 +32,7 @@ internal sealed class ClaudeTalk(ClaudeBrain brain, Tier tier, Task<ClaudeProces
             {
                 with = await ReadyAsync(ct).ConfigureAwait(false);
                 var text = past.Count > 0 && knows != with ? Recap() + turn.Text : turn.Text;
-                live = last = with.Send(turn with { Text = text }, brain.Times.Limits(tier, turn.Picture is not null), Busy, Bill);
+                live = last = with.Send(turn with { Text = text }, brain.Times.Limits(Tier, turn.Picture is not null), Busy, Bill);
                 knows = with;
             }
             catch (TurnFailed e) { why = e.Why; }
@@ -65,11 +65,11 @@ internal sealed class ClaudeTalk(ClaudeBrain brain, Tier tier, Task<ClaudeProces
             }
             if (why.Again && !second && live is not { AnyLine: true })
             {
-                Log.Info("claude", $"{tier}: {why.State}, trying a fresh process");
-                process = brain.Instead(tier, process.IsCompletedSuccessfully ? process.Result : null);
+                Log.Info("claude", $"{lane}: {why.State}, trying a fresh process");
+                process = brain.Instead(lane, process.IsCompletedSuccessfully ? process.Result : null);
                 continue;
             }
-            brain.Failed(tier, why);
+            brain.Failed(Tier, why);
             throw why.ToException();
         }
     }
@@ -103,14 +103,15 @@ internal sealed class ClaudeTalk(ClaudeBrain brain, Tier tier, Task<ClaudeProces
     private void Bill(TurnUsage usage)
     {
         LastUsage = usage;
-        brain.Bill(tier, usage, !counted);
+        // A search is a part of the request that asked for it.
+        brain.Bill(Tier, usage, !counted && !lane.Web);
         counted = true;
     }
 
     /// <summary>Gives the process back. Never waits.</summary>
     public ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref disposed, 1) == 0) brain.Return(tier, process, last);
+        if (Interlocked.Exchange(ref disposed, 1) == 0) brain.Return(lane, process, last);
         return ValueTask.CompletedTask;
     }
 }

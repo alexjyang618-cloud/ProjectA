@@ -20,12 +20,13 @@ public sealed class RecentTalk(IClock clock)
         return [.. All.Where(e => now - e.At < Fresh)];
     }
 
-    public Exchange Add(string request, string outcome, string app, string title)
+    /// <param name="answer">What was said or written, whole: for "copy that". Only the newest is kept.</param>
+    public Exchange Add(string request, string outcome, string app, string title, string answer = "")
     {
         lock (gate)
         {
-            var e = new Exchange(++count, clock.Now, Words.Cut(request, 300), Words.Cut(outcome, 300), app, Words.Cut(title, 100));
-            all = [.. all.TakeLast(Most - 1), e];
+            var e = new Exchange(++count, clock.Now, Words.Cut(request, 300), Words.Cut(outcome, 300), app, Words.Cut(title, 100)) { Answer = answer };
+            all = [.. all.TakeLast(Most - 1).Select(x => x.Answer.Length > 0 ? x with { Answer = "" } : x), e];
             return e;
         }
     }

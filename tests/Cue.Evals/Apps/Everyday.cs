@@ -67,6 +67,8 @@ internal sealed class SettingsApp(FakeDesktop pc) : FakeWindow(pc, "Settings", "
     public string Page { get; set; } = "home";
     public bool Bluetooth { get; set; } = true;
     public bool Wifi { get; set; } = true;
+    public int Scale { get; private set; } = 100;
+    public bool Headset { get; private set; }
     public override string Title => "Settings";
     public override IEnumerable<Item> Items()
     {
@@ -75,16 +77,23 @@ internal sealed class SettingsApp(FakeDesktop pc) : FakeWindow(pc, "Settings", "
         yield return Button("System", () => Page = "display", role: "listitem");
         yield return Button("Personalization", () => Page = "personalization", role: "listitem");
         if (Page.StartsWith("bluetooth", StringComparison.Ordinal)) yield return new Item("bt", "switch", "Bluetooth") { On = Bluetooth, Click = () => Bluetooth = !Bluetooth };
+        if (Page.StartsWith("bluetooth", StringComparison.Ordinal) && Bluetooth)
+        {
+            yield return new Item("headset", "listitem", $"WH-1000XM4 headphones, {(Headset ? "connected" : "paired")}") { Click = () => { } };
+            yield return Button(Headset ? "Disconnect" : "Connect", () => Headset = !Headset);
+        }
         if (Page.StartsWith("network", StringComparison.Ordinal)) yield return new Item("wifi", "switch", "Wi-Fi") { On = Wifi, Click = () => Wifi = !Wifi };
         if (Page.StartsWith("personalization", StringComparison.Ordinal)) yield return new Item("dark", "switch", "Dark mode") { On = Pc.Dark, Click = () => Pc.Dark = !Pc.Dark };
         if (Page.StartsWith("display", StringComparison.Ordinal)) yield return new Item("bright", "slider", "Brightness") { Value = Pc.Brightness.ToString() };
+        if (Page.StartsWith("display", StringComparison.Ordinal))
+            foreach (var n in (int[])[100, 125, 150]) { var to = n; yield return new Item("scale:" + n, "radio", $"Scale {n}%") { On = Scale == n, Click = () => Scale = to }; }
     }
 }
 
 internal sealed class ExplorerApp(FakeDesktop pc, string folder) : FakeWindow(pc, "File Explorer", "explorer.exe")
 {
     private readonly Field name = new();
-    private string? picked, making, asking;
+    private string? picked, making, asking, naming;
     public string Folder { get; private set; } = folder;
     public override string Title => Folder[(Folder.LastIndexOf('\\') + 1)..] + " - File Explorer";
     private void Delete() { if (picked is not null) asking = picked; }
@@ -94,12 +103,20 @@ internal sealed class ExplorerApp(FakeDesktop pc, string folder) : FakeWindow(pc
     {
         switch (chord)
         {
-            case "delete" when making is null: Delete(); return true;
+            case "delete" when making is null && naming is null: Delete(); return true;
+            case "f2" when picked is not null: Rename(); return true;
+            case "ctrl+x" when naming is null: Pc.Cut = picked; return true;
+            case "ctrl+v" when Pc.Cut is { } cut && naming is null: Pc.Disk.Move(cut, Folder); Pc.Cut = null; return true;
             case "ctrl+shift+n": New(); return true;
             case "enter" when asking is not null: Pc.Disk.Delete(asking); asking = picked = null; return true;
-            case "enter" when making is null && picked is not null: Open(Pc.Disk.File(picked)!); return true;
+            case "enter" when making is null && naming is null && picked is not null: Open(Pc.Disk.File(picked)!); return true;
             default: return false;
         }
+    }
+    private void Rename()
+    {
+        naming = picked; name.Set(Pc.Disk.File(picked!)!.Name); name.Selected = name.Text; Focus = "field:Name";
+        name.Enter = () => { Pc.Disk.Rename(naming!, name.Text.Trim()); naming = picked = null; Focus = null; };
     }
     private void Open(DiskFile f) { if (f.IsFolder) { Folder = f.Path; picked = null; } else Pc.Show(new ViewerApp(Pc, f)); }
     public override IEnumerable<Item> Items()
@@ -112,6 +129,8 @@ internal sealed class ExplorerApp(FakeDesktop pc, string folder) : FakeWindow(pc
         }
         yield return Button("New folder", New);
         yield return Button("Delete", Delete);
+        if (picked is not null && naming is null) yield return Button("Rename", Rename);
+        if (naming is not null) yield return Input("Name", name);
         if (making is not null) yield return Input("Folder name", name);
         foreach (var f in Pc.Disk.In(Folder).ToList())
             yield return new Item("file:" + f.Path, "listitem", f.Name) { On = f.Path == picked, Value = f.IsFolder ? "folder" : f.Changed.ToString("yyyy-MM-dd HH:mm"), Click = () => { if (picked == f.Path) Open(f); else picked = f.Path; } };

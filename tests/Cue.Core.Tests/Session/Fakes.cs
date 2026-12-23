@@ -113,8 +113,13 @@ internal sealed class FakePrompt : IPrompt
 }
 
 /// <summary>Plays a script: one entry per turn, of steps, plain text lines, exceptions, and tasks to wait for.</summary>
-internal sealed class FakeBrain(FakePrompt prompt) : IBrain
+internal sealed class FakeBrain(FakePrompt prompt) : IBrain, IWebSearch
 {
+    public Func<string, string> Found = _ => "";
+    public Task<string> SearchAsync(string words, CancellationToken ct) => Task.Run(() => Found(words), ct);
+    public int Searchers;
+    public void WarmSearch() => Interlocked.Increment(ref Searchers);
+
     private readonly ConcurrentQueue<Func<TurnInput, IEnumerable<object>>> script = new();
     public Func<TurnInput, IEnumerable<object>>? Always;
     public readonly ConcurrentQueue<Tier> Begun = new(), Warmed = new();
@@ -206,8 +211,11 @@ internal sealed class FakeScenes : ISceneRunner
     public void Abandon() => Calls.Enqueue("abandon");
 }
 
-internal sealed class FakeStage : IStage, IAsker, IVoiceOut
+internal sealed class FakeStage : IStage, IAsker, IVoiceOut, ISpeaks
 {
+    public event Action<bool>? Speaking;
+    /// <summary>The voice has said everything.</summary>
+    public void Silent() { Speaking?.Invoke(true); Speaking?.Invoke(false); }
     public readonly ConcurrentQueue<Show> Shows = new();
     public readonly ConcurrentQueue<(string Title, string Text)> Toasts = new();
     public readonly ConcurrentQueue<string> Said = new();

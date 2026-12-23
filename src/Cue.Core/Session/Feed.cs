@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
+using Cue.Core.Language;
 
 namespace Cue.Core.Session;
 
@@ -36,6 +37,12 @@ internal sealed class Feed
 
     /// <summary>How many lines were no step. Their text is only looked at to tell an answer in prose from no answer.</summary>
     public int Dropped { get { lock (dropped) return dropped.Count; } }
+
+    /// <summary>The first line that was meant to be a step and could not be read, once the turn is over.</summary>
+    public string? Broken { get { lock (dropped) return dropped.FirstOrDefault(StepReader.Broken); } }
+
+    /// <summary>The whole answer was prose, and this is what was made of it.</summary>
+    public bool Prose(string said) { lock (dropped) return dropped.Count > 0 && dropped.Any(d => d.Contains(said[..Math.Min(24, said.Length)], StringComparison.Ordinal)); }
 
     private void Drop(string line) { lock (dropped) if (line.Trim().Length > 0) dropped.Add(line); }
 

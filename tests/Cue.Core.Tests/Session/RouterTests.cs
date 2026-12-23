@@ -505,6 +505,73 @@ public class RouterTests
     public void Stop_words(string words, bool stop) => Assert.Equal(stop, Router.IsStop(words));
 
     [Theory]
+    [InlineData("zoom in", "ctrl+plus")]
+    [InlineData("zoom out a bit", "ctrl+-")]
+    [InlineData("reset the zoom", "ctrl+0")]
+    [InlineData("open a new window", "ctrl+n")]
+    [InlineData("open an incognito window", "ctrl+shift+n")]
+    [InlineData("go to the second tab", "ctrl+2")]
+    [InlineData("switch to the last tab", "ctrl+9")]
+    public void Browser_keys(string words, string keys)
+    {
+        Assert.Equal(new Step.Key(keys.Split('+')), One(words));
+        Assert.Null(One(words, Plain));
+    }
+
+    [Fact]
+    public void Save_is_for_editors()
+    {
+        Assert.Equal(new Step.Key(["ctrl", "s"]), One("save this", Plain));
+        Assert.Equal(new Step.Key(["ctrl", "s"]), One("Save the document.", Plain));
+        // On a web page it may be a recipe, a post or a file.
+        Assert.Null(One("save this"));
+        Assert.Null(router.Match("save it", null));
+    }
+
+    [Fact]
+    public void Copy_that_means_the_selection_when_there_is_one()
+    {
+        recent.Add("what is this about", "said: trees", "", "", "Trees.");
+        Assert.Equal(new Step.Copy("Trees."), One("copy that"));
+        Assert.Null(router.Match("copy that", null));
+        Assert.NotNull(router.Match("copy", null));
+        Assert.Equal(new Step.Key(["ctrl", "c"]), One("copy that", Browser with { Selection = "words" }));
+        Assert.Equal(new Step.Key(["ctrl", "c"]), One("copy"));
+        recent.Add("volume up", "volume is 40%", "", "");
+        Assert.Equal(new Step.Key(["ctrl", "c"]), One("copy that"));
+    }
+
+    [Theory]
+    [InlineData("no, the other one", true)]
+    [InlineData("Actually, make it six.", true)]
+    [InlineData("tell Mia instead", true)]
+    [InlineData("I meant the blue one", true)]
+    [InlineData("and open my calendar", false)]
+    [InlineData("now archive it", false)]
+    [InlineData("note that down", false)]
+    public void Corrections(string words, bool replaces) => Assert.Equal(replaces, Router.Replaces(words));
+
+    [Fact]
+    public void A_correction_can_be_a_plain_command()
+    {
+        Assert.Equal(new Step.Volume(10), One("No, volume ten."));
+        Assert.Equal(new Step.Open("Word"), One("Oh no, sorry, open Word."));
+        Assert.Equal(new Step.Media(MediaKey.Next), One("actually next song"));
+        Assert.Null(One("no more"));
+        Assert.Null(One("no"));
+    }
+
+    [Theory]
+    [InlineData("okay", true)]
+    [InlineData("Thanks, Cue.", true)]
+    [InlineData("that's all", true)]
+    [InlineData("okay open spotify", false)]
+    [InlineData("thank Sam for the flowers", false)]
+    [InlineData("yes", false)]
+    [InlineData("sure", false)]
+    public void Nods(string words, bool nod) => Assert.Equal(nod, Router.IsNod(words));
+
+    [Theory]
     [InlineData("yes", true)]
     [InlineData("Yes, please.", true)]
     [InlineData("yeah go ahead", true)]
