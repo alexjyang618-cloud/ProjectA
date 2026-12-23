@@ -75,9 +75,14 @@ internal static partial class Dialogs
     public static string? Beside(string label, ScreenState s)
     {
         if (s.Text is not { Length: > 0 } text || label.Length == 0) return null;
-        var rows = text.Split('\n').Where(l => l.StartsWith(label, StringComparison.OrdinalIgnoreCase) && l.Length > label.Length && l[label.Length] is ' ' or '\t').Select(l => l[label.Length..]).ToList();
+        var lines = text.Split('\n');
+        // Windows 11 gives the name alone, and the columns come on the line below it.
+        for (var i = 0; i + 1 < lines.Length; i++)
+            if (lines[i].Trim().Equals(label.Trim(), StringComparison.OrdinalIgnoreCase) && RowDate().IsMatch(lines[i + 1])) return "  " + lines[i + 1].Trim();
+        var rows = lines.Where(l => l.StartsWith(label, StringComparison.OrdinalIgnoreCase) && l.Length > label.Length && l[label.Length] is ' ' or '\t').Select(l => l[label.Length..]).ToList();
         return rows.FirstOrDefault(r => r.StartsWith("  ", StringComparison.Ordinal) && r.Trim().Length > 3) ?? rows.FirstOrDefault(r => RowFacts().IsMatch(r));
     }
+    [GeneratedRegex(@"^\s*\d{1,4}[./-]\s?\d{1,2}[./-]\s?\d{2,4}\b")] private static partial Regex RowDate();
     public static bool Starts(string beside) => ProgramType().IsMatch(beside);
     public static bool Folder(string beside) => FolderType().IsMatch(beside);
 

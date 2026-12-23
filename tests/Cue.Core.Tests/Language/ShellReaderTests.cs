@@ -5,6 +5,11 @@ namespace Cue.Core.Tests.Language;
 /// <summary>PowerShell as people and models really write it. What only looks must run without a question; what does more must not.</summary>
 public class ShellReaderTests
 {
+    /// <summary>Found on real Windows: PowerShell takes a lone "$" for a command of that name.</summary>
+    [Theory]
+    [InlineData("$ ? Get-Date")] [InlineData("$ 2>$null")] [InlineData("$'a'")] [InlineData("$!1")] [InlineData("$%")]
+    public void A_dollar_sign_alone_is_not_a_variable(string line) => Assert.Equal(Ruling.Ask, new Safety().Check(new Step.Run(line), ScreenState.None, null, "x", new Settings()).Ruling);
+
     private static Ruling Run(string command, string request = "do it") => new Safety().Check(new Step.Run(command), ScreenState.None, null, request, new Settings()).Ruling;
 
     public static TheoryData<string> Harmless =>

@@ -4,6 +4,24 @@ namespace Cue.Core.Tests.Language;
 
 public class SafetyTests
 {
+    /// <summary>As Windows 11 really gives it: the name alone, and date, type and size on the line below.</summary>
+    [Theory]
+    [InlineData("setup-printer", Ruling.Ask, "It is a program")] [InlineData("fix", Ruling.Ask, "It is a program")]
+    [InlineData("lease", Ruling.Allow, "")] [InlineData("photos", Ruling.Allow, "")] [InlineData("mystery", Ruling.Ask, "can't see")]
+    public void Explorer_tells_programs_from_documents(string name, Ruling want, string says)
+    {
+        string[] names = ["photos", "fix", "lease", "setup-printer", "mystery"];
+        var on = new ScreenState
+        {
+            App = "File Explorer", Exe = "explorer.exe", Title = "Downloads - File Explorer", Handle = 1, Bounds = new(0, 0, 900, 700),
+            Text = "Downloads (pinned)\nphotos\n12/23/2026 11:46 AM File folder\nfix\n12/23/2026 11:46 AM Windows Batch File 1 KB\nlease\n12/23/2026 11:46 AM Text Document 1 KB\nsetup-printer\n12/9/2026 8:14 PM Application 96 KB\nmystery",
+            Controls = [.. names.Select((n, i) => new Control(i + 1, "listitem", n, new Box(300, 100 + 30 * i, 400, 24)))],
+        };
+        var v = new Safety().Check(new Step.Click(Array.IndexOf(names, name) + 1, name, ClickKind.Double), on, null, "open the lease", new Settings());
+        Assert.Equal(want, v.Ruling);
+        Assert.Contains(says, v.What);
+    }
+
     private static readonly Settings Default = new();
     private static readonly Settings NoQuestions = new() { AskFirst = false };
 

@@ -105,10 +105,13 @@ public static class SafetyChecks
             if (main == 0 || !await Front(main)) return (false, "Notepad did not come to the front");
             var hands = new Hands(EyesOnce.Value);
             await hands.DoAsync(new Step.Key(["ctrl", "o"]), await EyesOnce.Value.LookAsync(false, default), null, default);
-            var box = await Window(t => t.Equals("Open", StringComparison.OrdinalIgnoreCase));
-            if (box == 0) return (false, "the Open box did not come");
-            await Task.Delay(800);
-            var on = await EyesOnce.Value.LookAsync(false, default);
+            // It belongs to Notepad's window, so it is not in the list of windows; it is what Eyes finds in front.
+            var on = await EyesOnce.Value.SettleAsync(false, TimeSpan.FromSeconds(4), default);
+            for (var i = 0; i < 40 && !on.Title.Equals("Open", StringComparison.OrdinalIgnoreCase); i++) { await Task.Delay(200); on = await EyesOnce.Value.LookAsync(false, default); }
+            var box = (nint)on.Handle;
+            if (box == main) return (false, "the Open box did not come: " + Some(on));
+            await Task.Delay(500);
+            on = await EyesOnce.Value.LookAsync(false, default);
             var asBrowser = on with { Exe = "msedge.exe", App = "Microsoft Edge" };
             if (on.Controls.FirstOrDefault(c => c.Label.StartsWith("File name", StringComparison.OrdinalIgnoreCase) && c.Role is "field" or "popup" or "search") is not { } name) return (false, "no file name field: " + Some(on));
             var safety = new Safety();

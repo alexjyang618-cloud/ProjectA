@@ -349,12 +349,14 @@ internal sealed partial class ShellReader
         return s[start..i].ToLowerInvariant();
     }
 
-    /// <summary>The name after a dollar sign.</summary>
+    /// <summary>The name after a dollar sign. Without one nothing is taken: PowerShell reads a lone "$" as a command of that name.</summary>
     private string? Name()
     {
         if (At() != '$') return null;
         i++;
-        return Name0() is { Length: > 0 } name ? name : null;
+        if (Name0() is { Length: > 0 } name) return name;
+        i--;
+        return null;
     }
 
     private string Name0()
