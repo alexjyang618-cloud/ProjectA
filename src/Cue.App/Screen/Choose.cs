@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Cue.Core;
 
 namespace Cue.App.Screen;
@@ -8,7 +9,7 @@ namespace Cue.App.Screen;
 /// Turns everything UI Automation found into the short numbered list Claude sees: what a person would notice first, in
 /// reading order, without repeats. No Windows calls in here.
 /// </summary>
-internal static class Choose
+internal static partial class Choose
 {
     public const int Most = 220, LabelMax = 100, ValueMax = 80;
 
@@ -69,6 +70,8 @@ internal static class Choose
                 // The empty cells of a spreadsheet would fill the list.
                 return n.Values && n.Value.Length == 0 && !n.Focused ? null : "row";
             case Kind.Slider: return "slider";
+            // The number fields of a web page. In other programs a real field sits inside of it.
+            case Kind.Spinner: return n.Editable ? "field" : null;
             case Kind.Image: return n.Name.Length > 0 && (n.Invokes || n.Toggles) ? "image" : null;
             case Kind.HeaderItem: return n.Invokes && n.Name.Length > 0 ? "button" : null;
             case Kind.Group or Kind.Text or Kind.Custom or Kind.Pane:
@@ -96,11 +99,16 @@ internal static class Choose
         return role is "tab" or "listitem" or "row" or "treeitem" or "menuitem" && n.Selects && n.Selected ? true : null;
     }
 
+    /// <summary>With "show password" pressed it is an ordinary text field, but its name still tells.</summary>
+    [GeneratedRegex(@"password|passcode|passphrase|passwort|kennwort|mot de passe|contraseña|\bclave\b|\bsenha\b|wachtwoord|\bpin\b|\bcvv\b|\bcvc\b|security code|card number|seed phrase|recovery (?:phrase|key)|secret key|api key", RegexOptions.IgnoreCase)]
+    private static partial Regex PrivateName();
+
     public static string? ValueOf(Node n, string role)
     {
-        if (n.Password || role == "password") return null;
+        if (n.Password || role == "password" || role is "field" or "textarea" && (PrivateName().IsMatch(n.Name) || PrivateName().IsMatch(n.Help))) return null;
         if (role == "slider") return n.Ranges ? n.Range.ToString("0.##", CultureInfo.InvariantCulture) : null;
-        if (role is not ("field" or "textarea" or "search" or "popup")) return null;
+        // A cell of a spreadsheet is called "B4", and what it holds is its value.
+        if (role is not ("field" or "textarea" or "search" or "popup") && !(role == "row" && !n.Web && n.Values)) return null;
         var value = Clean(n.Value, ValueMax);
         // Some drop-downs repeat their choice as their name.
         return value.Length == 0 || value == Clean(n.Name, ValueMax) ? null : value;
@@ -108,9 +116,12 @@ internal static class Choose
 
     // ---- labels ----------------------------------------------------------------------------------------------------
 
+    /// <summary>What Chrome and Edge add to the name of a tab: "Inbox - Memory usage - 212 MB". It changes all the time, and a name that changes is not found again.</summary>
+    [GeneratedRegex(@" [-–] [^-–]{3,40} [-–] [\d.,\s]+[KMGT]?[Bo]$")] private static partial Regex TabMemory();
+
     public static string Label(Node n, string role)
     {
-        var name = Clean(n.Name, LabelMax);
+        var name = Clean(role == "tab" ? TabMemory().Replace(n.Name, "") : n.Name, LabelMax);
         // Some apps name a row after the program class behind it ("Shop.Models.Order"); the text inside is what shows.
         if (name.Length > 0 && !(n.Inside.Length > 0 && !name.Contains(' ') && name.Count(c => c == '.') >= 2 && role is "listitem" or "row" or "treeitem" && LooksLikeType(name))) return name;
         if (n.Help.Length > 0 && Clean(n.Help, LabelMax) is { Length: > 0 } help) return help;

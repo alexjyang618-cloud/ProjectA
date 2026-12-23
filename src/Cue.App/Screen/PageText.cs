@@ -11,6 +11,7 @@ namespace Cue.App.Screen;
 internal static class PageText
 {
     public const int Most = 12_000, SelectionMost = 12_000;
+    public const string OnlyDrawn = "[This page is drawn as a picture, so its words are missing here. Selected words can be read: after key ctrl+a, read gives all of them.]\n";
     public const string Below = "\n\n[Further down, not on screen now:]\n", Above = "\n\n[Further up, not on screen now:]\n";
 
     /// <summary>The selected text, or null. Never from a password field.</summary>

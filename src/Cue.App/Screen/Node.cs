@@ -57,6 +57,7 @@ internal sealed class Node
         Kind.Edit => !(Values && ReadOnly),
         Kind.Document => Page ? Values && !ReadOnly : !(Values && ReadOnly),
         Kind.ComboBox => Texts && !(Values && ReadOnly),
+        Kind.Spinner => Web && !(Values && ReadOnly),
         // A rich text box on a web page is often a plain box that the page made editable.
         Kind.Group or Kind.Text or Kind.Custom or Kind.Pane => Web && Focusable && Values && !ReadOnly,
         _ => false,

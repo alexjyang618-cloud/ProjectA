@@ -41,6 +41,9 @@ internal static class Wake
 
     public static bool HasWorked(int pid) => Apps.TryGetValue(pid, out var a) && a.Worked;
 
+    /// <summary>Asked again and again, and no page ever came. Waiting for it would make every read of this app slow.</summary>
+    public static bool InVain(int pid) => Apps.TryGetValue(pid, out var a) && !a.Worked && a.Knocks > 8 && Environment.TickCount64 - a.FirstMs > 10_000;
+
     /// <summary>
     /// The page is not there: ask for it. Returns at once when it just did. Blocks for a few milliseconds, so only on a worker.
     /// </summary>
@@ -52,8 +55,8 @@ internal static class Wake
         app.LastMs = now;
         if (app.Knocks++ == 0) app.FirstMs = now;
         foreach (var view in webViews) Knock(view);
-        // Knocked twice, waited, and still nothing.
-        if (app.Knocks < 3 || now - app.FirstMs < 600) return;
+        // Knocked, waited, and still nothing. A page that is still loading needs up to a second after the first knock.
+        if (app.Knocks < 4 || now - app.FirstMs < 1200) return;
         // Telling every app is for apps that need it: not when knocking has worked here before, nor when telling did not help twice.
         if (app.Helped == 0 && (app.Worked || app.Calls >= 2)) return;
         app.Calls++;
@@ -182,7 +185,8 @@ internal sealed class Watch : IDisposable
 
     private void Seen(nint hwnd)
     {
-        if (!AppWindow.Real(hwnd)) return;
+        // The copy that Windows lays over a hung window comes and goes with it. What was there before counts.
+        if (!AppWindow.Real(hwnd) || Behind(hwnd) != hwnd) return;
         Volatile.Write(ref last, hwnd);
         // Not on this thread: a busy browser would hold up the next event.
         _ = Task.Run(async () =>

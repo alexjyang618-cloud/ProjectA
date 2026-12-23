@@ -57,7 +57,7 @@ The log (Settings, This PC) holds what happened and how long it took. It never h
 
 - Speech recognition is English only.
 - Windows does not let Cue control programs that run as administrator.
-- Apps that draw their own content (the page inside Google Docs, for example) show Cue little text. It can take a picture instead, which is slower.
+- Apps that draw their own content (the page inside Google Docs, for example) show Cue little text. It can read what is selected there, or take a picture, which is slower.
 - Cue keeps the speech model in memory: expect about 1 GB while it runs.
 
 ## Build it
