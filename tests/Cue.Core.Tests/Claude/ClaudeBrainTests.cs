@@ -388,6 +388,76 @@ public sealed class ClaudeBrainTests : IDisposable
     }
 
     [Fact]
+    public async Task After_the_check_in_the_welcome_window_the_first_request_does_not_wait()
+    {
+        // Installed while the window was open, then signed in, and only then the first request.
+        world.Installed = false;
+        var b = Brain();
+        b.Warm(Tier.Quick);
+        await Until(() => b.Health.State == BrainState.NotInstalled, "noticed");
+        (world.Installed, world.SignedIn) = (true, false);
+        Assert.Equal(BrainState.SignedOut, (await b.CheckAsync()).State);
+        Assert.Empty(world.Started);
+        world.SignedIn = true;
+        Assert.Equal(BrainState.Ready, (await b.CheckAsync()).State);
+        await Until(() => world.Started.Count == 1, "loaded before anyone asked");
+        await Once(b, "x");
+        Assert.Single(world.Started);
+    }
+
+    [Fact]
+    public async Task A_process_from_before_the_sign_in_never_gets_a_request()
+    {
+        world.SignedIn = false;
+        var b = Brain();
+        b.Warm(Tier.Quick);
+        await Until(() => b.Health.State == BrainState.SignedOut && world.Started.Count == 1, "noticed");
+        await Task.Delay(100);
+        world.SignedIn = true;
+        await b.CheckAsync();
+        await Once(b, "x");
+        Assert.Equal(0, world.Started.First().Turns);
+        await Until(() => world.Started.First().HasExited && world.Alive == 1, "the old one ended");
+    }
+
+    [Fact]
+    public async Task Check_again_tries_a_program_that_would_not_start()
+    {
+        world.DieAtStart = "error: unknown option '--effort'";
+        var b = Brain();
+        b.Warm(Tier.Quick);
+        await Until(() => b.Health.State == BrainState.Broken, "broken");
+        // The owner did what the sentence said.
+        world.DieAtStart = null;
+        await b.CheckAsync();
+        await Until(() => b.Health.State == BrainState.Ready, "ready again without a request");
+    }
+
+    [Fact]
+    public async Task Trouble_that_is_over_goes_away_without_a_request()
+    {
+        var b = Brain(new() { Tick = TimeSpan.FromMilliseconds(40), QuickIdle = TimeSpan.FromMilliseconds(100) });
+        await Once(b, "warm");
+        Network.Pretend = () => false;
+        world.Turns.Enqueue(async f => { await f.Send("""{"type":"system","subtype":"api_retry","attempt":1,"error_status":null,"error":"unknown"}"""); await f.Hang(); });
+        await Assert.ThrowsAsync<BrainException>(() => Once(b, "x"));
+        await Until(() => world.Alive == 0, "all gone cold");
+        await Task.Delay(120);
+        Assert.Equal(BrainState.Offline, b.Health.State);
+        Network.Pretend = () => true;
+        await Until(() => b.Health.State == BrainState.Ready, "back online");
+    }
+
+    [Fact]
+    public async Task One_request_that_took_too_long_is_no_trouble_of_Claude()
+    {
+        var b = Brain(new() { Limits = (_, _) => Fast with { Whole = TimeSpan.FromMilliseconds(400) } });
+        world.Turns.Enqueue(f => f.Say(string.Concat(Enumerable.Repeat("say \"on\"\n", 5000)), pieceMs: 20));
+        await Assert.ThrowsAsync<BrainException>(() => Once(b, "x"));
+        Assert.Equal(BrainState.Ready, b.Health.State);
+    }
+
+    [Fact]
     public async Task The_plan_limit_is_told_with_its_time_and_costs_no_second_try()
     {
         var b = Brain();
@@ -509,6 +579,22 @@ public sealed class ClaudeBrainTests : IDisposable
         await Until(() => world.Started.Count == 3 && world.Alive == 1, "the new prompt is loaded");
         Assert.Contains("Spotify", File.ReadAllText(world.Started.Last().Spec.PromptFile));
         Assert.False(File.ReadAllBytes(world.Started.Last().Spec.PromptFile).AsSpan().StartsWith(Encoding.UTF8.Preamble));
+    }
+
+    [Fact]
+    public async Task A_prompt_that_changes_while_the_first_process_loads_is_there_for_the_first_request()
+    {
+        // The first start of all: the list of installed apps is ready a second later, and Claude Code needs three to load.
+        world.LoadMs = 300;
+        var b = Brain();
+        b.Warm(Tier.Quick);
+        await Until(() => world.Started.Count == 1, "started");
+        prompt = "You control a PC with Spotify.";
+        b.Warm(Tier.Quick);
+        await Until(() => world.Started.Count == 2 && world.Alive == 1, "the new prompt is loaded");
+        await Once(b, "open spotify");
+        Assert.Contains("Spotify", File.ReadAllText(world.Started.Single(f => f.Turns == 1).Spec.PromptFile));
+        Assert.Equal(2, world.Started.Count);
     }
 
     [Fact]
