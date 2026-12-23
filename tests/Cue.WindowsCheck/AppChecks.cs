@@ -4,6 +4,7 @@ using System.Windows.Threading;
 using Cue.App.Input;
 using Cue.App.Pc;
 using Cue.App.Screen;
+using Cue.App.Start;
 using Cue.App.Ui;
 using Cue.Core;
 using Cue.Core.Language;
@@ -61,6 +62,29 @@ public static class AppChecks
             if (!cue.HasExited) cue.Kill(true);
             try { Directory.Delete(data, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
+    }
+
+    /// <summary>A Cue that was unzipped into Downloads finds a home: copied whole, replaced whole, and in the Start menu.</summary>
+    public static Task<(bool Ok, string Note)> FindsAHome(string outDir)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "cue-check-" + Guid.NewGuid().ToString("N"));
+        string from = Path.Combine(root, "unzipped"), to = Path.Combine(root, "Programs", "Cue"), link = Path.Combine(root, "Cue.lnk");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(from, "runtimes"));
+            File.WriteAllText(Path.Combine(from, "Cue.exe"), "one"); File.WriteAllText(Path.Combine(from, "runtimes", "a.dll"), "a");
+            Place.Copy(from, to);
+            File.WriteAllText(Path.Combine(from, "Cue.exe"), "two"); File.Delete(Path.Combine(from, "runtimes", "a.dll"));
+            Place.Copy(from, to);
+            var exe = Path.Combine(to, "Cue.exe");
+            var whole = File.ReadAllText(exe) == "two" && !File.Exists(Path.Combine(to, "runtimes", "a.dll")) && !Directory.Exists(to + ".old") && !Directory.Exists(to + ".new");
+            Place.Link(link, exe);
+            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+            string target = shell.CreateShortcut(link).TargetPath;
+            var passing = Place.Passing(from) && Place.Passing(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Cue-win-x64")) && !Place.Passing(@"C:\Users\sam\Apps\Cue") && !Place.Passing(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads2"));
+            return Task.FromResult((whole && passing && Path.GetFileName(target) == "Cue.exe", $"copied and replaced: {whole}; passing places known: {passing}; the shortcut points to {Path.GetFileName(target)}"));
+        }
+        finally { try { Directory.Delete(root, true); } catch (IOException) { } }
     }
 
     /// <summary>"Open Notepad and write ...": two turns with the screen in between, and the text is really there.</summary>
