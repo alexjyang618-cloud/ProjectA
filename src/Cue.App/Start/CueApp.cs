@@ -50,7 +50,7 @@ internal sealed class CueApp : IDisposable
 
     public event Action? Quit;
 
-    public CueApp(Dispatcher ui, DataFolders folders, LogFile log, bool quiet)
+    public CueApp(Dispatcher ui, DataFolders folders, LogFile log, bool quiet, Pretend? pretend = null)
     {
         (this.ui, this.folders) = (ui, folders);
         home = new SettingsHome(folders.Roaming);
@@ -66,12 +66,13 @@ internal sealed class CueApp : IDisposable
         ledger = new UsageLedger(folders, clock);
         shell = new Shell(Now, folders);
         var prompt = new Prompt();
-        brain = new ClaudeBrain(Now, folders, () => prompt.System(home.Now, shell.Apps), ledger);
+        string Rules() => prompt.System(home.Now, shell.Apps);
+        brain = pretend?.Brain(Now, folders, Rules, ledger) ?? new ClaudeBrain(Now, folders, Rules, ledger);
         eyes = new Eyes(home.Now);
         models = new SpeechModels(folders);
         others = new OtherSound(folders.Local, () => home.Now.QuietOthers);
         scenes = new SceneStore(folders);
-        ears = new Ears(Now, models, others) { Apps = () => shell.Apps, Scenes = () => scenes.Names };
+        ears = new Ears(Now, models, others, pretend?.Mic) { Apps = () => shell.Apps, Scenes = () => scenes.Names };
         mouth = new Mouth(Now, models, others);
         host = new SceneHost(folders);
         director = new SceneDirector(scenes, host, new Backstage(this), clock, Now, BriefAsync);
@@ -114,6 +115,14 @@ internal sealed class CueApp : IDisposable
         if (home.Now.SpeechWanted && !(models.Installed && models.VoiceInstalled)) model.SetUpSpeech();
         Log.Info("start", "all parts are up");
     }
+
+    // For the checks, which look at the same parts the owner uses.
+    internal Conductor Conductor => conductor;
+    internal Stage Stage => stage;
+    internal Eyes Eyes => eyes;
+    internal Shell Shell => shell;
+    internal Ears Ears => ears;
+    internal SceneStore Scenes => scenes;
 
     public static string Version { get; } = typeof(CueApp).Assembly.GetName().Version?.ToString(3) ?? "";
 
@@ -200,7 +209,7 @@ internal sealed class CueApp : IDisposable
         });
     }
 
-    private void Pause(bool on)
+    internal void Pause(bool on)
     {
         paused = on;
         if (on) conductor.Cancel();
@@ -321,3 +330,6 @@ internal sealed class CueApp : IDisposable
         public void Toast(string title, string text) => cue.stage.Toast(title, text);
     }
 }
+
+/// <summary>What the checks put in the place of the world outside: Claude's program and the microphone. Everything else is always the real thing.</summary>
+internal sealed record Pretend(Func<Func<Settings>, DataFolders, Func<string>, UsageLedger, ClaudeBrain> Brain, IMic Mic);

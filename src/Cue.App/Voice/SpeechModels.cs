@@ -246,7 +246,8 @@ public sealed class SpeechModels : IDisposable
         {
             var start = before;
             await FetchFile(f.Urls, Path.Combine(part, f.Name), f.Size, f.Sha256, got =>
-                Report(m, ModelStage.Downloading, (double)(start + got) / m.Size, start + got, $"Downloading {ModelFiles.Progress(start + got, m.Size)}"), ct);
+                Report(m, ModelStage.Downloading, (double)(start + got) / m.Size, start + got, $"Downloading {ModelFiles.Progress(start + got, m.Size)}"), ct,
+                elsewhere: m.Archive is not null && start == 0);
             before += f.Size;
         }
     }
@@ -255,7 +256,8 @@ public sealed class SpeechModels : IDisposable
     /// One file to 'path'. Works in path + ".part" and goes on from its end. The hash is made on the way, so nothing is read
     /// twice. Tries again on a bad connection for as long as it makes progress.
     /// </summary>
-    private async Task FetchFile(IReadOnlyList<string> urls, string path, long size, string sha, Action<long> report, CancellationToken ct)
+    /// <param name="elsewhere">There is a second source. Then a server that keeps silent, 30 seconds each time it is asked, is given up sooner.</param>
+    private async Task FetchFile(IReadOnlyList<string> urls, string path, long size, string sha, Action<long> report, CancellationToken ct, bool elsewhere = false)
     {
         if (new FileInfo(path) is { Exists: true } there)
         {
@@ -264,6 +266,7 @@ public sealed class SpeechModels : IDisposable
         }
         var temp = path + ".part";
         var failures = 0;
+        var clock = Stopwatch.StartNew();
         while (true)
         {
             var url = urls[failures % urls.Count];
@@ -280,7 +283,7 @@ public sealed class SpeechModels : IDisposable
                 if (DiskProblem(e)) throw;      // asking the server again does not help
                 failures = Length(temp) > had + 1_000_000 ? 1 : failures + 1;
                 Log.Info("models", $"download interrupted ({e.GetType().Name}), try {failures}");
-                if (failures >= 6 || e is HttpRequestException { StatusCode: HttpStatusCode.NotFound or HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized or HttpStatusCode.Gone } && failures >= urls.Count)
+                if (failures >= 6 || elsewhere && Length(temp) == 0 && clock.Elapsed.TotalSeconds > 40 || e is HttpRequestException { StatusCode: HttpStatusCode.NotFound or HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized or HttpStatusCode.Gone } && failures >= urls.Count)
                     throw e is InvalidDataException ? e : new HttpRequestException("download failed", e);
                 await Task.Delay(TimeSpan.FromSeconds(ModelFiles.Wait(failures)), ct);
             }

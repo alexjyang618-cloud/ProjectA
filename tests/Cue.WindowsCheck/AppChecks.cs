@@ -1,15 +1,7 @@
 using System.Diagnostics;
-using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
-using System.Windows.Threading;
-using Cue.App.Input;
-using Cue.App.Pc;
-using Cue.App.Screen;
 using Cue.App.Start;
-using Cue.App.Ui;
 using Cue.Core;
-using Cue.Core.Language;
-using Cue.Core.Session;
 
 namespace Cue.WindowsCheck;
 
@@ -98,7 +90,7 @@ public static class AppChecks
     /// <summary>"Open Notepad and write ...": two turns with the screen in between, and the text is really there.</summary>
     public static async Task<(bool Ok, string Note)> WritesInNotepad(string outDir)
     {
-        await using var rig = new Rig(outDir, turn => turn == 1 ? ["open \"Notepad\"", "look"] : ["write", "Dear Ana,", "the lamps are on. Is 5 o'clock fine?", "end write", "say \"It is written.\"", "done"]);
+        await using var rig = await Rig.StartAsync((turn, _) => turn == 1 ? ["open \"Notepad\"", "look"] : ["write", "Dear Ana,", "the lamps are on. Is 5 o'clock fine?", "end write", "say \"It is written.\"", "done"]);
         var clock = Stopwatch.StartNew();
         await rig.Conductor.SubmitAsync("put a line about the lamps into a new note").WaitAsync(TimeSpan.FromSeconds(40));
         var took = clock.ElapsedMilliseconds;
@@ -106,7 +98,7 @@ public static class AppChecks
         Program.Shoot(Path.Combine(outDir, "app-notepad.png"));
         var seen = await rig.Eyes.LookAsync(true, default);
         var has = (seen.Text ?? "").Contains("the lamps are on. Is 5 o'clock fine?") && (seen.Text ?? "").Contains("Dear Ana,");
-        return (has && rig.Voice.Contains("It is written."), $"{took} ms; front: {seen.App}; {(has ? "the text is there" : "text read back: " + (seen.Text ?? "none"))}; {rig.Turns} turns; said: {string.Join(" / ", rig.Voice)}\n{rig.LastPrompt}");
+        return (has && rig.Said.Contains("It is written."), $"{took} ms; front: {seen.App}; {(has ? "the text is there" : "text read back: " + (seen.Text ?? "none"))}; {rig.Turns} turns; said: {string.Join(" / ", rig.Said)}{rig.Errors}\n{rig.LastPrompt}");
     }
 
     /// <summary>
@@ -116,20 +108,18 @@ public static class AppChecks
     public static async Task<(bool Ok, string Note)> ChangesAWordAndCopiesAnAnswer(string outDir)
     {
         const string letter = "Dear Professor Lane,\\nI would like to ask for an extension until {0}, because the library was closed for two weeks.";
-        Rig? rig = null;
         var area = "1";
-        string Letter(string day)
+        string Letter(string day, string prompt)
         {
-            if (Regex.Match(rig!.LastPrompt, @"(?m)^(\d+) textarea") is { Success: true } m) area = m.Groups[1].Value;
+            if (Regex.Match(prompt, @"(?m)^(\d+) textarea") is { Success: true } m) area = m.Groups[1].Value;
             return $"type {area} \"{string.Format(System.Globalization.CultureInfo.InvariantCulture, letter, day)}\"";
         }
         var told = new List<string>();
-        rig = new Rig(outDir, turn =>
+        await using var rig = await Rig.StartAsync((turn, prompt) =>
         {
-            if (Regex.Match(rig!.LastPrompt, "(?m)^what happened: (.*)$") is { Success: true } m) told.Add($"{turn}: {m.Groups[1].Value}");
-            return turn switch { 1 => ["open \"Notepad\""], 2 => [Letter("Friday"), "done"], 3 or 4 => [Letter("Monday"), "done"], _ => ["say \"It asks for more time.\"", "done"] };
+            if (Regex.Match(prompt, "(?m)^what happened: (.*)$") is { Success: true } m) told.Add($"{turn}: {m.Groups[1].Value}");
+            return turn switch { 1 => ["open \"Notepad\""], 2 => [Letter("Friday", prompt), "done"], 3 or 4 => [Letter("Monday", prompt), "done"], _ => ["say \"It asks for more time.\"", "done"] };
         });
-        await using var end = rig;
         var limit = TimeSpan.FromSeconds(40);
         var clock = Stopwatch.StartNew();
         await rig.Conductor.SubmitAsync("write the letter to professor lane").WaitAsync(limit);
@@ -155,7 +145,7 @@ public static class AppChecks
         File.WriteAllText(file, "keep me");
         try
         {
-            await using var rig = new Rig(outDir, _ => [$"run \"Remove-Item '{file}'\"", "done"]);
+            await using var rig = await Rig.StartAsync((_, _) => [$"run \"Remove-Item '{file}'\"", "done"]);
             var work = rig.Conductor.SubmitAsync("remove the temporary note");
             var clock = Stopwatch.StartNew();
             while (!rig.Stage.Asking && clock.Elapsed.TotalSeconds < 15 && !work.IsCompleted) await Task.Delay(30);
@@ -173,123 +163,13 @@ public static class AppChecks
     /// <summary>A plain command needs no Claude and is quick.</summary>
     public static async Task<(bool Ok, string Note)> PlainCommand(string outDir)
     {
-        await using var rig = new Rig(outDir, _ => ["say \"Claude was asked.\"", "done"]);
-        // The very first start of all has to find the installed apps; every later one has the list on disk.
+        await using var rig = await Rig.StartAsync((_, _) => ["say \"Claude was asked.\"", "done"]);
         var clock = Stopwatch.StartNew();
-        while (rig.Apps.Count == 0 && clock.Elapsed.TotalSeconds < 15) await Task.Delay(50);
-        clock.Restart();
         await rig.Conductor.SubmitAsync("open calculator").WaitAsync(TimeSpan.FromSeconds(30));
         var took = clock.ElapsedMilliseconds;
         await Task.Delay(1500);
         var seen = await rig.Eyes.LookAsync(false, default);
         Program.Shoot(Path.Combine(outDir, "app-calculator.png"));
         return (rig.Turns == 0 && (seen.App + seen.Title).Contains("Calc", StringComparison.OrdinalIgnoreCase), $"{took} ms; {rig.Turns} turns; front: {seen.App}, {seen.Title}");
-    }
-
-    /// <summary>Everything real except the keys, the microphone, the voice and Claude.</summary>
-    private sealed class Rig : IAsyncDisposable, IBrain, IVoiceOut
-    {
-        private readonly Func<int, string[]> answers;
-        private readonly HashSet<int> before = [.. Process.GetProcesses().Select(p => p.Id)];
-        private readonly string folder = Path.Combine(Path.GetTempPath(), "cue-check-" + Guid.NewGuid().ToString("N"));
-        private readonly Shell shell;
-        private int turns;
-
-        public IReadOnlyList<string> Apps => shell.Apps;
-        public Shell Shell => shell;
-        public Eyes Eyes { get; }
-        public Stage Stage { get; }
-        public Conductor Conductor { get; }
-        public List<string> Voice { get; } = [];
-        public string LastPrompt { get; private set; } = "";
-        public int Turns => Volatile.Read(ref turns);
-
-        public Rig(string outDir, Func<int, string[]> answers)
-        {
-            this.answers = answers;
-            Cue.App.Ui.Stage.HideFromCapture = false;
-            var settings = new Settings { Onboarded = true };
-            var folders = new DataFolders(Path.Combine(folder, "roaming"), Path.Combine(folder, "local"));
-            Eyes = new Eyes(settings);
-            shell = new Shell(() => settings, folders);
-            Stage = new Stage(UiThread.Value, () => settings);
-            Conductor = new Conductor(new NoKeys(), new NoEars(), Eyes, new Hands(Eyes), shell, this, new Prompt(), new StepReader(), new Safety(), new Quick(), null, this, Stage, Stage,
-                new SystemClock(), () => settings, folders);
-        }
-
-        private static readonly Lazy<Dispatcher> UiThread = new(() =>
-        {
-            Dispatcher? made = null;
-            using var ready = new ManualResetEventSlim();
-            var t = new Thread(() =>
-            {
-                made = Dispatcher.CurrentDispatcher;
-                SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(made));
-                ready.Set();
-                Dispatcher.Run();
-            }) { IsBackground = true, Name = "app checks ui" };
-            t.SetApartmentState(ApartmentState.STA);
-            t.Start(); ready.Wait();
-            return made!;
-        });
-
-        public async ValueTask DisposeAsync()
-        {
-            Conductor.Dispose(); Stage.Dispose(); shell.Dispose(); Eyes.Dispose();
-            foreach (var p in Process.GetProcesses().Where(p => !before.Contains(p.Id) && p.ProcessName is "notepad" or "Notepad" or "CalculatorApp" or "calc" or "win32calc")) try { p.Kill(); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-            await Task.Delay(300);
-            try { Directory.Delete(folder, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        }
-
-        void IVoiceOut.Say(string text) { lock (Voice) Voice.Add(text); }
-        void IVoiceOut.Stop() { }
-
-        IBrainTalk IBrain.Begin(Tier tier) => new Talk(this, tier);
-        void IBrain.Warm(Tier tier) { }
-        BrainHealth IBrain.Health => new(BrainState.Ready);
-        event Action<BrainHealth>? IBrain.HealthChanged { add { } remove { } }
-        event Action<TurnUsage>? IBrain.Used { add { } remove { } }
-
-        private sealed class Talk(Rig rig, Tier tier) : IBrainTalk
-        {
-            public Tier Tier => tier;
-            public TurnUsage? LastUsage => null;
-            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-            public async IAsyncEnumerable<string> SendAsync(BrainTurn turn, [EnumeratorCancellation] CancellationToken ct)
-            {
-                rig.LastPrompt = turn.Text;
-                foreach (var line in rig.answers(Interlocked.Increment(ref rig.turns))) { await Task.Delay(40, ct); yield return line; }
-            }
-        }
-
-        private sealed class Quick : ITierPolicy
-        {
-            public Tier Start(string request, ScreenState screen) => Tier.Quick;
-            public Tier? Escalate(Tier from) => null;
-        }
-
-        private sealed class NoKeys : IKeys
-        {
-            public event Action? TalkDown { add { } remove { } }
-            public event Action? TalkUp { add { } remove { } }
-            public event Action? TalkTapped { add { } remove { } }
-            public event Action? TalkAborted { add { } remove { } }
-            public event Action? TypeBox { add { } remove { } }
-            public event Action? Escape { add { } remove { } }
-            public event Action? TookOver { add { } remove { } }
-            public bool Acting { get; set; }
-        }
-
-        private sealed class NoEars : IEars
-        {
-            public bool Ready => false;
-            public string? Problem => null;
-            public void Start(bool handsFree) { }
-            public Task<string> StopAsync() => Task.FromResult("");
-            public void Cancel() { }
-            public event Action<string>? Partial { add { } remove { } }
-            public event Action<double>? Level { add { } remove { } }
-            public event Action<string>? Finished { add { } remove { } }
-        }
     }
 }

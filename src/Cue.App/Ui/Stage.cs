@@ -95,6 +95,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
 
     public void Render(Show show)
     {
+        Wanted?.Invoke(show);
         if (Interlocked.Exchange(ref newest, show) is null) Post("render", () => { if (Interlocked.Exchange(ref newest, null) is { } s) Take(s); });
     }
 
@@ -106,6 +107,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
 
     public void Title(TitleCard card) => Post("title", () =>
     {
+        Wanted?.Invoke(card);
         title.Open(card, Area.OfFront(), Calm);
         if (window.IsVisible) window.Appear(window.Where ?? Area.OfFront());     // the stage stays above the dark
         Wake();
@@ -113,6 +115,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
 
     public void Toast(string title, string text) => Post("toast", () =>
     {
+        Wanted?.Invoke((title, text));
         if (toasts.Count >= 5) toasts.Dequeue();
         toasts.Enqueue((title, text));
         if (noteLeft <= 0) NextToast();
@@ -134,6 +137,8 @@ public sealed class Stage : IStage, IAsker, IDisposable
     internal StageView View => window.View;
     internal nint Handle => window.Handle;
     internal bool Asking => question is not null;
+    /// <summary>For the checks: each <see cref="Show"/>, <see cref="TitleCard"/> and toast as it comes, on whatever thread it comes.</summary>
+    internal event Action<object>? Wanted;
 
     /// <summary>True while anything but a toast is on the stage.</summary>
     public bool Visible { get; private set; }

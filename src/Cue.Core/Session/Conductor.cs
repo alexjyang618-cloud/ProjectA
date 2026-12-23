@@ -121,6 +121,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
 
     /// <summary>A request is running. From any thread.</summary>
     public bool Busy => Volatile.Read(ref active) is not null;
+    /// <summary>The owner is talking, so the stage belongs to their words. From any thread.</summary>
+    public bool Listening => Volatile.Read(ref listen) is not null;
 
     /// <summary>The type key was pressed and the screen behind it is being read: show the typing box now. Raised on the thread the key came on.</summary>
     public event Action? TypeBoxWanted;

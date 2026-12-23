@@ -50,6 +50,10 @@ jobs:
           }
           Set-ItemProperty "HKLM:\SOFTWARE\Policies\Microsoft\Edge" HideFirstRunExperience 1 -Type DWord
           Set-ItemProperty "HKLM:\SOFTWARE\Policies\Google\Chrome" DefaultBrowserSettingEnabled 0 -Type DWord
+          # Now and then the image comes up with a message about its paging file, which then is the front window.
+          Stop-Process -Name SystemPropertiesPerformance -ErrorAction SilentlyContinue
+          # The models from the step before. Without this they were downloaded again each time, which took up to nine minutes.
+          $env:CUE_CHECK_MODELS = "$env:LOCALAPPDATA\Cue"
           # The runner's own console sits on the desktop and would be the front window.
           (New-Object -ComObject Shell.Application).MinimizeAll()
           dotnet run --project tests/Cue.WindowsCheck -c Release -r win-x64 --no-self-contained -- --out out/check

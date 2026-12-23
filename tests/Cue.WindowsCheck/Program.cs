@@ -53,7 +53,7 @@ internal static class Program
             try
             {
                 Task<(bool, string)> Call() => (Task<(bool, string)>)m.Invoke(null, [outDir])!;
-                var limit = TimeSpan.FromSeconds(name.StartsWith("Voice", StringComparison.Ordinal) ? 600 : 120);
+                var limit = TimeSpan.FromSeconds(m.GetCustomAttribute<LimitAttribute>()?.Seconds ?? (name.StartsWith("Voice", StringComparison.Ordinal) ? 600 : 120));
                 var work = m.DeclaringType.Name == "UiChecks" ? ui!.InvokeAsync(Call).Task.Unwrap() : Task.Run(Call);
                 (ok, note) = work.WaitAsync(limit).GetAwaiter().GetResult();
             }

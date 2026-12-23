@@ -34,6 +34,20 @@ public class ConductorTests
         await rig.Until(() => rig.Stage.Now.Mode == Mode.Hidden, "the answer to go away", 50);
     }
 
+    /// <summary>The overlay takes an answer away after a few seconds, and going dark stops the request. A long card needs longer than that.</summary>
+    [Fact]
+    public async Task An_answer_has_no_time_limit_while_its_card_is_being_written()
+    {
+        using var rig = new Rig();
+        var writing = new TaskCompletionSource();
+        rig.Brain.Then(new Step.Say("It moves heat."), writing.Task, new Step.Card("**How it works**"), new Step.Done());
+        rig.Speak("explain how a heat pump works");
+        await rig.Until(() => rig.Stage.Now is { Mode: Mode.Answer, Line: "It moves heat." });
+        Assert.True(rig.Stage.Now.More);
+        writing.SetResult();
+        await rig.Until(() => !rig.Conductor.Busy && rig.Stage.Now is { Mode: Mode.Answer, Card.Length: > 0, More: false });
+    }
+
     [Fact]
     public async Task A_tap_listens_until_silence()
     {

@@ -84,6 +84,6 @@ public sealed record DataFolders(string Roaming, string Local)
     public static DataFolders Default { get; } = new(
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Cue"),
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cue"));
-    public string Models => Path.Combine(Local, "models");
+    public string Models { get; init; } = Path.Combine(Local, "models");
     public string Logs => Path.Combine(Local, "logs");
 }

@@ -13,6 +13,16 @@ namespace Cue.App.Voice;
 /// <summary>A microphone as the settings window lists it. The Id goes into Settings.Microphone; null there follows Windows.</summary>
 public sealed record MicDevice(string Id, string Name, bool IsDefault);
 
+/// <summary>What <see cref="Ears"/> needs of a microphone. The checks have one that plays a recording.</summary>
+internal interface IMic : IDisposable
+{
+    string? Problem { get; }
+    event Action? Changed;
+    void Start(Action<ReadOnlySpan<float>> hear, Action<string> failed);
+    void Stop();
+    void Refresh();
+}
+
 /// <summary>
 /// The microphone through WASAPI, shared with other programs, on one thread that does nothing else. Sound comes in the
 /// device's own format and leaves as 16 kHz mono. A device that disappears or changes in the middle of a take is replaced
@@ -24,7 +34,7 @@ public sealed record MicDevice(string Id, string Name, bool IsDefault);
 /// recording. Never a Bluetooth headset, which would lose its good sound for music, and never when Windows lists the
 /// prepared device as in use, which would keep the microphone sign lit.
 /// </remarks>
-internal sealed class Mic : IDisposable
+internal sealed class Mic : IMic
 {
     private const int SlowMs = 60;
 
