@@ -1,3 +1,4 @@
+// Adapted from OsmoDive (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
 using System.Globalization;
 using System.Text.RegularExpressions;
 
