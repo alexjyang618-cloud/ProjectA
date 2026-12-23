@@ -58,6 +58,8 @@ public sealed class Tray : IDisposable
         pause = Item("Pause", () => Pause?.Invoke(!state.Paused));
         menu.Items.AddRange([problem, talk, type, scenes, new Forms.ToolStripSeparator(), usage, pause, Item("Settings", () => OpenSettings?.Invoke()), new Forms.ToolStripSeparator(), Item("Quit Cue", () => Quit?.Invoke())]);
         menu.Opening += (_, _) => Dress();
+        menu.Opened += Round;
+        scenes.DropDown.Opened += Round;
         icon = new() { Text = "Cue", ContextMenuStrip = menu };
         icon.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) Safely(() => Type?.Invoke()); };
         SystemEvents.UserPreferenceChanged += OnPreference;
@@ -95,17 +97,32 @@ public sealed class Tray : IDisposable
 
     private static string Short(string s, int most) => s.Length <= most ? s : s[..(most - 3)].TrimEnd() + "...";
 
+    /// <summary>The menu in the colours that are in force now: light, dark, or Windows' own in high contrast.</summary>
     private void Dress()
     {
-        var plain = SystemParameters.HighContrast;
+        var now = Theme.Now;
         menu.RenderMode = Forms.ToolStripRenderMode.System;
-        if (!plain) menu.Renderer = new Painter();
+        var painter = now.HighContrast ? null : new Painter(now);
+        if (painter is not null) menu.Renderer = painter;
         foreach (var strip in new Forms.ToolStrip[] { menu, scenes.DropDown })
         {
-            strip.BackColor = plain ? System.Drawing.SystemColors.Menu : Painter.Ground;
-            strip.ForeColor = plain ? System.Drawing.SystemColors.MenuText : Painter.Ink;
+            strip.BackColor = painter?.Ground ?? System.Drawing.SystemColors.Menu;
+            strip.ForeColor = painter?.Ink ?? System.Drawing.SystemColors.MenuText;
             strip.Font = menu.Font;
         }
+    }
+
+    /// <summary>Windows 11 rounds the corners of its own menus, and draws the line around them. Windows 10 does neither.</summary>
+    private static bool Rounds { get; } = Environment.OSVersion.Version.Build >= 22000;
+
+    private static void Round(object? sender, EventArgs e)
+    {
+        const int corners = 33, border = 34, small = 3, usual = -1;
+        if (!Rounds || sender is not Forms.ToolStripDropDown { IsHandleCreated: true } strip) return;
+        int shape = small, line = usual;
+        if (Theme.Now is { HighContrast: false } now) { var c = now.Line.Color; line = c.B << 16 | c.G << 8 | c.R; }
+        UiNative.DwmSetWindowAttribute(strip.Handle, corners, ref shape, sizeof(int));
+        UiNative.DwmSetWindowAttribute(strip.Handle, border, ref line, sizeof(int));
     }
 
     // ---- the icon ----
@@ -133,34 +150,51 @@ public sealed class Tray : IDisposable
         image = mine;
     }
 
-    /// <summary>The stage in small: its round shoulders and three lamps at the foot. Paused: all of it turned down. Trouble: a red lamp at the corner.</summary>
+    /// <summary>
+    /// The dots of the orb for each size Windows may ask for, in whole pixels, so every edge is sharp: how far they are apart,
+    /// across and down, and how wide each one is, row by row. The app's own icon has the same (Assets/make_icon.py).
+    /// </summary>
+    private static (int Across, int Down, string[] Rows) Dots(int size) => size switch
+    {
+        < 20 => (4, 4, ["22", "222", "22"]),
+        < 24 => (4, 4, ["222", "2222", "222"]),
+        < 32 => (4, 4, ["222", "2222", "22222", "2222", "222"]),
+        < 40 => (6, 5, ["222", "2442", "24442", "2442", "222"]),
+        < 48 => (8, 7, ["222", "2442", "24642", "2442", "222"]),
+        _ => (8, 7, ["444", "4664", "46664", "4664", "444"]),
+    };
+
+    /// <summary>The orb in small: a disc in the ink of the taskbar, and its dots are holes. Paused: turned down. Trouble: a red dot at the corner.</summary>
     internal static BitmapSource Draw(int size, bool lightTaskbar, bool paused, bool trouble)
     {
-        var ink = lightTaskbar ? MediaColor.FromRgb(0x1B, 0x1D, 0x22) : Colors.White;
-        var lamp = Solid(paused ? MediaColor.FromArgb(150, ink.R, ink.G, ink.B) : lightTaskbar ? MediaColor.FromRgb(0xB4, 0x52, 0x09) : MediaColor.FromRgb(0xFF, 0xBE, 0x86));
+        var ink = lightTaskbar ? Palette.Light.Ink.Color : Colors.White;
+        if (paused) ink.A = 110;
+        double middle = size / 2.0;
+        Geometry orb = new EllipseGeometry(new(middle, middle), middle, middle);
+        var holes = new GeometryGroup();
+        var (across, down, rows) = Dots(size);
+        for (var y = 0; y < rows.Length; y++)
+            for (var x = 0; x < rows[y].Length; x++)
+            {
+                var wide = rows[y][x] - '0';
+                var spot = new Rect((int)middle + (2 * x - rows[y].Length + 1) * across / 2 - wide / 2, (int)middle + (2 * y - rows.Length + 1) * down / 2 - wide / 2, wide, wide);
+                holes.Children.Add(wide > 2 ? new EllipseGeometry(spot) : new RectangleGeometry(spot));      // two pixels are a square, or they would be a smudge
+            }
+        orb = Geometry.Combine(orb, holes, GeometryCombineMode.Exclude, null);
+        // The red dot has a little room around it, so it does not melt into the disc.
+        var at = new System.Windows.Point(size * 0.80, size * 0.20);
+        if (trouble) orb = Geometry.Combine(orb, new EllipseGeometry(at, size * 0.285, size * 0.285), GeometryCombineMode.Exclude, null);
         var picture = new DrawingVisual();
         using (var dc = picture.RenderOpen())
         {
-            // Laid out in whole pixels of the size Windows asks for (20 and 24 on most laptops), so every edge is sharp.
-            int edge = size < 24 ? 1 : (size + 8) / 24, line = (int)Math.Round(size / 11.0), inner = size - 2 * (edge + line);
-            int dot = 2 * Math.Max(1, size / 12), gap = Math.Max(1, (inner - 3 * dot) / 4), first = (size - 3 * dot - 2 * gap) / 2;
-            double near = edge + line / 2.0, far = size - near, foot = size - edge, round = size * 0.31;
-            Geometry arch = Geometry.Parse(FormattableString.Invariant($"M{near},{foot} L{near},{near + round} A{round},{round} 0 0 1 {near + round},{near} L{far - round},{near} A{round},{round} 0 0 1 {far},{near + round} L{far},{foot}"));
-            arch = arch.GetWidenedPathGeometry(new(System.Windows.Media.Brushes.Black, line) { LineJoin = PenLineJoin.Round });
-            // The red lamp gets a little room around it, so it does not melt into the arch.
-            var at = new System.Windows.Point(size * 0.79, size * 0.21);
-            if (trouble) arch = Geometry.Combine(arch, new EllipseGeometry(at, size * 0.275, size * 0.275), GeometryCombineMode.Exclude, null);
-            dc.DrawGeometry(Solid(paused ? MediaColor.FromArgb(150, ink.R, ink.G, ink.B) : ink), null, arch);
-            for (var i = 0; i < 3; i++) dc.DrawRoundedRectangle(lamp, null, new(first + i * (dot + gap), foot - dot, dot, dot), dot > 2 ? dot / 2.0 : 0, dot > 2 ? dot / 2.0 : 0);
-            if (trouble) dc.DrawEllipse(Solid(lightTaskbar ? MediaColor.FromRgb(0xC4, 0x2B, 0x1C) : MediaColor.FromRgb(0xFF, 0x7A, 0x68)), null, at, size * 0.19, size * 0.19);
+            dc.DrawGeometry(Palette.Solid(ink), null, orb);
+            if (trouble) dc.DrawEllipse((lightTaskbar ? Palette.Light : Palette.Night).Trouble, null, at, size * 0.20, size * 0.20);
         }
         var bitmap = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(picture);
         var plain = new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
         plain.Freeze();
         return plain;
-
-        static SolidColorBrush Solid(MediaColor c) => Palette.Solid(c);
     }
 
     /// <summary>One picture as the bytes of an .ico file: a head, a bitmap head of double height, the pixels from the bottom up and an empty mask.</summary>
@@ -203,25 +237,34 @@ public sealed class Tray : IDisposable
         else if (!ui.HasShutdownStarted) try { ui.Invoke(Close, DispatcherPriority.Send, CancellationToken.None, TimeSpan.FromSeconds(2)); } catch (Exception e) when (e is TaskCanceledException or TimeoutException) { }
     }
 
-    /// <summary>Paints the menu in the colours of the stage.</summary>
-    private sealed class Painter() : Forms.ToolStripProfessionalRenderer(new Colours())
+    /// <summary>Paints the menu in the colours of a palette.</summary>
+    private sealed class Painter(Palette now) : Forms.ToolStripProfessionalRenderer(new Colours(now))
     {
-        public static readonly Color Ground = From(Palette.Stage.Wings), Ink = From(Palette.Stage.Limelight);
-        private static readonly Color Soft = From(Palette.Stage.Dimmer), Hot = From(Palette.Stage.Rail);
+        public Color Ground { get; } = From(now.Sheet);
+        public Color Ink { get; } = From(now.Ink);
+        private readonly Color soft = From(now.Soft), line = From(now.Line), hot = Over(now.Hover, now.Sheet);
 
-        private static Color From(System.Windows.Media.SolidColorBrush b) => Color.FromArgb(b.Color.R, b.Color.G, b.Color.B);
+        private static Color From(SolidColorBrush b) => Color.FromArgb(b.Color.R, b.Color.G, b.Color.B);
+
+        /// <summary>A see-through colour as it looks on its ground.</summary>
+        private static Color Over(SolidColorBrush top, SolidColorBrush ground)
+        {
+            var c = Parts.Blend(ground.Color, top.Color, top.Color.A / 255.0);
+            return Color.FromArgb(c.R, c.G, c.B);
+        }
 
         protected override void OnRenderMenuItemBackground(Forms.ToolStripItemRenderEventArgs e)
         {
             if (!e.Item.Selected || !e.Item.Enabled) return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            var r = new RectangleF(3, 1, e.Item.Width - 6, e.Item.Height - 2);
-            const float round = 10;
+            // As far from the right edge of the menu as from the left. The item itself may be wider than what can be seen of it.
+            var r = new RectangleF(3, 1, (e.ToolStrip?.Width ?? e.Item.Width) - 2 * (3 + (e.ToolStrip is null ? 0 : e.Item.Bounds.X)), e.Item.Height - 2);
+            const float round = 12;
             using var shape = new GraphicsPath();
             shape.AddArc(r.X, r.Y, round, round, 180, 90); shape.AddArc(r.Right - round, r.Y, round, round, 270, 90);
             shape.AddArc(r.Right - round, r.Bottom - round, round, round, 0, 90); shape.AddArc(r.X, r.Bottom - round, round, round, 90, 90);
             shape.CloseFigure();
-            using var fill = new SolidBrush(Hot);
+            using var fill = new SolidBrush(hot);
             e.Graphics.FillPath(fill, shape);
         }
 
@@ -229,26 +272,29 @@ public sealed class Tray : IDisposable
         {
             // The name in full colour, the key beside it (and what cannot be clicked) in the softer one.
             var key = e.Item is Forms.ToolStripMenuItem m && e.Text == m.ShortcutKeyDisplayString;
-            e.TextColor = !e.Item.Enabled || key ? Soft : Ink;
+            e.TextColor = !e.Item.Enabled || key ? soft : Ink;
             e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            Forms.TextRenderer.DrawText(e.Graphics, e.Text, e.TextFont, e.TextRectangle, e.TextColor, e.TextFormat);
+            // In the middle of the item, whatever the height of the font that Windows has.
+            Forms.TextRenderer.DrawText(e.Graphics, e.Text, e.TextFont, new Rectangle(e.TextRectangle.X, 0, e.TextRectangle.Width, e.Item.Height), e.TextColor, e.TextFormat & ~Forms.TextFormatFlags.Bottom | Forms.TextFormatFlags.VerticalCenter);
         }
 
         protected override void OnRenderSeparator(Forms.ToolStripSeparatorRenderEventArgs e)
         {
-            using var line = new Pen(Hot);
-            e.Graphics.DrawLine(line, 10, e.Item.Height / 2, e.Item.Width - 10, e.Item.Height / 2);
+            using var pen = new Pen(line);
+            e.Graphics.DrawLine(pen, 10, e.Item.Height / 2, e.Item.Width - 10, e.Item.Height / 2);
         }
 
-        protected override void OnRenderArrow(Forms.ToolStripArrowRenderEventArgs e) { e.ArrowColor = Soft; base.OnRenderArrow(e); }
+        protected override void OnRenderArrow(Forms.ToolStripArrowRenderEventArgs e) { e.ArrowColor = soft; base.OnRenderArrow(e); }
 
-        private sealed class Colours : Forms.ProfessionalColorTable
+        private sealed class Colours(Palette now) : Forms.ProfessionalColorTable
         {
-            public override Color ToolStripDropDownBackground => Ground;
-            public override Color MenuBorder => From(Palette.Stage.Edge);
-            public override Color ImageMarginGradientBegin => Ground;
-            public override Color ImageMarginGradientMiddle => Ground;
-            public override Color ImageMarginGradientEnd => Ground;
+            private readonly Color ground = From(now.Sheet);
+            public override Color ToolStripDropDownBackground => ground;
+            /// <summary>Where Windows draws the line itself, a second one would be cut off at the round corners.</summary>
+            public override Color MenuBorder { get; } = From(Rounds ? now.Sheet : now.Line);
+            public override Color ImageMarginGradientBegin => ground;
+            public override Color ImageMarginGradientMiddle => ground;
+            public override Color ImageMarginGradientEnd => ground;
         }
     }
 }

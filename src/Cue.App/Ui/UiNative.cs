@@ -31,7 +31,7 @@ internal static class UiNative
     public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOREDRAW = 0x8, SWP_NOACTIVATE = 0x10, SWP_SHOWWINDOW = 0x40, SWP_NOOWNERZORDER = 0x200, SWP_NOSENDCHANGING = 0x400;
     public static readonly nint HWND_TOPMOST = -1;
     public const int SW_HIDE = 0, SW_SHOWNA = 8, SW_RESTORE = 9;
-    public const int WM_MOUSEACTIVATE = 0x21, WM_DPICHANGED = 0x2E0, WM_DISPLAYCHANGE = 0x7E, WM_NCHITTEST = 0x84;
+    public const int WM_MOUSEACTIVATE = 0x21, WM_DPICHANGED = 0x2E0, WM_DISPLAYCHANGE = 0x7E, WM_NCHITTEST = 0x84, WM_SETTINGCHANGE = 0x1A;
     public const int MA_NOACTIVATE = 3;
     public const uint MONITOR_DEFAULTTONEAREST = 2, MONITOR_DEFAULTTOPRIMARY = 1;
     public const uint WDA_NONE = 0, WDA_EXCLUDEFROMCAPTURE = 0x11;
@@ -59,9 +59,6 @@ internal static class UiNative
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern nint GetWindowLongPtr(nint hwnd, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
-    [DllImport("user32.dll")] public static extern nint BeginDeferWindowPos(int count);
-    [DllImport("user32.dll")] public static extern nint DeferWindowPos(nint batch, nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
-    [DllImport("user32.dll")] public static extern bool EndDeferWindowPos(nint batch);
     [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(nint hwnd, uint affinity);
     [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(nint hwnd, uint key, byte alpha, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern ushort RegisterClassExW(ref WNDCLASSEXW c);
@@ -71,6 +68,24 @@ internal static class UiNative
     [DllImport("user32.dll")] public static extern nint DefWindowProcW(nint hwnd, uint msg, nint w, nint l);
     [DllImport("gdi32.dll")] public static extern nint CreateSolidBrush(uint colorBgr);
     [DllImport("gdi32.dll")] public static extern bool DeleteObject(nint o);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BITMAPINFOHEADER { public int biSize, biWidth, biHeight; public short biPlanes, biBitCount; public int biCompression, biSizeImage, biXPelsPerMeter, biYPelsPerMeter, biClrUsed, biClrImportant; }
+    [StructLayout(LayoutKind.Sequential)] public struct SIZE { public int Width, Height; }
+    [StructLayout(LayoutKind.Sequential)] public struct BLENDFUNCTION { public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat; }
+    public const uint SRCCOPY = 0x00CC0020, ULW_ALPHA = 2;
+    [DllImport("user32.dll")] public static extern nint GetDC(nint hwnd);
+    [DllImport("user32.dll")] public static extern int ReleaseDC(nint hwnd, nint dc);
+    [DllImport("gdi32.dll")] public static extern nint CreateCompatibleDC(nint dc);
+    [DllImport("gdi32.dll")] public static extern bool DeleteDC(nint dc);
+    [DllImport("gdi32.dll")] public static extern nint SelectObject(nint dc, nint o);
+    [DllImport("gdi32.dll")] public static extern nint CreateDIBSection(nint dc, ref BITMAPINFOHEADER info, uint usage, out nint bits, nint section, uint offset);
+    [DllImport("gdi32.dll", SetLastError = true)] public static extern bool BitBlt(nint to, int x, int y, int w, int h, nint from, int fromX, int fromY, uint how);
+    [DllImport("gdi32.dll")] public static extern bool GdiFlush();
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool UpdateLayeredWindow(nint hwnd, nint screen, ref POINT at, ref SIZE size, nint source, ref POINT from, uint key, ref BLENDFUNCTION blend, uint flags);
+    [DllImport("user32.dll", SetLastError = true, EntryPoint = "UpdateLayeredWindow")]
+    public static extern bool FadeLayeredWindow(nint hwnd, nint screen, nint at, nint size, nint source, nint from, uint key, ref BLENDFUNCTION blend, uint flags);
+    [DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(nint hwnd, out uint affinity);
     [DllImport("user32.dll")] public static extern int FillRect(nint dc, ref RECT r, nint brush);
     [DllImport("user32.dll")] public static extern bool GetClientRect(nint hwnd, out RECT r);
     [DllImport("user32.dll")] public static extern bool InvalidateRect(nint hwnd, nint rect, bool erase);
@@ -89,6 +104,10 @@ internal static class UiNative
     [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
     [DllImport("winmm.dll", CharSet = CharSet.Unicode)] public static extern bool PlaySoundW(nint data, nint module, uint flags);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool DestroyIcon(nint icon);
+
+    /// <summary>Leaves a window of Cue's out of screenshots and recordings, or not. True when Windows really leaves it out.</summary>
+    public static bool Hide(nint hwnd, bool hide) =>
+        SetWindowDisplayAffinity(hwnd, hide ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE) && hide && GetWindowDisplayAffinity(hwnd, out var now) && now == WDA_EXCLUDEFROMCAPTURE;
 
     public static bool Down(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
 
@@ -129,14 +148,6 @@ internal static class UiNative
 
     private static void Tap((ushort Key, uint Flags)[] keys) =>
         SendInput((uint)keys.Length, [.. keys.Select(k => new INPUT { type = 1, u = new() { ki = new() { wVk = k.Key, dwFlags = k.Flags, dwExtraInfo = Input.Hands.Tag } } })], Marshal.SizeOf<INPUT>());
-
-    /// <summary>A dark title bar in the colour of the window, and the round corners of Windows 11. Older Windows ignores what it does not know.</summary>
-    public static void DarkTitle(nint hwnd, uint captionBgr)
-    {
-        int on = 1, colour = (int)captionBgr;
-        if (DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int)) != 0) DwmSetWindowAttribute(hwnd, 19, ref on, sizeof(int));
-        DwmSetWindowAttribute(hwnd, 35, ref colour, sizeof(int));
-    }
 }
 
 /// <summary>One monitor in physical pixels: the whole of it, the part without the taskbar, and its scale.</summary>

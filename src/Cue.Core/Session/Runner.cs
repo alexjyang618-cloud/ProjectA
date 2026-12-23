@@ -236,6 +236,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 var words = what switch { BrainActivity.Searching => "Searching the web", BrainActivity.ReadingPage => "Reading a page", BrainActivity.Retrying => "Claude is busy. Trying again", _ => "" };
                 if (words.Length == 0 || !ReferenceEquals(talk, made) || run.Mode != Mode.Thinking) return;
                 run.Line = words;
+                run.Doing = what switch { BrainActivity.Searching => Core.Doing.Searching, BrainActivity.ReadingPage => Core.Doing.Reading, _ => Core.Doing.Slow };
                 host.Changed(run);
             };
             return made;
@@ -272,7 +273,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             given.AddRange(results);
             results.Clear();
             var text = t.Prompt.Turn(input);
-            run.Tier = tier; run.Mode = Mode.Thinking;
+            run.Tier = tier; run.Mode = Mode.Thinking; run.Doing = Core.Doing.Nothing;
             if (turns == 1) run.Line = "";
             host.Changed(run);
             var conversation = talk;
@@ -293,6 +294,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             {
                 if (any || !ReferenceEquals(this.feed, feed) || run.Mode != Mode.Thinking || run.Line.Length > 0) return;
                 run.Line = SlowLine;
+                run.Doing = Core.Doing.Slow;
                 host.Changed(run);
             }, null, tier == Tier.Quick ? TimeSpan.FromSeconds(4) : TimeSpan.FromSeconds(9), Timeout.InfiniteTimeSpan);
             while (await feed.NextAsync(Patience, Token).ConfigureAwait(false) is { } step)
@@ -301,7 +303,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 // a remark and not an answer, unless it says that something cannot be done.
                 if (turnSteps.Count == 0 && step is Step.Say { Text: var said } && acted && feed.Prose(said) && !Refusal().IsMatch(said)) continue;
                 any = true;
-                if (run.Line == SlowLine) run.Line = "";
+                if (run.Line == SlowLine) (run.Line, run.Doing) = ("", Core.Doing.Nothing);
                 if (firstStep < 0) firstStep = clock.Elapsed.TotalMilliseconds;
                 turnSteps.Add(step.ToString());
                 // "look" and then done: the look was what it wanted.
@@ -377,7 +379,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             run.Hint("a stronger model took over: that is you");
             // A new conversation gets everything that is known so far.
             Retire();
-            run.Tier = tier; run.Line = line; run.Mode = Mode.Thinking;
+            run.Tier = tier; run.Line = line; run.Mode = Mode.Thinking; run.Doing = Core.Doing.Nothing;
             host.Changed(run);
             return true;
         }
@@ -506,6 +508,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         private void Doing(Step step, ScreenState? on = null)
         {
             run.Line = Words.Doing(step, on ?? planned);
+            run.Doing = Words.Kind(step);
             run.Mode = step is Step.Read or Step.See or Step.Wait or Step.Find or Step.Search or Step.Calc or Step.Weather or Step.Clipboard ? Mode.Thinking : Mode.Acting;
             host.Changed(run);
         }

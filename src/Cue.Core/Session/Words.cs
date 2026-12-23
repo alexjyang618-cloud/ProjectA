@@ -52,6 +52,19 @@ internal static class Words
         _ => slot.ToString().ToLowerInvariant(),
     };
 
+    /// <summary>What the orb shows for a step.</summary>
+    public static Doing Kind(Step step) => step switch
+    {
+        Step.Look or Step.Read or Step.See or Step.Clipboard => Core.Doing.Reading,
+        Step.Find or Step.Search or Step.Web or Step.Weather => Core.Doing.Searching,
+        Step.Click or Step.Point or Step.Drag => Core.Doing.Clicking,
+        Step.Type or Step.Write or Step.Key => Core.Doing.Typing,
+        Step.Run => Core.Doing.Command,
+        Step.Scene or Step.Stage or Step.Put or Step.Curtain => Core.Doing.Scene,
+        Step.Wait => Core.Doing.Slow,
+        _ => Core.Doing.Working,
+    };
+
     public static string Doing(Step step, ScreenState seen) => step switch
     {
         Step.Click c => $"Clicking {Label(c.N, seen, Name(c.Label, "a button"))}",

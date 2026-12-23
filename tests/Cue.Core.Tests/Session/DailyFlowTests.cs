@@ -357,6 +357,43 @@ public class DailyFlowTests
         Assert.Equal("Stopped.", rig.Stage.Now.Line);
     }
 
+    [Fact]
+    public async Task A_new_scene_keeps_its_line_and_its_ring_from_part_to_part()
+    {
+        using var rig = new Rig();
+        var rest = new TaskCompletionSource();
+        rig.Brain.Then(new Step.Stage("Trip"), rest.Task, new Step.Put(Slot.Left, PutKind.App, "Word"), new Step.Curtain("Your trip is up."));
+        rig.Speak("set me up to plan a trip to Lisbon");
+        await rig.Until(() => rig.Stage.Now.Doing is Doing.Scene);
+        rig.Conductor.Progress(new Show { Mode = Mode.Acting, Doing = Doing.Scene, Line = "Setting up Trip", Progress = 0.4, Trail = ["Word"] });
+        var from = rig.Stage.Shows.Count;
+        rest.SetResult();
+        await rig.Until(() => !rig.Conductor.Busy);
+        var parts = rig.Stage.Shows.Skip(from).Where(s => s.Mode is Mode.Acting && s.Doing is Doing.Scene).ToArray();
+        Assert.NotEmpty(parts);
+        Assert.All(parts, s => Assert.Equal((0.4, true), (s.Progress ?? -1, s.Line is "Setting up Trip" or "Almost there")));
+    }
+
+    [Fact]
+    public async Task The_end_of_something_says_how_long_it_stays()
+    {
+        using var rig = new Rig();
+        await rig.Ask("volume forty");
+        Assert.InRange(rig.Stage.Now.Stay.TotalSeconds, 1, 3);
+        // Nothing that still runs has an end.
+        Assert.All(rig.Stage.Shows.Where(s => s.Mode is Mode.Thinking or Mode.Acting or Mode.Listening), s => Assert.Equal(TimeSpan.Zero, s.Stay));
+    }
+
+    [Fact]
+    public async Task What_was_said_stays_in_sight_until_it_is_final()
+    {
+        using var rig = new Rig();
+        rig.Keys.Down();
+        rig.Ears.Hear("open my");
+        await rig.Until(() => rig.Stage.Now.Heard == "open my");
+        Assert.Equal("", rig.Stage.Now.Line);
+    }
+
     // ---- going on with more words ----
 
     [Fact]

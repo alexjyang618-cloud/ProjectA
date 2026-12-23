@@ -26,6 +26,8 @@ internal static class Program
         using var log = new StreamWriter(Path.Combine(outDir, "log.txt")) { AutoFlush = true };
         Log.Sink = line => { lock (log) log.WriteLine(line); };
 
+        // The servers have Windows' animations switched off. The owner's PC has not, and its movement is a part of what is checked.
+        Cue.App.Ui.Stage.Moves = true;
         Dispatcher? ui = null;
         using var ready = new ManualResetEventSlim();
         var thread = new Thread(() =>

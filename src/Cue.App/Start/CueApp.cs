@@ -82,6 +82,8 @@ internal sealed class CueApp : IDisposable
         stage.Submitted += text => _ = conductor.SubmitAsync(text);
         stage.Left += conductor.WentDark;
         stage.Closed += conductor.Cancel;
+        stage.Stopped += conductor.Cancel;
+        stage.StopAt += keys.StopAt;
         stage.Typing += conductor.Typing;
         conductor.TypeBoxWanted += stage.ToggleTypeBox;
         mouth.Level += stage.Level;
@@ -144,7 +146,7 @@ internal sealed class CueApp : IDisposable
         if (settingsWindow is null)
         {
             settingsWindow = new SettingsWindow(model);
-            settingsWindow.Closed += (_, _) => { settingsWindow = null; Recording(false); meter.Stop(); };
+            settingsWindow.Closed += (_, _) => { settingsWindow = null; Recording(false); if (welcome is null) meter.Stop(); };
         }
         settingsWindow.Bring();
         if (page is { } p) settingsWindow.Go(p);
@@ -155,7 +157,7 @@ internal sealed class CueApp : IDisposable
         if (welcome is null)
         {
             welcome = new WelcomeWindow(model);
-            welcome.Closed += (_, _) => { welcome = null; meter.Stop(); };
+            welcome.Closed += (_, _) => { welcome = null; if (settingsWindow is null) meter.Stop(); };
         }
         welcome.Bring();
         if (page is { } p) welcome.Go(p);

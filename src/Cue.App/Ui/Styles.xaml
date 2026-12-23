@@ -1,25 +1,44 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <!-- Control styles. Brushes come from Palette.ForXaml, so high contrast can swap them. Colours are only DynamicResource here. -->
+  <!--
+    Control styles. Brushes come from Palette.ForXaml, so light, dark and high contrast swap them. Colours are only DynamicResource here.
+    An outline is two lines on top of each other: Line, and a little Edge over it. That is a quiet grey in light and dark, and in
+    high contrast, where both are the colour of the text, a full line. Only what has a label of its own gets this quiet outline;
+    fields and switches have the full Edge, because their outline is all there is to see.
+  -->
+
+  <!-- Buttons take their corners from here. A capsule or a circle puts another value under this key into its own Resources. -->
+  <CornerRadius x:Key="Cue.Radius">8</CornerRadius>
 
   <Style x:Key="Cue.Focus">
     <Setter Property="Control.Template">
       <Setter.Value>
         <ControlTemplate>
-          <Rectangle Margin="-3" RadiusX="10" RadiusY="10" StrokeThickness="2" Stroke="{DynamicResource Cue.Amber}" SnapsToDevicePixels="True" />
+          <Rectangle Margin="-3" RadiusX="11" RadiusY="11" StrokeThickness="2" Stroke="{DynamicResource Cue.Accent}" SnapsToDevicePixels="True" />
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="Cue.FocusRound">
+    <Setter Property="Control.Template">
+      <Setter.Value>
+        <ControlTemplate>
+          <Rectangle Margin="-3" RadiusX="15" RadiusY="15" StrokeThickness="2" Stroke="{DynamicResource Cue.Accent}" SnapsToDevicePixels="True" />
         </ControlTemplate>
       </Setter.Value>
     </Setter>
   </Style>
 
-  <!-- Buttons: plain (outline), Cue.Main (the one that matters), Cue.Quiet (text only), Cue.Icon (a drawn sign) -->
+  <!-- Buttons: plain (outline), Cue.Main (the one that matters), Cue.Quiet (text or a drawn sign, no outline) -->
   <Style TargetType="{x:Type Button}">
-    <Setter Property="Foreground" Value="{DynamicResource Cue.Limelight}" />
-    <Setter Property="Background" Value="{DynamicResource Cue.Wings}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource Cue.Edge}" />
+    <Setter Property="Foreground" Value="{DynamicResource Cue.Ink}" />
+    <Setter Property="Background" Value="{DynamicResource Cue.Sheet}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Cue.Line}" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="Padding" Value="14,7,14,8" />
+    <Setter Property="Padding" Value="12,4,12,4" />
+    <Setter Property="MinHeight" Value="32" />
     <Setter Property="FontSize" Value="13.5" />
+    <Setter Property="FontWeight" Value="Medium" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="HorizontalAlignment" Value="Left" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
@@ -27,19 +46,40 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type Button}">
-          <Border x:Name="Body" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
-            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" RecognizesAccessKey="False" />
-          </Border>
+          <Grid x:Name="All">
+            <Border Background="{TemplateBinding Background}" CornerRadius="{DynamicResource Cue.Radius}" />
+            <Border x:Name="Hot" Background="{DynamicResource Cue.Field}" CornerRadius="{DynamicResource Cue.Radius}" Visibility="Hidden" />
+            <Border BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{DynamicResource Cue.Radius}" />
+            <Border x:Name="Rim" BorderBrush="{DynamicResource Cue.Edge}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{DynamicResource Cue.Radius}" Opacity="0.28" />
+            <Border BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" RecognizesAccessKey="False">
+                <ContentPresenter.Resources>
+                  <Style TargetType="{x:Type TextBlock}"><Setter Property="TextTrimming" Value="CharacterEllipsis" /></Style>
+                </ContentPresenter.Resources>
+              </ContentPresenter>
+            </Border>
+          </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Raised}" />
+              <Setter TargetName="Hot" Property="Visibility" Value="Visible" />
+              <Setter TargetName="Rim" Property="Opacity" Value="0.6" />
             </Trigger>
             <Trigger Property="IsPressed" Value="True">
-              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Rail}" />
+              <Setter TargetName="Hot" Property="Background" Value="{DynamicResource Cue.Hover}" />
             </Trigger>
+            <!-- High contrast has no tints, so there the outline says it. -->
+            <MultiDataTrigger>
+              <MultiDataTrigger.Conditions>
+                <Condition Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True" />
+                <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
+              </MultiDataTrigger.Conditions>
+              <Setter TargetName="Rim" Property="BorderBrush" Value="{DynamicResource Cue.Accent}" />
+              <Setter TargetName="Rim" Property="BorderThickness" Value="2" />
+              <Setter TargetName="Rim" Property="Opacity" Value="1" />
+              <Setter TargetName="Hot" Property="Visibility" Value="Hidden" />
+            </MultiDataTrigger>
             <Trigger Property="IsEnabled" Value="False">
-              <Setter TargetName="Body" Property="Opacity" Value="0.45" />
+              <Setter TargetName="All" Property="Opacity" Value="0.45" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -48,23 +88,28 @@
   </Style>
 
   <Style x:Key="Cue.Main" TargetType="{x:Type Button}" BasedOn="{StaticResource {x:Type Button}}">
-    <Setter Property="Foreground" Value="{DynamicResource Cue.OnAmber}" />
-    <Setter Property="Background" Value="{DynamicResource Cue.Amber}" />
+    <Setter Property="Foreground" Value="{DynamicResource Cue.OnMain}" />
+    <Setter Property="Background" Value="{DynamicResource Cue.MainGround}" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="FontWeight" Value="SemiBold" />
-    <Setter Property="Padding" Value="16,8,16,9" />
+    <Setter Property="Padding" Value="16,4,16,4" />
+    <Setter Property="MinHeight" Value="36" />
+    <Setter Property="FontSize" Value="14" />
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type Button}">
-          <Border x:Name="Body" Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}">
-            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
+          <Border x:Name="Body" Background="{TemplateBinding Background}" CornerRadius="{DynamicResource Cue.Radius}" Padding="{TemplateBinding Padding}">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False">
+              <ContentPresenter.Resources>
+                <Style TargetType="{x:Type TextBlock}"><Setter Property="TextTrimming" Value="CharacterEllipsis" /></Style>
+              </ContentPresenter.Resources>
+            </ContentPresenter>
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.AmberHot}" />
+              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.MainHot}" />
             </Trigger>
             <Trigger Property="IsPressed" Value="True">
-              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Amber}" />
+              <Setter TargetName="Body" Property="Opacity" Value="0.85" />
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter TargetName="Body" Property="Opacity" Value="0.45" />
@@ -76,43 +121,56 @@
   </Style>
 
   <Style x:Key="Cue.Quiet" TargetType="{x:Type Button}" BasedOn="{StaticResource {x:Type Button}}">
-    <Setter Property="Foreground" Value="{DynamicResource Cue.Dimmer}" />
+    <Setter Property="Foreground" Value="{DynamicResource Cue.Soft}" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="10,5,10,6" />
-    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Padding" Value="10,5,10,5" />
+    <Setter Property="MinHeight" Value="28" />
     <Style.Triggers>
       <Trigger Property="IsMouseOver" Value="True">
-        <Setter Property="Foreground" Value="{DynamicResource Cue.Limelight}" />
+        <Setter Property="Foreground" Value="{DynamicResource Cue.Ink}" />
       </Trigger>
     </Style.Triggers>
   </Style>
 
-  <!-- A switch: a lamp in a slot. Lit is on. -->
+  <!-- A switch: the knob goes to the right and the slot takes the accent. Parts.Switch lets the knob glide there. -->
   <Style x:Key="Cue.Switch" TargetType="{x:Type CheckBox}">
     <Setter Property="Cursor" Value="Hand" />
-    <Setter Property="FocusVisualStyle" Value="{StaticResource Cue.Focus}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Cue.FocusRound}" />
     <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type CheckBox}">
-          <Border x:Name="Slot" Width="46" Height="26" CornerRadius="13" BorderThickness="1"
-                  Background="{DynamicResource Cue.Wings}" BorderBrush="{DynamicResource Cue.Edge}">
-            <Ellipse x:Name="Lamp" Width="14" Height="14" HorizontalAlignment="Left" Margin="5,0,0,0" Fill="{DynamicResource Cue.Edge}" />
-          </Border>
+          <Grid x:Name="All" Width="42" Height="24" Background="Transparent">
+            <Border x:Name="Slot" CornerRadius="12" BorderThickness="1.5" Background="Transparent" BorderBrush="{DynamicResource Cue.Edge}" />
+            <Border x:Name="Hot" CornerRadius="12" Background="{DynamicResource Cue.Field}" Visibility="Hidden" />
+            <Ellipse x:Name="Knob" Width="14" Height="14" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="5,0" Fill="{DynamicResource Cue.Edge}" />
+          </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Slot" Property="Background" Value="{DynamicResource Cue.Raised}" />
+              <Setter TargetName="Hot" Property="Visibility" Value="Visible" />
+              <Setter TargetName="Slot" Property="BorderBrush" Value="{DynamicResource Cue.Soft}" />
+              <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource Cue.Soft}" />
             </Trigger>
             <Trigger Property="IsChecked" Value="True">
-              <Setter TargetName="Slot" Property="Background" Value="{DynamicResource Cue.Amber}" />
-              <Setter TargetName="Slot" Property="BorderBrush" Value="{DynamicResource Cue.Amber}" />
-              <Setter TargetName="Lamp" Property="Fill" Value="{DynamicResource Cue.OnAmber}" />
-              <Setter TargetName="Lamp" Property="HorizontalAlignment" Value="Right" />
-              <Setter TargetName="Lamp" Property="Margin" Value="0,0,5,0" />
+              <Setter TargetName="Slot" Property="Background" Value="{DynamicResource Cue.Accent}" />
+              <Setter TargetName="Slot" Property="BorderThickness" Value="0" />
+              <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource Cue.OnAccent}" />
+              <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right" />
+              <Setter TargetName="Knob" Property="Width" Value="16" />
+              <Setter TargetName="Knob" Property="Height" Value="16" />
+              <Setter TargetName="Knob" Property="Margin" Value="4,0" />
             </Trigger>
+            <MultiTrigger>
+              <MultiTrigger.Conditions>
+                <Condition Property="IsChecked" Value="True" />
+                <Condition Property="IsMouseOver" Value="True" />
+              </MultiTrigger.Conditions>
+              <Setter TargetName="Slot" Property="Background" Value="{DynamicResource Cue.AccentHot}" />
+              <Setter TargetName="Hot" Property="Visibility" Value="Hidden" />
+            </MultiTrigger>
             <Trigger Property="IsEnabled" Value="False">
-              <Setter TargetName="Slot" Property="Opacity" Value="0.45" />
+              <Setter TargetName="All" Property="Opacity" Value="0.45" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -120,108 +178,28 @@
     </Setter>
   </Style>
 
-  <!-- One of a few short choices, side by side -->
+  <!-- One of a few short choices, side by side in one field -->
   <Style x:Key="Cue.Segment" TargetType="{x:Type RadioButton}">
-    <Setter Property="Foreground" Value="{DynamicResource Cue.Dimmer}" />
+    <Setter Property="Foreground" Value="{DynamicResource Cue.Soft}" />
     <Setter Property="FontSize" Value="13.5" />
+    <Setter Property="FontWeight" Value="Medium" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="FocusVisualStyle" Value="{StaticResource Cue.Focus}" />
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type RadioButton}">
-          <Border x:Name="Body" Background="Transparent" CornerRadius="6" Padding="14,6,14,7">
+          <Border x:Name="Body" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="6" Padding="13,0" MinHeight="28">
             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Raised}" />
-              <Setter Property="Foreground" Value="{DynamicResource Cue.Limelight}" />
+              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Field}" />
+              <Setter Property="Foreground" Value="{DynamicResource Cue.Ink}" />
             </Trigger>
             <Trigger Property="IsChecked" Value="True">
-              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Amber}" />
-              <Setter Property="Foreground" Value="{DynamicResource Cue.OnAmber}" />
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
-
-  <!-- One of a few choices that need a sentence: a full-width row with a rail that lights up -->
-  <Style x:Key="Cue.Pick" TargetType="{x:Type RadioButton}">
-    <Setter Property="Foreground" Value="{DynamicResource Cue.Limelight}" />
-    <Setter Property="Cursor" Value="Hand" />
-    <Setter Property="FocusVisualStyle" Value="{StaticResource Cue.Focus}" />
-    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="{x:Type RadioButton}">
-          <Border x:Name="Body" Background="Transparent" BorderBrush="{DynamicResource Cue.Rail}" BorderThickness="1" CornerRadius="8" Padding="16,12,16,14">
-            <ContentPresenter HorizontalAlignment="Stretch" RecognizesAccessKey="False" />
-          </Border>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Wings}" />
-            </Trigger>
-            <Trigger Property="IsChecked" Value="True">
-              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Wings}" />
-              <Setter TargetName="Body" Property="BorderBrush" Value="{DynamicResource Cue.Amber}" />
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
-
-  <!-- The pages of the settings window -->
-  <Style x:Key="Cue.Nav" TargetType="{x:Type RadioButton}">
-    <Setter Property="Foreground" Value="{DynamicResource Cue.Dimmer}" />
-    <Setter Property="FontSize" Value="14.5" />
-    <Setter Property="Cursor" Value="Hand" />
-    <Setter Property="FocusVisualStyle" Value="{StaticResource Cue.Focus}" />
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="{x:Type RadioButton}">
-          <Border x:Name="Body" Background="Transparent" CornerRadius="8" Padding="12,8,12,9">
-            <DockPanel>
-              <Ellipse x:Name="Lamp" DockPanel.Dock="Left" Width="6" Height="6" Margin="0,1,12,0" VerticalAlignment="Center" Fill="{DynamicResource Cue.Rail}" />
-              <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="False" />
-            </DockPanel>
-          </Border>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Wings}" />
-              <Setter Property="Foreground" Value="{DynamicResource Cue.Limelight}" />
-            </Trigger>
-            <Trigger Property="IsChecked" Value="True">
-              <Setter TargetName="Lamp" Property="Fill" Value="{DynamicResource Cue.Amber}" />
-              <Setter Property="Foreground" Value="{DynamicResource Cue.Limelight}" />
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
-
-  <Style TargetType="{x:Type TextBox}">
-    <Setter Property="Foreground" Value="{DynamicResource Cue.Limelight}" />
-    <Setter Property="Background" Value="{DynamicResource Cue.Wings}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource Cue.Edge}" />
-    <Setter Property="CaretBrush" Value="{DynamicResource Cue.Amber}" />
-    <Setter Property="SelectionBrush" Value="{DynamicResource Cue.Amber}" />
-    <Setter Property="SelectionOpacity" Value="0.35" />
-    <Setter Property="FontSize" Value="14" />
-    <Setter Property="Padding" Value="9,6,9,7" />
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="{x:Type TextBox}">
-          <Border x:Name="Body" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="8">
-            <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
-                          HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden" />
-          </Border>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="Body" Property="BorderBrush" Value="{DynamicResource Cue.Amber}" />
+              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Tint}" />
+              <Setter TargetName="Body" Property="BorderBrush" Value="{DynamicResource Cue.Accent}" />
+              <Setter Property="Foreground" Value="{DynamicResource Cue.OnTint}" />
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter TargetName="Body" Property="Opacity" Value="0.45" />
@@ -232,11 +210,115 @@
     </Setter>
   </Style>
 
-  <!-- The typed box on the stage: no frame, the stage is the frame -->
+  <!-- One of a few choices that need a sentence: a full-width row. The chosen one has the accent around it and a tick. -->
+  <Style x:Key="Cue.Pick" TargetType="{x:Type RadioButton}">
+    <Setter Property="Foreground" Value="{DynamicResource Cue.Ink}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Cue.Focus}" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="{x:Type RadioButton}">
+          <Grid x:Name="All">
+            <Border Background="{DynamicResource Cue.Ground}" CornerRadius="8" />
+            <Border x:Name="Hot" Background="{DynamicResource Cue.Field}" CornerRadius="8" Visibility="Hidden" />
+            <Border BorderBrush="{DynamicResource Cue.Line}" BorderThickness="1" CornerRadius="8" />
+            <Border x:Name="Rim" BorderBrush="{DynamicResource Cue.Edge}" BorderThickness="1" CornerRadius="8" Opacity="0.28" />
+            <Grid Margin="17,13,17,15">
+              <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+              <ContentPresenter HorizontalAlignment="Stretch" RecognizesAccessKey="False" />
+              <Path x:Name="Tick" Grid.Column="1" Margin="20,3,0,0" VerticalAlignment="Top" Data="M1,7 L5.2,11.2 L13,2.6" Width="14" Height="14" Visibility="Hidden"
+                    Stroke="{DynamicResource Cue.Accent}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+            </Grid>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Hot" Property="Visibility" Value="Visible" />
+              <Setter TargetName="Rim" Property="Opacity" Value="0.6" />
+            </Trigger>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="Hot" Property="Visibility" Value="Hidden" />
+              <Setter TargetName="Rim" Property="BorderBrush" Value="{DynamicResource Cue.Accent}" />
+              <Setter TargetName="Rim" Property="BorderThickness" Value="1.5" />
+              <Setter TargetName="Rim" Property="Opacity" Value="1" />
+              <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="All" Property="Opacity" Value="0.45" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- The pages of the settings window -->
+  <Style x:Key="Cue.Nav" TargetType="{x:Type RadioButton}">
+    <Setter Property="Foreground" Value="{DynamicResource Cue.Ink}" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Cue.Focus}" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="{x:Type RadioButton}">
+          <Border x:Name="Body" Background="Transparent" CornerRadius="8" Padding="12,0" MinHeight="36">
+            <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="False" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Field}" />
+            </Trigger>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Tint}" />
+              <Setter Property="Foreground" Value="{DynamicResource Cue.OnTint}" />
+              <Setter Property="FontWeight" Value="SemiBold" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style TargetType="{x:Type TextBox}">
+    <Setter Property="Foreground" Value="{DynamicResource Cue.Ink}" />
+    <Setter Property="Background" Value="{DynamicResource Cue.Ground}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Cue.Edge}" />
+    <Setter Property="CaretBrush" Value="{DynamicResource Cue.Ink}" />
+    <Setter Property="SelectionBrush" Value="{DynamicResource Cue.Accent}" />
+    <Setter Property="SelectionOpacity" Value="0.35" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Padding" Value="10,0,10,0" />
+    <Setter Property="MinHeight" Value="36" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="{x:Type TextBox}">
+          <Grid x:Name="All">
+            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="8">
+              <ScrollViewer x:Name="PART_ContentHost" Focusable="False" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                            HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden" />
+            </Border>
+            <!-- Over the outline, so the text does not move when the field gets the focus. -->
+            <Border x:Name="Focus" BorderBrush="{DynamicResource Cue.Accent}" BorderThickness="2" CornerRadius="8" IsHitTestVisible="False" Visibility="Hidden" />
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="Focus" Property="Visibility" Value="Visible" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="All" Property="Opacity" Value="0.45" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- A text box without a frame: what it stands in is the frame -->
   <Style x:Key="Cue.Bare" TargetType="{x:Type TextBox}">
-    <Setter Property="Foreground" Value="{DynamicResource Cue.Limelight}" />
-    <Setter Property="CaretBrush" Value="{DynamicResource Cue.Amber}" />
-    <Setter Property="SelectionBrush" Value="{DynamicResource Cue.Amber}" />
+    <Setter Property="Foreground" Value="{DynamicResource Cue.Ink}" />
+    <Setter Property="CaretBrush" Value="{DynamicResource Cue.Ink}" />
+    <Setter Property="SelectionBrush" Value="{DynamicResource Cue.Accent}" />
     <Setter Property="SelectionOpacity" Value="0.35" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
@@ -272,10 +354,13 @@
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type Thumb}">
           <Grid Background="Transparent">
-            <Rectangle x:Name="Bar" Margin="2" RadiusX="3" RadiusY="3" Fill="{DynamicResource Cue.Edge}" Opacity="0.7" />
+            <Rectangle x:Name="Bar" Margin="2" RadiusX="3" RadiusY="3" Fill="{DynamicResource Cue.Edge}" Opacity="0.6" />
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Bar" Property="Opacity" Value="1" />
+            </Trigger>
+            <Trigger Property="IsDragging" Value="True">
               <Setter TargetName="Bar" Property="Opacity" Value="1" />
             </Trigger>
           </ControlTemplate.Triggers>
@@ -330,7 +415,7 @@
     </Style.Triggers>
   </Style>
 
-  <!-- A slider: a rail, lit up to the thumb -->
+  <!-- A slider: a rail, in the accent up to the knob -->
   <Style x:Key="Cue.SliderDone" TargetType="{x:Type RepeatButton}">
     <Setter Property="OverridesDefaultStyle" Value="True" />
     <Setter Property="Focusable" Value="False" />
@@ -339,7 +424,7 @@
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type RepeatButton}">
           <Grid Background="Transparent">
-            <Rectangle Height="4" RadiusX="2" RadiusY="2" VerticalAlignment="Center" Fill="{DynamicResource Cue.Amber}" />
+            <Rectangle Height="4" Margin="0,0,-8,0" RadiusX="2" RadiusY="2" VerticalAlignment="Center" Fill="{DynamicResource Cue.Accent}" />
           </Grid>
         </ControlTemplate>
       </Setter.Value>
@@ -351,13 +436,17 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type Thumb}">
-          <Ellipse x:Name="Knob" Width="18" Height="18" Fill="{DynamicResource Cue.Limelight}" Stroke="{DynamicResource Cue.Blackout}" StrokeThickness="3" />
+          <Grid Width="16" Height="16">
+            <Ellipse x:Name="Halo" Margin="-5" Fill="{DynamicResource Cue.Hover}" Visibility="Hidden" />
+            <Ellipse x:Name="Knob" Fill="{DynamicResource Cue.Accent}" />
+          </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource Cue.AmberHot}" />
+              <Setter TargetName="Halo" Property="Visibility" Value="Visible" />
             </Trigger>
             <Trigger Property="IsDragging" Value="True">
-              <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource Cue.Amber}" />
+              <Setter TargetName="Halo" Property="Visibility" Value="Visible" />
+              <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource Cue.AccentHot}" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -365,14 +454,16 @@
     </Setter>
   </Style>
   <Style TargetType="{x:Type Slider}">
-    <Setter Property="Height" Value="26" />
+    <Setter Property="Height" Value="24" />
+    <Setter Property="Cursor" Value="Hand" />
     <Setter Property="IsMoveToPointEnabled" Value="True" />
     <Setter Property="FocusVisualStyle" Value="{StaticResource Cue.Focus}" />
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type Slider}">
-          <Grid Background="Transparent">
-            <Rectangle Height="4" RadiusX="2" RadiusY="2" VerticalAlignment="Center" Fill="{DynamicResource Cue.Rail}" />
+          <Grid x:Name="All" Background="Transparent">
+            <!-- The rail alone would be too faint to find. The knob and the accent say where it is and that it moves. -->
+            <Rectangle Height="4" RadiusX="2" RadiusY="2" VerticalAlignment="Center" Fill="{DynamicResource Cue.Edge}" Opacity="0.35" />
             <Track x:Name="PART_Track">
               <Track.DecreaseRepeatButton>
                 <RepeatButton Style="{StaticResource Cue.SliderDone}" Command="Slider.DecreaseLarge" />
@@ -385,36 +476,58 @@
               </Track.IncreaseRepeatButton>
             </Track>
           </Grid>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
-
-  <Style TargetType="{x:Type ComboBoxItem}">
-    <Setter Property="Foreground" Value="{DynamicResource Cue.Limelight}" />
-    <Setter Property="FontSize" Value="13.5" />
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="{x:Type ComboBoxItem}">
-          <Border x:Name="Body" Background="Transparent" CornerRadius="6" Padding="10,6,10,7">
-            <ContentPresenter RecognizesAccessKey="False" />
-          </Border>
           <ControlTemplate.Triggers>
-            <Trigger Property="IsHighlighted" Value="True">
-              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Rail}" />
-            </Trigger>
-            <Trigger Property="IsSelected" Value="True">
-              <Setter Property="Foreground" Value="{DynamicResource Cue.Amber}" />
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="All" Property="Opacity" Value="0.45" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value>
     </Setter>
   </Style>
+
+  <!-- A list to pick from, and what opens under it -->
+  <Style TargetType="{x:Type ComboBoxItem}">
+    <Setter Property="Foreground" Value="{DynamicResource Cue.Ink}" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="{x:Type ComboBoxItem}">
+          <Border x:Name="Body" Background="Transparent" CornerRadius="6" Padding="10,0" MinHeight="34">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+              <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="False" />
+              <Path x:Name="Tick" Grid.Column="1" Margin="20,0,2,0" VerticalAlignment="Center" Data="M1,7 L5.2,11.2 L13,2.6" Width="14" Height="14" Visibility="Hidden"
+                    Stroke="{DynamicResource Cue.Accent}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+            </Grid>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsSelected" Value="True">
+              <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
+            </Trigger>
+            <Trigger Property="IsHighlighted" Value="True">
+              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Hover}" />
+            </Trigger>
+            <MultiDataTrigger>
+              <MultiDataTrigger.Conditions>
+                <Condition Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True" />
+                <Condition Binding="{Binding IsHighlighted, RelativeSource={RelativeSource Self}}" Value="True" />
+              </MultiDataTrigger.Conditions>
+              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Tint}" />
+              <Setter TargetName="Tick" Property="Stroke" Value="{DynamicResource Cue.OnTint}" />
+              <Setter Property="Foreground" Value="{DynamicResource Cue.OnTint}" />
+            </MultiDataTrigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
   <Style TargetType="{x:Type ComboBox}">
-    <Setter Property="Foreground" Value="{DynamicResource Cue.Limelight}" />
-    <Setter Property="FontSize" Value="13.5" />
-    <Setter Property="MinHeight" Value="34" />
+    <Setter Property="Foreground" Value="{DynamicResource Cue.Ink}" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="MinHeight" Value="36" />
     <Setter Property="MaxDropDownHeight" Value="320" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="FocusVisualStyle" Value="{StaticResource Cue.Focus}" />
@@ -422,40 +535,60 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type ComboBox}">
-          <Grid>
-            <ToggleButton x:Name="Press" Focusable="False" ClickMode="Press"
+          <Grid x:Name="All">
+            <ToggleButton Focusable="False" ClickMode="Press"
                           IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
               <ToggleButton.Template>
                 <ControlTemplate TargetType="{x:Type ToggleButton}">
-                  <Border x:Name="Body" Background="{DynamicResource Cue.Wings}" BorderBrush="{DynamicResource Cue.Edge}" BorderThickness="1" CornerRadius="8">
-                    <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,1,12,0" Data="M0,0 L4.5,4.5 L9,0"
-                          Stroke="{DynamicResource Cue.Dimmer}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                  </Border>
+                  <Grid>
+                    <Border Background="{DynamicResource Cue.Sheet}" CornerRadius="8" />
+                    <Border x:Name="Hot" Background="{DynamicResource Cue.Field}" CornerRadius="8" Visibility="Hidden" />
+                    <Border BorderBrush="{DynamicResource Cue.Line}" BorderThickness="1" CornerRadius="8" />
+                    <Border x:Name="Rim" BorderBrush="{DynamicResource Cue.Edge}" BorderThickness="1" CornerRadius="8" Opacity="0.28" />
+                    <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,1,13,0" Data="M0,0 L4,4 L8,0"
+                          Stroke="{DynamicResource Cue.Ink}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                  </Grid>
                   <ControlTemplate.Triggers>
                     <Trigger Property="IsMouseOver" Value="True">
-                      <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Raised}" />
+                      <Setter TargetName="Hot" Property="Visibility" Value="Visible" />
+                      <Setter TargetName="Rim" Property="Opacity" Value="0.6" />
+                    </Trigger>
+                    <Trigger Property="IsChecked" Value="True">
+                      <Setter TargetName="Rim" Property="Opacity" Value="1" />
                     </Trigger>
                   </ControlTemplate.Triggers>
                 </ControlTemplate>
               </ToggleButton.Template>
             </ToggleButton>
-            <ContentPresenter IsHitTestVisible="False" Margin="12,6,32,7" VerticalAlignment="Center" HorizontalAlignment="Left"
-                              Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" />
+            <ContentPresenter IsHitTestVisible="False" Margin="13,0,34,0" VerticalAlignment="Center" HorizontalAlignment="Left"
+                              Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}">
+              <ContentPresenter.Resources>
+                <Style TargetType="{x:Type TextBlock}"><Setter Property="TextTrimming" Value="CharacterEllipsis" /></Style>
+              </ContentPresenter.Resources>
+            </ContentPresenter>
+            <!-- The margin inside is room for the shadow. A popup leaves it out when it finds its place. -->
             <Popup x:Name="PART_Popup" AllowsTransparency="True" Placement="Bottom" VerticalOffset="4" Focusable="False" PopupAnimation="None"
                    IsOpen="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}}">
-              <Border Background="{DynamicResource Cue.Raised}" BorderBrush="{DynamicResource Cue.Edge}" BorderThickness="1" CornerRadius="8" Padding="4"
-                      MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"
-                      MaxHeight="{TemplateBinding MaxDropDownHeight}">
-                <ScrollViewer>
-                  <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" />
-                </ScrollViewer>
-              </Border>
+              <Grid Margin="16,10,16,22" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
+                <Border x:Name="Shadow" Background="{DynamicResource Cue.Sheet}" CornerRadius="8">
+                  <Border.Effect><DropShadowEffect BlurRadius="20" ShadowDepth="5" Direction="270" Color="#0B1830" Opacity="0.2" /></Border.Effect>
+                </Border>
+                <Border Background="{DynamicResource Cue.Sheet}" BorderBrush="{DynamicResource Cue.Line}" BorderThickness="1" CornerRadius="8" Padding="4"
+                        MaxHeight="{TemplateBinding MaxDropDownHeight}">
+                  <ScrollViewer>
+                    <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" />
+                  </ScrollViewer>
+                </Border>
+              </Grid>
             </Popup>
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsEnabled" Value="False">
-              <Setter Property="Opacity" Value="0.45" />
+              <Setter TargetName="All" Property="Opacity" Value="0.45" />
             </Trigger>
+            <DataTrigger Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True">
+              <Setter TargetName="Shadow" Property="Visibility" Value="Collapsed" />
+            </DataTrigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value>
@@ -463,15 +596,69 @@
   </Style>
 
   <Style TargetType="{x:Type ToolTip}">
-    <Setter Property="Foreground" Value="{DynamicResource Cue.Limelight}" />
+    <Setter Property="Foreground" Value="{DynamicResource Cue.Ink}" />
     <Setter Property="FontSize" Value="12.5" />
     <Setter Property="HasDropShadow" Value="False" />
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type ToolTip}">
-          <Border Background="{DynamicResource Cue.Raised}" BorderBrush="{DynamicResource Cue.Edge}" BorderThickness="1" CornerRadius="6" Padding="9,5,9,6" MaxWidth="420">
-            <ContentPresenter RecognizesAccessKey="False" />
-          </Border>
+          <Grid Margin="10,4,10,14">
+            <Border x:Name="Shadow" Background="{DynamicResource Cue.Sheet}" CornerRadius="6">
+              <Border.Effect><DropShadowEffect BlurRadius="12" ShadowDepth="3" Direction="270" Color="#0B1830" Opacity="0.18" /></Border.Effect>
+            </Border>
+            <Border Background="{DynamicResource Cue.Sheet}" BorderBrush="{DynamicResource Cue.Line}" BorderThickness="1" CornerRadius="6" Padding="9,5,9,6" MaxWidth="420">
+              <ContentPresenter RecognizesAccessKey="False">
+                <ContentPresenter.Resources>
+                  <Style TargetType="{x:Type TextBlock}"><Setter Property="TextWrapping" Value="Wrap" /></Style>
+                </ContentPresenter.Resources>
+              </ContentPresenter>
+            </Border>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <DataTrigger Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True">
+              <Setter TargetName="Shadow" Property="Visibility" Value="Collapsed" />
+            </DataTrigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- On the overlay: a circle with a sign in it, and a capsule with words. The ground comes from whoever makes it. -->
+  <Style x:Key="Cue.Round" TargetType="{x:Type Button}">
+    <Setter Property="OverridesDefaultStyle" Value="True" />
+    <Setter Property="Cursor" Value="Arrow" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="{x:Type Button}">
+          <Grid>
+            <Border x:Name="Body" Background="{TemplateBinding Background}" CornerRadius="16" />
+            <Border x:Name="Over" Background="{DynamicResource Cue.Hover}" CornerRadius="16" Opacity="0" />
+            <ContentPresenter x:Name="Sign" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Over" Property="Opacity" Value="1" /></Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Sign" Property="Opacity" Value="0.6" /></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="Cue.Capsule" TargetType="{x:Type Button}">
+    <Setter Property="OverridesDefaultStyle" Value="True" />
+    <Setter Property="Cursor" Value="Arrow" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="{x:Type Button}">
+          <Grid>
+            <Border Background="{TemplateBinding Background}" CornerRadius="18" />
+            <Border x:Name="Over" Background="{DynamicResource Cue.Hover}" CornerRadius="18" Opacity="0" />
+            <ContentPresenter x:Name="Words" Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Over" Property="Opacity" Value="1" /></Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Words" Property="Opacity" Value="0.7" /></Trigger>
+          </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value>
     </Setter>

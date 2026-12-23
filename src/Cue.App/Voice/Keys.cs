@@ -58,6 +58,31 @@ public sealed class Keys : IKeys, IDisposable
     /// <summary>Null while the keys work, else a sentence for the owner.</summary>
     public string? Problem { get; private set; }
 
+    private sealed record Sign(int Left, int Top, int Right, int Bottom)
+    {
+        public bool Has(POINT p) => p.X >= Left && p.X < Right && p.Y >= Top && p.Y < Bottom;
+    }
+
+    private volatile Sign? stop;
+    private int owed;           // the press on the sign was kept from the app below, so this release is too: a message, or 0
+    private bool refused;       // Windows gave no mouse hook: said once
+    private Sign? spent;        // where that was, and when: the second half of a double click must not go through either
+    private long spentAt = long.MinValue / 2;
+    private const int DoubleClickMs = 500;
+
+    /// <summary>
+    /// Where the overlay shows its stop button, in screen pixels; an empty place: nowhere. The overlay lets every click through while
+    /// Cue works, so that Cue's own ones land on the app below. The owner's click on this place counts as Esc, and the app below never gets it.
+    /// </summary>
+    public void StopAt(int left, int top, int right, int bottom)
+    {
+        var sign = right > left && bottom > top ? new Sign(left, top, right, bottom) : null;
+        if (sign == stop) return;
+        var turned = sign is null != stop is null;
+        stop = sign;
+        if (turned) Send(WM_SETTLE);
+    }
+
     public bool Acting
     {
         get => acting;
@@ -145,8 +170,8 @@ public sealed class Keys : IKeys, IDisposable
                 {
                     case WM_TIMER: Tick(); break;
                     case WM_RELOAD: Configure(); break;
-                    case WM_LOCKED: watch.Reset(signals); break;
-                    case WM_RENEW: watch.Reset(signals); Install(); break;
+                    case WM_LOCKED: watch.Reset(signals); owed = 0; break;
+                    case WM_RENEW: watch.Reset(signals); owed = 0; Install(); break;
                     case WM_RECORD: watch.Record(msg.WParam != 0); break;
                     case WM_HOTKEY: OnHotkey((int)msg.WParam); break;
                     default: break;      // WM_SETTLE: only what is below
@@ -240,8 +265,13 @@ public sealed class Keys : IKeys, IDisposable
     /// </summary>
     private void Settle()
     {
-        var want = acting || watch.Holding;
-        if (want && mouse == 0) mouse = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, GetModuleHandleW(null), 0);
+        var want = acting || watch.Holding || stop is not null || owed != 0 || Environment.TickCount64 - spentAt < DoubleClickMs;
+        if (want && mouse == 0)
+        {
+            mouse = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, GetModuleHandleW(null), 0);
+            if (mouse == 0 && !refused) Log.Info("keys", $"no mouse hook, error {Marshal.GetLastWin32Error()}");
+            refused = mouse == 0;
+        }
         else if (!want && mouse != 0) { UnhookWindowsHookEx(mouse); mouse = 0; }
         SetPace();
         Raise();
@@ -300,11 +330,33 @@ public sealed class Keys : IKeys, IDisposable
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private unsafe nint OnMouse(int code, nint wParam, nint lParam)
     {
-        if (code == 0 && (int)wParam is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN or WM_XBUTTONDOWN or WM_MOUSEWHEEL)
+        if (code == 0 && (int)wParam is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN or WM_XBUTTONDOWN or WM_MOUSEWHEEL or WM_LBUTTONUP or WM_RBUTTONUP)
         {
             try
             {
                 var m = (MSLLHOOKSTRUCT*)lParam;
+                if ((int)wParam is WM_LBUTTONUP or WM_RBUTTONUP)
+                {
+                    if (owed != (int)wParam || m->ExtraInfo == OwnInput) return CallNextHookEx(mouse, code, wParam, lParam);
+                    owed = 0;
+                    Send(WM_SETTLE);
+                    return 1;
+                }
+                // Either button: with the buttons swapped for a left hand, it is not sure which one Windows names here.
+                if ((int)wParam is WM_LBUTTONDOWN or WM_RBUTTONDOWN && m->ExtraInfo != OwnInput)
+                {
+                    var now = Environment.TickCount64;
+                    var release = (int)wParam == WM_LBUTTONDOWN ? WM_LBUTTONUP : WM_RBUTTONUP;
+                    if (owed == release) owed = 0;          // it goes down again: that release was lost, at a prompt of Windows for example
+                    if (stop is { } sign && sign.Has(m->Pt))
+                    {
+                        (owed, spent, spentAt) = (release, sign, now);
+                        signals.Add(KeySignal.Escape);
+                        Raise();
+                        return 1;
+                    }
+                    if (now - spentAt < DoubleClickMs && spent?.Has(m->Pt) == true) { owed = release; return 1; }
+                }
                 // A click on Cue's own windows (Yes, No, the settings) is not a takeover.
                 if (m->ExtraInfo != OwnInput && Pid(GetAncestor(WindowFromPoint(m->Pt), GA_ROOT)) != Environment.ProcessId)
                 {

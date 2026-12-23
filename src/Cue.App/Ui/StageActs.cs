@@ -1,33 +1,38 @@
 using Cue.Core;
+using Cue.Core.Look;
 
 namespace Cue.App.Ui;
 
-/// <summary>Which act and which light belong to a state.</summary>
+/// <summary>Which act and which look of the orb belong to a state.</summary>
 internal static class StageActs
 {
     /// <param name="hands">What the act can do. Null in pictures.</param>
     /// <param name="hint">Shown under "Listening".</param>
     public static Act For(Show show, StageView view, IActHands? hands, string hint = "") => show.Mode switch
     {
-        Mode.Listening => new WordsAct(show, hint),
-        Mode.Thinking when show.Line.Length == 0 && show.Trail.Count == 0 => new WordsAct(show),
-        Mode.Thinking or Mode.Acting => new DoingAct(show),
         Mode.Asking when show.YesNo => new ConfirmAct(show, yes => hands?.Answer(yes)),
-        // Without someone waiting for a typed answer (Stage.AskAsync brings the box) the question is only shown.
-        Mode.Asking => new DoingAct(show),
         Mode.Error => new ErrorAct(show, () => hands?.Close()),
-        _ => new AnswerAct(show, view.Fits(show.Card.Trim().Length > 0 || show.Line.Length > AnswerAct.LongLine), () => hands?.Close(), s => hands?.Copy(s)),
+        Mode.Answer when !AnswerAct.Fits(show) => new AnswerAct(show, view.Fits(480), () => hands?.Close(), s => hands?.Copy(s)),
+        _ => new PillAct(show, hint, () => hands?.Stop(), () => hands?.Close(), s => hands?.Copy(s)),
     };
 
-    public static Lamps Light(Show show) => show.Mode switch
+    public static OrbLook Look(Show show) => show.Mode switch
     {
-        Mode.Listening => Lamps.Voice,
-        Mode.Thinking => Lamps.Search,
-        Mode.Acting => show.Progress is null ? Lamps.Chase : Lamps.Fill,
-        Mode.Answer => Lamps.Steady,
-        Mode.Asking => Lamps.Waiting,
-        Mode.Error => Lamps.Trouble,
-        _ => Lamps.Off,
+        Mode.Listening => OrbLook.Listening,
+        Mode.Asking => OrbLook.Waiting,
+        Mode.Thinking or Mode.Acting => show.Doing switch
+        {
+            Doing.Reading => OrbLook.Reading,
+            Doing.Searching => OrbLook.Searching,
+            Doing.Clicking => OrbLook.Clicking,
+            Doing.Typing => OrbLook.Typing,
+            Doing.Working => OrbLook.Working,
+            Doing.Command => OrbLook.Command,
+            Doing.Scene => OrbLook.Scene,
+            Doing.Slow => OrbLook.Slow,
+            _ => show.Mode is Mode.Thinking ? OrbLook.Thinking : OrbLook.Working,
+        },
+        _ => OrbLook.Rest,
     };
 }
 
@@ -37,4 +42,5 @@ internal interface IActHands
     void Answer(bool yes);
     void Close();
     void Copy(Show show);
+    void Stop();
 }

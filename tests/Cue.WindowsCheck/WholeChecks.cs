@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
+using Cue.App.Ui;
 using Cue.App.Staging;
 using Cue.App.Voice;
 using Cue.Core;
@@ -368,6 +369,65 @@ public static class WholeChecks
             return (typing && mine && over && said && first == later && count is >= 3 and < rows, $"{(typing ? "it was typing" : "IT DID NOT TYPE")}; {(mine ? "" : "THE CLICK WAS NOT IN NOTEPAD; ")}{(over ? $"stopped {Ms(click, stopped):0} ms after the click" : "IT DID NOT STOP")}, {count} of {rows} rows, "
                 + $"{(first == later ? "nothing came after that" : $"{later.Length - first.Length} MORE CHARACTERS CAME AFTER THAT")}; it said: {rig.Said.LastOrDefault()}{rig.Errors}");
         });
+    }
+
+    /// <summary>
+    /// The stop button on the overlay, while Cue thinks. The overlay lets clicks through, so the hook has to see this one: Cue stops,
+    /// and the app below never hears of the click, nor of the second half of a double click. A moment later the place is the app's again.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> TheStopButtonStopsAndNothingElse(string outDir)
+    {
+        await using var rig = await Rig.StartAsync((_, _) => ["card", .. Enumerable.Range(1, 40).Select(i => $"{i}. A line that nobody waits for."), "end card", "done"]);
+        rig.PieceMs = 200;
+        var ui = rig.Stage.View.Dispatcher;
+        var clicks = 0;
+        var below = await ui.InvokeAsync(() =>
+        {
+            var w = new System.Windows.Window { WindowStyle = System.Windows.WindowStyle.None, Left = 0, Top = 0, Width = 1200, Height = 500, Title = "The app below", Background = System.Windows.Media.Brushes.White };
+            w.PreviewMouseDown += (_, _) => clicks++;
+            w.Show(); w.Activate();
+            return w;
+        });
+        try
+        {
+            await Task.Delay(400);
+            var asked = Now;
+            var work = rig.Conductor.SubmitAsync("write a long list");
+            UiNative.RECT at = default;
+            var there = await Rig.UntilAsync(() => { at = rig.Stage.StopNow; return at.Width > 0 && Ms(asked, Now) > 700; }, 10);
+            Shoot(outDir, "whole-7-stop-button");
+            int x = (at.Left + at.Right) / 2, y = (at.Top + at.Bottom) / 2;
+            // A click of Cue's own at the same place belongs to the app below.
+            await Task.Run(() => Cue.App.Input.Sender.Click(x, y, 1, false));
+            await Task.Delay(300);
+            var own = clicks;
+            var goesOn = !work.IsCompleted;
+            // The owner's hand comes to the button, and stays there.
+            System.Windows.Forms.Cursor.Position = new(x, y + 40);
+            await Task.Delay(60);
+            System.Windows.Forms.Cursor.Position = new(x, y);
+            await Task.Delay(60);
+            var click = Now;
+            Rig.Click(x, y);
+            await Task.Delay(120);
+            Rig.Click(x, y);
+            var over = await Over(work, 10);
+            var stopped = Now;
+            await Task.Delay(500);
+            var leaked = clicks - own;
+            var said = rig.Seen<Show>(click).Any(s => s.What.Line == "Stopped.");
+            // The hand is still on the mouse. "Stopped." does not wait for it, and is no wall in front of the app either.
+            await Task.Delay(1200);
+            var wall = GetAncestor(WindowFromPoint(new() { X = x, Y = y }), 2) == rig.Stage.Handle;
+            UiNative.GetCursorPos(out var hand);
+            var after = $"pointer {hand.X}, {hand.Y}, {await ui.InvokeAsync(() => $"{rig.Stage.View.Act?.GetType().Name} {rig.Stage.View.Panel}")}, {rig.Seen<Show>().Last().What.Mode}";
+            Rig.Click(x, y);
+            await Task.Delay(400);
+            var later = clicks - own - leaked;
+            return (there && own == 1 && goesOn && over && said && leaked == 0 && !wall && later == 1,
+                $"{(there ? $"the button is at {x}, {y}" : "NO STOP BUTTON")}; Cue's own click there {(own == 1 && goesOn ? "went to the app below" : $"WAS LOST ({own}, {goesOn})")}; the owner's {(over ? $"stopped it after {Ms(click, stopped):0} ms" : "DID NOT STOP IT")}{(said ? "" : ", WITHOUT A WORD")}, the app below got {leaked} of it and {later} of 1 a moment later{(wall ? $", BECAUSE THE OVERLAY STOOD THERE ({after})" : "")}{rig.Errors}");
+        }
+        finally { await ui.InvokeAsync(below.Close); }
     }
 
     /// <summary>"Pause" in the menu: the talk key is an ordinary key until the owner goes on. Without a speech model the key brings up a sentence that says so.</summary>

@@ -12,7 +12,7 @@ namespace Cue.App.Ui;
 /// <summary>A card's Markdown as text blocks and grids. Built once per card on the UI thread; nothing in it takes focus.</summary>
 internal static class MarkdownView
 {
-    private const double Body = 14.5, Lead = 1.42;
+    private const double Body = 14, Cell = 13.5, Lead = 1.57;
 
     public static StackPanel Build(IReadOnlyList<Block> blocks, double width)
     {
@@ -42,20 +42,19 @@ internal static class MarkdownView
     private static FrameworkElement One(Block block, double width) => block switch
     {
         Block.Heading h => Heading(h),
-        Block.Paragraph p => Words(p.Words, Body, Theme.Now.Limelight),
+        Block.Paragraph p => Words(p.Words, Body, Theme.Now.Ink),
         Block.List l => List(l, width),
         Block.Code c => Code(c),
         Block.Quote q => Quote(q, width),
         Block.Table t => Table(t, width),
-        _ => new Rectangle { Height = 1, Fill = Theme.Now.Rail },
+        _ => new Rectangle { Height = 1, Fill = Theme.Now.Line },
     };
 
     private static TextBlock Heading(Block.Heading h)
     {
-        var t = Words(h.Words, h.Level switch { 1 => 20, 2 => 17, 3 => 15.5, _ => Body }, Theme.Now.Limelight);
-        t.FontFamily = Theme.Display;
+        var t = Words(h.Words, h.Level switch { 1 => 17, 2 => 16, 3 => 15, _ => Body }, Theme.Now.Ink);
         t.FontWeight = FontWeights.SemiBold;
-        t.LineHeight = t.FontSize * 1.3;
+        t.LineHeight = Math.Round(t.FontSize * 1.4);
         AutomationProperties.SetHeadingLevel(t, (AutomationHeadingLevel)Math.Clamp(h.Level, 1, 6));
         return t;
     }
@@ -78,11 +77,11 @@ internal static class MarkdownView
             {
                 case Span.Text t: into.Add(new Run(t.Value)); break;
                 case Span.Break: into.Add(new LineBreak()); break;
-                case Span.Code c: into.Add(new Run(c.Value) { FontFamily = Theme.Mono, FontSize = 13, Background = Theme.Now.Raised }); break;
+                case Span.Code c: into.Add(new Run(c.Value) { FontFamily = Theme.Mono, FontSize = 12.5, Background = Theme.Now.Field }); break;
                 case Span.Bold b: var bold = new Bold { FontWeight = FontWeights.SemiBold }; Add(bold.Inlines, b.Inside); into.Add(bold); break;
                 case Span.Italic i: var italic = new Italic(); Add(italic.Inlines, i.Inside); into.Add(italic); break;
                 case Span.Struck k:
-                    var struck = new System.Windows.Documents.Span { TextDecorations = TextDecorations.Strikethrough, Foreground = Theme.Now.Dimmer };
+                    var struck = new System.Windows.Documents.Span { TextDecorations = TextDecorations.Strikethrough, Foreground = Theme.Now.Soft };
                     Add(struck.Inlines, k.Inside); into.Add(struck); break;
                 case Span.Link l: into.Add(Link(l)); break;
             }
@@ -133,10 +132,10 @@ internal static class MarkdownView
             else if (l.Start is { } start)
                 sign = new TextBlock
                 {
-                    Text = $"{start + i}.", FontFamily = Theme.Text, FontSize = Body, LineHeight = Math.Round(Body * Lead), Foreground = Theme.Now.Dimmer,
+                    Text = $"{start + i}.", FontFamily = Theme.Text, FontSize = Body, LineHeight = Math.Round(Body * Lead), Foreground = Theme.Now.Soft,
                     HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 0, 8, 0),
                 };
-            else sign = new Ellipse { Width = 4.5, Height = 4.5, Fill = Theme.Now.Amber, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new(5, 8.5, 0, 0) };
+            else sign = new Ellipse { Width = 4.5, Height = 4.5, Fill = Theme.Now.Soft, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new(5, 9, 0, 0) };
             sign.Margin = new(sign.Margin.Left, sign.Margin.Top + above, sign.Margin.Right, 0);
             var body = new StackPanel { Margin = new(0, above, 0, 0) };
             Fill(body, item.Inside, width - gutter, true);
@@ -147,29 +146,26 @@ internal static class MarkdownView
         return grid;
     }
 
-    private static Border Tick(bool done)
+    /// <summary>What is done has a tick, what is not an empty box.</summary>
+    private static FrameworkElement Tick(bool done)
     {
-        var box = new Border
-        {
-            Width = 13, Height = 13, CornerRadius = new(3), BorderThickness = new(1), BorderBrush = done ? Theme.Now.Amber : Theme.Now.Edge,
-            Background = done ? Theme.Now.Amber : Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new(0, 4, 0, 0),
-        };
-        if (done) box.Child = Signs.Draw(Signs.Check, 9, Theme.Now.OnAmber, 1.8);
-        AutomationProperties.SetName(box, done ? "Done" : "Not done");
-        return box;
+        FrameworkElement sign = done ? Signs.Draw(Signs.Check, 15, Theme.Now.Accent, 1.8) : new Border { Width = 13, Height = 13, CornerRadius = new(4), BorderThickness = new(1.5), BorderBrush = Theme.Now.Edge };
+        (sign.HorizontalAlignment, sign.VerticalAlignment, sign.Margin) = (HorizontalAlignment.Left, VerticalAlignment.Top, new(done ? 0 : 1, done ? 4 : 5, 0, 0));
+        AutomationProperties.SetName(sign, done ? "Done" : "Not done");
+        return sign;
     }
 
     private static Border Code(Block.Code c)
     {
-        var text = new TextBlock { Text = c.Text, FontFamily = Theme.Mono, FontSize = 13, LineHeight = 19, Foreground = Theme.Now.Limelight, TextWrapping = TextWrapping.Wrap };
-        return new() { Background = Theme.Now.Wings, CornerRadius = new(8), Padding = new(14, 11, 14, 12), Child = text, BorderThickness = new(Theme.Now.HighContrast ? 1 : 0), BorderBrush = Theme.Now.Rail };
+        var text = new TextBlock { Text = c.Text, FontFamily = Theme.Mono, FontSize = 12.5, LineHeight = 19, Foreground = Theme.Now.Ink, TextWrapping = TextWrapping.Wrap };
+        return new() { Background = Theme.Now.Field, CornerRadius = new(12), Padding = new(14, 11, 14, 12), Child = text, BorderThickness = new(Theme.Now.HighContrast ? 1 : 0), BorderBrush = Theme.Now.Line };
     }
 
     private static Border Quote(Block.Quote q, double width)
     {
         var inside = new StackPanel();
         Fill(inside, q.Inside, width - 17, false);
-        foreach (var t in inside.Children.OfType<TextBlock>()) t.Foreground = Theme.Now.Dimmer;
+        foreach (var t in inside.Children.OfType<TextBlock>()) t.Foreground = Theme.Now.Soft;
         return new() { BorderBrush = Theme.Now.Edge, BorderThickness = new(3, 0, 0, 0), Padding = new(14, 1, 0, 1), Child = inside };
     }
 
@@ -180,21 +176,24 @@ internal static class MarkdownView
     private static FrameworkElement Table(Block.Table t, double width)
     {
         var columns = t.Sides.Count;
-        var longest = new double[columns];      // characters in the longest cell
-        var word = new double[columns];         // characters in the longest single word
-        foreach (var row in t.Rows.Prepend(t.Head))
+        var longest = new double[columns];      // the width of the longest cell
+        var word = new double[columns];         // and of the longest single word
+        const double pad = 24, most = 420, mostWord = 130;
+        var ruler = new TextBlock { FontFamily = Theme.Text, FontSize = Cell };
+        foreach (var (row, head) in t.Rows.Take(200).Select(r => (r, false)).Prepend((t.Head, true)))
             for (var i = 0; i < columns; i++)
             {
                 var s = Markdown.Words(row[i]);
-                longest[i] = Math.Max(longest[i], s.Length);
-                word[i] = Math.Max(word[i], s.Split(' ').Max(w => w.Length));
+                ruler.FontWeight = head || row[i].Any(x => x is Span.Bold) ? FontWeights.SemiBold : FontWeights.Normal;
+                double Wide(string text) { ruler.Text = text; ruler.Measure(new(double.PositiveInfinity, double.PositiveInfinity)); return Math.Ceiling(ruler.DesiredSize.Width); }
+                longest[i] = Math.Max(longest[i], Math.Min(most, s.Length > 90 ? most : Wide(s)));
+                foreach (var w in s.Split(' ').OrderByDescending(w => w.Length).Take(2)) word[i] = Math.Max(word[i], Math.Min(mostWord, w.Length > 40 ? mostWord : Wide(w)));
             }
-        const double perChar = 7.4, pad = 22;
         double least = 0, natural = 0;
         for (var i = 0; i < columns; i++)
         {
-            word[i] = Math.Min(word[i], 18) * perChar + pad;
-            longest[i] = Math.Max(word[i], Math.Min(longest[i], 60) * perChar + pad);
+            word[i] += pad;
+            longest[i] = Math.Max(word[i], longest[i] + pad);
             least += word[i]; natural += longest[i];
         }
         var room = width - 2;
@@ -208,12 +207,12 @@ internal static class MarkdownView
         void Row(IReadOnlyList<IReadOnlyList<Span>> cells, int r, bool head)
         {
             grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
-            var ground = new Border { Background = head ? Theme.Now.Wings : null, BorderBrush = Theme.Now.Rail, BorderThickness = new(0, 0, 0, r == t.Rows.Count ? 0 : 1) };
+            var ground = new Border { Background = head ? Theme.Now.Field : null, BorderBrush = Theme.Now.Line, BorderThickness = new(0, 0, 0, r == t.Rows.Count ? 0 : 1) };
             Grid.SetRow(ground, r); Grid.SetColumnSpan(ground, columns);
             grid.Children.Add(ground);
             for (var i = 0; i < columns; i++)
             {
-                var cell = Words(cells[i], 13.5, head ? Theme.Now.Dimmer : Theme.Now.Limelight);
+                var cell = Words(cells[i], Cell, head ? Theme.Now.Soft : Theme.Now.Ink);
                 cell.Margin = new(11, 7, 11, 8);
                 if (head) cell.FontWeight = FontWeights.SemiBold;
                 cell.TextAlignment = t.Sides[i] switch { Side.Right => TextAlignment.Right, Side.Middle => TextAlignment.Center, _ => TextAlignment.Left };
@@ -223,7 +222,7 @@ internal static class MarkdownView
         }
         Row(t.Head, 0, true);
         for (var r = 0; r < t.Rows.Count; r++) Row(t.Rows[r], r + 1, false);
-        var frame = new Border { BorderBrush = Theme.Now.Rail, BorderThickness = new(1), CornerRadius = new(6), Child = grid, HorizontalAlignment = HorizontalAlignment.Left };
+        var frame = new Border { BorderBrush = Theme.Now.Line, BorderThickness = new(1), CornerRadius = new(8), Child = grid, HorizontalAlignment = HorizontalAlignment.Left };
         if (least <= room) return frame;
         return new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = frame, Focusable = false };
     }
@@ -234,7 +233,8 @@ internal static class Signs
 {
     public const string Copy = "M5.5,5.5 L5.5,3.5 Q5.5,2.5 6.5,2.5 L12.5,2.5 Q13.5,2.5 13.5,3.5 L13.5,9.5 Q13.5,10.5 12.5,10.5 L10.5,10.5 M3.5,5.5 L9.5,5.5 Q10.5,5.5 10.5,6.5 L10.5,12.5 Q10.5,13.5 9.5,13.5 L3.5,13.5 Q2.5,13.5 2.5,12.5 L2.5,6.5 Q2.5,5.5 3.5,5.5 Z";
     public const string Close = "M4,4 L12,12 M12,4 L4,12";
-    public const string Check = "M3,8.5 L6.5,12 L13,4.5";
+    public const string Check = "M3.4,8.4 L6.4,11.4 L12.6,4.8";
+    public const string Up = "M8,12.6 L8,3.6 M4.2,7.2 L8,3.4 L11.8,7.2";
 
     public static FrameworkElement Draw(string data, double size, Brush ink, double thick = 1.4)
     {

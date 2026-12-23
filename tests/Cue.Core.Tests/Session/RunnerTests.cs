@@ -820,4 +820,44 @@ public class RunnerTests
         }
         finally { if (Log.Sink == mine) Log.Sink = old; }
     }
+
+    // ---- what each step tells the orb ----
+
+    /// <summary>Every kind of step is named here, so a new one is not forgotten: it would look like any other work.</summary>
+    [Fact]
+    public void Every_step_tells_the_orb_what_it_is()
+    {
+        var kinds = new Dictionary<Doing, Step[]>
+        {
+            [Doing.Reading] = [new Step.Look(), new Step.Read(), new Step.See(), new Step.Clipboard()],
+            [Doing.Searching] = [new Step.Find("a"), new Step.Search("a"), new Step.Web("a", "b"), new Step.Weather("a")],
+            [Doing.Clicking] = [new Step.Click(1), new Step.Point(1, 1, "a"), new Step.Drag(1, 2)],
+            [Doing.Typing] = [new Step.Type(1, "a"), new Step.Write("a"), new Step.Key(["ctrl", "s"])],
+            [Doing.Command] = [new Step.Run("a")],
+            [Doing.Scene] = [new Step.Scene(SceneAct.Open, "a"), new Step.Stage("a"), new Step.Put(Slot.Left, PutKind.App, "a"), new Step.Curtain("a")],
+            [Doing.Slow] = [new Step.Wait(3)],
+            [Doing.Working] = [new Step.Open("a"), new Step.Focus(1), new Step.Close(1), new Step.Snap(1, Slot.Left), new Step.Minimize(1), new Step.Go("a"), new Step.Volume(1),
+                new Step.Media(MediaKey.Next), new Step.Brightness(1), new Step.System("lock"), new Step.Scroll(1), new Step.Calc("1+1"), new Step.Timer(TimeSpan.FromMinutes(1), "a"),
+                new Step.Remind(DateTime.Now, "a"), new Step.Cancel("a"), new Step.Copy("a"), new Step.Say("a"), new Step.Card("a"), new Step.Ask("a"), new Step.Note("a"),
+                new Step.Remember("a"), new Step.Forget("a"), new Step.Hard(), new Step.Done()],
+        };
+        foreach (var (kind, steps) in kinds) Assert.All(steps, s => Assert.Equal(kind, Words.Kind(s)));
+        var named = kinds.Values.SelectMany(s => s).Select(s => s.GetType()).ToHashSet();
+        Assert.Empty(typeof(Step).GetNestedTypes().Where(t => t.IsSubclassOf(typeof(Step)) && !named.Contains(t)).Select(t => t.Name));
+    }
+
+    [Fact]
+    public async Task The_words_and_the_orb_say_the_same()
+    {
+        using var rig = new Rig();
+        rig.Brain.Then(Save, new Step.Type(2, "hello"), new Step.Run("Get-Date"), new Step.Say("There.")).Then(new Step.Done());
+        await rig.Ask(Long);
+        var shows = rig.Stage.Shows.ToArray();
+        Assert.Contains(shows, s => s.Doing is Doing.Clicking && s.Line.StartsWith("Clicking", StringComparison.Ordinal));
+        Assert.Contains(shows, s => s.Doing is Doing.Typing && s.Line.StartsWith("Typing", StringComparison.Ordinal));
+        Assert.Contains(shows, s => s.Doing is Doing.Command && s.Line.StartsWith("Running", StringComparison.Ordinal));
+        // Nothing is being done while Cue only thinks, and no answer still points at a button.
+        Assert.All(shows.Where(s => s.Mode is Mode.Thinking or Mode.Acting && s.Line.Length == 0), s => Assert.Equal(Doing.Nothing, s.Doing));
+        Assert.All(shows.Where(s => s.Line.StartsWith("Clicking", StringComparison.Ordinal)), s => Assert.Equal(Doing.Clicking, s.Doing));
+    }
 }
