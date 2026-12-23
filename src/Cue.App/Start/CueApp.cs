@@ -107,7 +107,7 @@ internal sealed class CueApp : IDisposable
         if (!home.Now.Onboarded) ShowWelcome();
         else if (!quiet) stage.Toast("Cue is ready", HowToAsk());
         if (home.Now.Onboarded && Place.Temporary && folders == DataFolders.Default)
-            _ = Task.Run(() => { if (!Place.Settle()) stage.Toast("Cue", "This Cue could not take the place of the older one, which starts next time. Restart the PC, then start this one again."); });
+            _ = Task.Run(() => { if (!Place.Settle()) stage.Toast("Cue", "Cue could not copy itself to your programs. Check that the disk is not full, restart the PC and start this Cue again."); });
         if (home.Now.SpeechWanted && !(models.Installed && models.VoiceInstalled)) model.SetUpSpeech();
         Log.Info("start", "all parts are up");
     }
