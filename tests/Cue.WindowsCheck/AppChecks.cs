@@ -103,7 +103,10 @@ public static class AppChecks
     public static async Task<(bool Ok, string Note)> PlainCommand(string outDir)
     {
         await using var rig = new Rig(outDir, _ => ["say \"Claude was asked.\"", "done"]);
+        // The very first start of all has to find the installed apps; every later one has the list on disk.
         var clock = Stopwatch.StartNew();
+        while (rig.Apps.Count == 0 && clock.Elapsed.TotalSeconds < 15) await Task.Delay(50);
+        clock.Restart();
         await rig.Conductor.SubmitAsync("open calculator").WaitAsync(TimeSpan.FromSeconds(30));
         var took = clock.ElapsedMilliseconds;
         await Task.Delay(1500);
@@ -121,6 +124,7 @@ public static class AppChecks
         private readonly Shell shell;
         private int turns;
 
+        public IReadOnlyList<string> Apps => shell.Apps;
         public Eyes Eyes { get; }
         public Stage Stage { get; }
         public Conductor Conductor { get; }

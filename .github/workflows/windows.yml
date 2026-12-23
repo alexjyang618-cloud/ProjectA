@@ -40,6 +40,12 @@ jobs:
         shell: pwsh
         timeout-minutes: 18
         run: |
+          # A browser that was never started shows its welcome pages over everything. The owner's PC is past that.
+          foreach ($p in "Microsoft\Edge", "Google\Chrome") {
+            New-Item -Force "HKLM:\SOFTWARE\Policies\$p" | Out-Null
+          }
+          Set-ItemProperty "HKLM:\SOFTWARE\Policies\Microsoft\Edge" HideFirstRunExperience 1 -Type DWord
+          Set-ItemProperty "HKLM:\SOFTWARE\Policies\Google\Chrome" DefaultBrowserSettingEnabled 0 -Type DWord
           # The runner's own console sits on the desktop and would be the front window.
           (New-Object -ComObject Shell.Application).MinimizeAll()
           dotnet run --project tests/Cue.WindowsCheck -c Release -r win-x64 --no-self-contained -- --out out/check
