@@ -100,6 +100,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         {
             var lane = "instant";
             t.Safety.Begin();
+            // What the first half of a joined request wrote down goes to Claude again, and is as private as before.
+            foreach (var note in run.Facts.Where(f => f.StartsWith("note: ", StringComparison.Ordinal))) t.Safety.Gave(note);
             try
             {
                 var latest = glance.Latest;

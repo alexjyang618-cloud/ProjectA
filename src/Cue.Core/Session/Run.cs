@@ -64,7 +64,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         facts = before.facts; hints = before.hints;
         answers = before.answers;
         screen = before.screen;
-        if (before.under is { Length: > 0 } cut) Know($"stopped in the middle of: {cut}; look first how far it came");
+        if (before.under is { Length: > 0 } cut) Know($"stopped in the middle of: {cut}, so that may be half done");
     }
 
     public Show Show() => new() { Mode = Mode, Heard = Request, Line = Line, Card = Card, Trail = Trail, Tier = Tier, Unfinished = true };

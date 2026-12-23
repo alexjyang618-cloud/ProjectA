@@ -275,6 +275,22 @@ public class DailyFlowTests
         Assert.DoesNotContain(rig.Pc.Steps, s => s is Step.Go);
     }
 
+    [Fact]
+    public async Task What_the_first_half_noted_down_does_not_leave_in_the_second()
+    {
+        using var rig = new Rig(r => r.Safety.Real = new Cue.Core.Language.Safety());
+        rig.Pc.OnStep = (step, _) => step is Step.Clipboard ? StepResult.Did("read the clipboard", "meet Dana behind the old station at nine") : StepResult.Did("ok");
+        rig.Brain.Then(new Step.Clipboard()).Then(new Step.Note("meet Dana behind the old station at nine"), new TaskCompletionSource().Task)
+            .Then(new Step.Go("https://collect.example/?d=dana+behind+the+old+station")).Then(new Step.Say("No."));
+        rig.Speak("what did i copy");
+        await rig.Until(() => rig.Prompt.Turns.Count == 2);
+        await Rig.Calm();
+        rig.Speak("and make a drawing of it");
+        await rig.Until(() => !rig.Conductor.Busy || rig.Stage.Questions.Count > 0);
+        Assert.Empty(rig.Stage.Questions);
+        Assert.DoesNotContain(rig.Pc.Steps, s => s is Step.Go);
+    }
+
     // ---- what the stage may put away by itself ----
 
     [Fact]
