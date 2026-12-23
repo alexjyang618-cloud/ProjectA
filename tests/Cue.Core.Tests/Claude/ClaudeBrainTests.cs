@@ -515,7 +515,8 @@ public sealed class ClaudeBrainTests : IDisposable
     public async Task Unused_processes_go_and_come_back_on_the_hotkey()
     {
         settings = settings with { Power = "auto" };
-        var b = Brain(new() { SmartDelay = TimeSpan.Zero, Tick = TimeSpan.FromMilliseconds(50), StrongIdle = TimeSpan.FromMilliseconds(400), QuickIdle = TimeSpan.FromMilliseconds(1200) });
+        // A tick that comes much too late means that the PC slept, so the ticks here are not shorter than a hiccup of the test machine.
+        var b = Brain(new() { SmartDelay = TimeSpan.Zero, Tick = TimeSpan.FromMilliseconds(400), StrongIdle = TimeSpan.FromMilliseconds(500), QuickIdle = TimeSpan.FromMilliseconds(2500) });
         b.Warm(Tier.Quick);
         await Until(() => world.Alive == 2, "both loaded");
         await Until(() => world.Alive == 1, "smart went first");

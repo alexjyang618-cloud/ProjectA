@@ -30,13 +30,17 @@ jobs:
       - name: Core tests
         run: dotnet test tests/Cue.Core.Tests -c Release --no-build
       - name: Publish Cue
+        # Also after a failed unit test: the run stays red, and the desktop checks still say what they found.
+        if: ${{ !cancelled() }}
         run: dotnet publish src/Cue.App -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -o out/Cue
       - name: Speech model cache
+        if: ${{ !cancelled() }}
         uses: actions/cache@v4
         with:
           path: ~\AppData\Local\Cue\models
           key: cue-models-${{ hashFiles('src/Cue.App/Voice/SpeechModels.cs') }}
       - name: Checks on the real desktop
+        if: ${{ !cancelled() }}
         shell: pwsh
         timeout-minutes: 45
         run: |
