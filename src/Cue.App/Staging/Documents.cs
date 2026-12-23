@@ -39,8 +39,8 @@ internal static class Documents
         return null;
     }
 
-    /// <summary>Never a program: a scene opens what a window shows, and that must not start anything.</summary>
-    private static bool Good(string path) => !Titles.IsProgram(path) && (File.Exists(path) || Directory.Exists(path));
+    /// <summary>Never a program: a scene opens what a window shows, and that must not start anything. Source code is fine, it goes back to its editor.</summary>
+    private static bool Good(string path) => (!Titles.IsProgram(path) || Titles.IsSource(path)) && (File.Exists(path) || Directory.Exists(path));
 
     // ---- Office ------------------------------------------------------------------------------------------------------------
 

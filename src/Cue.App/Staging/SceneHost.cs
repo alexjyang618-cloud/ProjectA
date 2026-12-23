@@ -132,7 +132,7 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
                 return StepResult.Did($"opened {name}, minimised");
             }
             var moved = await MoveAsync(window, item, ct);
-            if (moved == Moved.Yes) lock (claimLock) if (claims.GetValueOrDefault(key) is { } c && c.Handle == window.Handle) claims[key] = c with { PutBack = t => IsIconic(window.Handle) ? Task.CompletedTask : MoveAsync(window, item, t) };
+            if (moved == Moved.Yes) lock (claimLock) if (claims.GetValueOrDefault(key) is { } c && c.Handle == window.Handle) claims[key] = c with { PutBack = t => IsIconic(window.Handle) ? Task.CompletedTask : MoveAsync(window, item, t, again: true) };
             Log.Info("scenes place", $"{item.Kind} {(reused ? "reused" : "opened")} in {clock.ElapsedMilliseconds} ms, {moved}");
             return moved switch
             {
@@ -165,7 +165,8 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
                 if (!WindowPick.Is(want, Seen(w, want, true, 0)) && !(item.Exe.Length > 0 && item.Exe == w.Exe)) continue;
                 // A window that shows a document or page of this scene is that part's, not "the app".
                 if (Others(item).Any(o => o.Exe == w.Exe && Titles.Shows(w.Title, o.Kind == PutKind.File ? o.What : o.Title))) continue;
-                if (Titles.IsBrowser(w.Exe) && !Titles.IsBlankPage(w.Title)) continue;
+                // A browser as such is an empty window. An installed web app runs in the same program, but is itself.
+                if (Titles.IsBrowser(w.Exe) && want.Exe == w.Exe && !Titles.IsBlankPage(w.Title)) continue;
                 if (Take(key, w.Handle, w.Pid)) return w;
             }
             return null;
@@ -248,8 +249,10 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
         // The folder itself, not explorer.exe with a path: that one trips over commas.
         if (folder && known.Length == 0) return new(path, [], new("explorer.exe"));
         var usual = folder ? null : Path.GetFileName(AppList.DefaultFor(Path.GetExtension(path)) ?? "").ToLowerInvariant();
-        if (known.Length > 0 && (folder || known != usual) && AppList.PathOf(list, known) is { } program)
+        if (known.Length > 0 && (folder || known != usual || Titles.IsSource(path)) && (!Titles.IsProgram(path) || Titles.IsSource(path)) && AppList.PathOf(list, known) is { } program)
             return new(program, Documents.IsEditor(known) ? ["--new-window", path] : [path], new(known));
+        // A browser would put it as one more tab into a window the owner has; the scene wants its own.
+        if (!folder && Titles.IsBrowser(usual ?? "") && !Titles.IsProgram(path)) return PlanAddress(item with { Kind = PutKind.Url, What = Addresses.FileAddress(path), Exe = usual!, Tabs = [] }, name, list);
         // Without a program that only shows it, the usual one decides what happens, and a program or script would run.
         if (Titles.IsProgram(path)) return Plan.No($"{name} is a program, and a scene only opens documents, folders and installed apps");
         return new(path, [], new(usual is { Length: > 0 } and not "openwith.exe" ? usual : ""));
@@ -339,7 +342,7 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
         return null;
     }
 
-    private async Task<Moved> MoveAsync(Win w, SceneItem item, CancellationToken ct)
+    private async Task<Moved> MoveAsync(Win w, SceneItem item, CancellationToken ct, bool again = false)
     {
         var screens = Desk.Screens();
         var (index, meant) = SlotMath.Monitor(item.Monitor, screens.Count);
@@ -351,7 +354,7 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
         if (result != Moved.Yes) return result;
         if (full) ShowWindowAsync(w.Handle, SW_SHOWMAXIMIZED);
         // Its own monitor is not connected: it waits behind what belongs here.
-        if (!meant) Behind(w.Handle);
+        if (!meant && !again) Behind(w.Handle);
         return result;
     }
 

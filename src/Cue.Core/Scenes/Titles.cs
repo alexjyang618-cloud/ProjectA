@@ -112,8 +112,16 @@ public static partial class Titles
     private static readonly HashSet<string> Programs = new(StringComparer.OrdinalIgnoreCase)
     {
         "exe", "com", "scr", "pif", "bat", "cmd", "ps1", "psm1", "psd1", "vbs", "vbe", "js", "jse", "ws", "wsf", "wsh", "wsc", "sct", "hta", "msi", "msp", "mst", "msc",
-        "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "application", "appref-ms", "cpl", "jar", "reg", "inf", "lnk", "url", "scf", "gadget", "dll", "chm", "diagcab", "library-ms", "search-ms", "settingcontent-ms", "iso", "img", "vhd", "vhdx", "py", "pyw", "pyz", "xll", "wll",
+        "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "application", "appref-ms", "cpl", "jar", "reg", "inf", "lnk", "url", "scf", "gadget", "dll", "chm", "diagcab", "library-ms", "search-ms", "settingcontent-ms", "iso", "img", "vhd", "vhdx", "py", "pyw", "pyz", "xll", "wll", "ahk", "au3", "rb", "pl", "sh", "tcl", "lua",
     };
+
+    /// <summary>
+    /// Scripts that people also write. A scene may show one again in the editor it was open in, but only by handing it to
+    /// that editor: opened on its own it would run.
+    /// </summary>
+    public static bool IsSource(string path) => IsProgram(path) && Leaf(path) is var name && !name.Contains(':') && Sources.Contains(name[(name.LastIndexOf('.') + 1)..]);
+
+    private static readonly HashSet<string> Sources = new(StringComparer.OrdinalIgnoreCase) { "py", "pyw", "js", "ps1", "psm1", "psd1", "bat", "cmd", "vbs", "reg", "inf", "ahk", "au3", "rb", "pl", "sh", "tcl", "lua" };
 
     /// <summary>For the screen and the log of steps: one line, no quotes, not too long.</summary>
     public static string Short(string text, int most = 48)

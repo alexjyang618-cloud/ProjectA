@@ -50,6 +50,7 @@ public static class SceneItems
     {
         "cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "openconsole.exe", "conhost.exe", "wsl.exe", "bash.exe", "mintty.exe", "git-bash.exe", "wscript.exe", "cscript.exe", "mshta.exe",
         "rundll32.exe", "regsvr32.exe", "python.exe", "pythonw.exe", "py.exe", "pyw.exe", "node.exe", "java.exe", "javaw.exe", "dotnet.exe", "wezterm-gui.exe", "alacritty.exe", "mmc.exe",
+        "autohotkey.exe", "autohotkey32.exe", "autohotkey64.exe", "autohotkeyu32.exe", "autohotkeyu64.exe", "autoit3.exe", "autoit3_x64.exe", "ruby.exe", "rubyw.exe", "perl.exe", "wperl.exe", "deno.exe", "bun.exe", "lua.exe", "wish.exe",
     };
 
     /// <summary>Not something the owner works in: Cue itself, parts of Windows, overlays, and private browsing.</summary>

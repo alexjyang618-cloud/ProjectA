@@ -60,7 +60,7 @@ internal static class StagingNative
     public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_NOOWNERZORDER = 0x200, SWP_ASYNC = 0x4000;
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool PostMessageW(nint hwnd, uint msg, nint wParam, nint lParam);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern nint SendMessageTimeoutW(nint hwnd, uint msg, nint wParam, string lParam, uint flags, uint ms, out nint result);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern nint SendMessageTimeoutW(nint hwnd, uint msg, nint wParam, string? lParam, uint flags, uint ms, out nint result);
     public const uint WM_CLOSE = 0x10, WM_SETTINGCHANGE = 0x1A, SMTO_ABORTIFHUNG = 0x2;
     public static readonly nint HWND_BROADCAST = 0xFFFF;
 

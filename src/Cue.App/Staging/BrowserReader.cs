@@ -104,7 +104,8 @@ internal sealed class BrowserReader : IDisposable
                         if (type is ControlType.Text or ControlType.Image or ControlType.MenuItem or ControlType.ScrollBar or ControlType.TitleBar) continue;
                         if (depth < MostDepth) queue.Enqueue((kid, depth + 1));
                     }
-                    if (sure && tabs.Count > 0 && queue.All(q => q.Depth > depth + 3)) break;
+                    // The address bar lies deepest: when it is found, the profile button was seen before it.
+                    if (sure && tabs.Count > 0) break;
                 }
             }
         }

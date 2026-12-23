@@ -113,7 +113,9 @@ public sealed partial class SceneDirector(SceneStore store, ISceneHost host, ISt
         var items = SlotMath.Arrange(scene.Items, Extras?.Monitors ?? 1);
         // The host notes which windows are there before the first new one opens, so clearing never touches those.
         var clear = Guard(() => host.ClearAsync(items, false, ct), Within.Clear, "clear", ct);
-        var mood = Guard(() => host.SetMoodAsync(scene.Mood, ct), Within.Clear, "mood", ct);
+        // Music that plays already does not start over.
+        var feel = again ? scene.Mood with { Music = "" } : scene.Mood;
+        var mood = Guard(() => host.SetMoodAsync(feel, ct), Within.Clear, "mood", ct);
         var placing = PlaceAllAsync(line, items, ct);
         if (!again) store.Save((store.Get(scene.Name) ?? scene) with { Opened = here.Since, TimesOpened = scene.TimesOpened + 1 }, keepBackup: true);
         var placed = await placing;

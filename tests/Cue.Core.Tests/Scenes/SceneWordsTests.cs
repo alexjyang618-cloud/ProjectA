@@ -151,6 +151,14 @@ public class SceneWordsTests
         Assert.NotEmpty(problem);
     }
 
+    [Theory]
+    [InlineData(@"C:\x\main.py", true, true)]
+    [InlineData(@"C:\x\setup.exe", true, false)]
+    [InlineData(@"C:\x\a.py:b.py", true, false)]
+    [InlineData(@"C:\x\notes.txt", false, false)]
+    [InlineData(@"C:\x\Folder", false, false)]
+    public void SourceCodeIsKnownFromPrograms(string path, bool program, bool source) => Assert.Equal((program, source), (Titles.IsProgram(path), Titles.IsSource(path)));
+
     [Fact]
     public void ListsReadLikeASentence()
     {

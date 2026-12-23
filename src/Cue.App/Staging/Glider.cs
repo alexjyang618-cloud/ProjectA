@@ -49,6 +49,8 @@ internal sealed class Glider : IDisposable
         if ((GetWindowLongPtr(hwnd, GWL_STYLE) & WS_THICKFRAME) == 0) frame = SlotMath.Inside(new Box(frame.MidX - now.W / 2, frame.MidY - now.H / 2, now.W, now.H), work);
         if (Near(now, frame, 1)) return Moved.Yes;
 
+        // From outside the screen there is nothing to see, only a window that arrives late.
+        if (!Desk.Screens().Any(screen => screen.Bounds.Hits(now))) instant = true;
         var outer = Outer(hwnd, frame);
         if (!instant && (Math.Abs(now.X - frame.X) > 2 || Math.Abs(now.Y - frame.Y) > 2) && Desk.ToBox(Rect(hwnd)) is var old)
         {
@@ -68,30 +70,61 @@ internal sealed class Glider : IDisposable
 
     /// <summary>
     /// Sets the final place and looks whether it holds. Another monitor's scale changes the size and the invisible border
-    /// on the way, and new windows sometimes put themselves where they were last time, so this repeats until it is right.
+    /// on the way, new windows sometimes put themselves where they were last time, and a busy app (Word while it starts)
+    /// does what it is asked only seconds later. So this goes by what is on the screen, not by what was asked.
     /// </summary>
     private static async Task<Moved> SettleAsync(nint hwnd, int pid, Box frame, Box work, CancellationToken ct)
     {
-        Box before = default;
-        for (int n = 0; n < 8; n++)
+        var clock = Stopwatch.StartNew();
+        Box last = default;
+        var refused = 0;
+        while (clock.Elapsed < Patience)
         {
             if (!Desk.Alive(hwnd, pid)) return Moved.Gone;
+            if (IsHungAppWindow(hwnd)) return Moved.NotResponding;
+            // The owner, or a later scene, put it away in the meantime.
+            if (IsIconic(hwnd)) return Moved.Yes;
             var o = Outer(hwnd, frame);
             if (!SetWindowPos(hwnd, 0, (int)o.X, (int)o.Y, (int)o.W, (int)o.H, Quiet) && Marshal.GetLastWin32Error() == 5) return Moved.NotAllowed;
-            await Task.Delay(n < 3 ? 30 : 90, ct);
-            var now = Desk.ToBox(Frame(hwnd));
-            if (Near(now, frame, 2)) { if (n > 0 || Near(now, before, 1)) return Moved.Yes; before = now; continue; }
-            // It took the place but not the size (Spotify, Clock and others have a smallest size): keep all of it on the screen.
-            if (n >= 2 && Near(now, before, 1))
+            var now = await ArriveAsync(hwnd, frame, ct);
+            if (Near(now, frame, 2))
+            {
+                // Still there a moment later, with the border of the monitor it is on now.
+                await Task.Delay(30, ct);
+                if (Near(Desk.ToBox(Frame(hwnd)), frame, 2)) return Moved.Yes;
+                continue;
+            }
+            // Not there because it has not got round to it: that says nothing about whether it wants to.
+            if (!await AnswersAsync(hwnd, ct)) { await Task.Delay(60, ct); continue; }
+            // It answers, and still has another size: Spotify, Clock and others have a smallest one. Keep all of it on the screen.
+            if (Near(now, last, 1) && ++refused >= 2)
             {
                 var fits = SlotMath.Inside(now, work);
-                if (Near(fits, now, 2) || Near(fits, frame, 1)) return IsHungAppWindow(hwnd) ? Moved.NotResponding : Moved.Yes;
+                if (Near(fits, now, 2)) return Moved.Yes;
+                if (refused >= 5) return now.Hits(work) ? Moved.Yes : Moved.NotResponding;
                 frame = fits;
             }
-            before = now;
+            last = now;
         }
-        return IsHungAppWindow(hwnd) ? Moved.NotResponding : Moved.Yes;
+        return Near(Desk.ToBox(Frame(hwnd)), frame, 4) ? Moved.Yes : Moved.NotResponding;
     }
+
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(3);
+
+    /// <summary>Waits a moment for the window to come to the place, and gives where it is then.</summary>
+    private static async Task<Box> ArriveAsync(nint hwnd, Box frame, CancellationToken ct)
+    {
+        Box now = default;
+        for (int n = 0; n < 10; n++)
+        {
+            await Task.Delay(12, ct);
+            if (Near(now = Desk.ToBox(Frame(hwnd)), frame, 2)) break;
+        }
+        return now;
+    }
+
+    /// <summary>The app takes messages right now.</summary>
+    private static Task<bool> AnswersAsync(nint hwnd, CancellationToken ct) => Task.Run(() => SendMessageTimeoutW(hwnd, 0, 0, null, SMTO_ABORTIFHUNG, 150, out _) != 0, ct);
 
     private static async Task<bool> RestoreAsync(nint hwnd, CancellationToken ct)
     {

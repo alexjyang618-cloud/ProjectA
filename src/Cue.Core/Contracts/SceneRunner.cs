@@ -1,5 +1,6 @@
 namespace Cue.Core;
 
+/// <summary>Opens, saves, wraps and builds scenes. The conductor calls it; Scenes/ implements it. Never throws for a scene that is not there: it returns a miss.</summary>
 public interface ISceneRunner
 {
     IReadOnlyList<string> Names { get; }
