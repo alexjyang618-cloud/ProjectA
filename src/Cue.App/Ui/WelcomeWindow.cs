@@ -43,7 +43,8 @@ public sealed class WelcomeWindow : Window
         {
             model.Changed -= OnChanged; model.Heard -= OnHeard; Theme.Changed -= OnTheme;
             stand.Child = null;             // lets the microphone go
-            Parts.Safely(() => model.Finish(finished));
+            // Whoever has seen it work is done, also when they close the window with the cross.
+            Parts.Safely(() => model.Finish(finished || triedOut && pages[0].Done() && pages[2].Done()));
         };
     }
 
@@ -229,7 +230,7 @@ public sealed class WelcomeWindow : Window
         privacy.Visibility = Visibility.Collapsed;
         meter.Problem += p => privacy.Visibility = p is null ? Visibility.Collapsed : Visibility.Visible;
         var pick = Parts.Pick("Microphone", new("", "Windows default"), model.Microphone ?? "", model.MicrophonesAsync, c => { model.Microphone = c.Id.Length == 0 ? null : c.Id; meter.Start(); });
-        return Page("Can Cue hear you?", "Say anything. If the lights stay dark, pick another microphone.", pick, meter, privacy);
+        return Page("Can Cue hear you?", "Say anything. If the lights stay dark, press the microphone key on your keyboard, in case it is muted, or pick another microphone.", pick, meter, privacy);
     }
 
     // ---- 3: speech ----
@@ -303,7 +304,8 @@ public sealed class WelcomeWindow : Window
         (string, bool?)? shown = null;
         void Fill()
         {
-            (string Words, bool? Good) now = !model.Speech.Ready ? ("Speech is not set up yet. Finish step 3 first.", false)
+            (string Words, bool? Good) now = model.Speech is { Ready: false, Busy: true } s ? ($"Speech is still on its way. {s.Doing}. Try it as soon as that is done.", null)
+                : !model.Speech.Ready ? ("Speech is not set up yet. Finish step 3 first.", false)
                 : model.Claude.State is BrainState.NotInstalled or BrainState.SignedOut ? ("Claude is not ready yet. Finish step 1 first.", false)
                 : model.Claude.State is not BrainState.Ready ? (SettingsWindow.ClaudeWords(model.Claude), model.Claude.State is BrainState.Starting ? null : false)
                 : triedOut ? (lastWords.Length > 0 ? $"Cue heard \u201C{lastWords}\u201D." : "Cue heard you.", true)
@@ -314,6 +316,6 @@ public sealed class WelcomeWindow : Window
         }
         Fill();
         refresh = Fill;
-        return Page("Your cue", $"Cue sits next to the clock. The key works in every app. {model.MoreTalkKeys}".TrimEnd(), how, tries, result);
+        return Page("Your cue", $"Cue sits next to the clock, behind the small arrow. The key works in every app. {model.MoreTalkKeys}".TrimEnd(), how, tries, result);
     }
 }

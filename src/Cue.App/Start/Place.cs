@@ -31,14 +31,18 @@ internal static class Place
     /// <summary>Copies Cue to its home when it runs from a passing place, and puts it into the Start menu. Takes a few seconds. True when both are in order.</summary>
     public static bool Settle()
     {
-        try
+        static bool Try(Action work)
         {
-            if (Temporary) Copy(Here, Programs);
-            Link(Shortcut, Home);
-            Log.Info("place", Temporary ? "settled in the programs folder" : "in the Start menu");
-            return true;
+            try { work(); return true; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or COMException or InvalidOperationException) { Log.Error("place", e); return false; }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or COMException or InvalidOperationException) { Log.Error("place", e); return false; }
+        // Without room for a copy the Start menu still gets the Cue that is there.
+        var copied = !Temporary || Try(() => Copy(Here, Programs));
+        var linked = Try(() => Link(Shortcut, Home));
+        // "Start with Windows" may have been switched on before there was a copy.
+        Autostart.Refresh();
+        if (copied && linked) Log.Info("place", Temporary ? "settled in the programs folder" : "in the Start menu");
+        return copied && linked;
     }
 
     /// <summary>First beside the old copy, then in its place, so a full disk or a pulled plug never leaves half a Cue.</summary>
@@ -50,13 +54,29 @@ internal static class Place
         {
             var target = Path.Combine(fresh, Path.GetRelativePath(from, file));
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            // This takes along the "came from the internet" note that Windows keeps beside a download. Whether Windows should stop
+            // warning about Cue is for the owner to decide; the README says how.
             File.Copy(file, target);
         }
         if (Directory.Exists(old)) Directory.Delete(old, true);
-        if (Directory.Exists(to)) Directory.Move(to, old);
-        Directory.Move(fresh, to);
+        if (Directory.Exists(to)) Move(to, old);
+        try { Move(fresh, to); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // The Start menu points there: the older Cue is better than none.
+            if (!Directory.Exists(to) && Directory.Exists(old)) Directory.Move(old, to);
+            throw;
+        }
         try { if (Directory.Exists(old)) Directory.Delete(old, true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error("place", e); }
+    }
+
+    /// <summary>A virus scanner looks into new files right away, and the Cue that was asked to leave takes a moment: Windows refuses for as long. So it tries for ten seconds.</summary>
+    private static void Move(string from, string to)
+    {
+        for (var left = 20; ; left--)
+            try { Directory.Move(from, to); return; }
+            catch (Exception e) when (left > 0 && e is IOException or UnauthorizedAccessException) { Thread.Sleep(500); }
     }
 
     internal static void Link(string shortcut, string exe)

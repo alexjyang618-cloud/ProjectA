@@ -49,13 +49,17 @@ public class KeyWatchTests
         Assert.Equal(4, b.Passed.Count);        // right Ctrl still works as Ctrl
     }
 
-    /// <summary>"Pause" in the menu gives an empty list. A list that only holds nonsense is a broken settings file.</summary>
+    /// <summary>"Pause" in the menu passed an empty list, which means "right Ctrl, so that nobody is locked out".</summary>
     [Fact]
-    public void Without_keys_nothing_is_heard_but_with_a_wrong_name_right_ctrl_works()
+    public void Paused_no_key_means_anything_and_every_key_reaches_the_other_programs()
     {
-        var paused = new Board([], "");
-        Assert.Equal("", paused.Down(RCtrl).Up(RCtrl, 600).Down(LCtrl).Down(Win).Up(Win, 600).Up(LCtrl).Down(LCtrl).Down(LAlt).Down(Space).Got);
-        Assert.Equal("TalkDown TalkUp", new Board(["no such key"]).Down(RCtrl).Up(RCtrl, 600).Got);
+        var b = new Board();
+        b.Watch.Configure(["rightctrl", "ctrl+win"], "ctrl+alt+space", b.Signals, off: true);
+        b.Down(RCtrl).Up(RCtrl, 600).Down(LCtrl).Down(Win).Up(Win, 600).Up(LCtrl).Down(LCtrl).Down(LAlt).Down(Space).Up(Space).Up(LAlt).Up(LCtrl);
+        Assert.Equal("", b.Got);
+        Assert.Equal(12, b.Passed.Count);
+        b.Watch.Configure([], "", b.Signals);
+        Assert.Equal("TalkDown TalkUp", b.Down(RCtrl).Up(RCtrl, 600).Got);
     }
 
     [Fact]

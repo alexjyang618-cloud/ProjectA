@@ -129,17 +129,29 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
 
     /// <summary>
     /// Looks again whether Claude Code is there and signed in, for the welcome and settings pages and their "try again" button.
-    /// Takes a moment; costs nothing.
+    /// Takes a moment; costs nothing. Whoever asks is about to use it, so a process is loaded as well: that also shows whether a
+    /// program that would not start does so now.
     /// </summary>
     public async Task<BrainHealth> CheckAsync(CancellationToken ct = default)
+    {
+        if ((await LookAsync(ct).ConfigureAwait(false)).State is BrainState.Ready or BrainState.Broken) KeepWarm(Tier.Quick);
+        return Health;
+    }
+
+    private async Task<BrainHealth> LookAsync(CancellationToken ct = default)
     {
         var path = await Task.Run(FindExe, ct).ConfigureAwait(false);
         if (path is null) return SetHealth(await Task.Run(ClaudeLocator.OnlyScript, ct).ConfigureAwait(false) ? Failure.OnlyScript : Failure.NotInstalled);
         var status = await world.Status(path, ct).ConfigureAwait(false);
         if (status.SignedIn == false) return SetHealth(Failure.SignedOut);
-        if (Health.State is BrainState.NotInstalled or BrainState.SignedOut or BrainState.Starting) SetHealth(new BrainHealth(BrainState.Ready));
+        var before = Health.State;
+        if (before is BrainState.SignedOut) LetIdleGo();
+        if (before is BrainState.NotInstalled or BrainState.SignedOut or BrainState.Starting || Passed(before)) SetHealth(new BrainHealth(BrainState.Ready));
         return Health;
     }
+
+    /// <summary>Trouble that may be over. A program that will not even load stays broken until it does.</summary>
+    private bool Passed(BrainState state) => state is BrainState.Offline && Network.Up || state is BrainState.Broken && Volatile.Read(ref falls) == 0;
 
     private async Task<ClaudeProcess> TakeAsync(Lane lane)
     {
@@ -266,6 +278,8 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
                 pool[lane].Add(fresh);
                 TrimLocked(lane);
             }
+            // The prompt may have changed while it loaded: at the very first start the list of apps comes a second later.
+            KeepWarm(lane);
         }));
     }
 
@@ -364,12 +378,13 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
             foreach (var (lane, list) in pool)
                 if (slept || idle > (lane == Tier.Quick ? Times.QuickIdle : Times.StrongIdle)) { old.AddRange(list); list.Clear(); }
             foreach (var p in old) all.Remove(p);
-            if (all.Count == 0 && coming.Count == 0 && !(slept && quick)) { ticking = false; timer.Change(Timeout.Infinite, Timeout.Infinite); }
+            if (all.Count == 0 && coming.Count == 0 && !(slept && quick) && health.State is not (BrainState.LimitReached or BrainState.Offline)) { ticking = false; timer.Change(Timeout.Infinite, Timeout.Infinite); }
         }
         foreach (var p in old) p.Close();
         if (old.Count > 0) Log.Info("claude", slept ? "the PC slept, so the processes were replaced" : $"{old.Count} unused processes ended");
         if (slept && quick && idle < Times.QuickIdle) KeepWarm(Tier.Quick);
-        if (Health is { State: BrainState.LimitReached, LimitResets: { } at } && at <= DateTimeOffset.Now) SetHealth(new BrainHealth(BrainState.Ready));
+        // Nobody has to ask first: the icon by the clock shows it.
+        if (Health is { State: BrainState.LimitReached, LimitResets: { } at } && at <= DateTimeOffset.Now || Health.State is BrainState.Offline && Network.Up) SetHealth(new BrainHealth(BrainState.Ready));
         return Task.CompletedTask;
     }
 
@@ -421,7 +436,7 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
     private void AskOnce()
     {
         lock (gate) { if (asked) return; asked = true; }
-        _ = Task.Run(() => Safely(() => CheckAsync()));
+        _ = Task.Run(() => Safely(() => LookAsync()));
     }
 
     /// <summary>Forgets a trouble that may have passed, at the moment the owner wants something.</summary>
@@ -434,10 +449,8 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
         var now = Health;
         switch (now.State)
         {
-            case BrainState.NotInstalled or BrainState.SignedOut: await CheckAsync().ConfigureAwait(false); break;
-            case BrainState.Offline when Network.Up:
-            // A program that will not even load stays broken until it does.
-            case BrainState.Broken when Volatile.Read(ref falls) == 0:
+            case BrainState.NotInstalled or BrainState.SignedOut: await LookAsync().ConfigureAwait(false); break;
+            case BrainState.Offline or BrainState.Broken when Passed(now.State):
             case BrainState.LimitReached when now.LimitResets is null || now.LimitResets <= DateTimeOffset.Now: SetHealth(new BrainHealth(BrainState.Ready)); break;
         }
     }
@@ -448,9 +461,15 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
     {
         Log.Info("claude", $"{tier} failed: {why.State}");
         if (why.OneModel) { ledger.NoteLimit(tier, why.Resets); return; }
+        // These are about one request. The next one may be fine, so the icon by the clock shows no trouble.
+        if (why == Failure.Declined || why == Failure.TooLong || why == Failure.TooSlow) return;
         SetHealth(why);
-        if (why.State != BrainState.SignedOut) return;
-        // They hold the old sign-in.
+        if (why.State == BrainState.SignedOut) LetIdleGo();
+    }
+
+    /// <summary>They hold the old sign-in.</summary>
+    private void LetIdleGo()
+    {
         List<ClaudeProcess> old;
         lock (gate) { old = [.. pool.Values.SelectMany(l => l)]; foreach (var l in pool.Values) l.Clear(); foreach (var p in old) all.Remove(p); }
         foreach (var p in old) p.Close();

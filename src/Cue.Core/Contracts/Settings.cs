@@ -60,12 +60,7 @@ public sealed record Settings
     public static Settings Load(string folder)
     {
         var path = Path.Combine(folder, "settings.json");
-        try
-        {
-            var read = File.Exists(path) ? JsonSerializer.Deserialize<Settings>(File.ReadAllText(path), Options) ?? new() : new();
-            // Without any talk key Cue would look dead.
-            return read.TalkKeys is { Count: > 0 } ? read : read with { TalkKeys = new Settings().TalkKeys };
-        }
+        try { if (File.Exists(path)) return JsonSerializer.Deserialize<Settings>(File.ReadAllText(path), Options) ?? new(); }
         catch (Exception e) when (e is JsonException or NotSupportedException)
         {
             try { File.Copy(path, Path.Combine(folder, "settings.broken.json"), true); } catch (IOException) { }

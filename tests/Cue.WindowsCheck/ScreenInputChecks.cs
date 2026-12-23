@@ -728,7 +728,8 @@ public static class ScreenInputChecks
         var folder = Path.Combine(Path.GetTempPath(), "cue-check-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(Path.Combine(folder, inside));
         var file = Path.Combine(folder, inside, "cue-check.html");
-        await File.WriteAllTextAsync(file, page ?? Page);
+        // The page itself says when all of it is there: on a machine that is short of memory half a page was seen for seconds.
+        await File.WriteAllTextAsync(file, (page ?? Page).Replace("</body>", "<script>addEventListener('load',()=>{document.title+=', all of it'})</script></body>", StringComparison.Ordinal));
         var edge = new[] { Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.ProgramFiles }
             .Select(f => Path.Combine(Environment.GetFolderPath(f), "Microsoft", "Edge", "Application", "msedge.exe")).FirstOrDefault(File.Exists);
         if (edge is null) return (false, "Edge is not installed here");
@@ -747,6 +748,7 @@ public static class ScreenInputChecks
         {
             hwnd = await Until(() => Windows().FirstOrDefault(w => w.Title.Contains("Cue test page", StringComparison.Ordinal)).Hwnd, 40_000);
             if (hwnd == 0) return (false, "Edge did not open the page");
+            await Until(() => TitleOf(hwnd).Contains("all of it", StringComparison.Ordinal) ? 1 : 0, 20_000);
             if (!await Front(hwnd)) return (false, "Edge did not come to the front");
             // Only Cue's own way of asking: a fresh browser shows no page to UI Automation at first.
             var clock = Stopwatch.StartNew();
@@ -815,7 +817,7 @@ public static class ScreenInputChecks
     private static async Task<string> TitleUntil(nint hwnd, string want)
     {
         var clock = Stopwatch.StartNew();
-        while (clock.ElapsedMilliseconds < 2500 && !TitleOf(hwnd).Contains(want, StringComparison.Ordinal)) await Task.Delay(40);
+        while (clock.ElapsedMilliseconds < 5000 && !TitleOf(hwnd).Contains(want, StringComparison.Ordinal)) await Task.Delay(40);
         return TitleOf(hwnd);
     }
 

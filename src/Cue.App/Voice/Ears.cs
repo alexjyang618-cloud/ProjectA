@@ -76,7 +76,11 @@ public sealed class Ears : IEars, IDisposable
     /// Why not ready. Also set, with Ready still true, after a request that gave no words because the microphone sent
     /// nothing at all: worth showing instead of "I didn't hear anything". The next request clears it.
     /// </summary>
-    public string? Problem => (Starting ? null : modelProblem) ?? mic.Problem ?? takeProblem ?? modelProblem;
+    public string? Problem => (Starting ? null : OnItsWay ?? modelProblem) ?? mic.Problem ?? takeProblem ?? modelProblem;
+
+    /// <summary>The key was pressed while the download still runs: there is nothing to finish, only to wait for.</summary>
+    private string? OnItsWay => modelProblem == NotInstalled && models.Running(ModelKind.Hearing) is { Stage: ModelStage.Downloading or ModelStage.Checking or ModelStage.Unpacking } r
+        ? $"Cue cannot hear you yet. {r.Text}. Type instead until that is done." : null;
 
     /// <summary>The recogniser is still loading, as it does for about two seconds at every start.</summary>
     public bool Starting => modelProblem == Loading;

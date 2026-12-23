@@ -335,6 +335,8 @@ public static class UiChecks
         await Task.Delay(150);
         if (Inside<Button>(window).All(b => b.Content as string != "Next")) wrong.Add("the page does not see that the download is done");
         window.Close();
+        await Task.Delay(100);
+        if (welcome.Finished != false) wrong.Add("closing the welcome window early counted as done");
 
         var model = new PretendSettings();
         var settings = new SettingsWindow(model);
@@ -723,7 +725,7 @@ public static class UiChecks
         await Shot("4-heard", 3, () => model.Say("what time is it in Tokyo"));
         window.Close();
         await Task.Delay(100);
-        return (!model.Metering && model.Finished == false, $"{n} pictures{(model.Metering ? "; the microphone was not let go" : "")}{(model.Finished == false ? "" : "; closing early did not call Finish(false)")}");
+        return (!model.Metering && model.Finished == true, $"{n} pictures{(model.Metering ? "; the microphone was not let go" : "")}{(model.Finished == true ? "" : "; closed after a request that worked, it did not count as done")}");
     }
 
     /// <summary>The tray icon in the sizes Windows asks for, on a light and a dark taskbar, large enough to judge; and the real icon and menu.</summary>

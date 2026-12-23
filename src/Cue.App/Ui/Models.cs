@@ -113,5 +113,5 @@ public interface IWelcomeModel : IMicrophoneModel
     void Finish(bool completed);
 }
 
-/// <summary>What the tray menu shows. Problem is a sentence such as "Claude Code is signed out", or null.</summary>
-public sealed record TrayState(IReadOnlyList<string> Scenes, string UsageToday, bool Paused = false, string? Problem = null, string TalkKey = "right Ctrl", string TypeKey = "Ctrl+Alt+Space");
+/// <summary>What the tray menu shows. Problem is a sentence such as "Claude Code is signed out", or null. Waiting: the keys do nothing before the last page of the welcome window.</summary>
+public sealed record TrayState(IReadOnlyList<string> Scenes, string UsageToday, bool Paused = false, string? Problem = null, string TalkKey = "right Ctrl", string TypeKey = "Ctrl+Alt+Space", bool Waiting = false);

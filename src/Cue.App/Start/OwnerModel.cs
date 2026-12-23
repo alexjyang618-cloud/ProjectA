@@ -164,7 +164,10 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
         home.Change(s => s with { SpeechWanted = true });
         if (ears.Damaged) await models.RemoveAsync(ModelKind.Hearing);
         Tell();
-        if (await models.InstallAsync(ModelKind.Hearing)) await models.InstallAsync(ModelKind.Voice);
+        var had = models.Installed;
+        var there = await models.InstallAsync(ModelKind.Hearing);
+        if (!had) app.SpeechOver(there);
+        if (there) await models.InstallAsync(ModelKind.Voice);
         Tell();
     });
 
@@ -188,7 +191,7 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
     public void Finish(bool completed)
     {
         app.Ready();
-        if (!completed) return;
+        if (!completed) { app.Later(); return; }
         home.Change(s => s with { Onboarded = true });
         app.Keep();
     }
