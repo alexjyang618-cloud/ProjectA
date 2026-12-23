@@ -3,6 +3,8 @@ name: Windows
 # On main, a run that passes ends in a new version on the releases page.
 on:
   push:
+    # Not for the tags that releases bring with them.
+    branches: ["**"]
     paths: [".github/workflows/windows.yml", "src/**", "tests/**", "setup/**", "*.props", "global.json"]
   workflow_dispatch:
 concurrency:
@@ -90,8 +92,8 @@ jobs:
         with: { name: CueSetup, path: out/setup, retention-days: 30 }
 
   release:
-    # Only from main, and only when both desktops passed. It takes the very file that was tried above.
-    if: github.ref == 'refs/heads/main'
+    # Only when both desktops passed, with the very file that was tried there. On a branch it does all but the last step, so that
+    # what is wrong here shows before it is on main.
     needs: windows
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -109,6 +111,9 @@ jobs:
             Windows may warn about an unknown publisher, because Cue is not signed: choose **More info**, then **Run anyway**.
         run: |
           version=$(cat version.txt)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "\"$version\" is no version"; exit 1; }
+          [ "$(stat -c %s CueSetup.exe)" -gt 20000000 ] || { echo "CueSetup.exe is not whole"; exit 1; }
+          if [ "$GITHUB_REF" != refs/heads/main ]; then echo "On main this would be released as v$version"; exit 0; fi
           # A run that is started again has made its release already.
           if gh release view "v$version" > /dev/null 2>&1; then echo "v$version is there already"; exit 0; fi
           gh release create "v$version" CueSetup.exe --target "$GITHUB_SHA" --title "Cue $version" --notes "$HOW" --generate-notes

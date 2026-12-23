@@ -18,6 +18,6 @@ if (-not (Test-Path $compiler)) {
 New-Item -ItemType Directory -Force $Out | Out-Null
 & $compiler /Qp "/DVersion=$Version" "/DFiles=$((Resolve-Path $Files).Path)" "/O$((Resolve-Path $Out).Path)" (Join-Path $PSScriptRoot "Cue.iss")
 if ($LASTEXITCODE -ne 0) { throw "CueSetup.exe was not built" }
-# The release job reads it from here.
-Set-Content -NoNewline (Join-Path $Out "version.txt") $Version
+# The release job reads it from here. With the names left out, PowerShell takes the version for the path and says nothing.
+Set-Content -Path (Join-Path $Out "version.txt") -Value $Version -NoNewline
 "CueSetup.exe $Version, {0:0} MB" -f ((Get-Item (Join-Path $Out "CueSetup.exe")).Length / 1MB)
