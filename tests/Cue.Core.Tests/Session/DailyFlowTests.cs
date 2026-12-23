@@ -307,6 +307,34 @@ public class DailyFlowTests
         Assert.Equal(("# The plan", false), (rig.Stage.Now.Card, rig.Stage.Now.More));
     }
 
+    [Theory]
+    [InlineData("shortcut")]
+    [InlineData("nothing said")]
+    [InlineData("two taps")]
+    public async Task An_answer_that_is_being_read_comes_back_when_the_key_was_not_meant_for_cue(string how)
+    {
+        using var rig = new Rig();
+        rig.Brain.Then(new Step.Say("Here is the plan."), new Step.Card("# The plan"), new Step.Done());
+        await rig.Ask("write me a long plan for the week");
+        void Press()
+        {
+            rig.Keys.Down();
+            Assert.Equal(Mode.Listening, rig.Stage.Now.Mode);
+            switch (how)
+            {
+                case "shortcut": rig.Keys.Abort(); break;
+                case "nothing said": rig.Ears.Words = ""; rig.Keys.Up(); break;
+                default: rig.Keys.Tap(); rig.Keys.Down(); rig.Keys.Tap(); break;
+            }
+        }
+        Press();
+        await rig.Until(() => rig.Stage.Now is { Mode: Mode.Answer, Card: "# The plan" }, stepMs: 0);
+        // Its time on the stage was over: then it does not come back minutes later.
+        rig.Conductor.WentDark();
+        Press();
+        await rig.Until(() => rig.Stage.Now.Mode == Mode.Hidden, stepMs: 0);
+    }
+
     // ---- scenes ----
 
     [Fact]

@@ -34,6 +34,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private Show? parked;
     /// <summary>How the newest request ended.</summary>
     private Show? newest;
+    /// <summary>The answer that is on the stage now, with its time running.</summary>
+    private Show? resting;
     private ITimer? hide;
     private bool visible, closed;
     /// <summary>Cue asked something aloud: once it is silent, listen for what the owner says to that.</summary>
@@ -166,6 +168,9 @@ public sealed partial class Conductor : IRunHost, IDisposable
 
     /// <summary>How far a scene is, from the part that sets it up. While the owner talks or is asked something, the stage is theirs.</summary>
     public void Progress(Show show) => box.Post(() => { if (listen is null && active is { Question: null }) Render(show); });
+
+    /// <summary>The stage went dark by itself. When nothing new came for minutes, what runs is given up: nobody can see it any more.</summary>
+    public void WentDark() { if (Busy) Cancel(); else box.Post(() => resting = null); }
 
     /// <summary>Stops listening, talking and whatever runs, as Esc does. For the tray menu and for a locked screen.</summary>
     public void Cancel() => OnEscape();
@@ -318,6 +323,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
             return;
         }
         active?.Run.Gate.Pause();
+        // Right Ctrl may only have been a part of Ctrl+C: then the answer that was being read comes back.
+        if (active is null) parked = resting;
         var l = listen = new Listen(false, new Glance(eyes, time)) { Asked = active?.Question, About = about ?? "" };
         hide?.Dispose();
         ShowListening(l);
@@ -367,7 +374,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
             Render(Current(a));
             a.Run.Gate.Resume();
         }
-        else if (parked is { } p) Rest(p);
+        else if (parked is { } p) Rest(p, answer: true);
         else Hide();
         parked = null;
     }
@@ -662,7 +669,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
 
     private void Render(Show show)
     {
-        hide?.Dispose(); hide = null;
+        hide?.Dispose(); hide = null; resting = null;
         visible = show.Mode != Mode.Hidden;
         stage.Render(show);
     }
@@ -672,6 +679,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         if (closed) return;
         Render(show);
+        if (answer || show.Card.Length > 0) resting = show;
         var reading = TimeSpan.FromMilliseconds(show.Line.Length * 75);
         var stay = show.Card.Length > 0 ? TimeSpan.FromMinutes(3)
             : show.Mode == Mode.Error ? TimeSpan.FromSeconds(8) + reading

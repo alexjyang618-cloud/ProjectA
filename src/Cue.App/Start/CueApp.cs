@@ -79,7 +79,7 @@ internal sealed class CueApp : IDisposable
             director, mouth, stage, stage, clock, Now, folders);
 
         stage.Submitted += text => _ = conductor.SubmitAsync(text);
-        stage.Left += () => { if (conductor.Busy) conductor.Cancel(); };
+        stage.Left += conductor.WentDark;
         stage.Closed += conductor.Cancel;
         stage.Typing += conductor.Typing;
         conductor.TypeBoxWanted += stage.ToggleTypeBox;
