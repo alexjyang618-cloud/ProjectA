@@ -156,7 +156,10 @@ internal sealed class SileroGate : IVoiceGate, IDisposable
 internal sealed class NaturalVoice : IDisposable
 {
     public const int Speakers = 10;
-    /// <summary>More steps cost time in proportion; from four on the words are as clear as with eight (measured).</summary>
+    /// <summary>
+    /// More steps sound smoother and cost about 20 ms each for a short sentence. The words are equally clear to a recogniser
+    /// from two to eight (measured), so this is a matter of taste.
+    /// </summary>
     public const int Steps = 5;
 
     private readonly OfflineTts tts;

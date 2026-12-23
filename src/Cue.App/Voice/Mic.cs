@@ -302,7 +302,7 @@ internal sealed class Mic : IDisposable
             devices = new MMDeviceEnumerator();
             // These come on a thread of the sound system that must not wait or call back into it: only flags are set.
             notices = devices.CreateNotificationClient(false);
-            notices.DefaultDeviceChanged += (_, e) => { if (e.Flow == DataFlow.Capture && e.Role == Role.Console && chosen() is null) Refresh(); };
+            notices.DefaultDeviceChanged += (_, e) => { if (e.Flow == DataFlow.Capture && e.Role == Role.Console && string.IsNullOrEmpty(chosen())) Refresh(); };
             notices.DeviceStateChanged += (_, e) => { if (e.DeviceId == openId || Problem is not null || e.DeviceId == chosen()) Refresh(); };
         }
         if (chosen() is { Length: > 0 } id)

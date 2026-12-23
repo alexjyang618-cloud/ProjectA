@@ -91,8 +91,23 @@ public sealed class SpeechModels : IDisposable
 
     public void Cancel(ModelKind kind) { lock (gate) if (jobs.TryGetValue(kind, out var j)) j.Cancel.Cancel(); }
 
-    /// <summary>Deletes a model and anything half downloaded. False when a file is still in use.</summary>
-    public bool Remove(ModelKind kind)
+    /// <summary>
+    /// Deletes a model and anything half downloaded. Whoever has it loaded hears of it through <see cref="Changed"/> and
+    /// lets go first. False when a file is still in use after a few seconds; it no longer counts as installed then.
+    /// </summary>
+    public async Task<bool> RemoveAsync(ModelKind kind)
+    {
+        lock (gate) installed[kind] = false;
+        Tell();
+        for (var i = 0; i < 20; i++)
+        {
+            await Task.Delay(200);
+            if (Remove(kind)) return true;
+        }
+        return false;
+    }
+
+    private bool Remove(ModelKind kind)
     {
         Cancel(kind);
         var gone = true;

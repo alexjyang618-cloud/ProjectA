@@ -24,7 +24,7 @@ public sealed class EnergyGate(bool eager = false) : IVoiceGate
 {
     private const int Memory = 94;                                // frames, 3 s
     private readonly float faintest = eager ? 0.0001f : 0.0012f;  // below this it is never a voice
-    private readonly float start = eager ? 2.2f : 3.2f, stay = eager ? 1.5f : 1.8f, share = eager ? 0.12f : 0.06f;
+    private readonly float start = eager ? 2.2f : 3.2f, stay = eager ? 1.5f : 1.8f, share = eager ? 0.03f : 0.06f;
     private readonly Queue<float> recent = new();
     private float loudest;
     private int above;
@@ -51,13 +51,16 @@ public sealed class EnergyGate(bool eager = false) : IVoiceGate
 
 /// <summary>
 /// Two opinions: the small voice model knows a voice from typing and music but goes on for up to half a second in a noisy
-/// room, loudness is exact in steady noise but takes every sound for a voice. Speaking is what both hear.
+/// room, loudness is exact in steady noise but takes every sound for a voice. Speaking is what both hear, and what is not
+/// far below the loudness of the one who speaks: that is somebody else, or a television.
 /// </summary>
 public sealed class DoubleGate(IVoiceGate model) : IVoiceGate
 {
+    /// <summary>18 dB below the owner's own voice.</summary>
+    private const float Background = 0.12f;
     private readonly EnergyGate energy = new(eager: true);
     private readonly float[] louder = new float[VoiceGate.Frame];
-    private float peak;
+    private float peak, owner, a, b;
 
     public bool Hear(ReadOnlySpan<float> frame)
     {
@@ -65,9 +68,15 @@ public sealed class DoubleGate(IVoiceGate model) : IVoiceGate
         peak = Math.Max(Sound.Peak(frame), peak * 0.995f);
         var gain = Math.Clamp(0.06f / Math.Max(peak, 1e-6f), 1f, 10f);
         for (var i = 0; i < frame.Length; i++) louder[i] = frame[i] * gain;
-        var loud = energy.Hear(frame);
-        return model.Hear(louder.AsSpan(0, frame.Length)) && loud;
+        var level = Sound.Rms(frame);
+        var voice = model.Hear(louder.AsSpan(0, frame.Length)) & energy.Hear(frame);
+        owner *= 0.998f;
+        if (!voice) { (a, b) = (0, 0); return false; }
+        // The quietest of three frames in a row: a knock on the table is loud too, but short.
+        owner = Math.Max(owner, Math.Min(level, Math.Min(a, b)));
+        (a, b) = (b, level);
+        return level >= owner * Background;
     }
 
-    public void Reset() { energy.Reset(); model.Reset(); peak = 0; }
+    public void Reset() { energy.Reset(); model.Reset(); (peak, owner, a, b) = (0, 0, 0, 0); }
 }

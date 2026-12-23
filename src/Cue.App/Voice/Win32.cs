@@ -46,6 +46,7 @@ internal static class Win32
     [DllImport("user32.dll")] public static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
     [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint count, [In] INPUT[] inputs, int size);
+    [DllImport("user32.dll")] public static extern uint MapVirtualKeyW(uint code, uint kind);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool RegisterHotKey(nint hwnd, int id, uint mods, uint vk);
     [DllImport("user32.dll")] public static extern bool UnregisterHotKey(nint hwnd, int id);
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
@@ -57,8 +58,13 @@ internal static class Win32
 
     public static uint Pid(nint hwnd) { if (hwnd == 0) return 0; GetWindowThreadProcessId(hwnd, out var pid); return pid; }
 
-    public static void Key(ushort vk, bool up, nuint tag = OwnInput) =>
-        SendInput(1, [new INPUT { Type = 1, U = new INPUTUNION { Key = new KEYBDINPUT { Vk = vk, Flags = up ? KEYEVENTF_KEYUP : 0, ExtraInfo = tag } } }], Marshal.SizeOf<INPUT>());
+    /// <summary>One key down or up. Without the extended flag Windows takes the right Ctrl key for the left one.</summary>
+    public static void Key(ushort vk, bool up, nuint tag = OwnInput)
+    {
+        var extended = vk is 0xA3 or 0xA5 or 0x5B or 0x5C or 0x5D or >= 0x21 and <= 0x28 or 0x2D or 0x2E;
+        var key = new KEYBDINPUT { Vk = vk, Scan = (ushort)MapVirtualKeyW(vk, 0), Flags = (up ? KEYEVENTF_KEYUP : 0) | (extended ? 1u : 0), ExtraInfo = tag };
+        SendInput(1, [new INPUT { Type = 1, U = new INPUTUNION { Key = key } }], Marshal.SizeOf<INPUT>());
+    }
 
     /// <summary>Key 0xE8 belongs to nobody: pressed between Win down and Win up it keeps Start closed, and between Alt down and up the menu bar.</summary>
     public static void MeaninglessKey()

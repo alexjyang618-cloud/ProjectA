@@ -100,9 +100,11 @@ public sealed class Ears : IEars, IDisposable
             current = take;
             mic.Start(take.Listener.Hear, why =>
             {
-                take.Failure = why;
+                // Under the lock: a tap may be turning this very take into a hands-free one.
+                bool alone;
+                lock (gate) { take.Failure = why; alone = take.Listener.HandsFree; }
                 take.Listener.Cancel();
-                if (take.Listener.HandsFree) _ = Task.Run(() => EndByItself(take, ListenEnd.Failed));
+                if (alone) _ = Task.Run(() => EndByItself(take, ListenEnd.Failed));
             });
         }
     }
@@ -122,8 +124,7 @@ public sealed class Ears : IEars, IDisposable
     {
         Take? take;
         lock (gate) take = current;
-        if (take is null || !take.Claim()) return "";
-        return await End(take);
+        return take is null || !take.Claim() ? "" : await End(take) ?? "";
     }
 
     public void Cancel()
@@ -150,12 +151,13 @@ public sealed class Ears : IEars, IDisposable
             return;
         }
         if (!IsCurrent(take) || !take.Claim()) return;
-        var words = await End(take);
+        if (await End(take) is not { } words) return;
         if (why == ListenEnd.NoSpeech) Log.Info("ears", "nobody spoke");
         try { Finished?.Invoke(words); } catch (Exception e) { Log.Error("ears", e); }
     }
 
-    private async Task<string> End(Take take)
+    /// <summary>The words, or null when the take was cancelled or replaced meanwhile: then nobody wants to hear of it.</summary>
+    private async Task<string?> End(Take take)
     {
         var words = "";
         // The microphone goes off as soon as the last word can have come in, also when the recogniser needs longer.
@@ -164,7 +166,7 @@ public sealed class Ears : IEars, IDisposable
         catch (TimeoutException) { Log.Info("ears", "the recogniser did not answer"); take.Listener.Cancel(); }
         lock (gate)
         {
-            if (!ReferenceEquals(current, take)) return "";     // cancelled, or a new request began meanwhile
+            if (!ReferenceEquals(current, take)) return null;
             current = null;
             if (words.Length == 0 && take.Failure is null && take.Listener.Length.TotalSeconds > 0.6 && take.Listener.Loudest < 1e-5) takeProblem = Mic.MutedText;
             mic.Stop();
@@ -204,10 +206,12 @@ public sealed class Ears : IEars, IDisposable
         if (!models.Installed)
         {
             Unload();
+            loaded.Set();
             Say(NotInstalled);
             return;
         }
         if (recognizer is not null) return;
+        loaded.Reset();
         Say(Loading);
         // The native library ends the program when a file is damaged. A note on disk tells the next start that this happened.
         var note = Path.Combine(models.HearingFolder, "loading.txt");
@@ -252,7 +256,6 @@ public sealed class Ears : IEars, IDisposable
     {
         var (r, v) = (recognizer, voices);
         (recognizer, voices) = (null, null);
-        loaded.Reset();
         r?.Dispose();
         v?.Dispose();
     }
