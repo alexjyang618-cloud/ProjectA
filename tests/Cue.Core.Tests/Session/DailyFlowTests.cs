@@ -33,6 +33,22 @@ public class DailyFlowTests
     }
 
     [Fact]
+    public async Task A_typed_request_silences_the_last_answer_and_does_not_open_the_microphone()
+    {
+        using var rig = new Rig();
+        rig.Brain.Then(new Step.Say("It is not installed. Shall I open Paint?")).Then(new Step.Say("Done."), new Step.Done());
+        await Tapped(rig, "open photoshop for me please");
+        await rig.Until(() => !rig.Conductor.Busy && rig.Stage.Said.Count == 1);
+        rig.Stage.Sound(true);
+        var hushed = rig.Stage.Hushed;
+        await rig.Conductor.SubmitAsync("open the paint thing and draw a cat").WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(rig.Stage.Hushed > hushed);
+        rig.Stage.Sound(false);
+        await Rig.Calm();
+        Assert.Equal(1, Opened(rig));
+    }
+
+    [Fact]
     public async Task A_request_holds_still_while_the_typed_box_is_open()
     {
         using var rig = new Rig();

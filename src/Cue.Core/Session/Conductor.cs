@@ -142,7 +142,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
             if (listen is not null) DropListening();
             var glance = typed; typed = null;
             // The box has put the words on the stage already: also "thanks" and "?!" must leave it again.
-            typing = false; visible = true;
+            typing = reply = false; visible = true;
+            Hush();
             if (Heard(text.Trim(), handsFree: false, glance, touched: false) is { } a) a.Finished.Task.ContinueWith(_ => done.TrySetResult(), TaskScheduler.Default);
             else done.TrySetResult();
         });

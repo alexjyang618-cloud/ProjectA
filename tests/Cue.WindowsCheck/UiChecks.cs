@@ -522,6 +522,14 @@ public static class UiChecks
         await Task.Delay(5500);
         if (stage.Visible || left != 1) wrong.Add($"the answer did not leave by itself (Left came {left} times)");
 
+        // The words before a long card stay until the request is done, and have their whole time then.
+        stage.Render(new() { Mode = Mode.Answer, Line = "Eight.", Unfinished = true });
+        await Task.Delay(5500);
+        if (!stage.Visible || left != 1) wrong.Add("an answer went away while its request still ran");
+        stage.Render(new() { Mode = Mode.Answer, Line = "Eight." });
+        await Task.Delay(5500);
+        if (stage.Visible || left != 2) wrong.Add("the answer did not leave after its request was done");
+
         // The conductor has a time of its own for an answer, and says Hidden when it is over.
         async Task Rest()
         {
@@ -572,6 +580,9 @@ public static class UiChecks
         var sent = new List<string>();
         var frontWhenSent = false;
         stage.Submitted += t => { sent.Add(t); frontWhenSent = other.IsActive; };
+        // A request that runs holds still from "opened" to "put away" or the line that was sent.
+        var typing = new List<bool>();
+        stage.Typing += typing.Add;
 
         stage.OpenTypeBox();
         await Task.Delay(500);
@@ -601,6 +612,7 @@ public static class UiChecks
         else wrong.Add("the box did not open again");
         await Task.Delay(400);
         if (stage.Visible) wrong.Add("Esc did not close the box");
+        if (!typing.SequenceEqual([true, false, true, true, false])) wrong.Add($"the box told {string.Join(", ", typing)}");
         if (!focus) wrong.Add("the box had no focus");
         if (!frontWhenSent) wrong.Add("the app below was not in front again when the line was sent");
         other.Close();
