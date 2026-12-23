@@ -17,7 +17,7 @@ namespace Cue.WindowsCheck;
 /// </summary>
 public static class VoiceChecks
 {
-    private const uint RightCtrl = 0xA3, LeftCtrl = 0xA2, LeftWin = 0x5B, LeftAlt = 0xA4, LeftShift = 0xA0, Space = 0x20, Caps = 0x14, Escape = 0x1B, F13 = 0x7C, F14 = 0x7D, F23 = 0x86;
+    private const uint RightCtrl = 0xA3, LeftCtrl = 0xA2, LeftWin = 0x5B, LeftAlt = 0xA4, LeftShift = 0xA0, Space = 0x20, Caps = 0x14, Escape = 0x1B, F13 = 0x7C, F14 = 0x7D, F19 = 0x82, F23 = 0x86;
     private const string Request = "Open Spotify and set the volume to forty percent.";
 
     // ---- keys -----------------------------------------------------------------------------------------------------
@@ -114,11 +114,15 @@ public static class VoiceChecks
         using var rig = new Rig(new Settings());
         await Press(60, RightCtrl, F14);
         var right = await rig.Got();
-        await Press(60, LeftCtrl, LeftWin, F14);
+        // Not F14: with Ctrl and Win that brings up Narrator, see below.
+        await Press(60, LeftCtrl, LeftWin, F19);
         return Same("down abort | down abort", right + " | " + await rig.Got());
     }
 
-    /// <summary>Which keys bring up Windows' screen reader? In one run it was there after the key checks, and nobody had asked for it.</summary>
+    /// <summary>
+    /// Which keys bring up Windows' screen reader? In one run it was there after the key checks. It was Ctrl+Win+F14, which only a
+    /// check had pressed. What Windows does without Cue as well is not Cue's doing.
+    /// </summary>
     public static async Task<(bool Ok, string Note)> KeysNeverStartNarrator(string outDir)
     {
         Program.NarratorCame();
@@ -139,7 +143,8 @@ public static class VoiceChecks
         await Try("hold Ctrl+Win", true, () => Press(600, LeftCtrl, LeftWin));
         await Try("tap Ctrl+Win", true, () => Press(80, LeftWin, LeftCtrl));
         await Try("Ctrl+Win with repeats", true, async () => { Down(LeftCtrl); for (var i = 0; i < 20; i++) { Down(LeftWin); await Task.Delay(33); } Up(LeftWin); Up(LeftCtrl); });
-        await Try("Ctrl+Win+F14", true, () => Press(60, LeftCtrl, LeftWin, F14));
+        await Try("Ctrl+Win+F19", true, () => Press(60, LeftCtrl, LeftWin, F19));
+        await Try("Ctrl+Win+F14 without Cue", false, () => Press(60, LeftCtrl, LeftWin, F14));
         await Try("Copilot key", true, () => Press(600, LeftWin, LeftShift, F23));
         await Try("Ctrl+Alt+Space", true, () => Press(60, LeftCtrl, LeftAlt, Space));
         await Try("Esc while holding", true, async () => { Down(RightCtrl); await Task.Delay(400); await Press(40, Escape); Up(RightCtrl); });
