@@ -21,6 +21,8 @@ public sealed record AppEntry(string Name, AppKind Kind, string Target)
     /// <summary>False for uninstallers, manuals and web links: they open by their exact name and are not offered.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public bool Shown { get; init; } = true;
+    /// <summary>A developer's side tool, a setup program or a second edition: opens by its name like any app, but is only listed once it is used.</summary>
+    public bool Extra { get; init; }
 }
 
 /// <summary>The outcome of looking for an app. App is set when one clearly fits; otherwise Close names the nearest.</summary>
@@ -31,13 +33,13 @@ public sealed partial class AppCatalog
 {
     public static AppCatalog Empty { get; } = new([]);
     public IReadOnlyList<AppEntry> Entries { get; }
-    /// <summary>The names worth telling Claude, most used first.</summary>
+    /// <summary>The names worth telling Claude: what is used, most used first, then everyday apps, then the tools of Windows.</summary>
     public IReadOnlyList<string> Names { get; }
 
     private AppCatalog(IReadOnlyList<AppEntry> entries)
     {
         Entries = entries;
-        Names = entries.Where(e => e.Shown).Select(e => e.Name).ToList();
+        Names = entries.Where(e => e.Shown && (!e.Extra || e.Uses > 0)).Select(e => e.Name).ToList();
     }
 
     /// <summary>Puts a scan together: one entry per name, noise hidden, ordered by use and then by name.</summary>
@@ -53,9 +55,32 @@ public sealed partial class AppCatalog
             var e = raw with { Name = name, Exe = raw.Exe.ToLowerInvariant(), Shown = raw.Shown && !IsNoise(name) };
             byName[key] = byName.TryGetValue(key, out var old) ? Merge(old, e) : e;
         }
-        var scored = byName.Values.Select(e => e with { Uses = uses is null ? e.Uses : UsesOf(e, uses) });
-        return new(scored.OrderByDescending(e => e.Uses).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToList());
+        var scored = byName.Values.Select(e => e with { Uses = uses is null ? e.Uses : UsesOf(e, uses), Extra = e.Extra || IsExtra(e.Name, byName) });
+        return new(scored.OrderByDescending(e => e.Uses).ThenBy(e => Tools.Contains(Words.Squash(e.Name))).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToList());
     }
+
+    [GeneratedRegex(@"\b(?:native tools|cross tools|command prompt for|powershell for vs|developer (?:command prompt|powershell)|sdk|software development kit|cert(?:ification)? kit|example scripts|set ?up|configurator|installer|command line client|debuggable|administrative tools)\b|^(?:install|reload|create|configure)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ExtraWords();
+    [GeneratedRegex(@"^(.+?) ?\((?:x86|x64|x32|arm64|wow|32-?bit|64-?bit)\)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Edition();
+
+    private static bool IsExtra(string name, Dictionary<string, AppEntry> all)
+    {
+        if (ExtraWords().IsMatch(name)) return true;
+        // "Windows PowerShell (x86)" beside "Windows PowerShell"; alone, an edition is simply the app.
+        if (Edition().Match(name) is not { Success: true } m || name.EndsWith("(x64)", StringComparison.OrdinalIgnoreCase)) return false;
+        var plain = m.Groups[1].Value;
+        return new[] { "", " (x64)", " (64-bit)" }.Select(e => Words.Squash(plain + e)).Any(key => key != Words.Squash(name) && all.ContainsKey(key));
+    }
+
+    /// <summary>What every Windows has and few people open. They come last, so they are the first to go when a list has to be short.</summary>
+    private static readonly HashSet<string> Tools = new[]
+    {
+        "Component Services", "Computer Management", "Defragment and Optimize Drives", "Disk Cleanup", "Event Viewer", "iSCSI Initiator", "Local Security Policy", "ODBC Data Sources (32-bit)", "ODBC Data Sources (64-bit)",
+        "Performance Monitor", "Print Management", "Recovery Drive", "Registry Editor", "Resource Monitor", "Run", "Services", "Steps Recorder", "System Configuration", "System Information", "Task Scheduler", "Character Map",
+        "Windows Defender Firewall with Advanced Security", "Windows Fax and Scan", "Windows Media Player Legacy", "Windows Memory Diagnostic", "Windows PowerShell ISE", "Windows PowerShell (x86)", "Windows PowerShell ISE (x86)",
+        "Windows Tools", "Hyper-V Manager", "Hyper-V Quick Create", "Math Input Panel", "XPS Viewer", "Narrator", "Magnifier", "On-Screen Keyboard", "Security Configuration Management",
+    }.Select(Words.Squash).ToHashSet();
 
     /// <summary>A shortcut knows its program, so it wins over the same name from the apps folder, and keeps the id its windows carry.</summary>
     private static AppEntry Merge(AppEntry a, AppEntry b)
@@ -67,6 +92,7 @@ public sealed partial class AppCatalog
             // A packaged app of the same name is another program (new and classic Outlook), so its id is not taken over.
             AppId = keep.AppId.Length > 0 || other.AppId.Contains('!') ? keep.AppId : other.AppId,
             Shown = keep.Shown || other.Shown,
+            Extra = keep.Extra && other.Extra,
         };
     }
 
@@ -77,14 +103,14 @@ public sealed partial class AppCatalog
         if (e.Kind == AppKind.Shortcut) Try(FileName(e.Target));
         Try(e.AppId);
         // Several apps share a stub or a host (Chrome apps, Office tools), so only an entry without arguments takes the exe's count.
-        if (e.Args.Length == 0) Try(e.Exe);
+        if (e.Args.Length == 0 && !IsStub(e.Exe)) Try(e.Exe);
         return best;
     }
 
     /// <summary>The last part of a Windows path, on any system.</summary>
     public static string FileName(string path) => path[(path.LastIndexOfAny(['\\', '/']) + 1)..];
 
-    [GeneratedRegex(@"\b(uninstall\w*|deinstall\w*|remove|read ?me|release notes|what'?s new|changelog|manuals?|documentation|docs|website|web ?site|home ?page|licen[sc]e|faqs?|help|support cent(er|re)|get started|samples?|module docs|repair|modify|sicherer modus|safe mode)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(uninstall\w*|deinstall\w*|remove|read ?me|release notes|what'?s new|changelog|manuals?|documentation|(?<!^)(?<!google )docs|website|web ?site|home ?page|licen[sc]e|faqs?|help|support cent(er|re)|get started|samples?|module docs|repair|modify|sicherer modus|safe mode)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Noise();
     private static bool IsNoise(string name) => Noise().IsMatch(name);
 
@@ -122,10 +148,25 @@ public sealed partial class AppCatalog
 
         // Uninstallers and manuals open by their exact name only.
         ranked = ranked.Where(r => r.Item.Shown).ToList();
-        var pick = NameMatch.Pick(ranked);
+        var pick = NameMatch.Pick(ranked) ?? Likelier(ranked);
         var tied = pick is null && ranked.Count > 1 && ranked[0].Score >= NameMatch.Good;
         var close = pick is null ? ranked.Take(tied ? 4 : 3).Select(r => r.Name).ToList() : [];
         return new(pick?.Item, pick?.Score ?? (ranked.Count > 0 ? ranked[0].Score : 0), close, tied);
+    }
+
+    /// <summary>
+    /// Between names that fit alike: the one the owner really uses, or the newest of several versions. Null when neither says.
+    /// </summary>
+    private static Fit<AppEntry>? Likelier(IReadOnlyList<Fit<AppEntry>> ranked)
+    {
+        var tied = NameMatch.Best(ranked);
+        if (tied.Count < 2) return null;
+        var used = tied.OrderByDescending(t => t.Item.Uses).ToList();
+        if (used[0].Item.Uses >= 3 && used[0].Item.Uses >= 3 * used[1].Item.Uses) return used[0];
+        static string Plain(string name) => string.Concat(Words.Split(name).Where(w => !w.All(char.IsAsciiDigit)));
+        if (tied.Select(t => Plain(t.Item.Name)).Distinct().Count() > 1) return null;
+        static long[] Version(string name) => [.. Words.Split(name).Where(w => w.All(char.IsAsciiDigit)).Select(w => long.TryParse(w, out var n) ? n : 0)];
+        return used[0].Item.Uses > used[1].Item.Uses ? used[0] : tied.OrderBy(t => Version(t.Item.Name), Comparer<long[]>.Create((a, b) => a.AsSpan().SequenceCompareTo(b))).Last();
     }
 
     private AppEntry? Nickname(string spoken)

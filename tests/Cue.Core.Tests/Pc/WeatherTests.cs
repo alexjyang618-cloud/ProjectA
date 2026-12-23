@@ -47,16 +47,16 @@ public class WeatherTests
         Assert.Contains("name=S%C3%A3o%20Paulo", WeatherPlace.LookupUrl("São Paulo"));
     }
 
-    private static string Forecast(double now = 34.2, int code = 71)
+    private static string Forecast(double now = 34.2, int code = 71, string time = "08:15", int hours = 3)
     {
         var start = new DateTime(2026, 12, 23);
         return JsonSerializer.Serialize(new
         {
-            current = new { time = "2026-12-23T08:15", temperature_2m = now, apparent_temperature = 26.7, relative_humidity_2m = 71, precipitation = 0.01, weather_code = code, wind_speed_10m = 12.4, wind_gusts_10m = 25.1, is_day = 1 },
+            current = new { time = "2026-12-23T" + time, temperature_2m = now, apparent_temperature = 26.7, relative_humidity_2m = 71, precipitation = 0.01, weather_code = code, wind_speed_10m = 12.4, wind_gusts_10m = 25.1, is_day = 1 },
             hourly = new
             {
                 time = Enumerable.Range(0, 48).Select(h => start.AddHours(h).ToString("yyyy-MM-ddTHH:mm")),
-                temperature_2m = Enumerable.Range(0, 48).Select(h => 30 + h / 4.0), precipitation_probability = Enumerable.Range(0, 48).Select(h => h), weather_code = Enumerable.Repeat(3, 48),
+                temperature_2m = Enumerable.Range(0, 48).Select(h => 30 + h / 4.0), precipitation_probability = Enumerable.Range(0, 48).Select(h => h), weather_code = Enumerable.Repeat(hours, 48),
             },
             daily = new
             {
@@ -83,6 +83,21 @@ public class WeatherTests
         Assert.Contains("wind up to 25 mph", lines[7]);
         Assert.Equal(11, lines.Length);
         Assert.True(text.Length < 1100, text.Length.ToString());
+    }
+
+    [Fact]
+    public void The_sun_shines_only_between_sunrise_and_sunset()
+    {
+        // Sunrise is at 07:10 and sunset at 16:15 in these days.
+        var text = WeatherText.Compose(Forecast(time: "05:00", hours: 0), "Boston, Massachusetts", WeatherUnits.American)!;
+        Assert.Contains("Next hours: 06:00 32° clear; 09:00 32° sunny; 12:00 33° sunny 12%; 15:00 34° sunny 15%; 18:00 35° clear 18%", text);
+    }
+
+    [Fact]
+    public void In_the_evening_it_is_about_tomorrow()
+    {
+        var text = WeatherText.Compose(Forecast(time: "20:30", code: 3), "Boston, Massachusetts", WeatherUnits.American)!;
+        Assert.StartsWith("In short: 34°F and cloudy in Boston now. Tomorrow sunny, up to 41°F.\n", text);
     }
 
     [Fact]

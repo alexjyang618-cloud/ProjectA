@@ -40,6 +40,10 @@ internal static class PcNative
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(nint hwnd, out int pid);
     [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint from, uint to, bool attach);
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+    [StructLayout(LayoutKind.Sequential)] private struct MSG { public nint hwnd; public uint message; public nint wParam, lParam; public uint time; public POINT pt; }
+    [DllImport("user32.dll")] private static extern bool PeekMessageW(out MSG msg, nint hwnd, uint first, uint last, uint remove);
+    /// <summary>A thread without a message queue cannot join another one's input. Asking for a message makes one.</summary>
+    public static void MakeQueue() => PeekMessageW(out _, 0, 0, 0, 0);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextW(nint hwnd, StringBuilder text, int max);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(nint hwnd, StringBuilder text, int max);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern nint GetWindowLongPtr(nint hwnd, int index);
@@ -58,7 +62,7 @@ internal static class PcNative
 
     public const uint GA_ROOTOWNER = 3, GW_OWNER = 4, ASFW_ANY = 0xFFFFFFFF;
     public const int GWL_STYLE = -16, GWL_EXSTYLE = -20;
-    public const long WS_THICKFRAME = 0x40000, WS_MAXIMIZEBOX = 0x10000, WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000, WS_EX_NOACTIVATE = 0x8000000;
+    public const long WS_THICKFRAME = 0x40000, WS_MAXIMIZEBOX = 0x10000, WS_MINIMIZEBOX = 0x20000, WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000, WS_EX_NOACTIVATE = 0x8000000;
     public const int SW_MAXIMIZE = 3, SW_MINIMIZE = 6, SW_RESTORE = 9;
     public const uint SWP_NOSIZE = 0x1, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_NOOWNERZORDER = 0x200, SWP_ASYNCWINDOWPOS = 0x4000;
     public const uint WM_CLOSE = 0x10, WM_SYSCOMMAND = 0x112, WM_SETTINGCHANGE = 0x1A, SMTO_ABORTIFHUNG = 0x2;
@@ -103,12 +107,15 @@ internal static class PcNative
     [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, INPUT[] inputs, int size);
 
     /// <summary>A mouse event that moves nothing. It makes this the app with the last input, which may then choose the front window.</summary>
-    public static void Nudge() => _ = SendInput(1, [new INPUT { type = 0 }], Marshal.SizeOf<INPUT>());
+    public static void Nudge() => _ = SendInput(1, [new INPUT { type = 0, u = new() { mi = new() { dwExtraInfo = Own } } }], Marshal.SizeOf<INPUT>());
+
+    /// <summary>On every event Cue sends. Without it the keyboard hook takes the key for the owner's, who stops Cue by typing.</summary>
+    private const nint Own = Input.Hands.Tag;
 
     /// <summary>Presses and lets go of keys, in order down and in reverse order up.</summary>
     public static void Tap(params ushort[] keys)
     {
-        INPUT Key(ushort vk, uint flags) => new() { type = 1, u = new() { ki = new() { wVk = vk, dwFlags = flags | (vk is >= 0xA6 and <= 0xB7 ? 1u : 0u) } } };
+        INPUT Key(ushort vk, uint flags) => new() { type = 1, u = new() { ki = new() { wVk = vk, dwFlags = flags | (vk is >= 0xA6 and <= 0xB7 ? 1u : 0u), dwExtraInfo = Own } } };
         var all = keys.Select(k => Key(k, 0)).Concat(keys.Reverse().Select(k => Key(k, 2))).ToArray();
         _ = SendInput((uint)all.Length, all, Marshal.SizeOf<INPUT>());
     }

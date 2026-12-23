@@ -1,4 +1,5 @@
 // Adapted from OsmoDive (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -17,7 +18,7 @@ namespace Cue.App.Pc;
 internal static class Launcher
 {
     /// <summary>How long a new window may take before Cue goes on without it.</summary>
-    private const int AppMs = 6000, FileMs = 4000, PageMs = 4000;
+    private const int AppMs = 6000, FileMs = 4000, PageMs = 4000, FirstPageMs = 7500;
 
     // ---- apps ----
 
@@ -28,13 +29,19 @@ internal static class Launcher
         {
             if (IsHungAppWindow(open)) return StepResult.Miss($"{name} is open but not responding");
             if (await Desk.RaiseAsync(open, ct)) return StepResult.Did($"brought {name} to the front");
+            // Starting it once more would only leave the owner with two of them.
+            // An administrator's program is the exception: Task Manager comes forward by itself when it is started again.
+            if (!Blocked(open)) return StepResult.Miss($"{name} is open, but Windows did not let Cue bring it to the front");
         }
         var args = fresh ? OpenTarget.WindowSwitch(app.Exe, isPrivate) : "";
         // Never a normal window when a private one was asked for: some ways to start an app take no switches.
         if (isPrivate && (args.Length == 0 || app.Kind == AppKind.Shell || SelfElevated)) return StepResult.Miss($"Cue does not know how to open a private window in {name}");
 
         var before = Desk.All().ToHashSet();
-        var start = Start(app, args);
+        // Asked for again because it is slow: one is enough.
+        var again = !fresh && !IsUnknown(app) && Slow.TryGetValue(app.Target, out var since) && Environment.TickCount64 - since < 30_000;
+        var start = again ? Task.FromResult(0) : Start(app, args);
+        _ = start.ContinueWith(_ => Slow.TryRemove(app.Target, out var _), CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
         var clock = Stopwatch.StartNew();
         while (clock.ElapsedMilliseconds < AppMs)
         {
@@ -42,17 +49,28 @@ internal static class Launcher
             if (start.IsFaulted) return Failed(start.Exception!.InnerException!, name);
             var pid = start.IsCompletedSuccessfully ? start.Result : 0;
             // Some apps start another program that shows the window. After a while any new window is taken to be the app's.
-            var found = Desk.All().FirstOrDefault(w => !before.Contains(w) && !ClassName(w).Contains("Splash", StringComparison.OrdinalIgnoreCase) && (Belongs(app, w) || (pid != 0 && IsFrom(w, pid)) || ((IsUnknown(app) || clock.ElapsedMilliseconds > 2500) && start.IsCompleted)));
+            var found = Desk.All().FirstOrDefault(w => !before.Contains(w) && !ClassName(w).Contains("Splash", StringComparison.OrdinalIgnoreCase) && (Belongs(app, w) || Opens(app, w) || (pid != 0 && IsFrom(w, pid)) || ((IsUnknown(app) || clock.ElapsedMilliseconds > 2500) && start.IsCompleted)));
             // A single-window app shows the window it had; that one is not new.
             if (found == 0 && !fresh && start.IsCompleted && GetForegroundWindow() is var front && before.Contains(front) && Belongs(app, front)) found = front;
             if (found != 0)
             {
-                await Desk.RaiseAsync(found, ct);
-                return StepResult.Did(isPrivate ? $"opened a private window in {name}" : fresh ? $"opened a new {name} window" : $"opened {name}");
+                Slow.TryRemove(app.Target, out _);
+                return await ThereAsync(found, isPrivate ? $"opened a private window in {name}" : fresh ? $"opened a new {name} window" : $"opened {name}", ct);
             }
             await Task.Delay(clock.ElapsedMilliseconds < 1000 ? 20 : 60, ct);
         }
-        return Waiting(start.IsCompleted, name);
+        if (!again) Slow[app.Target] = Environment.TickCount64;
+        return again ? StepResult.Did($"{name} is still starting; its window is not there yet") : Waiting(start.IsCompleted, name);
+    }
+
+    /// <summary>Apps that were started and showed no window in time, with the moment.</summary>
+    private static readonly ConcurrentDictionary<string, long> Slow = new();
+
+    /// <summary>A window that Cue asked for is there: to the front with it.</summary>
+    private static async Task<StepResult> ThereAsync(nint w, string done, CancellationToken ct)
+    {
+        Desk.JustOpened(w);
+        return StepResult.Did(await Desk.RaiseAsync(w, ct) ? done : done + "; it is behind another window");
     }
 
     /// <summary>The newest used window of an app that already runs, or null.</summary>
@@ -67,13 +85,27 @@ internal static class Launcher
 
     private static bool Belongs(AppEntry app, nint w)
     {
-        if (app.Exe == "explorer.exe") return ClassName(w) == "CabinetWClass" && Desk.ExeOf(w) == "explorer.exe";
+        if (app.Exe == "explorer.exe") return IsFolder(w) && !IsControlPanel(w);
+        if (app.Exe == "control.exe") return IsControlPanel(w);
         var byExe = app.Exe.Length > 0 && !AppCatalog.IsStub(app.Exe) && Desk.ExeOf(w) == app.Exe;
         if (byExe && !app.AppId.Contains("_crx_"))
             // Installed web apps are windows of the browser too, but not the browser.
             return !Desk.AppIdOf(w).Contains("_crx_", StringComparison.Ordinal);
-        return app.AppId.Length > 0 && Desk.AppIdOf(w).Equals(app.AppId, StringComparison.OrdinalIgnoreCase);
+        if (app.AppId.Length == 0) return false;
+        var id = Desk.AppIdOf(w);
+        // Edge installs web apps as Store apps, and their windows may carry an id of the browser's own instead. Their title starts with the name.
+        return id.Equals(app.AppId, StringComparison.OrdinalIgnoreCase) || (app.Kind == AppKind.Store && id.Contains("_crx_", StringComparison.Ordinal) && Title(w).StartsWith(app.Name, StringComparison.OrdinalIgnoreCase));
     }
+
+    private static bool IsFolder(nint w) => ClassName(w) == "CabinetWClass" && Desk.ExeOf(w) == "explorer.exe";
+    private static bool IsControlPanel(nint w) => IsFolder(w) && Title(w) is var title && (title.StartsWith("Control Panel", StringComparison.Ordinal) || title.StartsWith("All Control Panel Items", StringComparison.Ordinal));
+
+    /// <summary>A new window that is the app's although it carries no sign of it: right after the start such a window can only be that.</summary>
+    private static bool Opens(AppEntry app, nint w) =>
+        Title(w).Equals(app.Name, StringComparison.OrdinalIgnoreCase)
+        || (app.Exe == "control.exe" && IsFolder(w))
+        // Windows 11 shows consoles inside Terminal.
+        || (app.Exe is "cmd.exe" or "powershell.exe" or "pwsh.exe" or "wsl.exe" && ClassName(w) is "CASCADIA_HOSTING_WINDOW_CLASS" or "ConsoleWindowClass");
 
     /// <summary>The window belongs to the started process or to one that it started.</summary>
     private static bool IsFrom(nint w, int pid)
@@ -132,16 +164,67 @@ internal static class Launcher
 
     // ---- files, folders, settings ----
 
-    /// <summary>Opens a file or folder that is known to exist, with its default app.</summary>
-    public static async Task<StepResult> PathAsync(string path, CancellationToken ct)
+    /// <summary>Opens a file or folder that is known to exist, with its default app. A folder that is open already comes to the front.</summary>
+    public static async Task<StepResult> PathAsync(string path, bool fresh, CancellationToken ct)
     {
         var name = Words.Short(path.TrimEnd('\\') is { Length: > 2 } p ? AppCatalog.FileName(p) : path);
-        return await OpenAsync(path, name, FileMs, w => Shows(w, path), ct);
+        if (!fresh && await FolderWindowAsync(path, ct) is not 0 and var open && await Desk.RaiseAsync(open, ct)) return StepResult.Did($"brought the {name} folder to the front");
+        return await OpenAsync(path, name, FileMs, New(fresh, w => Shows(w, path)), ct);
     }
 
-    /// <summary>Opens a shell address (shell:RecycleBinFolder) or a settings page.</summary>
-    public static Task<StepResult> ShellAsync(string address, string name, CancellationToken ct) => OpenAsync(address, name, FileMs,
-        address.StartsWith("ms-settings:", StringComparison.Ordinal) ? w => Desk.ExeOf(w) == "systemsettings.exe" : w => ClassName(w) == "CabinetWClass", ct);
+    /// <summary>When a second window is wanted, the ones that are there already are not it.</summary>
+    private static Func<nint, bool> New(bool fresh, Func<nint, bool> shows)
+    {
+        if (!fresh) return shows;
+        var there = Desk.All().ToHashSet();
+        return w => !there.Contains(w) && shows(w);
+    }
+
+    public static Task<StepResult> SettingsAsync(string address, string name, CancellationToken ct) => OpenAsync(address, name, FileMs, IsSettings, ct);
+
+    /// <summary>The window belongs to a frame host at first, and the app moves in later. The id is there from the start.</summary>
+    private static bool IsSettings(nint w) => Desk.AppIdOf(w).StartsWith("windows.immersivecontrolpanel", StringComparison.OrdinalIgnoreCase)
+        || Desk.ExeOf(w) == "systemsettings.exe" || (ClassName(w) == "ApplicationFrameWindow" && Title(w) == "Settings");
+
+    /// <summary>Opens one of the shell's own folders, such as shell:RecycleBinFolder.</summary>
+    /// <param name="title">What its window is called.</param>
+    public static async Task<StepResult> ShellAsync(string address, string name, string title, bool fresh, CancellationToken ct)
+    {
+        bool Mine(nint w) => IsFolder(w) && Title(w).StartsWith(title, StringComparison.OrdinalIgnoreCase);
+        if (!fresh && Desk.All().FirstOrDefault(Mine) is not 0 and var open && await Desk.RaiseAsync(open, ct)) return StepResult.Did($"brought {name} to the front");
+        return await OpenAsync(address, name, FileMs, New(fresh, Mine), ct);
+    }
+
+    /// <summary>The Explorer window that shows this folder in front of its tabs, or 0. Asks Explorer only when a title fits.</summary>
+    private static async Task<nint> FolderWindowAsync(string path, CancellationToken ct)
+    {
+        var maybe = Desk.All().Where(w => ClassName(w) == "CabinetWClass" && Shows(w, path)).ToList();
+        if (maybe.Count == 0) return 0;
+        try { return await Sta.Run("folders", () => Showing(path, maybe)).WaitAsync(TimeSpan.FromSeconds(1), ct); }
+        // Then it opens once more, which is better than not at all.
+        catch (Exception e) when (e is not OperationCanceledException) { Log.Error("folders", e); return 0; }
+    }
+
+    private static nint Showing(string path, List<nint> maybe)
+    {
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application", true)!)!;
+        try
+        {
+            dynamic windows = shell.Windows();
+            int count = Math.Min(60, (int)windows.Count);
+            for (int i = 0; i < count; i++)
+                // One that closes at this moment has nothing to say any more.
+                try
+                {
+                    dynamic? one = windows.Item(i);
+                    if (one is null || !maybe.Contains((nint)Convert.ToInt64((object)one.HWND))) continue;
+                    if ((string?)one.Document.Folder.Self.Path is { } shown && shown.TrimEnd('\\').Equals(path.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return (nint)Convert.ToInt64((object)one.HWND);
+                }
+                catch (Exception e) when (e is COMException or InvalidCastException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
+            return 0;
+        }
+        finally { Marshal.FinalReleaseComObject(shell); }
+    }
 
     /// <summary>The window's title names the file: apps that show several files in one window get no new window.</summary>
     private static bool Shows(nint w, string path)
@@ -165,15 +248,11 @@ internal static class Launcher
                 var all = Desk.All();
                 var fits = all.FirstOrDefault(w => shows(w) && (!before.Contains(w) || Desk.InFront(w) || clock.ElapsedMilliseconds > 700));
                 if (fits == 0 && clock.ElapsedMilliseconds > 1200) fits = all.FirstOrDefault(w => !before.Contains(w));
-                if (fits != 0)
-                {
-                    await Desk.RaiseAsync(fits, ct);
-                    return StepResult.Did($"opened {name}");
-                }
+                if (fits != 0) return await ThereAsync(fits, Desk.ExeOf(fits) == "openwith.exe" ? $"Windows is asking which app should open {name}" : $"opened {name}", ct);
             }
             await Task.Delay(clock.ElapsedMilliseconds < 1000 ? 20 : 60, ct);
         }
-        return start.IsCompleted ? StepResult.Did($"asked Windows to open {name}; no window for it has appeared yet") : Waiting(false, name);
+        return start.IsCompleted ? StepResult.Did($"opened {name}; its window is not there yet") : Waiting(false, name);
     }
 
     // ---- pages ----
@@ -190,9 +269,12 @@ internal static class Launcher
         var before = Desk.All();
         var top = before.FirstOrDefault(Mine);
         var title = top != 0 ? Title(top) : "";
+        var ahead = top != 0 && Desk.InFront(top);
+        // A browser that was not running takes some seconds, and nothing can go on without it.
+        var most = top != 0 ? PageMs : FirstPageMs;
         var start = Sta.Run("page", () => Execute(url, ""));
         var clock = Stopwatch.StartNew();
-        while (clock.ElapsedMilliseconds < PageMs)
+        while (clock.ElapsedMilliseconds < most)
         {
             ct.ThrowIfCancellationRequested();
             if (start.IsFaulted) return Failed(start.Exception!.InnerException!, "that page");
@@ -201,22 +283,15 @@ internal static class Launcher
                 // Without a known browser there is nothing to look for.
                 if (exe.Length == 0 && clock.ElapsedMilliseconds > 800) return StepResult.Did(done);
                 var now = Desk.All().FirstOrDefault(Mine);
-                // The page is there when the browser has another window or another title; a page that looks the same gets a moment.
-                if (now != 0 && (now != top || Title(now) != title || clock.ElapsedMilliseconds > 900))
-                {
-                    await Desk.RaiseAsync(now, ct);
-                    return StepResult.Did(done);
-                }
+                // The page is there when the browser has another window or another title, or has come forward by itself. A page that
+                // looks the same as the one before gets a moment.
+                if (now != 0 && (now != top || Title(now) != title || (!ahead && Desk.InFront(now)) || clock.ElapsedMilliseconds > 900)) return await ThereAsync(now, done, ct);
                 // Some handlers only pass the address on, so the window is another program's.
-                if (now == 0 && clock.ElapsedMilliseconds > 1200 && Desk.All().FirstOrDefault(w => !before.Contains(w)) is var other && other != 0)
-                {
-                    await Desk.RaiseAsync(other, ct);
-                    return StepResult.Did(done);
-                }
+                if (now == 0 && clock.ElapsedMilliseconds > 1200 && Desk.All().FirstOrDefault(w => !before.Contains(w)) is var other && other != 0) return await ThereAsync(other, done, ct);
             }
             await Task.Delay(25, ct);
         }
-        return start.IsCompleted ? StepResult.Did($"{done}, but no window for it has appeared yet") : Waiting(false, "the browser");
+        return start.IsCompleted ? StepResult.Did($"{done}; the browser is still starting") : Waiting(false, "the browser");
     }
 
     /// <summary>True when an installed app takes addresses of this scheme, such as "spotify".</summary>
@@ -248,7 +323,7 @@ internal static class Launcher
 
     private static StepResult Waiting(bool started, string name)
     {
-        if (started) return StepResult.Did($"started {name}; its window is not there yet");
+        if (started) return StepResult.Did($"started {name}; it is still loading");
         var asking = Process.GetProcessesByName("consent");
         foreach (var p in asking) p.Dispose();
         return StepResult.Did(asking.Length > 0 ? $"started {name}; Windows is asking for permission, which only the owner can give" : $"started {name}; Windows is still busy with it or is asking something");
