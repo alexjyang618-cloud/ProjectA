@@ -1,0 +1,417 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace Cue.Core.Session;
+
+public enum InstantAct { None, CancelTimers, TimersLeft }
+
+/// <summary>A request that needs no AI: steps to run at once, or something only Cue itself can do.</summary>
+public sealed record Instant(IReadOnlyList<Step> Steps, InstantAct Act = InstantAct.None);
+
+/// <summary>
+/// Commands that run without Claude: exact, safe phrases with one meaning, as speech recognition writes them. Anything with a
+/// second part, a doubt or a choice gives null, and Claude takes a second longer to get it right.
+/// </summary>
+public sealed partial class Router
+{
+    /// <summary>After "scroll down", for this long "more" means more of that.</summary>
+    private static readonly TimeSpan ScrollMemory = TimeSpan.FromSeconds(20);
+
+    private readonly Func<IReadOnlyList<string>> apps;
+    private readonly ISceneRunner? scenes;
+    private readonly IClock clock;
+    private readonly RecentTalk recent;
+    private readonly List<(Regex When, Func<Match, Now, object?> Then)> rules = [];
+    private (DateTime At, int Notches)? lastScroll;
+
+    private sealed record Now(ScreenState? Screen, string Low, string Text)
+    {
+        public OpenWindow? Front => Screen?.Windows.FirstOrDefault(w => w.Front) ?? Screen?.Windows.FirstOrDefault(w => Screen.Handle != 0 && w.Handle == Screen.Handle);
+    }
+
+    public Router(Func<IReadOnlyList<string>> apps, ISceneRunner? scenes, RecentTalk recent, IClock clock)
+    {
+        this.apps = apps; this.scenes = scenes; this.recent = recent; this.clock = clock;
+        Rules();
+        // Builds the expressions now, so that the first command is as fast as the rest.
+        Match("warm up", null);
+    }
+
+    // ---- words that are not requests ----
+
+    private static readonly HashSet<string> StopWords =
+        ["stop", "cancel", "never mind", "nevermind", "forget it", "stop it", "stop that", "cancel that", "cancel it", "abort", "stop stop", "no stop", "wait stop", "stop stop stop",
+         "no no stop", "stop talking", "be quiet", "quiet", "shut up", "stop everything", "never mind that", "no never mind", "nothing", "stop cue"];
+
+    /// <summary>"stop", "cancel", "never mind": ends what runs.</summary>
+    public static bool IsStop(string words) => StopWords.Contains(Spoken.Phrase(Spoken.Clean(words)));
+
+    /// <summary>A spoken answer to a yes-or-no question. Null: it was neither, so it is not taken for a yes.</summary>
+    public static bool? YesOrNo(string words)
+    {
+        var s = Spoken.Phrase(string.Join(' ', Spoken.Tokens(words.Replace("'", "").Replace("’", ""))));
+        if (No().IsMatch(s)) return false;
+        return Yes().IsMatch(s) ? true : null;
+    }
+
+    // ---- matching ----
+
+    /// <param name="screen">What is in front, or null when it is not known yet. Commands that depend on it then give null.</param>
+    public Instant? Match(string words, ScreenState? screen)
+    {
+        var text = Spoken.Clean(words);
+        if (text.Length is 0 or > 200) return null;
+        var now = new Now(screen, Spoken.Phrase(text), text);
+        foreach (var (when, then) in rules)
+        {
+            var m = when.Match(now.Low);
+            if (!m.Success) continue;
+            if (then(m, now) is not { } found) continue;
+            if (found is Step.Scroll { ToEnd: false } s) lastScroll = (clock.Now, s.Notches); else lastScroll = null;
+            return found switch { Step step => new Instant([step]), Instant i => i, _ => null };
+        }
+        return null;
+    }
+
+    private void When(string pattern, Func<Match, Now, object?> then) =>
+        rules.Add((new Regex("^(?:" + pattern + ")$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.ExplicitCapture), then));
+    private void When(string pattern, Step step) => When(pattern, (_, _) => step);
+
+    private void Rules()
+    {
+        Sound(); Tabs(); Scrolling(); Editing(); Scenes(); Windows(); Machine(); Clocks(); Talk(); Places();
+    }
+
+    // Letters used below: (?<n>...) is a number in words or digits.
+    private const string N = @"(?<n>[a-z0-9 .\-]+?)( ?%| percent)?";
+
+    private void Sound()
+    {
+        object? Level(Match m, Now _) => Percent(m.Groups["n"].Value) is { } n ? new Step.Volume(n) : null;
+        const string sound = "(the |my )?(volume|sound|audio)( level)?";
+        When($"(set |put |turn |change |make )?{sound}(( up| down)? to| at)? {N}|turn (up|down) {sound} to {N}", Level);
+        When($"(set |put |turn )?{sound} (to |at )?(max|maximum|full|full blast|all the way up)|(max|maximum|full) volume|turn {sound} all the way up|turn it all the way up", new Step.Volume(100));
+        When($"(turn |crank )?{sound} up( a bit| a little| a little bit| some)?|turn up {sound}( a bit| a little)?|turn it up( a bit| a little| a little bit| some)?|(a bit |a little |make it )?louder|raise {sound}|increase {sound}", new Step.Volume(null, VolumeMove.Up));
+        When($"(turn )?{sound} down( a bit| a little| a little bit| some)?|turn down {sound}( a bit| a little)?|turn it down( a bit| a little| a little bit| some)?|(a bit |a little |make it )?(quieter|softer)|lower {sound}|decrease {sound}", new Step.Volume(null, VolumeMove.Down));
+        // In a call "mute" is the microphone, not the speakers.
+        When($"mute|mute it|mute (the |my )?(pc|computer|laptop|speakers?|volume|sound|audio)|turn (the )?sound off|turn off (the )?sound", (_, now) => Calling(now, "mute it") ? null : new Step.Volume(null, VolumeMove.Mute));
+        When($"unmute|unmute it|unmute (the |my )?(pc|computer|laptop|speakers?|volume|sound|audio)|turn (the )?sound (back )?on|turn (the )?sound on again", (_, now) => Calling(now, "unmute it") ? null : new Step.Volume(null, VolumeMove.Unmute));
+
+        const string track = "(song|track)";
+        const string playing = "(the |this |my )?(music|song|track|video|playback|podcast|spotify)";
+        When($"pause|pause (it|that|this)|(pause|stop) {playing}", new Step.Media(MediaKey.Pause));
+        When($"play|resume|unpause|(resume|unpause|continue) {playing}|keep playing|continue playing|resume playing", new Step.Media(MediaKey.Play));
+        When($"(play |go to |skip to )?(the )?next {track}|skip (this |the )?{track}", new Step.Media(MediaKey.Next));
+        When($"(play |go to |go back to )?(the )?previous {track}|go back (a|one) {track}", new Step.Media(MediaKey.Previous));
+    }
+
+    private static bool Calling(Now now, string sure) =>
+        now.Low is "mute" or "unmute" || now.Low == sure
+            ? now.Screen is not { } s || s.Exe is "zoom.exe" or "ms-teams.exe" or "teams.exe" or "webex.exe" or "ciscocollabhost.exe" or "discord.exe" or "slack.exe" or "skype.exe" or "whatsapp.exe"
+              || s.Url?.Contains("meet.google.", StringComparison.OrdinalIgnoreCase) == true || s.Title.StartsWith("Meet", StringComparison.Ordinal)
+            : false;
+
+    private static readonly HashSet<string> Browsers = ["chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe", "vivaldi.exe", "arc.exe", "zen.exe", "comet.exe"];
+    internal static bool IsBrowser(ScreenState? s) => s is not null && Browsers.Contains(s.Exe);
+    private static bool HasTabs(ScreenState? s) => IsBrowser(s) || s?.Exe is "explorer.exe" or "notepad.exe";
+
+    private void Tabs()
+    {
+        void Tab(string pattern, params string[] keys) => When(pattern, (_, now) => HasTabs(now.Screen) ? new Step.Key(keys) : null);
+        void Page(string pattern, params string[] keys) => When(pattern, (_, now) => IsBrowser(now.Screen) ? new Step.Key(keys) : null);
+        Tab("(open |make )?(a )?new tab", "ctrl", "t");
+        Tab("close (the |this |that |my )?(current )?tab", "ctrl", "w");
+        Tab("(go to |switch to )?(the )?next tab", "ctrl", "tab");
+        Tab("(go to |switch to |go back to )?(the )?previous tab", "ctrl", "shift", "tab");
+        Page("(reopen|re open|bring back|restore) (the |my )?(last |last closed |closed )?tab", "ctrl", "shift", "t");
+        Page("(refresh|reload)( (the |this )?page| it| this)?", "f5");
+        Page("go back|(go )?back (a|one) page|go back to the (last|previous) page", "alt", "left");
+        Page("go forward|(go )?forward (a|one) page", "alt", "right");
+    }
+
+    private void Scrolling()
+    {
+        const int normal = 9, bit = 4, lot = 25;
+        When("(scroll|go|page) (?<way>up|down)(?<much> more| a bit| a little| a little bit| a lot| slowly)?|scroll (a bit|a little) (?<way>up|down)", (m, now) =>
+        {
+            if (now.Low.StartsWith("go ", StringComparison.Ordinal)) return null;
+            var n = now.Low.Contains("a lot") ? lot : now.Low.Contains("a bit") || now.Low.Contains("a little") ? bit : normal;
+            return new Step.Scroll(m.Groups["way"].Value == "down" ? n : -n);
+        });
+        When("(scroll |go |jump )(all the way )?(back )?(up )?to the (very )?top( of (the|this) page)?|scroll all the way up|scroll to top|back to top", new Step.Scroll(-1, true));
+        When("(scroll |go |jump )(all the way )?(down )?to the (very )?(bottom|end)( of (the|this) page)?|scroll all the way down|scroll to bottom", new Step.Scroll(1, true));
+        When("more|again|a (bit|little) more|keep going|keep scrolling|scroll more|continue scrolling", (_, now) =>
+        {
+            if (now.Low is "keep scrolling" or "scroll more" && lastScroll is null) return new Step.Scroll(normal);
+            if (lastScroll is not { } last || clock.Now - last.At > ScrollMemory) return null;
+            return new Step.Scroll(now.Low.Contains("bit") || now.Low.Contains("little") ? Math.Sign(last.Notches) * bit : last.Notches);
+        });
+    }
+
+    private void Editing()
+    {
+        // Right after Cue did something, "undo" may mean that, and that is not always Ctrl+Z.
+        When("undo|undo (that|it|this)", (_, _) => recent.All.LastOrDefault() is { } last && clock.Now - last.At < TimeSpan.FromSeconds(60) ? null : new Step.Key(["ctrl", "z"]));
+        When("redo|redo (that|it|this)", new Step.Key(["ctrl", "y"]));
+        When("copy|copy (that|this|it)|copy (the )?selection|copy (the )?selected text", new Step.Key(["ctrl", "c"]));
+        When("paste|paste (that|this|it)( here| in| in here)?|paste here", new Step.Key(["ctrl", "v"]));
+        When("select all|select everything", new Step.Key(["ctrl", "a"]));
+        When("(press|hit) (the )?(?<k>enter|return|escape|tab|space|space bar|spacebar)( key)?", (m, _) => new Step.Key([m.Groups["k"].Value switch
+        {
+            "return" => "enter", "escape" => "esc", "space bar" or "spacebar" => "space", var k => k,
+        }]));
+    }
+
+    // ---- scenes ----
+
+    private static readonly HashSet<string> Editors = ["winword.exe", "excel.exe", "powerpnt.exe", "notepad.exe", "photoshop.exe", "illustrator.exe", "mspaint.exe", "acrobat.exe", "code.exe", "onenote.exe", "soffice.bin", "wordpad.exe", "obs64.exe", "figma.exe"];
+
+    private void Scenes()
+    {
+        if (scenes is null) return;
+        object? Open(Match m, Now _) => Named(m.Groups["s"].Value) is { } name ? new Step.Scene(SceneAct.Open, name) : null;
+        When("(open|start|set|load|launch|begin|switch to|go to|bring up|resume|show)( up)? (the |my )?(?<s>.+?) (scene|setup|set up)|(open|start|load|switch to) (the )?scene (?<s>.+)|(?<s>.+) scene|set the (scene|stage) for (the |my )?(?<s>.+)", Open);
+        // Without the word "scene" only when nothing else has that name.
+        When("(open|start|resume) (the |my )?(?<s>.+)", (m, now) => Named(m.Groups["s"].Value) is { } name && AppMatch.Find(m.Groups["s"].Value, apps()) is null ? Open(m, now) : null);
+        When("save (this|the|my)( current)? (scene|setup|set up|layout|desktop|workspace|arrangement|stage) as (a |the |my )?(?<s>.+?)( scene)?|save this as (a |the |my )(new )?scene (called|named) (?<s>.+)|save this as (the |my )?(?<s>.+?) scene", (m, _) => Save(m.Groups["s"].Value));
+        // "save this as deep work": in Word that would be the document.
+        When("save this as (?<s>.+)", (m, now) =>
+        {
+            var name = m.Groups["s"].Value;
+            if (Named(name) is null && (now.Screen is not { } s || Editors.Contains(s.Exe) || name.StartsWith("a ", StringComparison.Ordinal) || Suffix().IsMatch(name))) return null;
+            return Save(name);
+        });
+        When("(and )?that's a wrap|that is a wrap|thats a wrap|(it's|its) a wrap|wrap (it|this) up|wrap up (this |the )?scene", (_, _) => scenes!.Current is { } c ? new Step.Scene(SceneAct.Wrap, c) : null);
+        When("(what|which) scenes (do i have|are there|have i got|did i save)|(list|show)( me)? (all )?(my |the )?scenes|what are my scenes", (_, _) =>
+            new Step.Say(scenes!.Names is { Count: > 0 } names ? $"You have {List(names)}." : "You have no scenes yet. Arrange your windows, then say: save this as deep work."));
+    }
+
+    private Step? Save(string name)
+    {
+        name = name.Trim();
+        if (name.Length is < 2 or > 40 || Second().IsMatch(name)) return null;
+        return new Step.Scene(SceneAct.Save, Named(name) ?? Spoken.Upper(name));
+    }
+
+    private string? Named(string spoken)
+    {
+        var key = Spoken.Compact(spoken);
+        return key.Length == 0 ? null : scenes?.Names.FirstOrDefault(n => Spoken.Compact(n) == key);
+    }
+
+    internal static string List(IReadOnlyList<string> names) => names.Count switch
+    {
+        0 => "", 1 => names[0], _ => string.Join(", ", names.Take(names.Count - 1)) + " and " + names[^1],
+    };
+
+    // ---- windows ----
+
+    private void Windows()
+    {
+        const string it = "(this|it|that|this window|the window|the current window|this app|current window)";
+        void Front(string pattern, Func<int, Step> step) => When(pattern, (_, now) => now.Front is { } w ? step(w.N) : null);
+        Front("close (this|the|the current|that|current) window", n => new Step.Close(n));
+        Front($"minimi[sz]e|minimi[sz]e {it}", n => new Step.Minimize(n));
+        Front($"maximi[sz]e|maximi[sz]e {it}", n => new Step.Snap(n, Slot.Full));
+        const string half = "( side| half)?( of (the|my) screen)?";
+        foreach (var (word, slot) in new[] { ("left", Slot.Left), ("right", Slot.Right) })
+            Front($"snap {word}|snap {it}( to)?( the)? {word}{half}|(put|move) {it} (on|to)( the)? {word}{half}", n => new Step.Snap(n, slot));
+        When("(put|snap|move) (?<a>.+?) (on|to) the (?<way>left|right)" + half, (m, now) =>
+            now.Screen is { } s && AppMatch.Window(m.Groups["a"].Value, s.Windows, false) is { } w ? new Step.Snap(w.N, m.Groups["way"].Value == "left" ? Slot.Left : Slot.Right) : null);
+        When("show (me )?(the |my )?desktop|go to (the |my )?desktop|minimi[sz]e (everything|all|all windows|all my windows|all the windows)", new Step.System("showdesktop"));
+        When("minimi[sz]e (?<a>.+)", (m, now) => now.Screen is { } s && AppMatch.Window(m.Groups["a"].Value, s.Windows, false) is { } w ? new Step.Minimize(w.N) : null);
+        When("(close|quit|exit) (?<a>.+)", (m, now) => now.Screen is { } s && AppMatch.Window(m.Groups["a"].Value, s.Windows, false) is { } w ? new Step.Close(w.N) : null);
+        When("(switch|change|go back|go) (over )?to (?<a>.+)|focus( on)? (?<a>.+)", (m, now) =>
+        {
+            var name = Bare(m.Groups["a"].Value);
+            if (now.Screen is { } s && AppMatch.Window(name, s.Windows, true) is { } w) return new Step.Focus(w.N);
+            return now.Low.StartsWith("switch to ", StringComparison.Ordinal) && now.Screen is not null && AppMatch.Find(name, apps()) is { } app ? new Step.Open(app) : null;
+        });
+    }
+
+    private static string Bare(string name) => Article().Replace(name, "");
+
+    // ---- the machine ----
+
+    private static readonly Dictionary<string, string> Pages = new()
+    {
+        ["bluetooth"] = "bluetooth", ["wifi"] = "network-wifi", ["wi fi"] = "network-wifi", ["internet"] = "network", ["network"] = "network", ["display"] = "display", ["screen"] = "display",
+        ["sound"] = "sound", ["audio"] = "sound", ["volume"] = "sound", ["update"] = "windowsupdate", ["windows update"] = "windowsupdate", ["notification"] = "notifications",
+        ["notifications"] = "notifications", ["battery"] = "batterysaver", ["power"] = "powersleep", ["mouse"] = "mousetouchpad", ["touchpad"] = "devices-touchpad", ["printer"] = "printers", ["printers"] = "printers",
+        ["background"] = "personalization-background", ["wallpaper"] = "personalization-background", ["windows"] = "home", ["pc"] = "home", ["computer"] = "home",
+    };
+
+    private void Machine()
+    {
+        const string pc = "(the |my |this )?(computer|pc|laptop|screen|machine)";
+        When($"lock|lock {pc}|lock it", new Step.System("lock"));
+        When($"put {pc} to sleep", new Step.System("sleep"));
+        When("(take |grab |capture )?(a )?(screenshot|screen shot|screen capture)", new Step.System("screenshot"));
+        When("(turn on |switch to |enable |use |go )?dark mode( on)?|turn dark mode on|turn off light mode", new Step.System("darkmode"));
+        When("(turn on |switch to |enable |use |go )?light mode( on)?|turn light mode on|turn off dark mode|turn dark mode off", new Step.System("lightmode"));
+        When("empty (the |my )?(recycle bin|recycling bin|trash)", new Step.System("emptybin"));
+        const string light = "(the |my )?((screen )?brightness|screen)( level)?";
+        When($"(set |put |turn |change )?{light}(( up| down)? to| at)? {N}", (m, now) => now.Low.Contains("brightness") && Percent(m.Groups["n"].Value) is { } n ? new Step.Brightness(n) : null);
+        When("(set |turn )?(the |my )?(screen )?brightness (to |all the way )?(max|maximum|full|up all the way)|(max|maximum|full) brightness", new Step.Brightness(100));
+        When("(open |show |show me |go to )(the |my )?(?<p>[a-z ]+?) settings", (m, _) => Pages.TryGetValue(m.Groups["p"].Value, out var page) ? new Step.Open("settings:" + page) : null);
+        When("(open|show|show me|go to) (the |my )?(?<f>downloads|documents|pictures|desktop|videos|music) folder|(open|show me) (the |my )?(?<f>downloads)", (m, _) => new Step.Open(m.Groups["f"].Value));
+    }
+
+    // ---- time ----
+
+    private void Clocks()
+    {
+        // "set a timer for ten minutes", "ten minute timer", "pasta timer for 8 minutes", "timer for 8 minutes for the pasta"
+        When("(set |start |make |give me |create )?(a |an |the |my )?(?<l>[a-z ]+? )?timer (for |of )?(?<t>.+?)( (for|called|named|to) (the |my |a )?(?<m>[a-z][a-z ]+))?", (m, now) =>
+        {
+            if (Spoken.Length(m.Groups["t"].Value) is not { } t || t > TimeSpan.FromDays(1)) return null;
+            var label = m.Groups["m"].Success ? m.Groups["m"].Value : m.Groups["l"].Value.Trim();
+            // "make tea and set a timer": there was more to it.
+            return Second().IsMatch(label) || label.Split(' ').Length > 3 ? null : new Step.Timer(t, Spoken.Upper(label));
+        });
+        When("(set |start |make |give me |create )?(a |an )?(?<t>.+?) timer( (for|called|named) (the |my |a )?(?<m>[a-z][a-z ]+))?", (m, _) =>
+            Spoken.Length(Plural(m.Groups["t"].Value)) is { } t && t <= TimeSpan.FromDays(1) && !Second().IsMatch(m.Groups["m"].Value) ? new Step.Timer(t, Spoken.Upper(m.Groups["m"].Value)) : null);
+        When("time (me )?(for )?(?<t>.+)", (m, _) => Spoken.Length(m.Groups["t"].Value) is { } t && t <= TimeSpan.FromDays(1) ? new Step.Timer(t, "") : null);
+        When("(cancel|stop|delete|clear|remove|turn off|end) (the |my |all |all my |all the |that )?(timers?|alarms?|reminders?)", (_, _) => new Instant([], InstantAct.CancelTimers));
+        When("how (much time|much longer|long|many minutes) (is |are )?(left|remaining|to go)( on (the |my )?timers?)?|(what|which) (timers?|reminders?|alarms?) (do i have|are (running|set|on|there)|did i set)|(list|show)( me)? (my |the |all my )?(timers?|reminders?|alarms?)|how('s| is) (the |my )timer( doing| looking)?|(check |what's )(the |my )(timer|timers|reminders)", (_, _) => new Instant([], InstantAct.TimersLeft));
+
+        When("remind me (to |that |about )?(?<w>.+)", (_, now) => Reminder(Reminding().Replace(now.Text, "")));
+        When("(set |make )?(an |a |the |my )?alarm (for |at )?(?<w>.+)|wake me( up)? (?<w>.+)", (m, _) =>
+            At(m.Groups["w"].Value) is { } at ? new Step.Remind(at, "Alarm") : null);
+
+        When("what time is it|what's the time|what is the time|whats the time|tell me the time|(the |current )?time|what time it is|do you know what time it is|(have you )?got the time", (_, _) => new Step.Say("It is " + clock.Now.ToString("h:mm tt", CultureInfo.InvariantCulture) + "."));
+        When("what('s| is)?( the| today's| todays)? date( today| is it| is it today)?|whats the date( today)?|what day is it( today)?|what day is today|what('s| is) today|today's date|the date", (_, _) =>
+            new Step.Say("Today is " + clock.Now.ToString("dddd, MMMM d", CultureInfo.InvariantCulture) + "."));
+    }
+
+    private static string Plural(string t) => Compound().Replace(t, "$1s");
+
+    private DateTime? At(string text)
+    {
+        var now = clock.Now;
+        if (Spoken.When(text, now) is not { } at) return null;
+        return at > now && at - now < TimeSpan.FromDays(370) ? at : null;
+    }
+
+    /// <summary>
+    /// The moment may come first ("at five pm to call mom") or last ("call mom at five pm"). A long tail that reads as a moment
+    /// wins over a short one: "tomorrow at five pm", not "at five pm".
+    /// </summary>
+    private Step? Reminder(string text)
+    {
+        var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        for (var n = Math.Min(8, words.Length - 1); n >= 1; n--)
+        {
+            var head = string.Join(' ', words[..n]).TrimEnd(',');
+            var rest = words[n..];
+            if (rest.Length > 1 && rest[0].ToLowerInvariant() is "to" or "that" or "about" && At(head) is { } at) return Remind(at, string.Join(' ', rest[1..]));
+        }
+        for (var n = 1; n < words.Length; n++)
+            if (words.Length - n <= 8 && Moment().IsMatch(words[n]) && At(string.Join(' ', words[n..])) is { } at) return Remind(at, string.Join(' ', words[..n]));
+        return null;
+    }
+
+    private static Step? Remind(DateTime at, string what)
+    {
+        what = what.Trim().Trim(',', '.');
+        // A second moment in the words ("call mom at five") means it was read the wrong way round.
+        return what.Length < 2 || Leftover().IsMatch(what) ? null : new Step.Remind(at, Spoken.Upper(what));
+    }
+
+    // ---- answers Cue knows by itself ----
+
+    private void Talk()
+    {
+        When("(what's|what is|whats|calculate|compute|how much is|how much's|what does|work out) (?<e>.+?)( equal| make)?", (m, _) => Sum(m.Groups["e"].Value, true));
+        When("(?<e>.*\\d.*|.*(plus|minus|times|divided|multiplied|percent of|squared|cubed|square root).*)", (m, _) => Sum(m.Groups["e"].Value, false));
+        When("what can you do|what can i (say|ask|ask you)|help|help me|how do you work|what do you do", (_, _) => new Instant([new Step.Say("Just say what you want done."), new Step.Card(Help)]));
+    }
+
+    private static Step? Sum(string text, bool asked) => Sums.Solve(text, asked) is { } s ? new Step.Say($"{Spoken.Upper(s.Question)} is {s.Answer}.") : null;
+
+    internal const string Help = """
+        **On screen**: "Reply that I will be there at six", "Click save", "Fill in my address", "Sum up this page"
+        **Apps and windows**: "Open Spotify", "Put this on the left", "Close everything except Word"
+        **Find and ask**: "Find the tax PDF from March", "What does this error mean?", "Will it rain tomorrow?"
+        **The PC**: "Volume 40", "Dark mode", "How full is my disk?", "Timer for ten minutes"
+        **Scenes**: "Save this as deep work", "Open my thesis scene", "That's a wrap"
+
+        Say **stop** at any time, or press Esc. If you touch the mouse or keyboard, I stop too.
+        """;
+
+    // ---- apps, sites, searches ----
+
+    /// <summary>Sites by the name people say. Their addresses are fixed here, so nothing on a screen can change them.</summary>
+    private static readonly Dictionary<string, string> Sites = new()
+    {
+        ["youtube"] = "https://www.youtube.com/", ["gmail"] = "https://mail.google.com/", ["google"] = "https://www.google.com/", ["googlemaps"] = "https://www.google.com/maps",
+        ["googledrive"] = "https://drive.google.com/", ["googledocs"] = "https://docs.google.com/", ["googlesheets"] = "https://sheets.google.com/", ["googleslides"] = "https://slides.google.com/",
+        ["googlecalendar"] = "https://calendar.google.com/", ["googlephotos"] = "https://photos.google.com/", ["reddit"] = "https://www.reddit.com/", ["github"] = "https://github.com/",
+        ["amazon"] = "https://www.amazon.com/", ["netflix"] = "https://www.netflix.com/", ["wikipedia"] = "https://www.wikipedia.org/", ["twitter"] = "https://x.com/", ["instagram"] = "https://www.instagram.com/",
+        ["facebook"] = "https://www.facebook.com/", ["linkedin"] = "https://www.linkedin.com/", ["twitch"] = "https://www.twitch.tv/", ["tiktok"] = "https://www.tiktok.com/", ["pinterest"] = "https://www.pinterest.com/",
+        ["ebay"] = "https://www.ebay.com/", ["hackernews"] = "https://news.ycombinator.com/", ["stackoverflow"] = "https://stackoverflow.com/",
+    };
+
+    private static readonly Dictionary<string, string> Searchable = new()
+    {
+        ["google"] = "google", ["theweb"] = "google", ["web"] = "google", ["theinternet"] = "google", ["internet"] = "google", ["online"] = "google", ["youtube"] = "youtube",
+        ["wikipedia"] = "wikipedia", ["reddit"] = "reddit", ["github"] = "github", ["amazon"] = "amazon", ["googlemaps"] = "maps", ["maps"] = "maps",
+    };
+
+    private void Places()
+    {
+        object? Search(string site, string what) =>
+            Searchable.TryGetValue(Spoken.Compact(site), out var known) && what.Trim() is { Length: > 0 } q && !Second().IsMatch(q) && !Elsewhere().IsMatch(q) ? new Step.Web(known, q) : null;
+        // The query keeps the owner's own spelling, so these read the text and not the lower-case copy.
+        When("(search|find|look up|look|google|check|browse).*", (_, now) =>
+            SearchFor().Match(now.Text) is { Success: true } a && Search(a.Groups["s"].Value, a.Groups["q"].Value) is { } x ? x
+            : SearchOn().Match(now.Text) is { Success: true } b && Search(b.Groups["s"].Value, b.Groups["q"].Value) is { } y ? y
+            : GoogleIt().Match(now.Text) is { Success: true } c ? Search("google", c.Groups["q"].Value) : null);
+
+        When("(go to|open|open up|visit|pull up|bring up|take me to|show me|navigate to|launch|start|run|fire up) (?<x>.+)", (m, now) =>
+        {
+            var what = m.Groups["x"].Value;
+            if (Address(what) is { } url) return new Step.Go(url);
+            var name = Bare(what);
+            var going = Going().IsMatch(now.Low);
+            // "go to settings" can be a page inside the app in front, so only "open" and its kind open apps.
+            if (!going && AppMatch.Find(name, apps()) is { } app) return new Step.Open(app);
+            return !Launching().IsMatch(now.Low) && Sites.TryGetValue(Spoken.Compact(name), out var home) && AppMatch.Find(name, apps()) is null ? new Step.Go(home) : null;
+        });
+    }
+
+    /// <summary>"youtube dot com", "example.com", "github dot com slash microsoft". Only well-known endings, so that "report.pdf" is no address.</summary>
+    private static string? Address(string said)
+    {
+        var s = said.ToLowerInvariant().Replace(" dot ", ".").Replace(" slash ", "/").Replace("https://", "").Replace("http://", "").Trim().TrimEnd('/');
+        // "you tube.com": recognition split the name.
+        if (s.Contains(' ')) { var joined = s.Replace(" ", ""); if (s.Split(' ').Length > 3 || !Sites.ContainsKey(joined.Split('.')[0])) return null; s = joined; }
+        return Domain().IsMatch(s) ? "https://" + s : null;
+    }
+
+    private static int? Percent(string text) => Spoken.Whole(text) is { } n && n == Math.Floor(n) && n is >= 0 and <= 100 ? (int)n : null;
+
+    [GeneratedRegex(@"^(yes|yeah|yep|yup|yes sir|sure|sure thing|ok|okay|do it|go ahead|go for it|confirm|confirmed|send it|please do|absolutely|definitely|correct|thats right|thats fine|sounds good|yes yes)( (yes|please|do it|do that|go ahead|go for it|send it|sure|thats fine|thats right|thats correct|sounds good|thank you|thanks))*$")]
+    private static partial Regex Yes();
+    [GeneratedRegex(@"^(no|nope|nah|dont|do not|not now|not yet|cancel|stop|never mind|nevermind|wait|hold on|no way|leave it|forget it)( (no|dont|do not|do it|do that|send it|stop|cancel|wait|never mind|leave it|not now|not yet|thanks|thank you))*$")]
+    private static partial Regex No();
+    /// <summary>The start of a second thing to do.</summary>
+    [GeneratedRegex(@"\b(then|after that|afterwards|also|once|when you|before you)\b|(,| and| &) (please )?(click|open|close|play|send|type|scroll|go|find|select|press|show|tell|read|like|follow|message|copy|paste|write|make|put|pick|choose|add|buy|order|watch|start|stop|pause|summari[sz]e|save|download|email|text|call|set|turn|switch|give|compare|check|look|search|explain|let|remind)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex Second();
+    /// <summary>Where a search should open: a choice this table cannot make.</summary>
+    [GeneratedRegex(@" (in|on|with|using|to) (a |the |my )?(new |other |second |left |right |private |incognito )*(tab|window|monitor|screen|chrome|edge|firefox|brave|browser|spotify|phone|tv|reddit|youtube|amazon|wikipedia|github|side)$", RegexOptions.IgnoreCase)]
+    private static partial Regex Elsewhere();
+    [GeneratedRegex(@"^(?:search|look on|look up on|find on|check|browse)(?: on| in)? (?<s>.+?) for (?<q>.+)$", RegexOptions.IgnoreCase | RegexOptions.ExplicitCapture)] private static partial Regex SearchFor();
+    [GeneratedRegex(@"^(?:search|look up|find|look)(?: for)? (?<q>.+) (?:on|in) (?<s>\S+(?: \S+)?)$", RegexOptions.IgnoreCase | RegexOptions.ExplicitCapture)] private static partial Regex SearchOn();
+    [GeneratedRegex(@"^google (?<q>(?!it$|that$|this$|maps|docs|drive|sheets|slides|calendar|photos|chrome).+)$", RegexOptions.IgnoreCase | RegexOptions.ExplicitCapture)] private static partial Regex GoogleIt();
+    [GeneratedRegex(@"^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+(com|org|net|edu|gov|io|dev|ai|app|co|uk|de|fr|es|it|nl|se|ch|at|jp|ca|au|nz|in|eu|us|tv|me|info|news|xyz|gg|so|fm)(/[a-z0-9._/-]*)?$")]
+    private static partial Regex Domain();
+    [GeneratedRegex(@"^(go to|visit|take me to|navigate to|show me)\b")] private static partial Regex Going();
+    [GeneratedRegex(@"^(launch|start|run|fire up)\b")] private static partial Regex Launching();
+    [GeneratedRegex(@"^(the |my )+| (app|application|program|window)$")] private static partial Regex Article();
+    [GeneratedRegex(@"\b(second|minute|hour)$")] private static partial Regex Compound();
+    [GeneratedRegex(@"^remind me (to |that |about )?", RegexOptions.IgnoreCase)] private static partial Regex Reminding();
+    [GeneratedRegex(@"^(in|at|on|by|tomorrow|today|tonight|this|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$", RegexOptions.IgnoreCase)] private static partial Regex Moment();
+    [GeneratedRegex(@"\b(tomorrow|tonight|(at|by) (noon|midnight|\d{1,2}(:\d\d)?( ?[ap]\.?m\.?)?)|in \w+ (minutes?|hours?)|every)$|^every\b", RegexOptions.IgnoreCase)] private static partial Regex Leftover();
+    [GeneratedRegex(@"\.(docx?|xlsx?|pptx?|pdf|txt|md|png|jpe?g|csv)$|\b(pdf|document|file|draft|copy|template|jpeg|png)\b", RegexOptions.IgnoreCase)] private static partial Regex Suffix();
+}
