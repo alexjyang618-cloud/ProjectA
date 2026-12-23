@@ -237,7 +237,7 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
             CancellationToken later;
             lock (claimLock) later = slow.Token;
             _ = LateAsync(item, key, plan.Window, before, later);
-            return (null, $"{name} is still starting");
+            return (null, $"{name} {SceneItems.Starting}");
         }
         finally { turn.Release(); }
     }

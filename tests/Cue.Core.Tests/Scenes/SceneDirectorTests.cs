@@ -761,6 +761,25 @@ public sealed class SceneDirectorTests : IDisposable
         Assert.Empty(store.Names);
     }
 
+    [Theory]
+    [InlineData(1)] [InlineData(2)]
+    public async Task ASlowAppStillBelongsToTheNewScene(int parts)
+    {
+        var asked = 0;
+        host.OnPlace = (i, _) => { if (i.What == "Notion") Interlocked.Increment(ref asked); return Task.FromResult(i.What == "Notion" ? StepResult.Miss("Notion is still starting") : StepResult.Did("ok")); };
+        using var d = Director();
+        d.Stage("Work");
+        d.Put(new Step.Put(Slot.Left, PutKind.App, "Notion"));
+        if (parts == 2) d.Put(new Step.Put(Slot.Right, PutKind.App, "Notepad"));
+        var r = await d.CurtainAsync("", None);
+        Assert.True(r.Ok);
+        Assert.EndsWith("but Notion is still starting", r.Fact);
+        Assert.Contains("Notion", store.Get("Work")!.Items.Select(i => i.What));
+        Assert.Equal(parts, store.Get("Work")!.Items.Count);
+        // Starting it a second time would open it twice.
+        Assert.InRange(asked, 1, parts);
+    }
+
     [Fact]
     public async Task ACancelledCurtainStopsAtOnce()
     {

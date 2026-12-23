@@ -68,13 +68,13 @@ public sealed partial class SceneDirector
     /// <summary>Works out where everything goes and sends each part there that is not on its way already. What failed leaves no hole.</summary>
     private void LayOut(Build b)
     {
-        var parts = b.Parts.Where(p => p.Result is not { Ok: false }).ToList();
+        var parts = b.Parts.Where(p => !SceneItems.Failed(p.Result)).ToList();
         var slots = parts.Select(p => p.Item.Slot).ToList();
         var main = slots.Count > MainScreen && (Extras?.Monitors ?? 1) > 1 ? MainScreen : slots.Count;
         var places = SlotMath.Arrange([.. slots.Take(main)]).Select(p => (0, p)).Concat(SlotMath.Arrange([.. slots.Skip(main)]).Select(p => (1, p))).ToList();
         for (int i = 0; i < places.Count; i++) parts[i].Want = places[i];
         b.Ready ??= Task.Run(() => MakeRoomAsync(b));
-        foreach (var p in parts.Where(p => p.Work is null && p.At != p.Want)) p.Work = Task.Run(() => OpenPartAsync(b, p));
+        foreach (var p in parts.Where(p => p.Work is null && p.At != p.Want && p.Result is not { Ok: false })) p.Work = Task.Run(() => OpenPartAsync(b, p));
     }
 
     private async Task MakeRoomAsync(Build b)
@@ -139,7 +139,7 @@ public sealed partial class SceneDirector
         {
             await PartsAsync(b, ct);
             // The others take the room of what did not open.
-            lock (buildLock) if (b.Parts.Any(p => p.Result is { Ok: true }) && b.Parts.Any(p => p.Result is { Ok: false })) LayOut(b);
+            lock (buildLock) if (b.Parts.Any(p => p.Result is { Ok: true }) && b.Parts.Any(p => SceneItems.Failed(p.Result))) LayOut(b);
             await PartsAsync(b, ct);
             return await Alone(() => RaiseCurtainAsync(b, text, ct), ct);
         }
@@ -169,7 +169,8 @@ public sealed partial class SceneDirector
             // Another request took the stage while this one waited.
             if (!ReferenceEquals(build, b)) return StepResult.Miss("The new scene was stopped.");
             build = null;
-            good = [.. b.Parts.Where(p => p.Result is not { Ok: false }).Select(p => Placed(p, p.Want))];
+            // An app that is slow to start belongs to the scene like the others.
+            good = [.. b.Parts.Where(p => !SceneItems.Failed(p.Result)).Select(p => Placed(p, p.Want))];
             results = [.. b.Parts.Select(p => p.Result ?? StepResult.Did("")), .. b.Problems.Select(StepResult.Miss)];
         }
         await b.Clearing.WaitAsync(ct);

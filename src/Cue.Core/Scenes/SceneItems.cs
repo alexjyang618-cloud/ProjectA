@@ -6,6 +6,12 @@ public static class SceneItems
     /// <summary>More than this is a full desktop, not a scene. The windows in front win.</summary>
     public const int Most = 12;
 
+    /// <summary>How a host ends the miss for an app that was started and shows no window yet. It still gets its place when it comes.</summary>
+    public const string Starting = "is still starting";
+
+    /// <summary>It did not open and will not: not installed, refused, failed.</summary>
+    public static bool Failed(StepResult? r) => r is { Ok: false } && !r.Fact.TrimEnd('.').EndsWith(Starting, StringComparison.Ordinal);
+
     /// <summary>Two items with the same key are the same thing, whatever window or place they are in.</summary>
     public static string Key(SceneItem i) => i.Kind switch
     {
