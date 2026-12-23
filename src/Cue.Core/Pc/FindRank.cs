@@ -25,7 +25,7 @@ public static class FindRank
         if (q.Place is not null && (q.Words.Count > 0 || q.Endings.Count > 0 || q.From is not null || q.To is not null))
             yield return (q with { Place = null }, $"Nothing like that in {q.Place}. Elsewhere:", false);
         if ((q.From is not null || q.To is not null) && (q.Words.Count > 0 || q.Endings.Count > 0 || q.FoldersOnly))
-            yield return (q with { Place = null, From = null, To = null }, $"Nothing like that from \"{q.When}\". From other times:", false);
+            yield return (q with { Place = null, From = null, To = null, Period = null }, $"Nothing like that from \"{q.When}\". From other times:", false);
         if (q.Endings.Count > 0 && q.Words.Count + q.KindWords.Count > 0 && (q.Words.Count > 0 || !q.Screenshots))
         {
             var words = q.Words.Concat(q.KindWords.Where(w => w.Length > 3)).Distinct().ToList();
@@ -60,7 +60,7 @@ public static class FindRank
     {
         if (q.Words.Count == 0) return q.FoldersOnly == isFolder && (q.Endings.Count == 0 || q.Endings.Contains(Ending(name)));
         var words = Words.Split(Stem(name));
-        return q.Words.Concat(q.KindWords).Any(w => InName(w, words) > 0) || (q.Endings.Count > 0 && q.Endings.Contains(Ending(name)));
+        return q.Words.Concat(q.KindWords).Any(w => InName(w, words) > 0 || Akin(w, words)) || (q.Endings.Count > 0 && q.Endings.Contains(Ending(name)));
     }
 
     /// <summary>0 when a condition is not met, else higher for a better fit.</summary>
@@ -84,8 +84,9 @@ public static class FindRank
             {
                 var s = w == ending ? 0.9 : InName(w, name);
                 if (s == 0) s = 0.5 * InName(w, parent);
-                // A year in the request may be the year of the file.
-                if (s == 0 && w.Length == 4 && int.TryParse(w, out var y) && (f.Modified.Year == y || f.Created.Year == y)) s = 0.4;
+                if (s == 0 && Akin(w, name)) s = 0.5;
+                // A year or month among the words may be when the file is from: "tax pdf march".
+                if (s == 0 && IsFrom(w, f, now)) s = 0.4;
                 if (s == 0 && f.Inside) s = 0.3;
                 if (s > 0) hit++;
                 sum += s;
@@ -102,8 +103,14 @@ public static class FindRank
         if (inPlace("desktop", f.Path) || inPlace("documents", f.Path) || inPlace("downloads", f.Path)) score += 0.05;
         if (f.IsFolder && !q.FoldersOnly) score -= 0.03;
         if (Words.Split(f.Name).Any(w => q.KindWords.Contains(w))) score += 0.05;
+        if (Carries(q, f.Name)) score += 0.3;
         return Math.Max(score, 0.01);
     }
+
+    /// <summary>The file has just this name, as typed ("report.docx") or as spoken ("my thesis"), not one with further words.</summary>
+    public static bool IsCalled(FileHit f, string name, FindQuery query) =>
+        f.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase)
+        || (query.Endings.Count == 0 && query.KindWords.Count == 0 && query.From is null && query.Words.Count > 0 && Words.Squash(query.Words) == Words.Squash(f.IsFolder ? f.Name : Stem(f.Name)));
 
     private static bool InTime(FindQuery q, FileHit f)
     {
@@ -111,7 +118,41 @@ public static class FindRank
         bool In(DateTime t) => (q.From is not { } a || t >= a) && (q.To is not { } b || t < b);
         // "Before march" with a file made in april and an older date inside would be odd: both times must fit then.
         if (q.From is null) return In(f.Latest);
+        if (Carries(q, f.Name)) return true;
         return q.Arrived ? In(f.Created) : In(f.Modified) || In(f.Created);
+    }
+
+    private static readonly string[] Months = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
+    /// <summary>A year or a month by its full name.</summary>
+    public static bool IsDate(string word) => Array.IndexOf(Months, word) >= 0 || (word.Length == 4 && word.All(char.IsAsciiDigit) && word[..2] is "19" or "20");
+
+    private static bool IsFrom(string word, FileHit f, DateTime now)
+    {
+        if (!IsDate(word)) return false;
+        if (int.TryParse(word, out var year)) return f.Modified.Year == year || f.Created.Year == year;
+        var month = Array.IndexOf(Months, word) + 1;
+        bool Fits(DateTime t) => t.Month == month && (now - t).TotalDays < 366;
+        return Fits(f.Modified) || Fits(f.Created);
+    }
+
+    /// <summary>The name has the month or year that was asked for in it: "Statement March.pdf", "2026-03 payslip.pdf", "Scan_20260314.pdf".</summary>
+    private static bool Carries(FindQuery q, string fileName)
+    {
+        // "Downloaded in March" is about the file, whatever its name says.
+        if (q.Arrived || q.Period is not var (year, month)) return false;
+        var words = Words.Split(Stem(fileName));
+        string y = year.ToString(CultureInfo.InvariantCulture), m = month.ToString("00", CultureInfo.InvariantCulture);
+        if (month == 0) return words.Contains(y);
+        if (words.Any(w => w.Length is 6 or 8 && w.All(char.IsAsciiDigit) && w.StartsWith(y + m, StringComparison.Ordinal))) return true;
+        var years = words.Where(w => w.Length == 4 && w.All(char.IsAsciiDigit) && (w.StartsWith("19", StringComparison.Ordinal) || w.StartsWith("20", StringComparison.Ordinal))).ToList();
+        if (years.Count > 0 && !years.Contains(y)) return false;
+        var full = Months[month - 1];
+        // "March of the Penguins.pdf" is no answer to "the pdf from March": without another word to go by, the year must be there too.
+        if ((years.Count > 0 || q.Words.Count > 0) && words.Any(w => w == full || w == full[..3] || w == "sept" && month == 9)) return true;
+        // "2026-03", "03-2026" and "03-14-2026".
+        var at = words.IndexOf(y);
+        return at >= 0 && (words.ElementAtOrDefault(at + 1) == m || words.ElementAtOrDefault(at - 1) == m || words.ElementAtOrDefault(at - 2) == m && words[at - 1].Length <= 2);
     }
 
     /// <summary>1 for the word itself, less for a part of a word, 0 when it is not there.</summary>
@@ -131,6 +172,26 @@ public static class FindRank
         if (best == 0 && word.Length >= 5 && Words.Squash(name).Contains(word, StringComparison.Ordinal)) best = 0.7;
         return best;
     }
+
+    /// <summary>What people say, and what the same thing is called in file names. Only what nearly everyone has on their PC.</summary>
+    private static readonly Dictionary<string, string[]> Others = new()
+    {
+        ["resume"] = ["cv", "curriculum vitae"], ["cv"] = ["resume", "curriculum vitae"],
+        ["tax"] = ["1040", "w2", "w 2", "1099", "1098"], ["taxes"] = ["tax", "1040", "w2", "w 2", "1099", "1098"],
+        ["invoice"] = ["bill", "receipt"], ["bill"] = ["invoice", "statement"], ["receipt"] = ["invoice", "order"],
+        ["contract"] = ["agreement"], ["agreement"] = ["contract"], ["lease"] = ["rental agreement", "tenancy"],
+        ["payslip"] = ["pay stub", "paystub", "payroll"], ["paystub"] = ["payslip", "payroll"], ["essay"] = ["paper"], ["paper"] = ["essay"],
+    };
+
+    /// <summary>Other names for a word that was asked for.</summary>
+    public static IReadOnlyList<string> OtherNames(string word) => Others.GetValueOrDefault(word) ?? [];
+
+    private static bool Akin(string word, List<string> name) => OtherNames(word).Any(other =>
+    {
+        var parts = other.Split(' ');
+        for (int i = 0; i + parts.Length <= name.Count; i++) if (parts.Select((p, n) => name[i + n] == p).All(same => same)) return true;
+        return false;
+    });
 
     private static bool IsScreenshot(FileHit f)
     {

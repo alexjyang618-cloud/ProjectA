@@ -34,9 +34,13 @@ internal static class MoodSetter
         using var device = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
         var volume = device.AudioEndpointVolume;
         volume.MasterVolumeLevelScalar = Math.Clamp(level, 0, 100) / 100f;
-        volume.Mute = level <= 0;
+        // A PC that the owner muted stays silent, in a lecture above all. Only the silence of another scene ends here.
+        if (level <= 0) volume.Mute = silenced = true;
+        else if (silenced) volume.Mute = silenced = false;
         return true;
     }
+
+    private static volatile bool silenced;
 
     private static bool Dark(bool dark)
     {

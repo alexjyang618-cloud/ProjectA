@@ -12,7 +12,7 @@ internal static class Autostart
     private const string Name = "Cue";
     public const string Switch = "--startup";
 
-    private static string Line => $"\"{Environment.ProcessPath}\" {Switch}";
+    private static string Line => $"\"{Place.Home}\" {Switch}";
 
     /// <summary>Null when it worked, else why not.</summary>
     public static string? Set(bool on)

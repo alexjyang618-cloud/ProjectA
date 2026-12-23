@@ -75,40 +75,73 @@ internal static class Desk
         if (InFront(w) && !IsIconic(w)) return true;
         // On a worker: another app's window can hold up the caller for as long as that app hangs.
         var work = Task.Run(() => Raise(w), CancellationToken.None);
-        try { return await work.WaitAsync(TimeSpan.FromSeconds(2), ct); }
+        try { return await work.WaitAsync(TimeSpan.FromSeconds(3), ct); }
         catch (TimeoutException) { return InFront(w); }
     }
+
+    private static (nint Window, long At) opened;
+
+    /// <summary>Cue has just opened this window. Until it is done loading it may come to the front once more by itself.</summary>
+    public static void JustOpened(nint w) => opened = (w, Environment.TickCount64);
 
     private static bool Raise(nint w)
     {
         if (!IsWindow(w) || IsHungAppWindow(w)) return false;
         if (IsIconic(w)) { ShowWindowAsync(w, SW_RESTORE); Until(() => !IsIconic(w), 500); }
-        // A window behind its own dialog cannot take input; the dialog is what the owner needs.
-        nint Goal() => IsWindowEnabled(w) || GetLastActivePopup(w) is not (not 0 and var popup) || !IsWindowVisible(popup) ? w : popup;
-        bool Took(int ms) => Until(() => InFront(w), ms);
-
-        SetForegroundWindow(Goal());
-        if (Took(40)) return true;
-        Nudge();
-        SetForegroundWindow(Goal());
-        if (Took(60)) return true;
-
-        // Joining the front window's thread shares its right to choose. Never with a hung one: that would hang this thread too.
-        var front = GetForegroundWindow();
-        if (front != 0 && Responds(front, 200))
+        var clock = Stopwatch.StartNew();
+        for (int way = 1, lost = 0; way <= 5; way++)
         {
-            uint theirs = GetWindowThreadProcessId(front, out _), mine = GetCurrentThreadId();
-            var joined = theirs != 0 && theirs != mine && AttachThreadInput(mine, theirs, true);
-            try { BringWindowToTop(Goal()); SetForegroundWindow(Goal()); }
-            finally { if (joined) AttachThreadInput(mine, theirs, false); }
-            if (Took(60)) return true;
+            if (!Bring(w, way)) continue;
+            if (Stays(w))
+            {
+                if (way > 1 || lost > 0) Log.Info("desk", $"raised in way {way}, lost the front {lost} times, {clock.ElapsedMilliseconds} ms");
+                return true;
+            }
+            // Another window took the front back: once more from the start.
+            if (++lost > 3 || clock.ElapsedMilliseconds > 1500) break;
+            way = 0;
         }
-        // Alt unlocks the foreground as well. The key after it is one that no keyboard has, so Alt alone opens no menu.
-        Tap(0x12, 0xE8);
-        SetForegroundWindow(Goal());
-        if (Took(60)) return true;
-        SwitchToThisWindow(Goal(), true);
-        return Took(150);
+        Log.Info("desk", $"not raised in {clock.ElapsedMilliseconds} ms, front is {(IsShell(GetForegroundWindow()) ? "Windows" : "another app")}");
+        return InFront(w);
+    }
+
+    /// <summary>One way to the front, the quietest first. True when the window is there.</summary>
+    private static bool Bring(nint w, int way)
+    {
+        // A window behind its own dialog cannot take input; the dialog is what the owner needs.
+        nint goal = IsWindowEnabled(w) || GetLastActivePopup(w) is not (not 0 and var popup) || !IsWindowVisible(popup) ? w : popup;
+        // Windows says at once when it refuses, so only a yes is waited for.
+        bool Took(bool agreed, int ms) => agreed ? Until(() => InFront(w), ms) : InFront(w);
+        switch (way)
+        {
+            case 1: return Took(SetForegroundWindow(goal), 40);
+            case 2: Nudge(); return Took(SetForegroundWindow(goal), 80);
+            case 3:
+                // Joining the front window's thread shares its right to choose. Never with a hung one: that would hang this thread too.
+                var front = GetForegroundWindow();
+                if (front == 0 || !Responds(front, 200)) return InFront(w);
+                MakeQueue();
+                uint theirs = GetWindowThreadProcessId(front, out _), mine = GetCurrentThreadId();
+                var joined = theirs != 0 && theirs != mine && AttachThreadInput(mine, theirs, true);
+                bool yes;
+                try { BringWindowToTop(goal); yes = SetForegroundWindow(goal); }
+                finally { if (joined) AttachThreadInput(mine, theirs, false); }
+                return Took(yes, 60);
+            // Alt unlocks the foreground as well. The key after it is one that no keyboard has, so Alt alone opens no menu.
+            case 4: Tap(0x12, 0xE8); return Took(SetForegroundWindow(goal), 80);
+            default: SwitchToThisWindow(goal, true); return Took(true, 150);
+        }
+    }
+
+    /// <summary>
+    /// The window is still in front a moment later. One that Cue opened a second ago, Explorer above all, takes the front again
+    /// when it has loaded (seen on Windows Server 2025), so next to such a window this looks longer.
+    /// </summary>
+    private static bool Stays(nint w)
+    {
+        var (other, at) = opened;
+        var fresh = other != 0 && other != w && Environment.TickCount64 - at < 2500 && IsWindow(other);
+        return !Until(() => !InFront(w), fresh ? 300 : 20);
     }
 
     /// <summary>The window's thread takes messages. Asking hung apps this way costs at most the given time.</summary>
@@ -282,8 +315,9 @@ internal static class Desk
     /// <summary>Minimizes everything, or shows the desktop as Win+D does.</summary>
     public static async Task<StepResult> ClearAsync(bool showDesktop, CancellationToken ct)
     {
-        // Showing the desktop twice would bring everything back.
-        if (All().All(IsIconic)) return StepResult.Did(showDesktop ? "the desktop was already showing" : "no window was open");
+        // Showing the desktop twice would bring everything back. A dialog that cannot be minimized does not count.
+        var all = All();
+        if (all.All(w => IsIconic(w) || (Style(w) & WS_MINIMIZEBOX) == 0)) return StepResult.Did(showDesktop ? "the desktop was already showing" : all.Count == 0 ? "no window was open" : "all windows were minimized already");
         var ok = false;
         try
         {

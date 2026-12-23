@@ -14,7 +14,8 @@ namespace Cue.App.Staging;
 /// </summary>
 public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
 {
-    private static readonly TimeSpan WindowLimit = TimeSpan.FromSeconds(8);
+    /// <summary>How long the scene waits for one window. A check makes it short.</summary>
+    internal TimeSpan WindowLimit { get; init; } = TimeSpan.FromSeconds(8);
 
     private readonly DataFolders folders;
     private readonly AppList apps = new();
@@ -25,9 +26,15 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
     private sealed record Claim(string Key, nint Handle, int Pid) { public Func<CancellationToken, Task>? PutBack { get; init; } }
     private readonly Lock claimLock = new();
     private readonly Dictionary<string, Claim> claims = [];
+    /// <summary>The windows of the scene that was set up last. "Open thesis" once more takes them again, also when a page has moved on since.</summary>
+    private Dictionary<string, Claim> earlier = [];
+    /// <summary>Windows that a browser brought back by itself while the scene opened. What the scene does not need of them goes away.</summary>
+    private readonly HashSet<nint> broughtBack = [];
     private IReadOnlyList<SceneItem> wanted = [];
     /// <summary>Late corrections after a scene is up. Anything new stops them.</summary>
     private CancellationTokenSource stay = new();
+    /// <summary>Apps that are slow to start are waited for after the scene is up. The next scene or a wrap stops that.</summary>
+    private CancellationTokenSource slow = new();
 
     /// <summary>One start per program at a time. Two new Chrome windows at once could not be told apart.</summary>
     private readonly ConcurrentDictionary<string, SemaphoreSlim> starting = new(StringComparer.OrdinalIgnoreCase);
@@ -55,7 +62,7 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
             var at = Desk.ScreenOf(w.Handle, screens);
             return new SceneItem
             {
-                Kind = s.Kind, What = s.What, Exe = s.Exe, Title = s.Title, Tabs = s.Tabs, Monitor = at, Minimized = w.Minimized,
+                Kind = s.Kind, What = s.What, Exe = s.Exe, Title = s.Title, Tabs = s.Tabs, MoreTabs = s.MoreTabs, Profile = s.Profile, Monitor = at, Minimized = w.Minimized,
                 Place = Desk.FrameOf(w, screens[at]) is not { } frame ? SlotMath.Of(Slot.Full) : frame.Empty || !frame.Hits(screens[at].Bounds) ? null : SlotMath.ToFraction(frame, screens[at].Work),
             };
         })];
@@ -69,7 +76,14 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
     {
         // Taken before anything opens: windows that come later belong to the scene and are never touched here.
         var there = Desk.Windows();
-        lock (claimLock) { stay.Cancel(); claims.Clear(); wanted = keep; }
+        lock (claimLock)
+        {
+            stay.Cancel(); slow.Cancel(); slow = new();
+            earlier = new(claims);
+            claims.Clear(); broughtBack.Clear(); wanted = keep;
+            var stays = keep.Select(SceneItems.Key).Select(k => earlier.GetValueOrDefault(k)?.Handle).ToHashSet();
+            there.RemoveAll(w => stays.Contains(w.Handle));
+        }
         return Task.Run(() => Task.WhenAll(there.Where(w => close || !w.Minimized).Select(w => ClearOneAsync(w, keep, close, ct))), ct);
     }
 
@@ -124,7 +138,7 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
             {
                 reused = false;
                 (window, var problem) = await StartAsync(item, key, name, ct);
-                if (window is null) return StepResult.Miss(problem);
+                if (window is null) return problem.Length > 0 ? StepResult.Miss(problem) : StepResult.Did($"opened {name} as one more tab");
             }
             if (item.Minimized)
             {
@@ -181,7 +195,10 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
             var same = SceneItems.Same(item, open) || SceneItems.Behind(open with { Title = w.Title }, [item]) is not null;
             if (same && Take(key, w.Handle, w.Pid)) return w;
         }
-        return null;
+        // The owner clicked on to another page in the window that Cue opened for this one.
+        Claim? was;
+        lock (claimLock) was = earlier.GetValueOrDefault(key);
+        return was is not null && item.Kind != PutKind.File && windows.FirstOrDefault(w => w.Handle == was.Handle && w.Pid == was.Pid) is { } moved && Take(key, moved.Handle, moved.Pid) ? moved : null;
     }
 
     private IEnumerable<SceneItem> Others(SceneItem item) { lock (claimLock) return [.. wanted.Where(o => o.Kind != PutKind.App && !ReferenceEquals(o, item))]; }
@@ -191,6 +208,10 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
     /// <summary>How to open something: what to start, what its window will be, or why it cannot be opened.</summary>
     private sealed record Plan(string File, IReadOnlyList<string> Args, Expected Window, string? Problem = null)
     {
+        /// <summary>What Windows calls this way of opening. Tried first; without it the usual way is taken.</summary>
+        public string Verb { get; init; } = "";
+        /// <summary>How to start the browser as such, without the page.</summary>
+        public IReadOnlyList<string> Bare { get; init; } = [];
         public static Plan No(string why) => new("", [], new(), why);
     }
 
@@ -202,13 +223,60 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
         await turn.WaitAsync(ct);
         try
         {
+            if (Titles.IsBrowser(plan.Window.Exe))
+            {
+                await BringBackAsync(plan, item.Profile, ct);
+                // Another part of the scene started the browser meanwhile, and this page came back with it.
+                if (await FindOpenAsync(item, key, ct) is { } back) return (back, "");
+            }
             var before = Desk.Windows(untitled: true).Select(w => w.Handle).ToHashSet();
             var failed = await Limited.Sta<string?>("start", TimeSpan.FromSeconds(6), null, () => Start(plan, name), ct);
             if (failed is not null) return (null, failed);
-            var window = await WaitAsync(item, key, plan.Window, before, ct);
-            return (window, $"{name} did not show a window in time");
+            var (window, tab) = await WaitAsync(item, key, plan.Window, before, WindowLimit, ct);
+            if (window is not null || tab) return (window, "");
+            CancellationToken later;
+            lock (claimLock) later = slow.Token;
+            _ = LateAsync(item, key, plan.Window, before, later);
+            return (null, $"{name} is still starting");
         }
         finally { turn.Release(); }
+    }
+
+    /// <summary>
+    /// "Continue where you left off": the browser's first window brings back all windows of the last time, and would add the
+    /// scene's pages to them once more. So the browser starts by itself first, and the scene then looks for its pages there.
+    /// </summary>
+    private async Task BringBackAsync(Plan plan, string profile, CancellationToken ct)
+    {
+        List<Win> Open() => [.. Desk.Windows(untitled: true).Where(w => w.Exe == plan.Window.Exe)];
+        if (Open().Count > 0 || !await Limited.Run("browser settings", TimeSpan.FromSeconds(1), false, () => BrowserFiles.BringsBack(plan.Window.Exe, profile), ct)) return;
+        if (await Limited.Sta<string?>("start", TimeSpan.FromSeconds(6), null, () => Start(plan with { Args = plan.Bare }, ""), ct) is not null) return;
+        var clock = Stopwatch.StartNew();
+        var (count, since) = (0, clock.ElapsedMilliseconds);
+        // Several windows come one after the other.
+        while (clock.Elapsed < WindowLimit && !(count > 0 && clock.ElapsedMilliseconds - since > 700))
+        {
+            await Task.Delay(50, ct);
+            var open = Open();
+            if (open.Count != count) (count, since) = (open.Count, clock.ElapsedMilliseconds);
+            lock (claimLock) broughtBack.UnionWith(open.Select(w => w.Handle));
+        }
+        Log.Info("scenes browser", $"brought back {count} windows in {clock.ElapsedMilliseconds} ms");
+    }
+
+    /// <summary>The first start after a reboot can take longer than anyone wants to wait. The window goes to its place when it comes.</summary>
+    private async Task LateAsync(SceneItem item, string key, Expected expected, HashSet<nint> before, CancellationToken ct)
+    {
+        try
+        {
+            var clock = Stopwatch.StartNew();
+            if (await WaitAsync(item, key, expected, before, TimeSpan.FromSeconds(40), ct, late: true) is not { Window: { } window }) return;
+            if (item.Minimized) { ShowWindowAsync(window.Handle, SW_SHOWMINNOACTIVE); return; }
+            var moved = await MoveAsync(window, item, ct);
+            Log.Info("scenes place", $"{item.Kind} came {clock.ElapsedMilliseconds} ms late, {moved}");
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e) { Log.Error("scenes late", e); }
     }
 
     private async Task<Plan> PlanAsync(SceneItem item, string name, CancellationToken ct)
@@ -222,7 +290,8 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
                 app ??= AppList.Find(await apps.GetAsync(TimeSpan.FromSeconds(6), ct, again: true), item.What);
                 if (app is not null) return new(@"shell:AppsFolder\" + app.Id, [], AppList.Expect(app));
                 var exe = item.Exe.Length > 0 ? item.Exe : item.What.Replace(" ", "");
-                return SceneItems.IsConsole(exe) || AppList.PathOf(list, exe) is not { } program ? Plan.No($"{name} is not installed on this PC") : new(program, [], new(Path.GetFileName(program).ToLowerInvariant(), "", item.What));
+                // Windows has tools with names like "logoff". Only an app that was seen on this desktop is started from there.
+                return SceneItems.IsConsole(exe) || AppList.PathOf(list, exe) is not { } program || item.Exe.Length == 0 && program.StartsWith(Environment.SystemDirectory, StringComparison.OrdinalIgnoreCase) ? Plan.No($"{name} is not installed on this PC") : new(program, [], new(Path.GetFileName(program).ToLowerInvariant(), "", item.What));
             case PutKind.File:
                 return await Limited.Sta("file", TimeSpan.FromSeconds(4), Plan.No($"{name} is on a disk that does not answer"), () => PlanFile(item, name, list), ct);
             default:
@@ -234,7 +303,7 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
     {
         var path = item.What;
         // "This PC", "Home" and other places that are not on a disk.
-        if (path.StartsWith("::{", StringComparison.Ordinal)) return new("shell:" + path, [], new("explorer.exe"));
+        if (path.StartsWith("::{", StringComparison.Ordinal)) return new("shell:" + path, [], new("explorer.exe")) { Verb = OwnWindow };
         var folder = Directory.Exists(path);
         if (!folder && !File.Exists(path))
         {
@@ -247,7 +316,7 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
         }
         var known = item.Exe is { Length: > 0 } && item.Exe != "explorer.exe" && !SceneItems.IsConsole(item.Exe) ? item.Exe : "";
         // The folder itself, not explorer.exe with a path: that one trips over commas.
-        if (folder && known.Length == 0) return new(path, [], new("explorer.exe"));
+        if (folder && known.Length == 0) return new(path, [], new("explorer.exe")) { Verb = OwnWindow };
         var usual = folder ? null : Path.GetFileName(AppList.DefaultFor(Path.GetExtension(path)) ?? "").ToLowerInvariant();
         if (known.Length > 0 && (folder || known != usual || Titles.IsSource(path)) && (!Titles.IsProgram(path) || Titles.IsSource(path)) && AppList.PathOf(list, known) is { } program)
             return new(program, Documents.IsEditor(known) ? ["--new-window", path] : [path], new(known));
@@ -257,6 +326,9 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
         if (Titles.IsProgram(path)) return Plan.No($"{name} is a program, and a scene only opens documents, folders and installed apps");
         return new(path, [], new(usual is { Length: > 0 } and not "openwith.exe" ? usual : ""));
     }
+
+    /// <summary>"Open in new window" of a folder's menu. Windows 11 otherwise puts a folder as a tab into any Explorer window that is there.</summary>
+    private const string OwnWindow = "opennewwindow";
 
     private static readonly HashSet<string> OtherSchemes = new(StringComparer.OrdinalIgnoreCase) { "obsidian", "spotify", "ms-settings", "ms-clock" };
 
@@ -284,14 +356,21 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
             if ((length += t.Length + 12) > 28_000) break;
             pages.Add(t);
         }
-        IReadOnlyList<string> args = exe == "firefox.exe" ? ["-new-window", address, .. pages.Skip(1).SelectMany(p => new[] { "-new-tab", p })] : ["--new-window", .. pages];
-        return new(program, args, new(exe));
+        if (exe == "firefox.exe") return new(program, ["-new-window", address, .. pages.Skip(1).SelectMany(p => new[] { "-new-tab", p })], new(exe));
+        // A page of the school account does not open in the private one.
+        string[] profile = BrowserFiles.HasProfile(exe, item.Profile) ? ["--profile-directory=" + item.Profile] : [];
+        return new(program, [.. profile, "--new-window", .. pages], new(exe)) { Bare = profile };
     }
 
     /// <summary>Starts it. The answer is null when that went well, else a reason in plain words.</summary>
     private static string? Start(Plan plan, string name)
     {
         AllowSetForegroundWindow(ASFW_ANY);
+        if (plan.Verb.Length > 0)
+        {
+            try { using var p = Process.Start(new ProcessStartInfo(plan.File) { UseShellExecute = true, Verb = plan.Verb }); return null; }
+            catch (Win32Exception e) { Log.Error("scenes " + plan.Verb, e); }
+        }
         try
         {
             var info = new ProcessStartInfo(plan.File) { UseShellExecute = true, WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) };
@@ -313,17 +392,19 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
         }
     }
 
-    /// <summary>Watches for the window of something that was just started.</summary>
-    private async Task<Win?> WaitAsync(SceneItem item, string key, Expected expected, HashSet<nint> before, CancellationToken ct)
+    /// <summary>Watches for the window of something that was just started. Tab: it opened inside a window that another part of the scene has.</summary>
+    /// <param name="late">Only sure signs count: by now the owner may be opening things too.</param>
+    private async Task<(Win? Window, bool Tab)> WaitAsync(SceneItem item, string key, Expected expected, HashSet<nint> before, TimeSpan most, CancellationToken ct, bool late = false)
     {
         // A link into an app behaves like the app: it may answer in the window it has.
         var watch = item.Kind == PutKind.Url && !item.What.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !item.What.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ? item with { Kind = PutKind.App } : item;
         var isFolder = expected.Exe == "explorer.exe" && item.Kind == PutKind.File;
         var clock = Stopwatch.StartNew();
-        for (int n = 0; clock.Elapsed < WindowLimit; n++)
+        for (int n = 0; clock.Elapsed < most; n++)
         {
-            await Task.Delay(n < 40 ? 40 : 80, ct);
-            var windows = Desk.Windows(untitled: true).Where(w => !Claimed(w.Handle)).ToList();
+            await Task.Delay(late ? 200 : n < 40 ? 40 : 80, ct);
+            var all = Desk.Windows(untitled: true);
+            var windows = all.Where(w => !Claimed(w.Handle)).ToList();
             nint found = 0;
             // Explorer says exactly which window shows a folder, also when it opened it as a tab in one it had.
             if (isFolder && n % 6 == 5)
@@ -331,16 +412,22 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
                 var open = await looker.FoldersAsync(ct);
                 found = windows.Where(w => open.TryGetValue(w.Handle, out var tabs) && tabs.Any(t => t.TrimEnd('\\').Equals(item.What.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)))
                     .OrderByDescending(w => !before.Contains(w.Handle)).FirstOrDefault()?.Handle ?? 0;
+                if (found == 0 && clock.ElapsedMilliseconds > 1200 && all.Any(w => open.TryGetValue(w.Handle, out var tabs) && tabs.Any(t => t.TrimEnd('\\').Equals(item.What.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)))) return (null, true);
             }
             if (found == 0)
             {
                 var front = GetForegroundWindow();
-                found = (nint)(WindowPick.Choose(watch, expected, windows.Select(w => Seen(w, expected, !before.Contains(w.Handle), front)), clock.Elapsed) ?? 0);
+                found = (nint)(WindowPick.Choose(watch, expected, windows.Select(w => Seen(w, expected, !before.Contains(w.Handle), front)), late ? SureSigns : clock.Elapsed) ?? 0);
+                // Notepad and Acrobat put a second file as a tab into the window they have.
+                if (found == 0 && item.Kind == PutKind.File && !isFolder && clock.ElapsedMilliseconds > 1500 && all.Any(w => w.Exe == expected.Exe && Claimed(w.Handle) && Titles.Shows(w.Title, item.What))) return (null, true);
             }
-            if (found != 0 && windows.FirstOrDefault(w => w.Handle == found) is { } window && Take(key, window.Handle, window.Pid)) { looker.Forget(found); return window; }
+            if (found != 0 && windows.FirstOrDefault(w => w.Handle == found) is { } window && Take(key, window.Handle, window.Pid)) { looker.Forget(found); return (window, false); }
         }
-        return null;
+        return (null, false);
     }
+
+    /// <summary>Up to here WindowPick takes a window only when its program or its title says that it is the right one.</summary>
+    private static readonly TimeSpan SureSigns = TimeSpan.FromMilliseconds(600);
 
     private async Task<Moved> MoveAsync(Win w, SceneItem item, CancellationToken ct, bool again = false)
     {
@@ -376,6 +463,9 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
             stay.Cancel();
             late = (stay = new CancellationTokenSource()).Token;
             back = [.. claims.Values.Select(c => c.PutBack).OfType<Func<CancellationToken, Task>>()];
+            foreach (var extra in broughtBack.Where(h => !claims.Values.Any(c => c.Handle == h)))
+                if (Titles.IsBlankPage(Title(extra))) PostMessageW(extra, WM_CLOSE, 0, 0); else ShowWindowAsync(extra, SW_SHOWMINNOACTIVE);
+            broughtBack.Clear();
             order = [.. items.Where(i => !i.Minimized).OrderBy(i => i.Monitor < screens ? 0 : 1).Select(i => claims.GetValueOrDefault(SceneItems.Key(i))).OfType<Claim>().Where(c => Desk.Alive(c.Handle, c.Pid)).Select(c => c.Handle).Distinct()];
         }
         if (order.Count == 0) return;
@@ -407,5 +497,5 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
 
     public Task SetMoodAsync(SceneMood mood, CancellationToken ct) => MoodSetter.SetAsync(mood, Behind, ct);
 
-    public void Dispose() { lock (claimLock) stay.Cancel(); glider.Dispose(); looker.Dispose(); }
+    public void Dispose() { lock (claimLock) { stay.Cancel(); slow.Cancel(); } glider.Dispose(); looker.Dispose(); }
 }

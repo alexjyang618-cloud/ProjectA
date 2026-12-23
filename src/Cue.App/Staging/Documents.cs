@@ -35,7 +35,8 @@ internal static class Documents
         if (names.FirstOrDefault(DocumentPaths.IsFull) is { } whole && Good(whole)) return whole;
         if (CommandLine(w.Pid) is { } line && DocumentPaths.OnCommandLine(line).FirstOrDefault(p => Titles.Shows(w.Title, p) && Good(p)) is { } started) return started;
         if (Running().Select(Local).OfType<string>().FirstOrDefault(p => Titles.Shows(w.Title, p) && Good(p)) is { } open) return open;
-        foreach (var name in names) if (Recent(name) is { } recent) return recent;
+        // Only files: a chat called "Downloads" is not the Downloads folder.
+        foreach (var name in names) if (Recent(name) is { } recent && File.Exists(recent)) return recent;
         return null;
     }
 

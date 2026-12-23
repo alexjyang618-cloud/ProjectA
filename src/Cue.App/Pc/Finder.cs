@@ -81,7 +81,7 @@ internal static class Finder
         catch (Exception e) when (e is not OperationCanceledException) { Log.Error("find.index", e.InnerException ?? e); }
     }
 
-    private static List<FileHit> Ask(FindQuery query, List<string> roots, bool inside)
+    internal static List<FileHit> Ask(FindQuery query, List<string> roots, bool inside)
     {
         // ADO through its automation interface: part of Windows, and it needs no package here.
         var connection = Activator.CreateInstance(Type.GetTypeFromProgID("ADODB.Connection", true)!)!;

@@ -11,6 +11,7 @@ namespace Cue.App.Screen;
 internal static class PageText
 {
     public const int Most = 12_000, SelectionMost = 12_000;
+    public const string OnlyDrawn = "[This page is drawn as a picture, so its words are missing here. Selected words can be read: after key ctrl+a, read gives all of them.]\n";
     public const string Below = "\n\n[Further down, not on screen now:]\n", Above = "\n\n[Further up, not on screen now:]\n";
 
     /// <summary>The selected text, or null. Never from a password field.</summary>
@@ -118,6 +119,9 @@ internal static class PageText
         }
         catch (Exception e) when (Uia.Known(e)) { return text; }
     }
+
+    /// <summary>The start of what a field holds, asked in the other way: as text and not as a value.</summary>
+    public static string InField(Node field) => field.Password || !field.Texts ? "" : Own(field, 2000);
 
     /// <summary>A document's own text: all of it when it is short, else what is on screen and then what follows.</summary>
     private static string Own(Node node, int most)

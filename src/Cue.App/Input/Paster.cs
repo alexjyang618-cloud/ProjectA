@@ -41,6 +41,9 @@ internal sealed class Paster
     private readonly byte[] bytes;
     private readonly int target;
     private bool taken, others;
+    /// <summary>When someone fetched it who did not say who they are.</summary>
+    private long? nameless;
+    private readonly Stopwatch clock = Stopwatch.StartNew();
 
     private Paster(string text, int targetPid) { bytes = System.Text.Encoding.Unicode.GetBytes(text + "\0"); target = targetPid; }
 
@@ -84,13 +87,52 @@ internal sealed class Paster
         }
     }
 
+    /// <summary>
+    /// What is selected in the app in front, by way of the clipboard, for apps that tell it no other way. Null when nothing is.
+    /// The owner's clipboard comes back.
+    /// </summary>
+    public static string? Copy(nint from, int ms)
+    {
+        if (ms < 100 || !Registered.Value) return null;
+        var owner = GetClipboardOwner();
+        if (owner != 0 && ScreenNative.IsHungAppWindow(owner)) return null;
+        var hwnd = CreateWindowExW(0, "CueClipboard", null, 0, 0, 0, 0, 0, -3, 0, GetModuleHandleW(null), 0);
+        if (hwnd == 0) return null;
+        try
+        {
+            if (!Open(hwnd, 200, CancellationToken.None)) return null;
+            List<(uint Format, byte[] Data)> kept;
+            try { kept = Save(); } finally { CloseClipboard(); }
+            var before = GetClipboardSequenceNumber();
+            if (ScreenNative.GetForegroundWindow() != from) return null;
+            Sender.Chord(KeyCodes.Ctrl, 'C');
+            var clock = Stopwatch.StartNew();
+            while (GetClipboardSequenceNumber() == before) { if (clock.ElapsedMilliseconds > ms) return null; Pump(10); }
+            // One copy changes the clipboard several times, once for each format.
+            uint now;
+            do { now = GetClipboardSequenceNumber(); Pump(40); } while (GetClipboardSequenceNumber() != now && clock.ElapsedMilliseconds < ms + 300);
+            if (!Open(hwnd, 400, CancellationToken.None)) return null;
+            try
+            {
+                var text = Bytes(CF_UNICODETEXT) is { } found ? System.Text.Encoding.Unicode.GetString(found).Split('\0')[0] : null;
+                Fill(kept);
+                return string.IsNullOrWhiteSpace(text) ? null : text;
+            }
+            finally { CloseClipboard(); }
+        }
+        finally { DestroyWindow(hwnd); }
+    }
+
     private Pasted Wait(nint into, CancellationToken ct)
     {
-        var clock = Stopwatch.StartNew();
+        clock.Restart();
+        // Browsers fetch it without a name; clipboard managers give theirs. A page may look at it a second time while it pastes, and gets the time for that.
+        var web = AppWindow.Of(into, wait: false)?.WebViews().Count > 0;
         while (!taken)
         {
             Pump(10);
             ct.ThrowIfCancellationRequested();
+            if (web && nameless is { } at && clock.ElapsedMilliseconds > at + 300) { Log.Info("clipboard", $"fetched without a name after {at} ms"); return Pasted.Perhaps; }
             // A clipboard manager may have fetched it first; then Windows does not ask again when the app does, and waiting is all that is left.
             if (others && clock.ElapsedMilliseconds > 900) return Pasted.Perhaps;
             if (clock.ElapsedMilliseconds > (ScreenNative.IsHungAppWindow(into) ? 4000 : 2000)) return Pasted.Ignored;
@@ -120,6 +162,7 @@ internal sealed class Paster
                 var asker = GetOpenClipboardWindow();
                 var pid = asker == 0 ? 0 : ScreenNative.Pid(asker);
                 if (pid != 0 && (pid == p.target || Related(pid, p.target))) p.taken = true; else p.others = true;
+                if (pid == 0) p.nameless ??= p.clock.ElapsedMilliseconds;
                 return 0;
             }
             if (msg == WM_RENDERALLFORMATS) return 0;
@@ -179,16 +222,24 @@ internal sealed class Paster
         foreach (var f in formats.OrderBy(f => Array.IndexOf(first, f) is >= 0 and var i ? i : 99))
         {
             if (clock.ElapsedMilliseconds > 400 || size > MostBytes) break;
-            var data = GetClipboardData(f);
-            if (data == 0) continue;
-            var length = GlobalSize(data);
-            if (length == 0 || length > MostBytes) continue;
-            var from = GlobalLock(data);
-            if (from == 0) continue;
-            try { var copy = new byte[(int)length]; Marshal.Copy(from, copy, 0, copy.Length); kept.Add((f, copy)); size += copy.Length; }
-            finally { GlobalUnlock(data); }
+            if (Bytes(f) is not { } copy) continue;
+            kept.Add((f, copy));
+            size += copy.Length;
         }
         return kept;
+    }
+
+    /// <summary>A copy of what the open clipboard holds in this format.</summary>
+    private static byte[]? Bytes(uint format)
+    {
+        var data = GetClipboardData(format);
+        if (data == 0) return null;
+        var length = GlobalSize(data);
+        if (length == 0 || length > MostBytes) return null;
+        var from = GlobalLock(data);
+        if (from == 0) return null;
+        try { var copy = new byte[(int)length]; Marshal.Copy(from, copy, 0, copy.Length); return copy; }
+        finally { GlobalUnlock(data); }
     }
 
     private static void Restore(nint hwnd, List<(uint Format, byte[] Data)> kept)
@@ -198,12 +249,17 @@ internal sealed class Paster
         if (!Open(hwnd, 800, CancellationToken.None)) { Log.Info("clipboard", "could not be restored"); return; }
         try
         {
-            EmptyClipboard();
-            foreach (var (format, data) in kept) Put(format, data);
-            // It is in the history already, from when the owner copied it.
-            if (kept.Count > 0 && !kept.Any(k => k.Format == NoHistory)) Put(NoHistory, new byte[4]);
+            Fill(kept);
         }
         finally { CloseClipboard(); }
+    }
+
+    private static void Fill(List<(uint Format, byte[] Data)> kept)
+    {
+        EmptyClipboard();
+        foreach (var (format, data) in kept) Put(format, data);
+        // It is in the history already, from when the owner copied it.
+        if (kept.Count > 0 && !kept.Any(k => k.Format == NoHistory)) Put(NoHistory, new byte[4]);
     }
 
     private static void LeaveOutOfHistory()

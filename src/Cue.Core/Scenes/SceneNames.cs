@@ -69,6 +69,9 @@ public static partial class SceneNames
         return new(null, [.. rivals.Take(3).Select(r => r.Scene.Name)]);
     }
 
+    /// <summary>The one scene that these words mean, by names alone. Null when none or more than one fits.</summary>
+    public static string? Pick(string spoken, IEnumerable<string> names) => Find(spoken, names.Select(n => new Scene { Name = n })).Scene?.Name;
+
     /// <summary>A name to save under: "my thesis scene." becomes "Thesis".</summary>
     public static string Nice(string spoken)
     {

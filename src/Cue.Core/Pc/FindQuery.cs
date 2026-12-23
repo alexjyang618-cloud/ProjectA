@@ -20,6 +20,11 @@ public sealed partial record FindQuery
     public DateTime? To { get; init; }
     /// <summary>The time words as said: "yesterday".</summary>
     public string When { get; init; } = "";
+    /// <summary>
+    /// The month or the whole year (month 0) that was asked for. "The statement from March" is often called that and came in April,
+    /// so a name that carries the date counts as well as the file's own date.
+    /// </summary>
+    public (int Year, int Month)? Period { get; init; }
     /// <summary>The time is when the file came to this PC, not when it was changed.</summary>
     public bool Arrived { get; init; }
     public FindOrder Order { get; init; }
@@ -59,6 +64,15 @@ public sealed partial record FindQuery
         return map;
     }
 
+    private static readonly HashSet<string> Harmless =
+        [.. WordDocs, .. Sheets, .. Decks, .. Pictures, .. Films, .. Sounds, "pdf", "txt", "md", "log", "csv", "json", "epub", "mobi", "azw3", "zip", "7z", "rar", "psd", "ics", "tex", "ipynb"];
+
+    /// <summary>
+    /// A file that only shows something. Whoever opens a file that was found by a guess must check this: a program, a script or a
+    /// document with macros needs its full name in the step, so that Safety can ask the owner.
+    /// </summary>
+    public static bool IsHarmless(string ending) => Harmless.Contains(ending) && ending is not ("docm" or "xlsm" or "xlsb" or "pptm");
+
     /// <summary>Words that carry no meaning in a request for a file.</summary>
     private static readonly HashSet<string> Empty =
     [
@@ -66,6 +80,7 @@ public sealed partial record FindQuery
         "file", "files", "named", "called", "titled", "name", "about", "all", "any", "some", "please", "find", "search", "look", "looking", "where", "show", "get", "got", "open", "opened", "have", "had", "been",
         "downloaded", "saved", "made", "created", "edited", "changed", "worked", "working", "wrote", "written", "modified", "added", "received", "took", "taken", "put", "used", "using", "just", "there", "one", "ones",
         "and", "or", "ago", "around", "sent", "exported", "scanned", "inside", "within", "during", "since", "copy", "version", "most", "ending", "extension", "type", "folder", "directory", "recorded",
+        "thing", "things", "stuff", "something", "item", "items", "what", "whats", "did", "do", "does", "them", "opening",
     ];
 
     /// <summary>Endings that count as one when typed, "resume.docx" or "resume docx".</summary>
@@ -94,7 +109,7 @@ public sealed partial record FindQuery
     [GeneratedRegex(@"\b(?:i(?:'ve)?|we|that|which|was|were|just|got|have|recently)(?: just| recently)? (?:downloaded|saved)\b|\bdownloaded\b")] private static partial Regex Downloaded();
     [GeneratedRegex(@"\b(?:latest|newest|most recent(?:ly)?|recent(?:ly)?|last)\b")] private static partial Regex NewestWords();
     [GeneratedRegex(@"\b(?:oldest|earliest)\b")] private static partial Regex OldestWords();
-    [GeneratedRegex(@"\b(?:largest|biggest|huge)\b")] private static partial Regex LargestWords();
+    [GeneratedRegex(@"\b(?:largest|biggest|huge|(?:large|big)(?= (?:files?|videos?|movies?|downloads?)))\b")] private static partial Regex LargestWords();
 
     /// <param name="now">The PC's local time.</param>
     public static FindQuery Parse(string said, DateTime now)
@@ -214,10 +229,10 @@ public sealed partial record FindQuery
                 "last week" => Take(named, week.AddDays(-8), week),
                 "this weekend" => Take(named, today >= saturday ? saturday : saturday.AddDays(-7), null),
                 "last weekend" => Take(named, today >= saturday.AddDays(1) ? saturday : saturday.AddDays(-7), today >= saturday.AddDays(1) ? null : week),
-                "this month" => Take(named, month, null),
-                "last month" => Take(named, month.AddMonths(-1), month),
-                "this year" => Take(named, year, null),
-                _ => Take(named, year.AddYears(-1), year),
+                "this month" => Of(month, true, Take(named, month, null)),
+                "last month" => Of(month.AddMonths(-1), true, Take(named, month.AddMonths(-1), month)),
+                "this year" => Of(year, false, Take(named, year, null)),
+                _ => Of(year.AddYears(-1), false, Take(named, year.AddYears(-1), year)),
             };
         }
         if (Past().Match(text) is { Success: true } past) return Take(past, Back(now, past.Groups["u"].Value, 1), null);
@@ -241,14 +256,18 @@ public sealed partial record FindQuery
             var m = MonthOf(mo.Groups["m"].Value);
             var y = mo.Groups["y"].Success ? int.Parse(mo.Groups["y"].Value, CultureInfo.InvariantCulture) : m > today.Month ? today.Year - 1 : today.Year;
             var from = new DateTime(y, m, 1);
-            return Take(mo, from, from.AddMonths(1));
+            return Of(from, true, Take(mo, from, from.AddMonths(1)));
         }
         if (YearOnly().Match(text) is { Success: true } yo)
         {
             var from = new DateTime(int.Parse(yo.Groups["y"].Value, CultureInfo.InvariantCulture), 1, 1);
-            return Take(yo, from, from.AddYears(1));
+            return Of(from, false, Take(yo, from, from.AddYears(1)));
         }
         return (q, text);
+
+        static (FindQuery, string) Of(DateTime start, bool month, (FindQuery Query, string Text) taken) =>
+            taken.Query is { From: { } a, To: var b } && a == start && (b is null || b > a) && !taken.Query.When.StartsWith("since", StringComparison.Ordinal)
+                ? (taken.Query with { Period = (start.Year, month ? start.Month : 0) }, taken.Text) : taken;
 
         DateTime? Make(Match m, int mm)
         {

@@ -31,7 +31,9 @@ public static class UserAssist
         var runs = BinaryPrimitives.ReadInt32LittleEndian(data[4..]);
         var focusMs = BinaryPrimitives.ReadUInt32LittleEndian(data[12..]);
         var last = BinaryPrimitives.ReadInt64LittleEndian(data[60..]);
-        if (runs < 0 || runs > 1_000_000 || last <= 0 || last > DateTime.MaxValue.ToFileTimeUtc()) return 0;
+        if (runs < 0 || runs > 1_000_000 || last < 0 || last > DateTime.MaxValue.ToFileTimeUtc()) return 0;
+        // What starts with Windows, or was started by another program or by Cue, has time in front but no start. It counts half.
+        if (last == 0) return runs == 0 && focusMs < int.MaxValue ? Math.Min(focusMs / 600_000.0, 200) / 2 : 0;
         var days = Math.Max(0, (nowUtc - DateTime.FromFileTimeUtc(last)).TotalDays);
         return (runs + Math.Min(focusMs / 600_000.0, 200)) * Math.Pow(0.5, days / 30);
     }

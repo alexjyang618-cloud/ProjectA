@@ -22,25 +22,30 @@ internal sealed class Uia
     public const int CallMs = 750, ConnectMs = 300;
 
     private readonly IUIAutomation2 uia;
-    private readonly IUIAutomationCacheRequest full, brief, piece;
-    private readonly IUIAutomationCondition visible, controls, texts, anything, scrolls;
+    private readonly IUIAutomationCacheRequest full, alone, brief, piece;
+    private readonly IUIAutomationCondition visible, shown, controls, webControls, texts, anything, scrolls;
     private readonly IUIAutomationTreeWalker walker;
 
-    public Uia()
+    public Uia(int callMs = CallMs)
     {
         uia = (IUIAutomation2)new CUIAutomation8Class();
         uia.ConnectionTimeout = ConnectMs;
-        uia.TransactionTimeout = CallMs;
+        uia.TransactionTimeout = (uint)callMs;
         walker = uia.ControlViewWalker;
 
-        full = Request(TreeScope.TreeScope_Element | TreeScope.TreeScope_Children,
-            UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_BoundingRectanglePropertyId, UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId,
+        int[] everything =
+        [
+            UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_BoundingRectanglePropertyId, UIA_IsEnabledPropertyId,
             UIA_HelpTextPropertyId, UIA_IsPasswordPropertyId, UIA_FrameworkIdPropertyId, UIA_AriaRolePropertyId, UIA_AriaPropertiesPropertyId,
             UIA_AutomationIdPropertyId, UIA_ClassNamePropertyId, UIA_HasKeyboardFocusPropertyId, UIA_IsKeyboardFocusablePropertyId,
             UIA_IsInvokePatternAvailablePropertyId, UIA_IsTogglePatternAvailablePropertyId, UIA_IsSelectionItemPatternAvailablePropertyId,
             UIA_IsExpandCollapsePatternAvailablePropertyId, UIA_IsTextPatternAvailablePropertyId, UIA_IsValuePatternAvailablePropertyId,
             UIA_IsRangeValuePatternAvailablePropertyId, UIA_ToggleToggleStatePropertyId, UIA_SelectionItemIsSelectedPropertyId,
-            UIA_ValueValuePropertyId, UIA_ValueIsReadOnlyPropertyId, UIA_RangeValueValuePropertyId, UIA_IsDialogPropertyId);
+            UIA_ValueValuePropertyId, UIA_ValueIsReadOnlyPropertyId, UIA_RangeValueValuePropertyId, UIA_IsDialogPropertyId,
+        ];
+        // With its children, whose text names what has no name of its own. A browser puts names together itself, and a page is big: there the element alone will do.
+        full = Request(TreeScope.TreeScope_Element | TreeScope.TreeScope_Children, everything);
+        alone = Request(TreeScope.TreeScope_Element, everything);
         brief = Request(TreeScope.TreeScope_Element | TreeScope.TreeScope_Children, UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_BoundingRectanglePropertyId);
         piece = Request(TreeScope.TreeScope_Element, UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_BoundingRectanglePropertyId,
             UIA_AutomationIdPropertyId, UIA_ValueValuePropertyId, UIA_IsPasswordPropertyId);
@@ -50,7 +55,7 @@ internal sealed class Uia
         controls = uia.CreateAndCondition(visible, uia.CreateOrConditionFromArray(
         [
             .. Types(Kind.Button, Kind.Link, Kind.Edit, Kind.ListItem, Kind.MenuItem, Kind.CheckBox, Kind.TabItem, Kind.ComboBox, Kind.Radio, Kind.DataItem,
-                Kind.TreeItem, Kind.Document, Kind.SplitButton, Kind.Slider, Kind.Menu),
+                Kind.TreeItem, Kind.Document, Kind.SplitButton, Kind.Slider, Kind.Menu, Kind.Spinner),
             uia.CreateAndCondition(uia.CreateOrConditionFromArray(Types(Kind.Group, Kind.Text, Kind.Custom, Kind.Pane, Kind.Image, Kind.HeaderItem)),
                 uia.CreateOrConditionFromArray(
                 [
@@ -63,9 +68,34 @@ internal sealed class Uia
             uia.CreatePropertyCondition(UIA_IsDialogPropertyId, true),
             uia.CreatePropertyCondition(UIA_HasKeyboardFocusPropertyId, true),
         ]));
+        shown = uia.CreateAndCondition(visible, uia.ControlViewCondition);
+        webControls = Try(() => uia.CreateAndCondition(visible, WebControls()), "uia web question") ?? controls;
         texts = uia.CreateAndCondition(visible, uia.CreateOrConditionFromArray(Types(Kind.Text, Kind.ListItem, Kind.DataItem, Kind.TreeItem, Kind.Edit, Kind.HeaderItem)));
         anything = uia.CreateAndCondition(visible, uia.CreateOrConditionFromArray(Types(Kind.Text)));
         scrolls = uia.CreateAndCondition(visible, uia.CreatePropertyCondition(UIA_ScrollVerticallyScrollablePropertyId, true));
+    }
+
+    /// <summary>
+    /// The same choice for a window of a browser, asked in another order. Every single test is a call inside the browser, and
+    /// most of a page is text, boxes and pictures: written like this they are ruled out after 3 to 7 calls and not after 25.
+    /// Table cells and plain bullets never become controls (see <see cref="Choose.Role"/>), so they are not fetched at all.
+    /// </summary>
+    private IUIAutomationCondition WebControls()
+    {
+        IUIAutomationCondition Is(int property, object value) => uia.CreatePropertyCondition(property, value);
+        IUIAutomationCondition Not(IUIAutomationCondition c) => uia.CreateNotCondition(c);
+        IUIAutomationCondition All(params IUIAutomationCondition[] c) => uia.CreateAndConditionFromArray(c);
+        IUIAutomationCondition Any(params IUIAutomationCondition[] c) => uia.CreateOrConditionFromArray(c);
+        return Any(Is(UIA_IsInvokePatternAvailablePropertyId, true),
+            All(Not(Is(UIA_ControlTypePropertyId, Kind.Text)), Any(
+                Is(UIA_IsDialogPropertyId, true),
+                // A plain box that the page made into a text field.
+                All(Is(UIA_IsKeyboardFocusablePropertyId, true), Is(UIA_IsValuePatternAvailablePropertyId, true), Is(UIA_ValueIsReadOnlyPropertyId, false)),
+                All([.. Types(Kind.Group, Kind.Image, Kind.Pane, Kind.List).Select(Not), Any(
+                    All(Is(UIA_ControlTypePropertyId, Kind.ListItem), Any(Is(UIA_AriaRolePropertyId, "option"), Is(UIA_IsSelectionItemPatternAvailablePropertyId, true), Is(UIA_IsTogglePatternAvailablePropertyId, true))),
+                    All(Is(UIA_ControlTypePropertyId, Kind.DataItem), Not(Is(UIA_AriaRolePropertyId, "gridcell")), Not(Is(UIA_AriaRolePropertyId, "cell"))),
+                    All([.. Types(Kind.ListItem, Kind.DataItem).Select(Not), Any(Types(Kind.Button, Kind.Link, Kind.Edit, Kind.TabItem, Kind.MenuItem, Kind.ComboBox, Kind.CheckBox, Kind.TreeItem, Kind.Radio,
+                        Kind.Document, Kind.SplitButton, Kind.Slider, Kind.Spinner, Kind.Menu))]))]))));
     }
 
     private IUIAutomationCondition[] Types(params int[] types) => [.. types.Select(t => uia.CreatePropertyCondition(UIA_ControlTypePropertyId, t))];
@@ -152,14 +182,16 @@ internal sealed class Uia
     // ---- reading ---------------------------------------------------------------------------------------------------
 
     /// <summary>The one question. Null when the app could not answer in time.</summary>
-    public List<Node>? Ask(IUIAutomationElement root, bool popup)
+    /// <param name="web">The window is a browser, or built like one. See <see cref="WebControls"/>.</param>
+    public List<Node>? Ask(IUIAutomationElement root, bool popup, bool web)
     {
         try
         {
-            var found = root.FindAllBuildCache(TreeScope.TreeScope_Subtree, controls, full);
+            var found = root.FindAllBuildCache(TreeScope.TreeScope_Subtree, web ? webControls : controls, web ? alone : full);
             var list = new List<Node>();
             for (int i = 0, n = Math.Min(found?.Length ?? 0, 4000); i < n; i++)
                 if (Try(() => found!.GetElement(i)) is { } el && ToNode(el, popup) is { } node) list.Add(node);
+            if (web) HasPage(list);
             return list;
         }
         catch (Exception e) when (Known(e)) { Log.Error("uia ask", e); return null; }
@@ -176,31 +208,30 @@ internal sealed class Uia
     /// Level by level from the top, into <paramref name="into"/> as it goes. One round trip brings an element with its
     /// children, so only elements that have children of their own cost one. Returns true when it saw everything.
     /// </summary>
-    public bool Walk(IReadOnlyList<(IUIAutomationElement Root, bool Popup)> roots, Box frame, List<Node> into, Func<bool> stop)
+    public bool Walk(IUIAutomationElement root, bool web, Box frame, List<Node> into, Func<bool> stop)
     {
-        var queue = new Queue<(IUIAutomationElement El, bool Popup, bool Top)>();
-        foreach (var (root, popup) in roots) queue.Enqueue((root, popup, true));
+        var queue = new Queue<(IUIAutomationElement El, bool Top)>();
+        queue.Enqueue((root, true));
         int seen = 0, failed = 0;
         while (queue.Count > 0)
         {
             if (stop() || seen > 3000 || failed > 2) return false;
-            var (el, popup, top) = queue.Dequeue();
-            if (ToNode(el, popup) is not { } node) continue;
+            var (el, top) = queue.Dequeue();
+            if (ToNode(el, false) is not { } node) continue;
             seen++;
-            // Scrolled away or outside the window: skip it and everything in it.
-            if (!top && (Offscreen(el) || !popup && !node.Box.Empty && !node.Box.Hits(frame))) continue;
+            // Outside the window: skip it and everything in it. What is scrolled away was not even fetched.
+            if (!top && !node.Box.Empty && !node.Box.Hits(frame)) continue;
             if (node.Box.W > 2 && node.Box.H > 2) lock (into) { node.Order = into.Count; into.Add(node); }
             if (Leaves.Contains(node.Type) || node.Type == Kind.Document && !node.Page && node.Texts) continue;
             IUIAutomationElementArray? kids = null;
-            try { kids = el.FindAllBuildCache(TreeScope.TreeScope_Children, uia.ControlViewCondition, full); }
+            try { kids = el.FindAllBuildCache(TreeScope.TreeScope_Children, shown, web ? alone : full); }
             catch (Exception e) when (Known(e)) { if (TimedOut(e)) failed++; }
+            if (node.Page) node.HasKids = kids is { Length: > 0 };
             for (int i = 0, n = Math.Min(kids?.Length ?? 0, 400); i < n; i++)
-                if (Try(() => kids!.GetElement(i)) is { } kid) queue.Enqueue((kid, popup, false));
+                if (Try(() => kids!.GetElement(i)) is { } kid) queue.Enqueue((kid, false));
         }
         return true;
     }
-
-    private static bool Offscreen(IUIAutomationElement el) { try { return el.CachedIsOffscreen != 0; } catch (Exception e) when (Known(e)) { return false; } }
 
     /// <summary>The properties that came with the element. No call to the app.</summary>
     public static Node? ToNode(IUIAutomationElement el, bool popup)
@@ -310,7 +341,7 @@ internal sealed class Uia
     {
         var pages = nodes.Where(n => n.Page).ToList();
         if (pages.Any(n => n.HasKids)) return true;
-        foreach (var page in pages.Take(3)) page.HasKids = HasLiveKids((IUIAutomationElement)page.Element!);
+        foreach (var page in pages.OrderByDescending(n => Choose.Area(n.Box)).Take(3)) page.HasKids = HasLiveKids((IUIAutomationElement)page.Element!);
         return pages.Any(n => n.HasKids);
     }
 

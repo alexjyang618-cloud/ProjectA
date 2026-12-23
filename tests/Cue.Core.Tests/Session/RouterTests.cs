@@ -1,3 +1,4 @@
+using Cue.Core.Scenes;
 using Cue.Core.Session;
 
 namespace Cue.Core.Tests.Session;
@@ -424,19 +425,49 @@ public class RouterTests
         Assert.Equal(new Step.Scene(SceneAct.Save, "Taxes"), One("save this layout as taxes", Plain));
         Assert.Null(One("open my cooking scene"));
         Assert.Null(One("save this as taxes", Plain));
+        // Word on the left and a browser on the right: "this" is the desktop. A new document wants a file name, also there.
+        ScreenState Beside(string title) => Screens.Of("Word", "winword.exe", 5, title) with { Windows = [new(1, 5, "Word", title, new(0, 0, 960, 1040), Front: true), new(2, 6, "Google Chrome", "Sources", new(960, 0, 960, 1040)), new(3, 7, "Spotify", "Spotify", default, Minimized: true)] };
+        Assert.Equal(new Step.Scene(SceneAct.Save, "Essay"), One("save this as essay", Beside("Chapter 2.docx - Word")));
+        Assert.Null(One("save this as essay", Beside("Document1 - Word")));
+        Assert.Null(One("save this as essay", Beside("Chapter 2.docx - Word") with { Windows = [new(1, 5, "Word", "Chapter 2.docx - Word", new(0, 0, 1920, 1040), Front: true), new(2, 6, "Google Chrome", "Sources", new(100, 0, 960, 1040))] }));
         Assert.Null(One("save this as a pdf"));
         Assert.Null(One("save this as report.docx"));
         Assert.Null(One("save this as an image"));
         Assert.Null(One("save this as it is"));
         Assert.Null(One("save this as sam's resume"));
         Assert.Null(One("delete my thesis scene"));
-        Assert.Null(One("that's a wrap"));
+        // Nothing is open: said at once, not after Claude has tried.
+        Assert.Equal(new Step.Say(SceneDirector.NoScene), One("that's a wrap"));
+        Assert.Null(One("wrap this up"));
+        Assert.Equal(new Step.Scene(SceneAct.Wrap, "Thesis"), One("wrap up my thesis"));
+        Assert.Null(One("wrap up the email"));
+        Assert.Equal(new Step.Scene(SceneAct.Wrap, "Thesis"), One("close my thesis scene"));
+        Assert.Equal(new Step.Say(SceneDirector.NoScene), One("close the scene"));
         scenes.Current = "Thesis";
+        Assert.Equal(new Step.Scene(SceneAct.Wrap, "Thesis"), One("Okay, that's a wrap for today"));
         Assert.Equal(new Step.Scene(SceneAct.Wrap, "Thesis"), One("And that's a wrap!"));
         Assert.Null(One("wrap this in a box"));
         scenes.Known = ["Spotify"];
         Assert.Equal(new Step.Open("Spotify"), One("open spotify"));
         Assert.Equal(new Step.Scene(SceneAct.Open, "Spotify"), One("open the spotify scene"));
+        // Said or heard a little differently.
+        scenes.Known = ["PhD thesis", "Wind down", "Work"];
+        Assert.Equal(new Step.Scene(SceneAct.Open, "PhD thesis"), One("open my thesis scene"));
+        Assert.Equal(new Step.Scene(SceneAct.Open, "Wind down"), One("start the wine down scene"));
+        Assert.Null(One("open the notes file from my work scene"));
+        Assert.Null(One("set the stage for a work trip"));
+        Assert.Null(One("open the thesis"));
+    }
+
+    [Fact]
+    public void Questions_about_scenes()
+    {
+        scenes.Notes["Thesis"] = "You were working on Chapter 2.docx."; scenes.Notes[""] = "Thesis: You were working on Chapter 2.docx.";
+        foreach (var words in new[] { "what was I doing in thesis?", "what was I working on in my thesis scene", "where did I leave off with the thesis", "what was I up to in the thesis scene last time" })
+            Assert.Equal(new Step.Say("You were working on Chapter 2.docx."), One(words));
+        Assert.Equal(new Step.Say("Thesis: You were working on Chapter 2.docx."), One("where did I leave off?"));
+        Assert.Null(One("what was I doing in the kitchen"));
+        Assert.Null(One("what was I doing in deep work"));
     }
 
     // ---- not commands ----

@@ -102,8 +102,14 @@ internal sealed class CueApp : IDisposable
         if (home.Now.StartWithWindows) _ = Task.Run(Autostart.Refresh);
         if (!home.Now.Onboarded) ShowWelcome();
         else if (!quiet) stage.Toast("Cue is ready", $"Hold {KeyWords.Say(home.Now.TalkKeys.FirstOrDefault() ?? "")} and speak.");
-        // A download that was cut off goes on by itself once the owner has asked for it.
-        if (home.Now.Onboarded && !models.Installed) _ = models.InstallAsync(ModelKind.Hearing);
+        if (home.Now.Onboarded && Place.Temporary && folders == DataFolders.Default) _ = Task.Run(Place.Settle);
+        // The first look at a screen loads a lot of code. Better now than when the owner holds the key.
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(1500);
+            try { await eyes.LookAsync(false, CancellationToken.None); } catch (Exception e) { Log.Error("start", e); }
+        });
+        if (home.Now.SpeechWanted && !(models.Installed && models.VoiceInstalled)) model.SetUpSpeech();
         Log.Info("start", "all parts are up");
     }
 
@@ -151,6 +157,13 @@ internal sealed class CueApp : IDisposable
 
     /// <summary>The welcome window reached its last page, or was closed: the talk key works from now on.</summary>
     public void Ready() { waiting = false; keys.Reload(); Show(); }
+
+    /// <summary>The owner is through the welcome window and keeps Cue.</summary>
+    public void Keep()
+    {
+        if (folders != DataFolders.Default) return;
+        _ = Task.Run(() => { if (Place.Settle()) stage.Toast("Cue is ready", "You find it in the Start menu and by the clock."); });
+    }
 
     private void Pause(bool on)
     {

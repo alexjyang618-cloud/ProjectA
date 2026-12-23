@@ -161,13 +161,14 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
     /// <summary>Hearing first: Cue works from then on, with a Windows voice until its own has arrived too.</summary>
     public void SetUpSpeech() => _ = Task.Run(async () =>
     {
+        home.Change(s => s with { SpeechWanted = true });
         if (ears.Damaged) await models.RemoveAsync(ModelKind.Hearing);
         Tell();
         if (await models.InstallAsync(ModelKind.Hearing)) await models.InstallAsync(ModelKind.Voice);
         Tell();
     });
 
-    public void CancelSpeech() { models.Cancel(ModelKind.Hearing); models.Cancel(ModelKind.Voice); }
+    public void CancelSpeech() { home.Change(s => s with { SpeechWanted = false }); models.Cancel(ModelKind.Hearing); models.Cancel(ModelKind.Voice); }
 
     // ---- the first try ----
 
@@ -187,6 +188,8 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
     public void Finish(bool completed)
     {
         app.Ready();
-        if (completed) home.Change(s => s with { Onboarded = true });
+        if (!completed) return;
+        home.Change(s => s with { Onboarded = true });
+        app.Keep();
     }
 }

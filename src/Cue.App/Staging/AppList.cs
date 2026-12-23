@@ -64,7 +64,7 @@ internal sealed class AppList
         // "Outlook" for "Outlook (new)", "Acrobat" for "Adobe Acrobat". The shortest name has the least that was not asked for.
         return apps.Where(a => Key(a.Name).StartsWith(key + " ", StringComparison.Ordinal)).MinBy(a => a.Name.Length)
             ?? apps.Where(a => (" " + Key(a.Name) + " ").Contains(" " + key + " ", StringComparison.Ordinal)).MinBy(a => a.Name.Length)
-            ?? apps.FirstOrDefault(a => a.Exe.Length > 0 && a.Exe[..^4] == key.Replace(" ", "") && a.Exe.EndsWith(".exe", StringComparison.Ordinal));
+            ?? apps.FirstOrDefault(a => a.Exe == key.Replace(" ", "") + ".exe");
     }
 
     /// <summary>The app a window belongs to: by its taskbar id, else by its program.</summary>
