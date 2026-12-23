@@ -353,17 +353,13 @@ public static class ScreenInputChecks
     {
         var bounds = (await Eyes.LookAsync(false, default)).Bounds;
         System.Windows.Window? overlay = null;
-        var shown = new TaskCompletionSource();
         var thread = new Thread(() =>
         {
             overlay = new System.Windows.Window
             {
                 WindowStyle = System.Windows.WindowStyle.None, AllowsTransparency = true, Topmost = true, ShowInTaskbar = false, ShowActivated = false, ResizeMode = System.Windows.ResizeMode.NoResize,
                 Background = System.Windows.Media.Brushes.Lime, Left = 0, Top = 0, Width = System.Windows.SystemParameters.PrimaryScreenWidth, Height = System.Windows.SystemParameters.PrimaryScreenHeight,
-                // Without anything in it, a window never says that it was drawn.
-                Content = new System.Windows.Controls.Grid(),
             };
-            overlay.ContentRendered += (_, _) => shown.TrySetResult();
             overlay.Show();
             System.Windows.Threading.Dispatcher.Run();
         }) { IsBackground = true };
@@ -371,7 +367,14 @@ public static class ScreenInputChecks
         thread.Start();
         try
         {
-            await shown.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            // It is there when it can be seen. WPF's own word for that comes when nothing else is to do, which on a busy server took up to 10 seconds.
+            static bool Lime()
+            {
+                using var one = new System.Drawing.Bitmap(1, 1);
+                using (var g = System.Drawing.Graphics.FromImage(one)) g.CopyFromScreen(300, 300, 0, 0, one.Size);
+                return one.GetPixel(0, 0) is { R: 0, G: 255, B: 0 };
+            }
+            if (!await Rig.UntilAsync(Lime, 20)) return (false, "the window over the app did not come up in 20 seconds");
             await Task.Delay(300);
             var state = await Eyes.LookAsync(false, default);
             var picture = await Picture(outDir, "under-overlay.jpg", false);
