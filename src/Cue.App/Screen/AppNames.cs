@@ -18,7 +18,7 @@ internal static class AppNames
         ["windowsterminal.exe"] = "Terminal", ["cmd.exe"] = "Command Prompt", ["powershell.exe"] = "PowerShell", ["pwsh.exe"] = "PowerShell",
         ["taskmgr.exe"] = "Task Manager", ["mspaint.exe"] = "Paint", ["snippingtool.exe"] = "Snipping Tool", ["spotify.exe"] = "Spotify",
         ["discord.exe"] = "Discord", ["slack.exe"] = "Slack", ["notion.exe"] = "Notion", ["obsidian.exe"] = "Obsidian", ["zoom.exe"] = "Zoom",
-        ["whatsapp.exe"] = "WhatsApp", ["steam.exe"] = "Steam", ["steamwebhelper.exe"] = "Steam", ["claude.exe"] = "Claude", ["mmc.exe"] = "Management Console",
+        ["whatsapp.exe"] = "WhatsApp", ["whatsapp.root.exe"] = "WhatsApp", ["steam.exe"] = "Steam", ["steamwebhelper.exe"] = "Steam", ["claude.exe"] = "Claude", ["mmc.exe"] = "Management Console",
         ["systemsettings.exe"] = "Settings", ["calculatorapp.exe"] = "Calculator", ["photos.exe"] = "Photos", ["acrobat.exe"] = "Acrobat",
         ["acrord32.exe"] = "Acrobat Reader", ["vlc.exe"] = "VLC", ["idea64.exe"] = "IntelliJ IDEA", ["devenv.exe"] = "Visual Studio",
         ["startmenuexperiencehost.exe"] = "Start menu", ["searchhost.exe"] = "Windows Search", ["searchapp.exe"] = "Windows Search",
@@ -44,11 +44,28 @@ internal static class AppNames
     public static bool IsBrowser(string exe) => Browsers.Contains(exe);
     public static bool IsSecret(string exe) => Secret.Contains(exe);
 
-    /// <summary>The browser's own list of saved passwords. The title is enough to tell, and a wrong hit only costs one picture.</summary>
+    /// <summary>The browser's own list of saved passwords, the web side of password managers, and their extensions.</summary>
+    private static readonly string[] SecretAddresses =
+    [
+        "://password-manager", "://wallet/passwords", "://settings/passwords", "://settings/autofill/passwords", "about:logins", "://passwords.google.com", "://vault.bitwarden.", "1password.com/", "1password.eu/", "1password.ca/",
+        "lastpass.com/", "://app.dashlane.com", "://pass.proton.me", "://app.nordpass.com", "://keepersecurity.com/vault", "://keepersecurity.eu/vault", "://app.enpass.io",
+        // Bitwarden, 1Password, LastPass and Dashlane, as Chrome and Edge know them.
+        "extension://nngceckbapebfimnlniiiahkandclblb", "extension://jbkfoedolllekgbhcbcoahefnbanhhlh", "extension://aeblfdkhhhdcdjpifhhbdiojplfjncoa", "extension://dppgmdbiimibapkepcbdbmkaabgiofem",
+        "extension://hdokiejnpimakedhajhdlcegeplioahd", "extension://fdjamakpfbbddfjaooikfcpapjohcfmg",
+    ];
+
+    /// <summary>Google draws the pages of its editors as one picture: UI Automation finds the buttons around it and not a word of the text.</summary>
+    public static bool IsDrawn(string url) => Drawn.Any(a => url.Contains(a, StringComparison.OrdinalIgnoreCase));
+    private static readonly string[] Drawn = ["docs.google.com/document/", "docs.google.com/spreadsheets/", "docs.google.com/presentation/"];
+
+    public static bool IsSecretAddress(string url) => SecretAddresses.Any(a => url.Contains(a, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// A page with passwords. The address decides when it is known: an article about password managers has a telling title too.
+    /// Without one the title is enough, and a wrong hit only costs one picture.
+    /// </summary>
     public static bool IsSecretPage(string exe, string title, string? url) => IsBrowser(exe)
-        && (title.Contains("Password Manager", StringComparison.OrdinalIgnoreCase)
-            || url is not null && (url.Contains("://password-manager", StringComparison.OrdinalIgnoreCase) || url.Contains("wallet/passwords", StringComparison.OrdinalIgnoreCase)
-                || url.StartsWith("about:logins", StringComparison.OrdinalIgnoreCase)));
+        && (url is { Length: > 0 } ? IsSecretAddress(url) : title.Contains("Password Manager", StringComparison.OrdinalIgnoreCase));
 
     private static readonly ConcurrentDictionary<string, string> Cache = new(StringComparer.OrdinalIgnoreCase);
 

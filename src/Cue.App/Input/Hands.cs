@@ -62,6 +62,7 @@ public sealed class Hands(Eyes eyes) : IHands
 
     private StepResult Do(Step step, ScreenState seen, Picture? picture, CancellationToken ct) => step switch
     {
+        _ when Away() => throw new MissedException("Windows shows a permission question or the lock screen, and no program can click or type there. The owner has to answer it first"),
         Step.Click c => Click(c, seen, ct),
         Step.Type t => Type(t, seen, ct),
         Step.Key k => Press(k, seen, ct),
@@ -94,7 +95,7 @@ public sealed class Hands(Eyes eyes) : IHands
             throw new MissedException($"{front.App} runs as administrator, and Windows lets no normal program click or type there. Do this step by hand, or start Cue as administrator");
         if (IsHungAppWindow(front.Hwnd)) throw new MissedException($"{front.App} is not responding right now");
         var active = GetForegroundWindow();
-        if (!AppWindow.Real(active))
+        if (!AppWindow.Real(active) || IsIconic(active))
         {
             if (!Raise.To(front.Hwnd, ct)) throw new MissedException($"Windows did not let me bring {front.App} to the front. Click its window, then ask again");
             Pause(40, ct);
@@ -363,6 +364,7 @@ public sealed class Hands(Eyes eyes) : IHands
             front = InFront(seen, ct);
             var node = Live(seen, control, front, ct);
             if (node.Password) throw new MissedException("that is a password field. Only the owner types passwords");
+            if (control.Role == "slider") return Slide(node, control, text, ct);
             var held = eyes.Uia.Focus() is { } f && eyes.Uia.Same(f.Element, node.Element);
             field = held ? node : IntoField(node, control, front, ct);
             where = $" into {Quote(control)}";
@@ -393,6 +395,23 @@ public sealed class Hands(Eyes eyes) : IHands
         Enter(text, field, front, PasteFrom, ct);
         var count = new System.Globalization.StringInfo(text.TrimEnd('\n')).LengthInTextElements;
         return StepResult.Did($"typed {count} character{(count == 1 ? "" : "s")}{where}{(replaced ? ", replacing what was there" : "")}{(text.EndsWith('\n') ? ", then Enter" : "")}");
+    }
+
+    /// <summary>A number typed into a slider moves it there. A click could only guess the place.</summary>
+    private StepResult Slide(Node node, Control control, string text, CancellationToken ct)
+    {
+        if (!double.TryParse(text.Trim().TrimEnd('%'), System.Globalization.CultureInfo.InvariantCulture, out var to)) throw new MissedException($"{Quote(control)} is a slider and takes a number");
+        if (Uia.Pattern<IUIAutomationRangeValuePattern>(node.Element, UIA_PatternIds.UIA_RangeValuePatternId) is not { } range) throw new MissedException($"{Quote(control)} cannot be set to a number. Click it and use the arrow keys");
+        try
+        {
+            to = Math.Clamp(to, range.CurrentMinimum, Math.Max(range.CurrentMinimum, range.CurrentMaximum));
+            eyes.BeforeActing();
+            range.SetValue(to);
+            Pause(80, ct);
+            var now = range.CurrentValue;
+            return StepResult.Did(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"set {Quote(control)} to {now:0.##}"));
+        }
+        catch (Exception e) when (Uia.Known(e)) { throw new MissedException($"{Quote(control)} did not take a number. Click it and use the arrow keys"); }
     }
 
     private StepResult Write(Step.Write step, ScreenState seen, CancellationToken ct)
@@ -492,13 +511,14 @@ public sealed class Hands(Eyes eyes) : IHands
             {
                 var result = Paster.Paste(body, front.Hwnd, () => { if (terminal) Sender.Chord(KeyCodes.Shift, KeyCodes.Insert); else Sender.Chord(KeyCodes.Ctrl, 'V'); }, ct);
                 Log.Info("hands", $"paste {result}");
-                done = result == Pasted.Taken || result == Pasted.Perhaps && !Unchanged(field, before, body, ct);
+                // Typing it after all when it did arrive would write it twice, so a doubtful paste gets the full time to show.
+                done = result == Pasted.Taken || result == Pasted.Perhaps && !Unchanged(field, before, body, front, ct);
                 if (!StillThere(front)) throw new MissedException("another window came to the front while I was writing");
                 if (!done && result == Pasted.Ignored && field is null && write) throw new MissedException($"{front.App} did not take the text. Click where it should go, then ask again");
                 if (!done && body.Length > 4000) throw new MissedException($"{front.App} did not take the text, and it is too long to type");
             }
             if (!done) Keys(body, front, terminal, ct);
-            if (!paste && Unchanged(field, before, body, ct)) throw new MissedException("I typed, but the text did not show up in the field");
+            if (!paste && Unchanged(field, before, body, front, ct)) throw new MissedException("I typed, but the field still shows what it had before");
         }
         for (int i = 0; i < enters; i++)
         {
@@ -508,15 +528,17 @@ public sealed class Hands(Eyes eyes) : IHands
         }
     }
 
-    /// <summary>A field that tells its value still has the old one. A field that says nothing gets the benefit of the doubt.</summary>
-    private bool Unchanged(Node? field, string? before, string typed, CancellationToken ct)
+    /// <summary>
+    /// A field that tells its value still has the old one. A field that says nothing gets the benefit of the doubt. A busy
+    /// page shows new text a good while before it tells: 0.4 s late was seen. Only a field that got nothing costs the whole time.
+    /// </summary>
+    private bool Unchanged(Node? field, string? before, string typed, AppWindow front, CancellationToken ct)
     {
         if (field is not { Type: Kind.Edit, Values: true } || before is null || before == typed || string.IsNullOrWhiteSpace(typed)) return false;
-        for (int n = 0; n < 8; n++)
-        {
+        // Google Docs, VS Code and terminals on a page draw their text themselves. They take the keys in a tiny or invisible field and empty it at once.
+        if (field.Box.W < 40 || field.Box.H < 12 || eyes.PageIn(front) is { } page && AppNames.IsDrawn(page)) return false;
+        for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < 1500; Pause(40, ct))
             if (eyes.Uia.Again(field) is not { } now || now.Value != before) return false;
-            Pause(40, ct);
-        }
         return true;
     }
 

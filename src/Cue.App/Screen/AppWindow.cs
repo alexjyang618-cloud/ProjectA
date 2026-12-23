@@ -14,6 +14,9 @@ internal sealed record AppWindow(nint Hwnd, int Pid, int AppPid, string Exe, str
     private const string FrameHost = "applicationframehost.exe";
     public bool Framed { get; private init; }
 
+    /// <summary>Stands for whatever Windows shows on a desktop of its own, see <see cref="Away"/>.</summary>
+    public static readonly AppWindow Shield = new(0, 0, 0, "consent.exe", "The Windows permission question", "", false);
+
     // ---- what counts as a real window ------------------------------------------------------------------------------
 
     /// <summary>The taskbar, the tray and task view. They get the front for a moment on the way to something else.</summary>
@@ -44,7 +47,10 @@ internal sealed record AppWindow(nint Hwnd, int Pid, int AppPid, string Exe, str
         var now = GetForegroundWindow();
         // Between two windows Windows reports none for a few milliseconds.
         for (int n = 0; now == 0 && n < 4; n++) { Thread.Sleep(10); now = GetForegroundWindow(); }
-        if (Real(now)) return Of(Home(now));
+        // The window under the pale copy may count as hidden, and is still what the owner looks at.
+        if (Behind(now) is var hung && hung != now && Of(hung) is { } stuck) return stuck;
+        // After "minimize all" the keyboard can stay with a window that nobody sees.
+        if (Real(now) && !IsIconic(now)) return Of(Home(now));
         if (Real(last) && !IsIconic(last)) return Of(last);
         nint top = 0, desk = 0;
         EnumWindows((h, _) =>
@@ -64,7 +70,7 @@ internal sealed record AppWindow(nint Hwnd, int Pid, int AppPid, string Exe, str
             var owner = GetWindow(hwnd, GW_OWNER);
             if (owner == 0 || !IsWindowVisible(owner) || Own(owner)) return hwnd;
             var style = Style(hwnd);
-            if ((style & WS_CAPTION) == WS_CAPTION || (style & WS_POPUP) == 0 || ScreenNative.Title(hwnd).Length > 0) return hwnd;
+            if (!MenuClasses.Contains(ClassName(hwnd)) && ((style & WS_CAPTION) == WS_CAPTION || (style & WS_POPUP) == 0 || ScreenNative.Title(hwnd).Length > 0)) return hwnd;
             hwnd = owner;
         }
         return hwnd;
@@ -111,7 +117,7 @@ internal sealed record AppWindow(nint Hwnd, int Pid, int AppPid, string Exe, str
     {
         var handles = new List<nint>();
         if (front is { IsDesktop: false }) handles.Add(front.Hwnd);
-        EnumWindows((h, _) => { if (h != front?.Hwnd && Listed(h)) handles.Add(h); return handles.Count < most; }, 0);
+        EnumWindows((h, _) => { if (Listed(h) && Behind(h) is var real && !handles.Contains(real)) handles.Add(real); return handles.Count < most; }, 0);
         var list = new List<OpenWindow>();
         foreach (var h in handles)
         {
@@ -145,7 +151,6 @@ internal sealed record AppWindow(nint Hwnd, int Pid, int AppPid, string Exe, str
     public List<nint> Popups(int most = 5)
     {
         var found = new List<nint>();
-        if (IsDesktop) return found;
         var bounds = Bounds(Hwnd);
         EnumWindows((h, _) =>
         {
@@ -160,6 +165,8 @@ internal sealed record AppWindow(nint Hwnd, int Pid, int AppPid, string Exe, str
             if (box.W < 20 || box.H < 14 || Cloaked(h)) return true;
             var popup = (Style(h) & WS_POPUP) != 0;
             var menu = MenuClasses.Contains(cls);
+            // Every window lies above the desktop, and folder windows belong to the same program. Only a menu can be its own.
+            if (IsDesktop && !menu) return true;
             // A second normal window of the same app is not a popup, even when it lies on top.
             if (menu ? !Framed || OwnedBy(h) : popup && (OwnedBy(h) || !Framed && ScreenNative.Title(h).Length == 0 && box.Hits(bounds))) found.Add(h);
             return found.Count < most;
@@ -180,11 +187,15 @@ internal sealed record AppWindow(nint Hwnd, int Pid, int AppPid, string Exe, str
 
     // ---- what lies on top ------------------------------------------------------------------------------------------
 
-    /// <summary>Places of other apps' windows that lie above this one, such as an always-on-top player. Cue's own are left out: they hide in pictures and let clicks through.</summary>
+    /// <summary>
+    /// Places of other apps' windows that lie above this one, such as an always-on-top player. Cue's own are left out: they
+    /// hide in pictures and let clicks through. So are the invisible ones that drivers and tools keep on top.
+    /// </summary>
     public List<Box> Covers()
     {
         var covers = new List<Box>();
         if (IsDesktop) return covers;
+        var bounds = Bounds(Hwnd);
         EnumWindows((h, _) =>
         {
             if (h == Hwnd) return false;
@@ -192,10 +203,21 @@ internal sealed record AppWindow(nint Hwnd, int Pid, int AppPid, string Exe, str
             var pid = ScreenNative.Pid(h);
             if (pid == Pid || pid == AppPid || Cloaked(h)) return true;
             var box = Bounds(h);
-            if (!box.Empty) covers.Add(box);
+            if (box.Hits(bounds) && Shows(h, Choose.Meet(box, bounds))) covers.Add(box);
             return covers.Count < 12;
         }, 0);
         return covers;
+    }
+
+    /// <summary>In this part of the screen the window can be seen: Windows finds it at one of 25 places. It looks through see-through windows there, as it does for a click.</summary>
+    public static bool Shows(nint hwnd, Box part)
+    {
+        for (int i = 0; i < 25; i++)
+        {
+            var p = new POINT { X = (int)(part.X + part.W * (i % 5 + 0.5) / 5), Y = (int)(part.Y + part.H * (i / 5 + 0.5) / 5) };
+            if (GetAncestor(WindowFromPoint(p), GA_ROOT) == hwnd) return true;
+        }
+        return false;
     }
 
     /// <summary>Cue's own visible windows, such as the overlay.</summary>

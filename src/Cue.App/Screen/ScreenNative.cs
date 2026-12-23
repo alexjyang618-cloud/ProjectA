@@ -50,6 +50,34 @@ internal static class ScreenNative
     private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9, DWMWA_CLOAKED = 14;
     [DllImport("dwmapi.dll")] public static extern int DwmFlush();
 
+    // ---- things Windows puts in the way ----------------------------------------------------------------------------
+
+    [DllImport("user32.dll", SetLastError = true)] private static extern nint OpenInputDesktop(uint flags, bool inherit, uint access);
+    [DllImport("user32.dll")] private static extern bool CloseDesktop(nint desktop);
+
+    /// <summary>
+    /// The lock screen or the question whether a program may change this device is up. Both have a desktop of their own that no
+    /// program can read or click, while the windows of the normal one look as if nothing had happened.
+    /// </summary>
+    public static bool Away()
+    {
+        const uint read = 0x1;
+        var desktop = OpenInputDesktop(0, false, read);
+        if (desktop == 0) return Marshal.GetLastWin32Error() == ERROR_ACCESS_DENIED;
+        CloseDesktop(desktop);
+        return false;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "HungWindowFromGhostWindow")] private static extern nint HungWindowFromGhostWindow(nint ghost);
+
+    /// <summary>Over a window that stopped answering Windows lays a pale copy ("Not Responding") that belongs to no app. This gives the window under it.</summary>
+    public static nint Behind(nint hwnd)
+    {
+        if (ClassName(hwnd) != "Ghost") return hwnd;
+        try { return HungWindowFromGhostWindow(hwnd) is not 0 and var real ? real : hwnd; }
+        catch (EntryPointNotFoundException) { return hwnd; }
+    }
+
     // ---- monitors --------------------------------------------------------------------------------------------------
 
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
