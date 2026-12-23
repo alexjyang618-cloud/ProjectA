@@ -67,7 +67,7 @@ Words said while a request runs: a plain command ("volume 20") is done beside it
 | `src/Cue.App/Start` | `Cue.App.Start` | `CueApp` makes and joins all parts; settings on disk, log file, start with Windows, what the windows show |
 | `tests/Cue.Core.Tests` | | xUnit, runs anywhere |
 | `tests/Cue.Evals` | | Real Claude against a pretend desktop: does it do the right thing, how fast, how much |
-| `tests/Cue.WindowsCheck` | | The real app parts on a real Windows desktop, in CI, with screenshots |
+| `tests/Cue.WindowsCheck` | | The real app parts on a real Windows desktop, in CI, with screenshots. `WholeChecks` runs all of Cue as `CueApp` joins it (`Rig`): only Claude's program, the microphone's sound and the owner's fingers are pretended |
 
 `Cue.Core` never touches a Windows API, so everything that thinks can be tested on any machine.
 

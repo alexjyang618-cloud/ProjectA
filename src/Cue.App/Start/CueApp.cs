@@ -96,14 +96,14 @@ internal sealed class CueApp : IDisposable
 
         model = new OwnerModel(this, ui, home, brain, ledger, models, ears, mouth, keys, scenes, conductor, meter, log.Folder);
         home.Changed += OnSettings;
-        // The names of the apps are in Claude's instructions. The process that is waiting was started without the new ones, on the
-        // very first start without any.
+        // The names of the apps are in Claude's instructions, so new ones are worth a new process.
         shell.AppsChanged += () => brain.Warm(Tier.Quick);
         ledger.Changed += Show; brain.HealthChanged += _ => Show(); ears.Changed += Show; models.Changed += Show; keys.HealthChanged += Show; scenes.Changed += Show;
         SystemEvents.SessionSwitch += OnSession;
 
         Show();
-        brain.Warm(Tier.Quick);
+        // On the very first start the names come a second later, and a process started before would answer the first request without them.
+        if (shell.Apps.Count > 0) brain.Warm(Tier.Quick);
         if (home.Now.StartWithWindows) _ = Task.Run(Autostart.Refresh);
         if (!home.Now.Onboarded) ShowWelcome();
         else if (!quiet) stage.Toast("Cue is ready", $"Hold {KeyWords.Either(home.Now.TalkKeys)} and speak.");
