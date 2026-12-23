@@ -12,7 +12,7 @@ namespace Cue.App.Ui;
 /// <summary>The words of a title card: the scene's name like a sign lit from below, the lamps, and where the owner stopped.</summary>
 internal sealed class TitleView : Grid
 {
-    private readonly Footlights lamps = new(41);
+    private Footlights lamps = new(3);
     private readonly StackPanel words = new() { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
     private readonly System.Windows.Shapes.Rectangle glow = new() { IsHitTestVisible = false };
 
@@ -31,24 +31,26 @@ internal sealed class TitleView : Grid
         var widest = Math.Min(room * 0.9, 1500);
         var name = Sign(card.Name.Trim().Length > 0 ? card.Name.Trim() : "Scene", widest, light);
         words.Children.Add(name);
-        lamps.Gel = light;
-        lamps.Mode = Lamps.Steady;
-        lamps.Share = 0;
-        lamps.HorizontalAlignment = HorizontalAlignment.Center;
-        // The lamps stand right under the letters and shine up into them.
-        lamps.Margin = new(0, 14 - lamps.Height, 0, 0);
+        // The lamps stand right under the letters, as wide as they are, and shine up into them.
+        const double larger = 1.4;
+        name.Measure(new(widest, double.PositiveInfinity));
+        lamps = new((int)(Math.Clamp(name.DesiredSize.Width, 260, widest) / larger / Footlights.Pitch))
+        {
+            Gel = light, Mode = Lamps.Steady, Share = 0, Power = 1.7, HorizontalAlignment = HorizontalAlignment.Center, LayoutTransform = new ScaleTransform(larger, larger),
+        };
+        lamps.Margin = new(0, 20 - lamps.Height * larger, 0, 0);
         words.Children.Add(lamps);
         Panel.SetZIndex(lamps, -1);
         if (card.LeftOff.Trim().Length > 0)
             words.Children.Add(new TextBlock
             {
-                Text = "Last time: " + card.LeftOff.Trim().ReplaceLineEndings(" "), FontFamily = Theme.Text, FontSize = 20, LineHeight = 29, Foreground = Theme.Now.Limelight, TextAlignment = TextAlignment.Center,
+                Text = card.LeftOff.Trim().ReplaceLineEndings(" "), FontFamily = Theme.Text, FontSize = 20, LineHeight = 29, Foreground = Theme.Now.Limelight, TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxHeight = 58, MaxWidth = Math.Min(widest, 760), Margin = new(0, 16, 0, 0),
             });
         if (Theme.Now.HighContrast) glow.Fill = null;
         else
         {
-            var g = new RadialGradientBrush { Center = new(0.5, 0.62), GradientOrigin = new(0.5, 0.62), RadiusX = 0.5, RadiusY = 0.5 };
+            var g = new RadialGradientBrush { Center = new(0.5, 0.62), GradientOrigin = new(0.5, 0.62), RadiusX = 0.5, RadiusY = 0.38 };
             g.GradientStops.Add(new(Color.FromArgb(0x38, light.R, light.G, light.B), 0));
             g.GradientStops.Add(new(Color.FromArgb(0x12, light.R, light.G, light.B), 0.45));
             g.GradientStops.Add(new(Color.FromArgb(0, light.R, light.G, light.B), 1));

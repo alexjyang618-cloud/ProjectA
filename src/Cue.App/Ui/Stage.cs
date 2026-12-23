@@ -429,7 +429,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         public void Answer(bool yes) => stage.question?.End(yes ? Yes : null);
         public void Reply(string text) => stage.question?.End(text);
         public void Close() { stage.Clear(); stage.Left?.Invoke(); }
-        public void Copy(Show show) => Clip.Put(show.Card.Trim().Length > 0 ? show.Card.Trim() : show.Line, show.Card.Trim().Length > 0);
+        public void Copy(Show show) => ClipboardText.Put(show.Card.Trim().Length > 0 ? show.Card.Trim() : show.Line, show.Card.Trim().Length > 0);
     }
 
     // ---- frames ----
@@ -511,7 +511,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
 }
 
 /// <summary>Puts text on the clipboard away from the UI thread: another program may hold the clipboard for a while.</summary>
-internal static class Clip
+internal static class ClipboardText
 {
     /// <param name="rich">The text is Markdown: programs that take formatted text get headings, lists and tables.</param>
     public static void Put(string text, bool rich)

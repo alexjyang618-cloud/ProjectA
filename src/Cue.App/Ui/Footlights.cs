@@ -49,6 +49,8 @@ internal sealed class Footlights : FrameworkElement
     public double Span { get; set; } = double.PositiveInfinity;
     /// <summary>How high the light reaches at full brightness.</summary>
     public double Reach { get; init; } = 88;
+    /// <summary>How bright a steady row is; a title card turns it up.</summary>
+    public double Power { get; init; } = 1;
     /// <summary>Nothing travels or breathes (reduced motion). Level, progress and time still show.</summary>
     public bool Calm { get; set; }
 
@@ -178,9 +180,9 @@ internal sealed class Footlights : FrameworkElement
                 var head = Calm ? 0 : 0.22 * Math.Exp(-edge * edge / 3) * (0.5 + 0.5 * Math.Sin(time * 5));
                 return (0.12 + 0.62 * Ease.Between(-1, 1, edge) + (edge > -1 ? head : 0), 0);
             case Lamps.Steady or Lamps.Waiting:
-                var on = Share >= 0.999 ? 1 : Ease.Between(-0.03, 0.03, Share - out01 * 0.985);
+                var on = Ease.Between(0, 0.05, Share - out01 * 0.95);
                 var speaking = Calm ? 0 : heard[Math.Min(heard.Length - 1, Math.Abs(i - mid))] * 0.4 * (1 - 0.5 * out01);
-                return (Math.Min(1, 0.06 + on * (0.44 + 0.12 * (1 - out01) + speaking + (Mode is Lamps.Waiting ? 0.07 * breath : 0))), 0);
+                return (Math.Min(1, 0.06 + on * (Power * (0.44 + 0.12 * (1 - out01)) + speaking + (Mode is Lamps.Waiting ? 0.07 * breath : 0))), 0);
             case Lamps.Trouble:
                 return (0.05, Math.Abs(i - mid) <= 3 ? 0.72 - 0.1 * Math.Abs(i - mid) : 0);
             default:

@@ -62,6 +62,12 @@ means live words never push the panel around. It stands 20 above the taskbar in 
 Corners: 18 at the top, 8 at the bottom, because the lower edge is the stage's lip. Controls 8, chips 6.
 Settings use hairlines between rows, not boxes in boxes.
 
+## Marks
+
+The app icon is the stage while someone speaks: the dark panel, five lamps, a dome of light (`Assets/make_icon.py`). By the clock there
+is only room for the round shoulders and three lamps, in the taskbar's own ink; paused turns it down, trouble adds a red lamp.
+Beams of light over dots were tried for both and read as "!!!" at 16 pixels.
+
 ## Motion
 
 Light moves, furniture does not. One thing moves at a time, and it moves for a reason.

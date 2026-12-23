@@ -1,40 +1,44 @@
-"""Makes cue.ico: three footlights on a dark stage. Needs Pillow. Run: python3 make_icon.py [preview.png]"""
-import os, sys
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+"""Makes cue.ico: the stage while someone speaks. Needs Pillow. Run: python3 make_icon.py [preview.png]"""
+import math, os, sys
+from PIL import Image, ImageChops, ImageDraw
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BLACKOUT, RAIL, AMBER, HOT = (16, 19, 26), (52, 61, 79), (255, 190, 134), (255, 236, 214)
 
 
-def beam(size, x, base, top, foot, head, strength):
-    """Light going up from a lamp: a widening shape that fades towards its top."""
-    shape = Image.new("L", (size, size), 0)
-    ImageDraw.Draw(shape).polygon([(x - foot, base), (x + foot, base), (x + head, top), (x - head, top)], fill=255)
-    shape = shape.filter(ImageFilter.GaussianBlur(size * 0.008))
-    fade = Image.new("L", (1, size), 0)
-    for y in range(size):
-        t = (y - top) / max(1, base - top)
-        fade.putpixel((0, y), int(255 * strength * max(0.0, min(1.0, t)) ** 1.15) if y <= base else 0)
-    return ImageChops.multiply(shape, fade.resize((size, size)))
+def glow(size, x, base, wide, high, strength):
+    """Light rising from a lamp: brightest at the lamp, gone at its rim. The same fall-off as the lamps in the app."""
+    img = Image.new("L", (size, size), 0)
+    px = img.load()
+    for y in range(max(0, int(base - high)), min(size, int(base) + 1)):
+        for at in range(max(0, int(x - wide)), min(size, int(x + wide) + 1)):
+            d = math.hypot((at - x) / wide, (y - base) / high)
+            if d < 1:
+                px[at, y] = int(255 * strength * (1 - d) ** 2.1)
+    return img
 
 
 def draw(px):
-    s = px * 8 if px >= 48 else px * 16
-    u = s / 100
+    """The stage while someone speaks: a dark panel, a row of lamps, and a dome of light in the middle."""
     small = px <= 24
+    s = max(512, px * 3) if px >= 48 else px * 8
+    u = s / 100
+    pad = 0 if px <= 32 else 3 * u
     tile = Image.new("L", (s, s), 0)
-    pad = 0 if small else 3 * u
     ImageDraw.Draw(tile).rounded_rectangle([pad, pad, s - 1 - pad, s - 1 - pad], radius=22 * u, fill=255)
-    img = Image.new("RGB", (s, s), BLACKOUT)
-    lamps = [(27, 40, .75), (50, 14, 1.0), (73, 40, .75)] if not small else [(24, 42, .85), (50, 12, 1.0), (76, 42, .85)]
-    base, r = (78, 6.2) if not small else (80, 8.6)
-    for x, top, k in lamps:
-        img.paste(Image.new("RGB", (s, s), AMBER), (0, 0), beam(s, x * u, (base - 5) * u, top * u, 4 * u, (12.5 if not small else 12) * u, k))
+    lamps, r, base = ([18, 39.3, 60.7, 82], 6.6, 79) if small else ([18, 34, 50, 66, 82], 4.6, 79)
+    light = Image.new("L", (s, s), 0)
+    for x in lamps:
+        k = math.exp(-((x - 50) / 26) ** 2)
+        light = ImageChops.add(light, glow(s, x * u, base * u, (17 + 12 * k) * u, (18 + 50 * k) * u, 0.35 + 0.5 * k))
+    img = Image.composite(Image.new("RGB", (s, s), AMBER), Image.new("RGB", (s, s), BLACKOUT), light)
     d = ImageDraw.Draw(img)
-    for x, _, _ in lamps:
-        d.ellipse([(x - r) * u, (base - r) * u, (x + r) * u, (base + r) * u], fill=HOT if x == 50 else AMBER)
-    if not small:
-        ImageDraw.Draw(img).rounded_rectangle([pad, pad, s - 1 - pad, s - 1 - pad], radius=22 * u, outline=RAIL, width=max(1, int(1.2 * u)))
+    for x in lamps:
+        k = math.exp(-((x - 50) / 26) ** 2)
+        c = tuple(int(a + (b - a) * k) for a, b in zip(AMBER, HOT))
+        d.ellipse([(x - r) * u, (base - r) * u, (x + r) * u, (base + r) * u], fill=c)
+    if px > 32:
+        d.rounded_rectangle([pad, pad, s - 1 - pad, s - 1 - pad], radius=22 * u, outline=RAIL, width=max(1, int(1.2 * u)))
     out = img.convert("RGBA")
     out.putalpha(tile)
     return out.resize((px, px), Image.LANCZOS)

@@ -361,6 +361,288 @@ public static class UiChecks
 
     private static StageView Fresh(double width, double height) => new() { Width = width, Height = height };
 
+    // ---- the windows ----
+
+    /// <summary>Every page of the settings window, at the size it opens with (and the first page on a small screen), at 100% and 150%.</summary>
+    public static async Task<(bool Ok, string Note)> SettingsPictures(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var model = new PretendSettings();
+        var window = new SettingsWindow(model);
+        window.Show();
+        var n = 0;
+        for (var i = 0; i < window.Pages.Count; i++)
+        {
+            window.Go(i);
+            await Task.Delay(350);                       // lists load, the meter starts
+            var name = window.Pages[i].ToLowerInvariant().Replace(' ', '-');
+            foreach (var scale in new[] { 1.0, 1.5 }) { Window(System.IO.Path.Combine(outDir, $"settings-{i + 1}-{name}-{scale * 100:0}.png"), window, scale); n++; }
+            Long(System.IO.Path.Combine(outDir, $"settings-{i + 1}-{name}-whole.png"), window); n++;
+        }
+        window.Width = 660; window.Height = 480;
+        window.Go(0);
+        await Task.Delay(300);
+        Window(System.IO.Path.Combine(outDir, "settings-small.png"), window, 1); n++;
+        model.Empty = true;
+        window.Width = 940; window.Height = 680;
+        foreach (var i in new[] { 3, 4, 5 }) { window.Go(0); window.Go(i); await Task.Delay(300); Window(System.IO.Path.Combine(outDir, $"settings-{i + 1}-empty.png"), window, 1); n++; }
+        window.Close();
+        await Task.Delay(100);
+        return (!model.Metering, $"{n} pictures{(model.Metering ? "; the microphone was not let go" : "")}");
+    }
+
+    /// <summary>Every step of the welcome window in each of its states.</summary>
+    public static async Task<(bool Ok, string Note)> WelcomePictures(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var model = new PretendWelcome();
+        var window = new WelcomeWindow(model);
+        window.Show();
+        var n = 0;
+        async Task Shot(string name, int step, Action set)
+        {
+            set();
+            model.Tell();
+            window.Go(step);
+            await Task.Delay(350);
+            foreach (var scale in new[] { 1.0, 1.5 }) { Window(System.IO.Path.Combine(outDir, $"welcome-{name}-{scale * 100:0}.png"), window, scale); n++; }
+        }
+        await Shot("1-claude-missing", 0, () => model.Claude = new(BrainState.NotInstalled));
+        await Shot("1-claude-signed-out", 0, () => model.Claude = new(BrainState.SignedOut));
+        await Shot("1-claude-ready", 0, () => model.Claude = new(BrainState.Ready));
+        await Shot("2-microphone", 1, () => { });
+        await Shot("2-microphone-blocked", 1, () => model.Trouble = "Windows does not let desktop apps use the microphone. Switch that on in Windows' microphone settings.");
+        await Shot("3-speech", 2, () => { });
+        await Shot("3-speech-loading", 2, () => model.Speech = new(false, true, 0.43, "Downloading"));
+        await Shot("3-speech-failed", 2, () => model.Speech = new(false, Problem: "The download stopped because the PC went offline. Try again; it goes on where it was."));
+        await Shot("3-speech-ready", 2, () => model.Speech = new(true));
+        await Shot("4-try", 3, () => { });
+        await Shot("4-heard", 3, () => model.Say("what time is it in Tokyo"));
+        window.Close();
+        await Task.Delay(100);
+        return (!model.Metering && model.Finished == false, $"{n} pictures{(model.Metering ? "; the microphone was not let go" : "")}{(model.Finished == false ? "" : "; closing early did not call Finish(false)")}");
+    }
+
+    /// <summary>The tray icon in the sizes Windows asks for, on a light and a dark taskbar, large enough to judge; and the real icon and menu.</summary>
+    public static async Task<(bool Ok, string Note)> TrayPictures(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        int[] sizes = [16, 20, 24, 32, 48];
+        using (var sheet = new System.Drawing.Bitmap(1180, 520))
+        {
+            using (var g = System.Drawing.Graphics.FromImage(sheet))
+            {
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+                g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+                foreach (var light in new[] { false, true })
+                {
+                    var top = light ? 260 : 0;
+                    using var ground = new System.Drawing.SolidBrush(light ? System.Drawing.Color.FromArgb(0xEE, 0xF2, 0xF7) : System.Drawing.Color.FromArgb(0x1C, 0x1F, 0x26));
+                    g.FillRectangle(ground, 0, top, sheet.Width, 260);
+                    var x = 20;
+                    foreach (var (paused, trouble) in new[] { (false, false), (true, false), (false, true) })
+                        foreach (var size in sizes.Take(paused || trouble ? 1 : 5))
+                        {
+                            using var file = new MemoryStream(Tray.Ico(Tray.Draw(size, light, paused, trouble)));
+                            using var made = new System.Drawing.Icon(file);
+                            using var icon = made.ToBitmap();
+                            g.DrawImage(icon, new System.Drawing.Rectangle(x, top + 20, size, size));
+                            g.DrawImage(icon, new System.Drawing.Rectangle(x, top + 90, 140, 140));
+                            x += 162;
+                        }
+                }
+            }
+            sheet.Save(System.IO.Path.Combine(outDir, "tray-icon.png"), System.Drawing.Imaging.ImageFormat.Png);
+        }
+        using var tray = new Tray(Dispatcher.CurrentDispatcher);
+        tray.Update(new(["Thesis", "Laptop shopping", "Monday & mail"], "34 requests today, $0.21 at API prices", Problem: "Claude Code is signed out. Open settings to fix it."));
+        await Task.Delay(300);
+        tray.Menu.Show(new System.Drawing.Point(300, 300));
+        await Task.Delay(500);
+        Screen(System.IO.Path.Combine(outDir, "tray-menu.png"));
+        tray.Menu.Close();
+        tray.Update(new([], "", Paused: true));
+        await Task.Delay(200);
+        return (true, "icon sheet and the real menu");
+    }
+
+    /// <summary>Pressing keys into the recorder gives the names the settings use, and refuses keys that must stay free.</summary>
+    public static Task<(bool Ok, string Note)> KeyRecording(string outDir)
+    {
+        const uint shift = 0xA0, leftCtrl = 0xA2, rightCtrl = 0xA3, alt = 0xA4, win = 0x5B;
+        var wrong = new List<string>();
+        void Try(bool talk, string? expected, params uint[] keys)
+        {
+            string? got = null, why = null;
+            using var r = new KeyRecorder(talk, k => got = k, t => why = t, () => got = "cancelled");
+            foreach (var k in keys) r.Handle(k, true);
+            foreach (var k in keys.Reverse()) r.Handle(k, false);
+            if (got != expected) wrong.Add($"{string.Join("+", keys.Select(k => k.ToString("X2")))} gave {got ?? "nothing"}, not {expected ?? "nothing"}");
+            if (expected is null && why is null) wrong.Add($"{string.Join("+", keys.Select(k => k.ToString("X2")))} was refused without a reason");
+        }
+        Try(true, "rightctrl", rightCtrl);
+        Try(true, null, leftCtrl);
+        Try(true, "ctrl+win", leftCtrl, win);
+        Try(true, "copilot", win, shift, 0x86);
+        Try(true, "capslock", 0x14);
+        Try(true, "f13", 0x7C);
+        Try(true, null, 0x41);
+        Try(true, "ctrl+alt+space", leftCtrl, alt, 0x20);
+        Try(true, null, leftCtrl, 0x43);
+        Try(false, "ctrl+alt+space", leftCtrl, alt, 0x20);
+        Try(false, "ctrl+shift+k", leftCtrl, shift, 0x4B);
+        Try(false, null, rightCtrl);
+        Try(false, null, 0x7C);
+        Try(true, "cancelled", 0x1B);
+        return Task.FromResult((wrong.Count == 0, wrong.Count == 0 ? "14 key presses named right" : string.Join("; ", wrong)));
+    }
+
+    /// <summary>The Markdown reader on what models really write, and what must not get through.</summary>
+    public static Task<(bool Ok, string Note)> MarkdownReading(string outDir)
+    {
+        var wrong = new List<string>();
+        void Is(string text, string html)
+        {
+            var got = Markdown.Html(Markdown.Read(text));
+            if (got != html) wrong.Add($"[{text.Replace('\n', '|')}] gave {got}");
+        }
+        Is("a **b** *c* `d`", "<p>a <b>b</b> <i>c</i> <code>d</code></p>");
+        Is("***both*** and snake_case_name, 3*4*5", "<p><b><i>both</i></b> and snake_case_name, 3*4*5</p>");
+        Is("- one\n- two\n  - deeper\n\nafter", "<ul><li>one</li><li>two<ul><li>deeper</li></ul></li></ul><p>after</p>");
+        Is("1. a\n2. b", "<ol><li>a</li><li>b</li></ol>");
+        Is("In\n2025. was good", "<p>In<br>2025. was good</p>");
+        Is("|a|b|\n|-|-:|\n|`x|y`|2|", "<table border=\"1\" cellspacing=\"0\" cellpadding=\"4\"><tr><th>a</th><th>b</th></tr><tr><td><code>x|y</code></td><td align=\"right\">2</td></tr></table>");
+        Is("[x](javascript:alert(1)) [y](https://a.b/c_(d))", "<p>x <a href=\"https://a.b/c_(d)\">y</a></p>");
+        Is("see https://a.b/c.", "<p>see <a href=\"https://a.b/c\">a.b/c</a>.</p>");
+        Is("<script>alert(1)</script>", "<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>");
+        Is("```\n<b>\n```", "<pre><code>&lt;b&gt;</code></pre>");
+        Is("```py\nnever closed", "<pre><code>never closed</code></pre>");
+        foreach (var bad in new[] { "file:///C:/x.exe", "javascript:alert(1)", "ms-settings:bluetooth", @"\\server\share\a.exe", @"C:\Windows\notepad.exe", "/etc/passwd" })
+            if (Links.Safe(bad) is not null) wrong.Add(bad + " may be opened");
+        var clock = Stopwatch.StartNew();
+        foreach (var nasty in new[] { new string('*', 60000), string.Concat(Enumerable.Repeat("**a ", 15000)), new string('[', 60000), new string('>', 60000), new string('`', 59999), string.Concat(Enumerable.Repeat("|a", 30000)), string.Concat(Enumerable.Repeat("- a\n  ", 9000)), string.Concat(Enumerable.Range(0, 200).Select(i => new string(' ', i * 2) + "- a\n")) })
+        {
+            Markdown.Read(nasty);
+            if (clock.ElapsedMilliseconds > 1500) { wrong.Add($"{nasty[..6]}... takes {clock.ElapsedMilliseconds} ms"); break; }
+            clock.Restart();
+        }
+        return Task.FromResult((wrong.Count == 0, wrong.Count == 0 ? "all right" : string.Join("\n  ", wrong)));
+    }
+
+    /// <summary>Reading times, hidden characters, and the clipboard's own HTML format.</summary>
+    public static Task<(bool Ok, string Note)> SmallRules(string outDir)
+    {
+        var wrong = new List<string>();
+        if (Stage.Time(new() { Mode = Mode.Answer, Line = "Done." }) is not (>= 3 and <= 5)) wrong.Add("a one-word answer stays too long or too short");
+        if (Stage.Time(new() { Mode = Mode.Answer, Line = "x", Card = Essay }) is not (>= 30 and <= 75)) wrong.Add("a long card leaves too soon or never");
+        if (Stage.Time(new() { Mode = Mode.Acting, Line = "x" }) != 0) wrong.Add("acting leaves by itself");
+        if (ConfirmAct.Visible("a\u202Eb\u200Bc\u00A0d\r\ne") != "a[U+202E]b[U+200B]c\u00A0d\ne") wrong.Add("hidden characters are not shown");
+        if (ConfirmAct.Visible("\U0001F468\u200D\U0001F469 ok") != "\U0001F468\u200D\U0001F469 ok") wrong.Add("an emoji was taken apart");
+        var clip = ClipboardText.ForClipboard("<b>\u00E9</b>");
+        var bytes = System.Text.Encoding.UTF8.GetBytes(clip);
+        int At(string key) => int.Parse(clip.Substring(clip.IndexOf(key, StringComparison.Ordinal) + key.Length, 8), System.Globalization.CultureInfo.InvariantCulture);
+        if (System.Text.Encoding.UTF8.GetString(bytes[At("StartFragment:")..At("EndFragment:")]) != "<b>\u00E9</b>" || At("EndHTML:") != bytes.Length) wrong.Add("the clipboard offsets are wrong");
+        foreach (var name in new[] { "marquee", "icon", "listen", "done", "ask" }) if (Assets.Bytes(name) is not { Length: > 1000 }) wrong.Add($"{name} is missing from the app");
+        if (Theme.Marquee.Source is var font && !font.Contains("Cue Marquee")) wrong.Add("the title font did not load: " + font);
+        return Task.FromResult((wrong.Count == 0, wrong.Count == 0 ? "all right" : string.Join("; ", wrong)));
+    }
+
+    private class PretendMicrophone : IMicrophoneModel
+    {
+        private Timer? timer;
+        public string? Trouble { get; set; }
+        public bool Metering { get; private set; }
+        public event Action<double>? Level;
+        public Task<IReadOnlyList<Choice>> MicrophonesAsync() => Task.FromResult<IReadOnlyList<Choice>>([new("a", "Microphone Array (Intel Smart Sound Technology)"), new("b", "Headset (WH-1000XM5)")]);
+        public Task<string?> StartMeterAsync(string? microphone)
+        {
+            Metering = true;
+            timer ??= new(_ => Level?.Invoke(Trouble is null ? 0.15 + 0.6 * Math.Abs(Math.Sin(Environment.TickCount64 / 140.0)) : 0), null, 0, 33);
+            return Task.FromResult(Trouble);
+        }
+        public void StopMeter() { Metering = false; timer?.Dispose(); timer = null; }
+    }
+
+    private sealed class PretendSettings : PretendMicrophone, ISettingsModel
+    {
+        private readonly DateOnly today = DateOnly.FromDateTime(DateTime.Now);
+        public bool Empty { get; set; }
+        public Settings Settings { get; private set; } = new() { OwnerName = "Alex", HomePlace = "Boston" };
+        public void Change(Func<Settings, Settings> change) => Settings = change(Settings);
+        public event Action? Changed { add { } remove { } }
+        public event Action<bool>? TalkKey { add { } remove { } }
+        public string? KeyProblem => null;
+        public bool KeysPaused { get; set; }
+        public Task<IReadOnlyList<Choice>> VoicesAsync() => Task.FromResult<IReadOnlyList<Choice>>([new("ava", "Ava (natural)"), new("david", "David")]);
+        public void Preview(string voice, double speed, string text) { }
+        public Task<IReadOnlyList<DayUse>> UsageAsync() => Task.FromResult<IReadOnlyList<DayUse>>(Empty ? [] :
+        [
+            new(today.AddDays(-6), 21, 0.09), new(today.AddDays(-5), 64, 0.62), new(today.AddDays(-4), 0, 0), new(today.AddDays(-3), 12, 0.03), new(today.AddDays(-2), 118, 1.34), new(today.AddDays(-1), 40, 0.35), new(today, 34, 0.21),
+        ]);
+        public Task<IReadOnlyList<SceneRow>> ScenesAsync() => Task.FromResult<IReadOnlyList<SceneRow>>(Empty ? [] :
+        [
+            new("Thesis", "5 things, opened 12 times, last on Friday"), new("Laptop shopping", "3 things, opened twice, last today", "#7FB7FF"), new("Quarterly planning with the Berlin and Boston teams", "9 things, opened once", "#0B3D2E"),
+        ]);
+        public void OpenScene(string name) { }
+        public Task<string?> RenameSceneAsync(string from, string to) => Task.FromResult<string?>(null);
+        public Task<string?> DeleteSceneAsync(string name) => Task.FromResult<string?>(null);
+        public Task<IReadOnlyList<FactRow>> FactsAsync() => Task.FromResult<IReadOnlyList<FactRow>>(Empty ? [] : [new("1", "My sister's name is Jenny, and she lives in Portland."), new("2", "I write my thesis in Word, in the folder Documents\\Thesis, and Professor Hall wants chapter 3 before the end of January.")]);
+        public Task<string?> ForgetAsync(string id) => Task.FromResult<string?>(null);
+        public Task<string?> StartWithWindowsAsync(bool on) => Task.FromResult<string?>(null);
+        public BrainHealth Claude => new(BrainState.Ready);
+        public Task CheckClaudeAsync() => Task.CompletedTask;
+        public void OpenLogs() { }
+        public string Version => "0.1.0";
+    }
+
+    private sealed class PretendWelcome : PretendMicrophone, IWelcomeModel
+    {
+        public event Action? Changed;
+        public event Action<string>? Heard;
+        public BrainHealth Claude { get; set; } = new(BrainState.NotInstalled);
+        public SpeechSetup Speech { get; set; } = new(false);
+        public bool? Finished { get; private set; }
+        public void Tell() => Changed?.Invoke();
+        public void Say(string words) => Heard?.Invoke(words);
+        public Task CheckClaudeAsync() => Task.CompletedTask;
+        public string InstallCommand => "irm https://claude.ai/install.ps1 | iex";
+        public Task<string?> OpenSignInAsync() => Task.FromResult<string?>(null);
+        public string? Microphone { get; set; }
+        public void OpenMicrophonePrivacy() { }
+        public string SpeechSize => "482 MB";
+        public void SetUpSpeech() { }
+        public void CancelSpeech() { }
+        public string TalkKeyName => "Right Ctrl";
+        public void BeginTryOut() { }
+        public void Finish(bool completed) => Finished = completed;
+    }
+
+    /// <summary>What a window shows, drawn at any scale.</summary>
+    private static void Window(string path, Window window, double scale)
+    {
+        window.UpdateLayout();
+        var content = (FrameworkElement)window.Content;
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth * scale), (int)Math.Ceiling(content.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        bitmap.Render(content);
+        Save(path, bitmap);
+    }
+
+    /// <summary>The whole page behind the scroll bar.</summary>
+    private static void Long(string path, Window window)
+    {
+        var page = (FrameworkElement)Inside<ScrollViewer>(window).First(s => s.Content is Grid).Content;
+        var ground = new DrawingVisual();
+        double w = page.ActualWidth, h = page.ActualHeight;
+        using (var dc = ground.RenderOpen())
+        {
+            dc.DrawRectangle(window.Background, null, new(0, 0, w, h));
+            dc.DrawRectangle(new VisualBrush(page) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = new(0, 0, w, h) }, null, new(0, 0, w, h));
+        }
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(w), (int)Math.Ceiling(h), 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(ground);
+        Save(path, bitmap);
+    }
+
     // ---- drawing ----
 
     /// <summary>The same thing over a white and a black desktop, next to each other.</summary>
@@ -388,8 +670,13 @@ public static class UiChecks
         Lay();
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(width * scale), (int)Math.Ceiling(height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
         bitmap.Render(what);
+        Save(path, bitmap);
+    }
+
+    private static void Save(string path, BitmapSource picture)
+    {
         var png = new PngBitmapEncoder();
-        png.Frames.Add(BitmapFrame.Create(bitmap));
+        png.Frames.Add(BitmapFrame.Create(picture));
         using var file = File.Create(path);
         png.Save(file);
     }

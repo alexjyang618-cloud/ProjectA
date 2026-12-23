@@ -348,19 +348,18 @@ internal sealed class TypeAct : Act
         Box = new()
         {
             Style = Theme.Style("Cue.Bare"), FontFamily = Theme.Display, FontSize = 20, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, MaxLength = 4000, MaxLines = 6,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Text = start,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Text = start, Margin = new(-3, 0, -3, 0),   // a text box keeps 3 units to itself
         };
         if (Box.Style is null) { Box.Background = Brushes.Transparent; Box.Foreground = Now.Limelight; Box.CaretBrush = Now.Amber; Box.BorderThickness = new(0); }
         AutomationProperties.SetName(Box, question.Length > 0 ? question : "Type a request for Cue");
         ghost = Line(question.Length > 0 ? "Your answer" : "What should happen?");
         ghost.Foreground = Now.Dust;
         ghost.IsHitTestVisible = false;
-        ghost.Margin = new(3, 0, 0, 0);
         Down(new Grid { Children = { ghost, Box } });
         Down(new TextBlock
         {
             Text = question.Length > 0 ? "Enter sends it. Esc skips the question." : past.Count > 0 ? "Enter sends it. The up arrow brings back the last one. Esc closes." : "Enter sends it. Esc closes.",
-            FontFamily = Theme.Text, FontSize = 12.5, Foreground = Now.Dust, Margin = new(3, 8, 0, 0), TextWrapping = TextWrapping.Wrap,
+            FontFamily = Theme.Text, FontSize = 12.5, Foreground = Now.Dust, Margin = new(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap,
         });
         Box.TextChanged += (_, _) => Ghost();
         Ghost();
