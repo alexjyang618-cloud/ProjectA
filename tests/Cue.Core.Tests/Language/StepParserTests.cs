@@ -102,7 +102,7 @@ public class StepParserTests
         { "volume mute", new Step.Volume(null, VolumeMove.Mute) }, { "volume unmute", new Step.Volume(null, VolumeMove.Unmute) },
         { "media play", new Step.Media(MediaKey.Play) }, { "media pause", new Step.Media(MediaKey.Pause) }, { "media next", new Step.Media(MediaKey.Next) }, { "media previous", new Step.Media(MediaKey.Previous) }, { "media playpause", new Step.Media(MediaKey.PlayPause) },
         { "brightness 60", new Step.Brightness(60) }, { "brightness 60 percent", new Step.Brightness(60) },
-        { "system lock", new Step.System("lock") }, { "system dark mode", new Step.System("darkmode") }, { "system kind: darkmode", new Step.System("darkmode") }, { "system empty recycle bin", new Step.System("emptybin") }, { "system \"screenshot\"", new Step.System("screenshot") }, { "system showdesktop", new Step.System("showdesktop") },
+        { "system lock", new Step.System("lock") }, { "system dark mode", new Step.System("darkmode") }, { "system kind: darkmode", new Step.System("darkmode") }, { "darkmode", new Step.System("darkmode") }, { "system empty recycle bin", new Step.System("emptybin") }, { "system \"screenshot\"", new Step.System("screenshot") }, { "system showdesktop", new Step.System("showdesktop") },
         { "find \"tax pdf 2025\"", new Step.Find("tax pdf 2025") }, { "find tax pdf", new Step.Find("tax pdf") },
         { "run \"Get-PSDrive C\"", new Step.Run("Get-PSDrive C") },
         { "run Get-Process | Sort-Object CPU", new Step.Run("Get-Process | Sort-Object CPU") },

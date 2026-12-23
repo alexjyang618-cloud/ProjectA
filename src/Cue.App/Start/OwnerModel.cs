@@ -150,9 +150,9 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
     {
         get
         {
-            if (models.Installed) return new(true);
+            if (models.Installed && !ears.Damaged) return new(true);
             if (models.Running(ModelKind.Hearing) is { } r) return new(false, true, r.Fraction, r.Text);
-            return new(false, Problem: models.Problem(ModelKind.Hearing));
+            return new(false, Problem: models.Problem(ModelKind.Hearing) ?? (ears.Damaged ? "Speech did not work and has to be downloaded again." : null));
         }
     }
 
@@ -161,6 +161,7 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
     /// <summary>Hearing first: Cue works from then on, with a Windows voice until its own has arrived too.</summary>
     public void SetUpSpeech() => _ = Task.Run(async () =>
     {
+        if (ears.Damaged) await models.RemoveAsync(ModelKind.Hearing);
         Tell();
         if (await models.InstallAsync(ModelKind.Hearing)) await models.InstallAsync(ModelKind.Voice);
         Tell();
@@ -171,6 +172,16 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
     // ---- the first try ----
 
     public string TalkKeyName => KeyWords.Say(home.Now.TalkKeys.FirstOrDefault() ?? "rightctrl");
+    public string MoreTalkKeys
+    {
+        get
+        {
+            var more = home.Now.TalkKeys.Skip(1).Select(k => k == "copilot" ? "the Copilot key" : KeyWords.Say(k)).ToList();
+            if (more.Count == 0) return "";
+            var said = more.Count == 1 ? more[0] : string.Join(", ", more.SkipLast(1)) + " and " + more[^1];
+            return $"{char.ToUpper(said[0])}{said[1..]} work{(more.Count == 1 ? "s" : "")} too.";
+        }
+    }
     public void BeginTryOut() => app.Ready();
 
     public void Finish(bool completed)

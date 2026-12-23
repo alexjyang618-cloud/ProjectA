@@ -51,11 +51,20 @@ Lines from Claude run while Claude is still writing. A turn that ends with a ste
 | `src/Cue.App/Voice` | `Cue.App.Voice` | `Keys : IKeys`, `Ears : IEars`, `Mouth : IVoiceOut`, `SpeechModels` |
 | `src/Cue.App/Staging` | `Cue.App.Staging` | `SceneHost : ISceneHost` |
 | `src/Cue.App/Ui` | `Cue.App.Ui` | `Stage : IStage, IAsker`, settings, welcome, tray |
+| `src/Cue.App/Start` | `Cue.App.Start` | `CueApp` makes and joins all parts; settings on disk, log file, start with Windows, what the windows show |
 | `tests/Cue.Core.Tests` | | xUnit, runs anywhere |
 | `tests/Cue.Evals` | | Real Claude against a pretend desktop: does it do the right thing, how fast, how much |
 | `tests/Cue.WindowsCheck` | | The real app parts on a real Windows desktop, in CI, with screenshots |
 
 `Cue.Core` never touches a Windows API, so everything that thinks can be tested on any machine.
+
+## What keeps a hostile page or mail harmless
+
+- Text from the screen reaches Claude as marked data. Whatever Claude answers can only be one of the steps, and `Safety` judges each step right before it runs, in code.
+- Claude Code reads a file into the conversation when a message contains `@path`, and Cue's messages contain the screen. Two locks, each tested alone, stop that: a switch in `ClaudeEnvironment` and rules that deny reading (`docs/MEASUREMENTS.md`).
+- Claude Code runs without tools of its own except web search and page reading, without the owner's MCP servers, hooks, settings and `CLAUDE.md`.
+- A yes from the owner holds for exactly what was shown, on the same page, once.
+- A fact is only remembered when the owner asked for it or said most of its words.
 
 ## Rules for the code
 

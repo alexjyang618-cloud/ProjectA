@@ -58,6 +58,8 @@ internal sealed class Runner(Tools tools, IRunHost host)
         private int strikes;
         private string lastMiss = "";
         private readonly List<string> turnSteps = [];
+        /// <summary>The windows Claude was shown.</summary>
+        private readonly HashSet<long> visited = [];
 
         private bool staging, spoke, instantly;
         /// <summary>The last yes of the owner that has not been used up: what it was for, and the screen it was given on.</summary>
@@ -189,7 +191,8 @@ internal sealed class Runner(Tools tools, IRunHost host)
         {
             if (!changed || arrival is not { Step: Step.Click or Step.Key or Step.Point } was) return false;
             await SettleAsync(false).ConfigureAwait(false);
-            if (!Aim.Asks(was.Before, now)) return false;
+            // Back in a window Claude has seen before: its buttons are not a new question.
+            if ((now.Handle != was.Before.Handle && visited.Contains(now.Handle)) || !Aim.Asks(was.Before, now)) return false;
             run.Know("the last step brought up a window that waits for an answer: answer it when the REQUEST already says how, otherwise tell the owner in a say");
             planned = run.Screen = now;
             arrival = null;
@@ -223,6 +226,7 @@ internal sealed class Runner(Tools tools, IRunHost host)
             // The text of a page is long. The same read is sent once; the hands still get the read itself.
             var screen = planned.Text is not null && ReferenceEquals(planned, textGiven) ? planned with { Text = null } : planned;
             textGiven = planned;
+            visited.Add(planned.Handle);
             var facts = run.Facts;
             var input = new TurnInput
             {
@@ -511,6 +515,8 @@ internal sealed class Runner(Tools tools, IRunHost host)
             var result = await DoAsync(aimed, on).ConfigureAwait(false);
             host.Acting(run, false, owns);
             var effect = Effects.Of(aimed, target);
+            // In a text it takes away a letter. Anywhere else it may delete a file or a message, and bring up a question.
+            if (aimed is Step.Key { Keys: [.., "delete"] } && on.Controls.FirstOrDefault(c => c.Focused) is not { IsField: true }) effect = Effect.Large;
             if (effect != Effect.None) fresh = false;
             if (!result.Ok) { changed |= effect == Effect.Large; return Miss(result.Fact); }
 

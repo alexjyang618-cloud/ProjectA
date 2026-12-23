@@ -140,7 +140,7 @@ internal sealed class CueApp : IDisposable
     /// <summary>The line in the menu about something that does not work. The welcome window can repair Claude and speech.</summary>
     private void Fix()
     {
-        if (brain.Health.State is BrainState.NotInstalled or BrainState.SignedOut || !models.Installed) ShowWelcome(); else ShowSettings();
+        if (brain.Health.State is BrainState.NotInstalled or BrainState.SignedOut || !models.Installed || ears.Damaged) ShowWelcome(); else ShowSettings();
     }
 
     // ---- keys on and off ----

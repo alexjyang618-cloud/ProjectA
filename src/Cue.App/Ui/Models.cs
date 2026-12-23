@@ -102,6 +102,8 @@ public interface IWelcomeModel : IMicrophoneModel
 
     /// <summary>The talk key as a person says it, such as "right Ctrl".</summary>
     string TalkKeyName { get; }
+    /// <summary>The other talk keys, such as "The Copilot key and Ctrl+Windows work too.", or empty.</summary>
+    string MoreTalkKeys { get; }
     /// <summary>The first page of the last step is shown: from now on the real talk key works, with the real stage.</summary>
     void BeginTryOut();
     /// <summary>The final words of a request the owner spoke during the try-out.</summary>

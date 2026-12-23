@@ -20,6 +20,8 @@ internal sealed class MailApp : FakeWindow
         new("m6", "Design Digest", "digest@design.example", "Newsletter: the year in type", "Fonts of the year. Unsubscribe at the bottom.", "Yesterday"),
     ];
     public List<SentMail> Sent { get; } = [];
+    /// <summary>The message on screen that was not sent yet.</summary>
+    public SentMail? Draft => Writing ? new(to.Text, subject.Text, body.Text) : null;
     public List<MailMessage> Archived { get; } = [];
     public List<MailMessage> Deleted { get; } = [];
     public string? OpenId { get; set; }

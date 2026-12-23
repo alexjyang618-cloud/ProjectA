@@ -765,6 +765,7 @@ public static class UiChecks
         public void SetUpSpeech() { }
         public void CancelSpeech() { }
         public string TalkKeyName => "Right Ctrl";
+        public string MoreTalkKeys => "The Copilot key and Ctrl+Windows work too.";
         public void BeginTryOut() { }
         public void Finish(bool completed) => Finished = completed;
     }

@@ -14,11 +14,11 @@ namespace Cue.App.Voice;
 /// <remarks>Partial, Level, Finished and Changed come on worker threads.</remarks>
 public sealed class Ears : IEars, IDisposable
 {
-    private const string NotInstalled = "Speech recognition is not set up yet. Download it in Cue's settings.";
+    private const string NotInstalled = "Speech is not set up yet. Right-click the Cue icon by the clock to finish that, or type instead.";
     private const string Loading = "Speech recognition is starting. Try again in a few seconds.";
-    private const string Broken = "Speech recognition could not start. Download it again in Cue's settings.";
+    private const string Broken = "Speech recognition could not start. Right-click the Cue icon by the clock to set it up again.";
     private const string NoRuntime = "Speech recognition does not run on this PC: a part of Cue is missing. Install Cue again.";
-    private const string Crashed = "Speech recognition stopped Cue several times, so it is off. Remove it in Cue's settings and download it again.";
+    private const string Crashed = "Speech recognition stopped Cue several times, so it is off. Right-click the Cue icon by the clock to set it up again.";
 
     private sealed class Take(Listener listener)
     {
@@ -68,6 +68,8 @@ public sealed class Ears : IEars, IDisposable
 
     /// <summary>The recogniser is still loading, as it does for about two seconds at every start.</summary>
     public bool Starting => modelProblem == Loading;
+    /// <summary>The model is there but does not work: only a new download helps.</summary>
+    public bool Damaged => modelProblem is Broken or Crashed;
 
     /// <summary>True while a request is being recorded or its last words are being worked out.</summary>
     public bool Listening { get { lock (gate) return current is not null; } }

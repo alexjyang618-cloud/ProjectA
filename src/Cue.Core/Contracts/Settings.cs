@@ -8,9 +8,10 @@ public sealed record Settings
 {
     /// <summary>
     /// Talk keys, any of which works: "rightctrl", "ctrl+win", "copilot", "capslock", "f13" to "f24", or a combo such as "ctrl+alt+space".
+    /// Many new laptops have a Copilot key where right Ctrl was, so both are there from the start.
     /// Hold to talk and let go, or tap and just talk (it stops when you do).
     /// </summary>
-    public IReadOnlyList<string> TalkKeys { get; init; } = ["rightctrl", "ctrl+win"];
+    public IReadOnlyList<string> TalkKeys { get; init; } = ["rightctrl", "copilot", "ctrl+win"];
     /// <summary>Opens the box with a text cursor.</summary>
     public string TypeKey { get; init; } = "ctrl+alt+space";
     public string? Microphone { get; init; }

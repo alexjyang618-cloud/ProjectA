@@ -279,6 +279,6 @@ public sealed class WelcomeWindow : Window
         }
         Fill();
         refresh = Fill;
-        return Page("Your cue", "Cue sits next to the clock. The key works in every app.", how, tries, result);
+        return Page("Your cue", $"Cue sits next to the clock. The key works in every app. {model.MoreTalkKeys}".TrimEnd(), how, tries, result);
     }
 }

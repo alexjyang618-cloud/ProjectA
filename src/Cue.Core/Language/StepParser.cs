@@ -104,6 +104,8 @@ public static partial class StepParser
         var verb = word.ToLowerInvariant().TrimEnd(':');
         if (bare) verb = verb.TrimEnd('.', '!', ';', ',');
         if (VerbAliases.TryGetValue(verb, out var alias)) verb = alias;
+        // The quick model leaves out "system" now and then. As the whole line these words mean nothing else.
+        if (bare && verb is "darkmode" or "lightmode" or "emptybin" or "showdesktop" or "screenshot") return new Step.System(verb);
         if (!Verbs.Contains(verb)) return null;
         // "Open the file and click Save." is a sentence about steps, not a step.
         if (char.IsUpper(word[0]) && !char.IsUpper(word[^1]) && !bare && verb is not ("say" or "ask") && Sentence().IsMatch(rest)) return null;

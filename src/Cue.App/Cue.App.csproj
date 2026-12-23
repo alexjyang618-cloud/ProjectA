@@ -12,6 +12,8 @@
     <AssemblyName>Cue</AssemblyName>
     <StartupObject>Cue.App.Program</StartupObject>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- With it, a busy loop stood still for 1.5 s the first time it ran hot (measured). -->
+    <TieredPGO>false</TieredPGO>
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
   </PropertyGroup>
   <ItemGroup>

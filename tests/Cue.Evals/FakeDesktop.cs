@@ -189,6 +189,7 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
                     if (At(c.N) is not { } item) return Done(StepResult.Miss("that control is gone"));
                     if (item.Field is not null || item.Role == "password") f.Focus = item.Key;
                     item.Click?.Invoke();
+                    if (c.Kind == ClickKind.Double) item.Click?.Invoke();
                     return Done(StepResult.Did($"clicked {item.Label}"));
                 case Step.Type { N: { } n } t:
                     if (At(n) is not { } into) return Done(StepResult.Miss("that field is gone"));
