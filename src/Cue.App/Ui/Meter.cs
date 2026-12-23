@@ -48,7 +48,8 @@ internal sealed class Meter : Grid
         Loaded += (_, _) =>
         {
             if (Window.GetWindow(this) is { } w && w != home) { home = w; w.StateChanged += OnState; w.Deactivated += OnAway; w.Activated += OnBack; }
-            Start();
+            // Built anew for other colours while the owner is somewhere else: then the microphone stays shut until they come back.
+            if (Here) Start();
         };
         Unloaded += (_, _) =>
         {
@@ -59,8 +60,10 @@ internal sealed class Meter : Grid
     }
 
     private Window? home;
+    private int turn;
+    private bool Here => home is null or { IsActive: true, WindowState: not WindowState.Minimized };
     /// <summary>A minimized window does not listen.</summary>
-    private void OnState(object? sender, EventArgs e) { if (home?.WindowState == WindowState.Minimized) Stop(); else if (!on) Start(); }
+    private void OnState(object? sender, EventArgs e) { if (home?.WindowState == WindowState.Minimized) Stop(); else if (!on && Here) Start(); }
 
     /// <summary>The microphone is let go while the owner is somewhere else. Back from Windows' settings, it is tried again.</summary>
     private void OnAway(object? sender, EventArgs e)
@@ -84,11 +87,15 @@ internal sealed class Meter : Grid
             CompositionTarget.Rendering += OnFrame;
         }
         holder = this;
+        var mine = ++turn;
         Parts.Run(async () =>
         {
             var problem = await model.StartMeterAsync(which());
             if (!on) { LetGo(); return; }     // the page went away while the microphone was opening
+            if (mine != turn) return;         // another microphone was picked meanwhile: what became of this one says nothing about that
+            var said = words.Text;
             words.Text = problem ?? (Heard ? "Cue hears you." : Quiet);
+            if (words.Text != said) Parts.Announce(words);
             words.Foreground = problem is null ? Theme.Now.Soft : Theme.Now.Trouble;
             orb.Trouble = problem is not null;
             Problem?.Invoke(problem);
@@ -127,6 +134,7 @@ internal sealed class Meter : Grid
         if (loud < 0.25) return;
         Heard = true;
         words.Text = "Cue hears you.";
+        Parts.Announce(words);
         FirstHeard?.Invoke();
     }
 }

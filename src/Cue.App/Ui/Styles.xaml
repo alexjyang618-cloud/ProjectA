@@ -76,6 +76,7 @@
               <Setter TargetName="Rim" Property="BorderBrush" Value="{DynamicResource Cue.Accent}" />
               <Setter TargetName="Rim" Property="BorderThickness" Value="2" />
               <Setter TargetName="Rim" Property="Opacity" Value="1" />
+              <Setter TargetName="Hot" Property="Visibility" Value="Hidden" />
             </MultiDataTrigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter TargetName="All" Property="Opacity" Value="0.45" />
@@ -148,6 +149,8 @@
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="Hot" Property="Visibility" Value="Visible" />
+              <Setter TargetName="Slot" Property="BorderBrush" Value="{DynamicResource Cue.Soft}" />
+              <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource Cue.Soft}" />
             </Trigger>
             <Trigger Property="IsChecked" Value="True">
               <Setter TargetName="Slot" Property="Background" Value="{DynamicResource Cue.Accent}" />

@@ -174,6 +174,13 @@ internal static class Parts
             Fit();
             Safely(() => changed(c));
         };
+        // After a choice the box still has the focus, and the wheel would go on choosing while the owner scrolls the page.
+        box.PreviewMouseWheel += (_, e) =>
+        {
+            if (box.IsDropDownOpen) return;
+            e.Handled = true;
+            room.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = UIElement.MouseWheelEvent, Source = room });
+        };
         Run(async () => Fill([first, .. await load()]));
         return room;
     }
@@ -197,11 +204,12 @@ internal static class Parts
     {
         var b = Button(text, () => { }, "Cue.Quiet");
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
-        timer.Tick += (_, _) => { timer.Stop(); b.Content = text; b.ClearValue(System.Windows.Controls.Control.ForegroundProperty); };
+        void Forget() { timer.Stop(); b.Content = text; b.ClearValue(System.Windows.Controls.Control.ForegroundProperty); }
+        timer.Tick += (_, _) => Forget();
         b.Click += (_, _) =>
         {
             if (!timer.IsEnabled) { b.Content = ask; b.Foreground = Now.Trouble; timer.Start(); return; }
-            timer.Stop();
+            Forget();           // when it does not work, the button stays, and asks again
             Safely(click);
         };
         b.Unloaded += (_, _) => timer.Stop();

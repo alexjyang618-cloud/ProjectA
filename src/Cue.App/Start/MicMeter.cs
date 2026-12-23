@@ -16,13 +16,11 @@ internal sealed class MicMeter : IDisposable
     /// <summary>Null once sound comes in, else why there is none.</summary>
     public Task<string?> StartAsync(string? device) => Task.Run(async () =>
     {
-        Stop();
         var made = new Mic(() => device);
-        lock (gate) mic = made;
         var first = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         double loudest = 0;
         var last = Stopwatch.GetTimestamp();
-        made.Start(sound =>
+        Swap(made, sound =>
         {
             loudest = Math.Max(loudest, Sound.Meter(Sound.Rms(sound)));
             first.TrySetResult(null);
@@ -36,10 +34,17 @@ internal sealed class MicMeter : IDisposable
         catch (TimeoutException) { return made.Problem ?? "No sound comes from this microphone."; }
     });
 
-    public void Stop()
+    public void Stop() => Swap(null, null, null);
+
+    /// <summary>In one go: of two starts at the same moment, one must stop the other, or a microphone would stay open that nobody knows of.</summary>
+    private void Swap(Mic? next, Action<ReadOnlySpan<float>>? hear, Action<string>? failed)
     {
         Mic? old;
-        lock (gate) { old = mic; mic = null; }
+        lock (gate)
+        {
+            (old, mic) = (mic, next);
+            next?.Start(hear!, failed!);        // returns at once; the sound comes on a thread of its own
+        }
         if (old is null) return;
         old.Stop();
         // Waits for its thread, which may hang in a driver.

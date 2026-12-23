@@ -25,7 +25,7 @@ internal sealed class WeekChart : Grid
         var most = Math.Max(week.Max(d => d.Dollars), 0.0001);
         var busiest = week.FindLastIndex(d => d.Dollars == most);
         var now = Theme.Now;
-        var past = now.HighContrast ? now.Accent : Palette.Solid(Parts.Blend(now.Ground.Color, now.Accent.Color, 0.42));
+        var past = now.HighContrast ? now.Accent : Palette.Solid(Parts.Blend(now.Ground.Color, now.Accent.Color, now.Dark ? 0.55 : 0.66));
         for (var i = 0; i < 7; i++)
         {
             ColumnDefinitions.Add(new());
@@ -35,7 +35,7 @@ internal sealed class WeekChart : Grid
             var column = new Grid { Background = Brushes.Transparent, RowDefinitions = { new(), new() { Height = GridLength.Auto }, new() { Height = GridLength.Auto } } };
             var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
             if (d.Dollars > 0 && (isToday || i == busiest))
-                stack.Children.Add(new TextBlock { Text = Money(d.Dollars), FontFamily = Theme.Text, FontWeight = isToday ? FontWeights.SemiBold : FontWeights.Normal, FontSize = 12.5, Foreground = isToday ? now.Ink : now.Soft, HorizontalAlignment = HorizontalAlignment.Center, Margin = new(0, 0, 0, 5) });
+                stack.Children.Add(new TextBlock { Text = Money(d.Dollars), FontFamily = Theme.Text, FontWeight = isToday ? FontWeights.SemiBold : FontWeights.Normal, FontSize = 12.5, Foreground = isToday ? now.Ink : now.Soft, HorizontalAlignment = HorizontalAlignment.Center, Margin = new(-20, 0, -20, 5) });
             var bar = new Border { Width = Thick, Height = height, CornerRadius = new(4, 4, 0, 0), Background = isToday ? now.Accent : past, HorizontalAlignment = HorizontalAlignment.Center };
             stack.Children.Add(bar);
             column.Children.Add(stack);

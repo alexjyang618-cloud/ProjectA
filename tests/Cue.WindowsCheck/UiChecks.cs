@@ -1402,6 +1402,34 @@ public static class UiChecks
             if (!Theme.Now.Dark || settings.Background != Palette.Night.Ground) wrong.Add("the settings stayed light");
             if (model.Starts != started + 1 || !model.Metering) wrong.Add($"the microphone was started {model.Starts - started} times and is {(model.Metering ? "on" : "off")} after the change");
 
+            // The owner is in Windows' settings when it changes: Cue takes the colours, and leaves the microphone alone.
+            var elsewhere = new Window { Width = 300, Height = 200, Title = "Somewhere else", ShowActivated = true };
+            elsewhere.Show();
+            elsewhere.Activate();
+            await Task.Delay(300);
+            if (model.Metering) wrong.Add("the microphone stays on while the owner is somewhere else");
+            started = model.Starts;
+            await Turn(false);
+            if (model.Metering || model.Starts != started) wrong.Add("a change of colours in the background opened the microphone");
+            elsewhere.Close();
+            settings.Activate();
+            await Task.Delay(300);
+            if (!model.Metering) wrong.Add("back in the settings, the microphone does not listen");
+            await Turn(true);
+
+            // A microphone that is slow to say that nothing comes, and the owner picks another one meanwhile.
+            model.Slow = new();
+            var pick = Inside<ComboBox>(settings).First();
+            pick.SelectedIndex = 1;
+            await Task.Delay(100);
+            var late = model.Slow;
+            model.Slow = null;
+            pick.SelectedIndex = 2;
+            await Task.Delay(100);
+            late.SetResult("No sound comes from this microphone.");
+            await Task.Delay(150);
+            if (Inside<Orb>(settings).Any(o => o.Trouble) || Inside<TextBlock>(settings).Any(t => t.Text.StartsWith("No sound", StringComparison.Ordinal))) wrong.Add("the trouble of the last microphone is shown at the new one");
+
             settings.Go(5);
             await Task.Delay(200);
             if (model.Metering) wrong.Add("the microphone is still on, on another page");
@@ -1700,11 +1728,14 @@ public static class UiChecks
         /// <summary>How often the microphone was opened.</summary>
         public int Starts { get; private set; }
         public event Action<double>? Level;
+        /// <summary>A microphone that takes its time.</summary>
+        public TaskCompletionSource<string?>? Slow { get; set; }
         public Task<IReadOnlyList<Choice>> MicrophonesAsync() => Task.FromResult<IReadOnlyList<Choice>>([new("a", "Microphone Array (Intel Smart Sound Technology)"), new("b", "Headset (WH-1000XM5)")]);
         public Task<string?> StartMeterAsync(string? microphone)
         {
             Metering = true;
             Starts++;
+            if (Slow is { } wait) return wait.Task;
             timer ??= new(_ => Level?.Invoke(Trouble is null ? 0.15 + 0.6 * Math.Abs(Math.Sin(Environment.TickCount64 / 140.0)) : 0), null, 0, 33);
             return Task.FromResult(Trouble);
         }

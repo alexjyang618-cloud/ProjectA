@@ -105,6 +105,7 @@ internal static class Theme
 {
     private const string Personalize = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     private static Palette? windows;
+    private static bool contrast = SystemParameters.HighContrast;
     private static bool dark = Reads("AppsUseLightTheme", 1) == 0;
 
     /// <summary>The colours to use now: light or dark as Windows is set for apps, or those of high contrast. Windows rebuild when <see cref="Changed"/> comes.</summary>
@@ -125,6 +126,10 @@ internal static class Theme
         SystemParameters.StaticPropertyChanged += (_, e) =>
         {
             if (e.PropertyName != nameof(SystemParameters.HighContrast)) return;
+            // It is also said when nothing about it changed, with any other change of Windows' look.
+            var was = contrast;
+            contrast = SystemParameters.HighContrast;
+            if (!was && !contrast) return;
             windows = null;
             Tell();
         };

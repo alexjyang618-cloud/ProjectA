@@ -114,7 +114,7 @@ public sealed class WelcomeWindow : Window
         {
             var at = i;
             var done = pages[i].Done();
-            var mark = Parts.Mark(done ? true : null);
+            var mark = Parts.Mark(done ? true : null, i != page ? null : Theme.Now.HighContrast ? Theme.Now.OnTint : Theme.Now.Soft);
             mark.Margin = new(0, 1, 11, 0);
             var ink = i == page ? Theme.Now.OnTint : Theme.Now.Ink;
             var name = new TextBlock { Text = pages[i].Name, FontFamily = Theme.Text, FontSize = 14, FontWeight = i == page ? FontWeights.SemiBold : FontWeights.Normal, Foreground = ink, VerticalAlignment = VerticalAlignment.Center };
@@ -211,7 +211,7 @@ public sealed class WelcomeWindow : Window
     {
         var line = new TextBox
         {
-            Text = text, IsReadOnly = true, FontFamily = Theme.Mono, FontSize = 13, TextWrapping = TextWrapping.Wrap, Style = Theme.Style("Cue.Bare"), VerticalAlignment = VerticalAlignment.Center,
+            Text = text, IsReadOnly = true, IsTabStop = false, FontFamily = Theme.Mono, FontSize = 13, TextWrapping = TextWrapping.Wrap, Style = Theme.Style("Cue.Bare"), VerticalAlignment = VerticalAlignment.Center,
         };
         AutomationProperties.SetName(line, "Install command");
         Button copy = null!;
@@ -255,13 +255,14 @@ public sealed class WelcomeWindow : Window
         void Fill()
         {
             var s = model.Speech;
-            var going = shown is { Busy: true } && s.Busy;
+            var (going, before) = (shown is { Busy: true } && s.Busy, shown?.Doing);
             if (s == shown) return;
             shown = s;
             if (s.Busy)
             {
                 orb.Ring = s.Fraction;
                 frames.Wake();
+                if (!going || s.Doing != before) Parts.Announce(words);     // not at every per cent
                 words.Text = (s.Doing.Length > 0 ? s.Doing : "Setting up speech") + (s.Fraction is { } f ? $", {(f * 100).ToString("0", CultureInfo.InvariantCulture)}%" : "");
             }
             if (going) return;          // only the ring and the number moved; the Stop button stays the one that is being pressed

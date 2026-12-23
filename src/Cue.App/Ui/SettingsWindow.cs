@@ -175,6 +175,7 @@ public sealed class SettingsWindow : Window
             mark.Child = down ? new Ellipse { Width = 16, Height = 16, Fill = Theme.Now.Ink } : Parts.Mark(true);
             testWords.Text = down ? "Cue sees the key." : "That key works.";
             testWords.Foreground = Theme.Now.Ink;
+            Parts.Announce(testWords);
         });
         test.Loaded += (_, _) => model.TalkKey += OnKey;
         test.Unloaded += (_, _) => model.TalkKey -= OnKey;
@@ -207,8 +208,8 @@ public sealed class SettingsWindow : Window
         row.Children.Clear();
         var ask = Parts.Body("Press the new key, or keys, now. Esc keeps things as they are.", false);
         ask.Margin = new(0, 7, 16, talk ? 8 : 4);
-        AutomationProperties.SetLiveSetting(ask, AutomationLiveSetting.Assertive);
         row.Children.Add(ask);
+        Parts.Announce(ask);
         var stop = Parts.Button("Cancel", () => { StopRecording(); done(); });
         stop.Margin = new(0, 0, 0, talk ? 8 : 0);         // as high as the keys that stood here, so nothing below moves
         stop.Focusable = false;
@@ -217,7 +218,7 @@ public sealed class SettingsWindow : Window
         whenStopped = done;
         // The hook calls in the middle of a key press: give Windows its answer first, then do the work.
         void Later(Action a) => Dispatcher.BeginInvoke(() => Parts.Safely(a));
-        void Trouble(string text) { hint.Text = text; hint.Foreground = Theme.Now.Trouble; hint.Visibility = Visibility.Visible; }
+        void Trouble(string text) { hint.Text = text; hint.Foreground = Theme.Now.Trouble; hint.Visibility = Visibility.Visible; Parts.Announce(hint); }
         recorder = new(talk, key => Later(() =>
         {
             if (talk && key == Now.TypeKey || !talk && Now.TalkKeys.Contains(key))
@@ -269,12 +270,14 @@ public sealed class SettingsWindow : Window
     private StackPanel Permission()
     {
         var ask = Parts.Note("");
+        CheckBox first = null!;
+        first = Switch(Now.AskFirst, on => { Change(s => s with { AskFirst = on }); Ask(); AutomationProperties.SetHelpText(first, ask.Text); });
         void Ask() => ask.Text = Now.AskFirst
             ? "Before it sends, pays, deletes, installs or runs a command that changes something, Cue shows exactly what it is about to do and waits for your yes."
             : "Cue goes ahead without asking, also when it sends, pays or deletes. Password fields stay off limits.";
         Ask();
         return Page("Permission", "What Cue may do without you.",
-            Parts.Row("Ask first", ask, Switch(Now.AskFirst, on => { Change(s => s with { AskFirst = on }); Ask(); })),
+            Parts.Row("Ask first", ask, first),
             Parts.Row("Pictures of the screen", Parts.Note("Cue reads names and text. When that is not enough, such as in a photo or a map, it may send Claude one picture of the window. A picture uses more of your plan."), Switch(Now.Pictures, on => Change(s => s with { Pictures = on }))),
             Parts.Row("Search the web", Parts.Note("For questions about today. A search takes about 6 seconds. Weather works without it."), Switch(Now.WebSearch, on => Change(s => s with { WebSearch = on }))));
     }
@@ -332,11 +335,12 @@ public sealed class SettingsWindow : Window
         var trouble = Parts.Note("");
         trouble.Foreground = Theme.Now.Trouble;
         trouble.Visibility = Visibility.Collapsed;
-        void Tell(string? problem) { trouble.Text = problem ?? ""; trouble.Visibility = problem is null ? Visibility.Collapsed : Visibility.Visible; }
+        void Tell(string? problem) { trouble.Text = problem ?? ""; trouble.Visibility = problem is null ? Visibility.Collapsed : Visibility.Visible; if (problem is not null) Parts.Announce(trouble); }
         IReadOnlyList<SceneRow>? listed = null;
         void Load() => Parts.Run(async () =>
         {
             var scenes = await model.ScenesAsync();
+            if (refresh != Load) return;            // the page is gone, or was built anew: the box for a new name belongs to that one
             if (rename is { Going: true } || Same(scenes, ref listed)) return;
             list.Children.Clear();
             if (scenes.Count == 0)
@@ -380,13 +384,13 @@ public sealed class SettingsWindow : Window
                     Parts.Run(async () => { if (save && to.Length > 0 && to != scene.Name) Tell(await model.RenameSceneAsync(scene.Name, to)); Load(); });
                 }
                 box.KeyDown += (_, e) => { if (e.Key is Key.Enter or Key.Escape) { e.Handled = true; End(e.Key == Key.Enter); } };
-                box.LostKeyboardFocus += (_, _) => End(true);
+                box.LostKeyboardFocus += (_, e) => { if (e.NewFocus is not (System.Windows.Controls.ContextMenu or MenuItem)) End(true); };      // its own menu, to paste
                 if (all) box.SelectAll(); else box.CaretIndex = cursor;
                 if (box.IsLoaded || all) box.Focus(); else box.Loaded += (_, _) => { if (now.Going) box.Focus(); };
             }
         }
-        Load();
         refresh = Load;
+        Load();
         return Page("Scenes", "A scene is a set of apps, files and pages, each in its place. Cue also remembers where you stopped.", trouble, list);
     }
 
