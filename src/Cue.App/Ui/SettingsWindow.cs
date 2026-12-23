@@ -250,7 +250,7 @@ public sealed class SettingsWindow : Window
         var hear = Parts.Button("Hear it", Hear);
         return Page("Voice", "Short answers are spoken. Longer ones stay on the screen for you to read.",
             Parts.Tall("Speak answers", null, Parts.Segments("Speak answers", [new("always", "Always"), new("tapped", "After a tap"), new("never", "Never")], Now.Speak, v => Change(s => s with { Speak = v })),
-                Parts.Note("After a tap: only when you tapped the talk key and did not hold it, so your hands may be busy.")),
+                Parts.Note("After a tap: only when you tapped the talk key instead of holding it.")),
             Parts.Tall("Voice", null, voice),
             Parts.Tall("Speed", null, speed, hear),
             Parts.Row("Sounds", Parts.Note("Three quiet cues: listening, done, and a question for you."), Parts.Switch(Now.Sounds, on => { Change(s => s with { Sounds = on }); if (on) Ui.Sounds.Play("done"); })));
@@ -268,7 +268,7 @@ public sealed class SettingsWindow : Window
         return Page("Permission", "What Cue may do without you.",
             Parts.Row("Ask first", ask, Parts.Switch(Now.AskFirst, on => { Change(s => s with { AskFirst = on }); Ask(); })),
             Parts.Row("Pictures of the screen", Parts.Note("Cue reads names and text. When that is not enough, such as in a photo or a map, it may send Claude one picture of the window. A picture uses more of your plan."), Parts.Switch(Now.Pictures, on => Change(s => s with { Pictures = on }))),
-            Parts.Row("Search the web", Parts.Note("For questions about today. An answer with a search takes 6 to 8 seconds. Weather does not need this."), Parts.Switch(Now.WebSearch, on => Change(s => s with { WebSearch = on }))));
+            Parts.Row("Search the web", Parts.Note("For questions about today. A search takes 6 to 8 seconds. Weather works without it."), Parts.Switch(Now.WebSearch, on => Change(s => s with { WebSearch = on }))));
     }
 
     // ---- Power ----

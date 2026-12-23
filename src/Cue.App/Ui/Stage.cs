@@ -52,6 +52,8 @@ public sealed class Stage : IStage, IAsker, IDisposable
     private bool near, nearNote;
     private bool kept;                      // it should have gone, but the pointer is on it
     private long dismissedAt;
+    private UiNative.POINT pointer;
+    private long movedAt, enteredAt, notedAt;   // when the pointer moved last, and since when the act and the toast are there
     private int listens;                    // since Cue started: the first few times it says how the key works
 
     private bool frames;
@@ -124,6 +126,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
 
     /// <summary>For the checks: no frames are drawn and no timer runs.</summary>
     internal bool Asleep => !frames && !clock.IsEnabled;
+    /// <summary>For the checks.</summary>
     internal StageView View => window.View;
     internal nint Handle => window.Handle;
     internal bool Asking => question is not null;
@@ -193,7 +196,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         if (!same || total <= 0) (left, total) = Time(show) is > 0 and var t ? (t, t) : (0, 0);
         view.Share = show.Progress ?? 1;
         if (same) { view.Act!.Update(show); view.Light(StageActs.Light(show)); }
-        else view.Enter(StageActs.For(show, view, hands, listens <= 3 ? FirstTimes : ""), StageActs.Light(show));
+        else { enteredAt = changedAt; view.Enter(StageActs.For(show, view, hands, listens <= 3 ? FirstTimes : ""), StageActs.Light(show)); }
         Reveal(was is Mode.Hidden && !view.NoteUp);
         if (was != show.Mode && settings().Sounds)
         {
@@ -211,7 +214,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         window.Appear(!fresh && window.IsVisible && window.Where is { } here ? here : Area.OfFront());
         window.View.Opacity = 1;
         Visible = window.View.Up;
-        if (!clock.IsEnabled) { lastTick = Stopwatch.GetTimestamp(); clock.Start(); }
+        if (!clock.IsEnabled) { lastTick = Stopwatch.GetTimestamp(); UiNative.GetCursorPos(out pointer); clock.Start(); }
         Wake();
     }
 
@@ -246,10 +249,14 @@ public sealed class Stage : IStage, IAsker, IDisposable
         var view = window.View;
 
         var (onPanel, onNote) = window.Pointer();
-        onPanel &= view.Act is { Live: true };
+        if (UiNative.GetCursorPos(out var p) && Math.Abs(p.X - pointer.X) + Math.Abs(p.Y - pointer.Y) > 2) { pointer = p; movedAt = now; }
+        // A pointer that only happens to rest where an answer comes up is not reading it: the answer must leave in time, and a
+        // click there is still meant for the app below. The same for one that nobody has touched for a minute.
+        bool Meant(long since) => movedAt > since && Stopwatch.GetElapsedTime(movedAt, now).TotalSeconds < 60;
+        onPanel &= view.Act is { Live: true } && Meant(enteredAt);
         if (onPanel != near) { near = onPanel; view.Act?.Near(near); }
         // While Cue acts, its own clicks may land where a toast is: they belong to the app below.
-        nearNote = onNote && shown.Mode is not Mode.Acting;
+        nearNote = onNote && shown.Mode is not Mode.Acting && Meant(notedAt);
         if (typing is null) window.Through = !(near || nearNote);
 
         if (question is { } q)
@@ -292,6 +299,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         noteLeft = toasts.Count > 0 ? 3.5 : Math.Clamp(4 + (t.Title.Length + t.Text.Length) / 14.0, 6, 15);
         window.View.Calm = Calm;
         window.View.Say(t.Title, t.Text, () => Try("toast", NextToast));
+        notedAt = Stopwatch.GetTimestamp();
         if (settings().Sounds) Sounds.Play("ask");
         Reveal(false);
     }
@@ -339,6 +347,8 @@ public sealed class Stage : IStage, IAsker, IDisposable
         if (q.Answer.IsCompleted) return;
         if (typing is not null) CloseBox(true);
         question = q;
+        kept = false;
+        enteredAt = Stopwatch.GetTimestamp();
         var view = window.View;
         view.Calm = Calm;
         view.Share = 1;
@@ -401,6 +411,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         before = Below();
         hadFocus = false;
         typing = act;
+        kept = false;
         (left, total) = (0, 0);
         window.View.Share = 1;
         window.View.Enter(act, Lamps.Waiting);

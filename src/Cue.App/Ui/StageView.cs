@@ -13,7 +13,8 @@ namespace Cue.App.Ui;
 /// </summary>
 internal sealed class StageView : Canvas
 {
-    public const double Narrow = 560, Wide = 720, Gap = 20;
+    // A whole number of lamps between the margins: the first and the last one stand right at the edges of the text.
+    public const double Narrow = 556, Wide = 724, Gap = 20;
     private const double Side = 24, Head = 19, Lip = 36, Rise = 10;
 
     private readonly Canvas stage = new() { Opacity = 0 };

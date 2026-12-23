@@ -322,6 +322,8 @@ internal sealed class ConfirmAct : Act
         LastChildFill = true;
         Down(Heard(show.Heard));
         var question = Line(what.Length > 0 ? what : "Go ahead?", what.Length > 160 ? 17 : 20);
+        // Whoever hears the question instead of seeing it needs the exact thing too, and the keys.
+        if (detail.Length > 0) AutomationProperties.SetName(question, $"{question.Text} {(detail.Length > 600 ? detail[..600] + "..." : detail)} Enter means yes, Escape means no.");
         Loaded += (_, _) => Announce(question);
         Down(new Even { Child = question });
 
@@ -391,7 +393,7 @@ internal sealed class ConfirmAct : Act
         more.Margin = new(0, 6, 0, 0);
         more.Visibility = Visibility.Collapsed;
         scroll.ScrollChanged += (_, _) => more.Visibility = scroll.ScrollableHeight > 2 ? Visibility.Visible : Visibility.Collapsed;
-        scroll.MaxHeight = 240;
+        scroll.MaxHeight = 360;         // less where the screen is lower
         SetDock(more, Dock.Bottom);
         return new DockPanel { Margin = new(0, 12, 0, 0), Children = { more, box } };
     }
@@ -507,7 +509,7 @@ internal sealed class ErrorAct : Act
         line = show.Line;
         Down(Heard(show.Heard));
         var tools = new StackPanel { Children = { Sign(Signs.Close, "Close", close) }, VerticalAlignment = VerticalAlignment.Top, Margin = new(8, -4, -8, 0) };
-        var text = Line(line.Length > 0 ? line : "Something went wrong. Please try again.", line.Length > 120 ? 17 : 20);
+        var text = Line(line.Length > 0 ? line : "That did not work. Try again.", line.Length > 120 ? 17 : 20);
         Loaded += (_, _) => Announce(text);
         var row = new DockPanel();
         SetDock(tools, Dock.Right);

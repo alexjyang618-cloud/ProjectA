@@ -511,8 +511,9 @@ public static class UiChecks
 
         stage.Render(new() { Mode = Mode.Answer, Line = "Eight." });           // this one leaves after 4 seconds
         await Task.Delay(600);
+        if (!Through()) wrong.Add("a pointer that only rested there catches clicks meant for the app below");
         (x, y) = Middle();
-        Point(x, y);
+        Point(x + 10, y);
         await Task.Delay(200);
         if (Through()) wrong.Add("the pointer goes through the card it is on");
         await Task.Delay(5500);
@@ -524,6 +525,7 @@ public static class UiChecks
         // The conductor has a time of its own for an answer, and says Hidden when it is over.
         async Task Rest()
         {
+            Point(5, 5);
             stage.Render(new() { Mode = Mode.Answer, Line = "Eight." });
             await Task.Delay(500);
             (x, y) = Middle();
@@ -541,6 +543,14 @@ public static class UiChecks
         Point(5, 5);
         await Task.Delay(5000);
         if (stage.Visible) wrong.Add("the kept answer did not leave after the pointer did");
+        // A pointer that lay there before the answer came does not hold it.
+        Point(x, y);
+        await Task.Delay(150);
+        stage.Render(new() { Mode = Mode.Answer, Line = "Eight." });
+        await Task.Delay(600);
+        stage.Render(new());
+        await Task.Delay(400);
+        if (stage.Visible) wrong.Add("a pointer that only rested there kept the answer");
         await Task.Delay(300);
         if (!stage.Asleep) wrong.Add("frames or timers go on while the stage is dark");
         other.Close();
@@ -829,6 +839,16 @@ public static class UiChecks
         if (Stage.Time(new() { Mode = Mode.Answer, Line = "Done." }) is not (>= 3 and <= 5)) wrong.Add("a one-word answer stays too long or too short");
         if (Stage.Time(new() { Mode = Mode.Answer, Line = "x", Card = Essay }) is not (>= 30 and <= 75)) wrong.Add("a long card leaves too soon or never");
         if (Stage.Time(new() { Mode = Mode.Acting, Line = "x" }) != 0) wrong.Add("acting leaves by itself");
+        if (KeyWords.Either(["rightctrl", "copilot", "ctrl+win"]) != "Right Ctrl or the Copilot key" || KeyWords.Either(["f13"]) != "F13") wrong.Add("the talk keys are not said right");
+        // Two lines, and neither is a single word that was left over.
+        const string two = "Chrome is using most of the processor right now, mainly one tab with a call.";
+        var even = new Even { Child = new TextBlock { Text = two, FontSize = 20, LineHeight = 26, FontFamily = Theme.Display, TextWrapping = TextWrapping.Wrap } };
+        double Tall(double width) { even.Measure(new(width, double.PositiveInfinity)); return even.DesiredSize.Height; }
+        var flat = Tall(5000);
+        even.Measure(new(5000, double.PositiveInfinity));
+        var whole = even.DesiredSize.Width;
+        var lines = Tall(whole * 0.92) / flat;
+        if (lines is < 1.9 or > 2.1 || even.DesiredSize.Width > whole * 0.7) wrong.Add($"lines are not even: {lines:0.0} lines, {even.DesiredSize.Width / whole:0.00} of the text wide");
         if (ConfirmAct.Visible("a\u202Eb\u200Bc\u00A0d\r\ne") != "a[U+202E]b[U+200B]c\u00A0d\ne") wrong.Add("hidden characters are not shown");
         if (ConfirmAct.Visible("\U0001F468\u200D\U0001F469 ok") != "\U0001F468\u200D\U0001F469 ok") wrong.Add("an emoji was taken apart");
         var clip = ClipboardText.ForClipboard("<b>\u00E9</b>");

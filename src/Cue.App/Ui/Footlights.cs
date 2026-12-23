@@ -47,7 +47,7 @@ internal sealed class Footlights : FrameworkElement
     public double Level { get; set; }
     public double Share { get; set; } = 1;
     /// <summary>Width that is in use, around the middle; lamps further out stay hidden.</summary>
-    public double Span { get; set; } = double.PositiveInfinity;
+    public double Span { get; set { if (value == field) return; field = value; InvalidateVisual(); } } = double.PositiveInfinity;
     /// <summary>How high the light reaches at full brightness.</summary>
     private const double Reach = 66;
     /// <summary>How bright a steady row is; a title card turns it up.</summary>

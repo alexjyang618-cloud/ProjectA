@@ -346,9 +346,9 @@ internal sealed class Meter : StackPanel
     private void OnFrame(object? sender, EventArgs e)
     {
         var at = ((RenderingEventArgs)e).RenderingTime;
+        if ((at - last).TotalSeconds is >= 0 and < 0.03) return;     // 30 times a second is enough for light
         var dt = Math.Clamp((at - last).TotalSeconds, 0, 0.05);
         last = at;
-        if (dt <= 0) return;
         lamps.Level = Volatile.Read(ref level);
         lamps.Step(dt);
         // A voice, not a click: loud enough for a quarter of a second in all.

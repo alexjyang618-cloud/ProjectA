@@ -80,6 +80,7 @@ internal sealed class CueApp : IDisposable
         stage.Left += () => { if (conductor.Busy) conductor.Cancel(); };
         conductor.TypeBoxWanted += stage.ToggleTypeBox;
         mouth.Level += stage.Level;
+        keys.Escape += stage.Dismiss;
 
         tray = new Tray(ui);
         tray.Talk += conductor.Talk;
@@ -99,7 +100,7 @@ internal sealed class CueApp : IDisposable
         brain.Warm(Tier.Quick);
         if (home.Now.StartWithWindows) _ = Task.Run(Autostart.Refresh);
         if (!home.Now.Onboarded) ShowWelcome();
-        else if (!quiet) stage.Toast("Cue is ready", $"Hold {KeyWords.Say(home.Now.TalkKeys.FirstOrDefault() ?? "")} and speak.");
+        else if (!quiet) stage.Toast("Cue is ready", $"Hold {KeyWords.Either(home.Now.TalkKeys)} and speak.");
         // A download that was cut off goes on by itself once the owner has asked for it.
         if (home.Now.Onboarded && !models.Installed) _ = models.InstallAsync(ModelKind.Hearing);
         Log.Info("start", "all parts are up");
