@@ -402,7 +402,7 @@ public static class ScreenInputChecks
             var notes = new List<string>();
             var ok = true;
             // Windows itself calls a window hung after five seconds. Before that Cue has to find out alone, and gives an app
-            // that is only busy half a second to answer. From then on it knows at once.
+            // that is only busy half a second to answer. From then on it does not wait for it at all; the rest is the list of windows.
             for (int i = 0; i < 2; i++)
             {
                 var clock = Stopwatch.StartNew();
@@ -417,7 +417,7 @@ public static class ScreenInputChecks
                 clock.Restart();
                 await Eyes.SeeAsync(false, default);
                 var see = clock.ElapsedMilliseconds;
-                var good = state.Handle == hwnd && state is { Partial: true, Blocked: false } && see < 2700 && key < 1000 && settle < 2700 && (i == 0 ? look < 800 : look < 200 && !pressed.Ok);
+                var good = state.Handle == hwnd && state is { Partial: true, Blocked: false } && see < 2700 && key < 1000 && settle < 2700 && (i == 0 ? look < 800 : look < 450 && !pressed.Ok);
                 ok &= good;
                 notes.Add($"{(good ? "" : "WRONG ")}after {(i == 0 ? "a moment" : "7 s")}: front {(state.Handle == hwnd ? "is it" : $"is {state.App}")}, read {look} ms, key {key} ms ({pressed.Fact}), settle {settle} ms, picture {see} ms");
                 if (i == 0) await Task.Delay(6500);

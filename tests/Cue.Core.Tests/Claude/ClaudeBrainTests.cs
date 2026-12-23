@@ -176,7 +176,7 @@ public sealed class ClaudeBrainTests : IDisposable
     {
         var spec = new LaunchSpec("claude", Tier.Quick, "haiku", "low", true, "p.txt", "r.txt", "f");
         var args = string.Join(' ', spec.Arguments);
-        Assert.Contains("--tools WebSearch,WebFetch --allowedTools WebSearch,WebFetch", args);
+        Assert.Contains("--tools WebSearch --allowedTools WebSearch", args);
         Assert.Contains("--strict-mcp-config", args);
         Assert.Contains("--settings r.txt", args);
         Assert.Contains("\"deny\":[\"Read\"", LaunchSpec.Rules);

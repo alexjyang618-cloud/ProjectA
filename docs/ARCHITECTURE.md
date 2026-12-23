@@ -24,7 +24,7 @@ Lines from Claude run while Claude is still writing. A turn that ends with a ste
 - A warm `claude -p` process with stream-json in and out gives its first text 0.25 to 0.8 s after a request. A cold one needs about 3 s.
 - `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` removes a 1.5 s pause between the end of an answer and the `result` event. Without it every second turn is 1.5 s late.
 - A turn with a 2,400-token screen costs about $0.0005 (haiku), $0.0105 (sonnet), $0.02 (opus) at API prices. A plan is not billed this, but it uses the plan's limits in the same proportion.
-- `WebSearch,WebFetch` add about 1,300 tokens to the system prompt (cached). A search answer takes 6 to 8 s. Weather through Open-Meteo takes well under 1 s.
+- Claude Code's web tools add up to 1,300 tokens to the system prompt (cached). A search answer takes 6 to 8 s. Weather through Open-Meteo takes well under 1 s.
 
 ## Latency budget
 
@@ -71,7 +71,7 @@ Lines from Claude run while Claude is still writing. A turn that ends with a ste
 
 - Text from the screen reaches Claude as marked data. Whatever Claude answers can only be one of the steps, and `Safety` judges each step right before it runs, in code.
 - Claude Code reads a file into the conversation when a message contains `@path`, and Cue's messages contain the screen. Two locks, each tested alone, stop that: a switch in `ClaudeEnvironment` and rules that deny reading (`docs/MEASUREMENTS.md`).
-- Claude Code runs without tools of its own except web search and page reading, without the owner's MCP servers, hooks, settings and `CLAUDE.md`.
+- Claude Code runs without tools of its own except web search, without the owner's MCP servers, hooks, settings and `CLAUDE.md`.
 - A yes from the owner holds for exactly what was shown, on the same page, once. A spoken yes only counts when the owner began to talk after the question was there.
 - A button called "Yes", "OK" or "Continue" says nothing, so the words of its window decide. `Safety.NeedsText` tells the runner when they have to be read (about a tenth of a second).
 - `Safety` keeps what Claude was given for the request (windows, files, command output, the clipboard, facts). An address, or text typed into an unknown page, that repeats some of it is refused or asked about.

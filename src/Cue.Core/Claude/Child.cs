@@ -32,7 +32,9 @@ internal sealed record LaunchSpec(string Exe, Tier Tier, string Model, string Ef
     {
         get
         {
-            var tools = Web ? "WebSearch,WebFetch" : "";
+            // Not WebFetch: it loads any address from inside Claude Code, where no rule of Cue sees it. A page could have it send
+            // the owner's mail away as part of an address. A page is opened in the browser instead, where Safety judges it.
+            var tools = Web ? "WebSearch" : "";
             List<string> list =
             [
                 "-p", "--model", Model, "--effort", Effort,

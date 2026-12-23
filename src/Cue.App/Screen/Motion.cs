@@ -24,6 +24,9 @@ internal sealed class Motion(int stillMs)
     /// <summary>A blinking cursor touches two parts at most, a small spinner up to four.</summary>
     public const int Tiny = 4;
 
+    /// <summary>A button that lights up when it is pressed, of the 640 parts a window has.</summary>
+    public const int Pressed = 12;
+
     private Glance? last;
     private long changedAt = long.MinValue;
     private readonly HashSet<int> moving = [];

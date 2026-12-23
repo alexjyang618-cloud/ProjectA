@@ -383,8 +383,10 @@ public sealed class Eyes : IEyes, IDisposable
             var now = Look(gone.Stayed);
             if (now is null) { Pause(50); continue; }
             start ??= now;
-            if (!start.SamePlace(now) || start.Changed(now).Count > Motion.Tiny) break;
+            if (!start.SamePlace(now)) break;
             var web = Loading(now.Hwnd);
+            // On a page a button first shows that it was pressed, and what it brings comes later. That alone is not the answer.
+            if (start.Changed(now).Count > (views.Count > 0 ? Motion.Pressed : Motion.Tiny)) break;
             if (web || clock.ElapsedMilliseconds > (views.Count > 0 ? 420 : 260) - (known ? 0 : 60)) break;
             Pause(35);
         }
