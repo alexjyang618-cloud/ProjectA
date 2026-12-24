@@ -68,7 +68,7 @@ public sealed class Prompt : IPrompt
         }
 
         if (input.SameScreen) sb.Append("screen: as before, with the same numbers\n"); else Front(sb, screen);
-        if (screen.Text is { Length: > 0 } text) sb.Append("<text>\n").Append(Clean.Block(text, MostText)).Append("\n</text>\n");
+        if (screen.Text is { Length: > 0 } text) sb.Append("<text>\n").Append(Clean.Block(text, MostText)).Append("\n</text>\n").Append(screen.TextWhole ? "" : GoesOn(screen, "read"));
         if (!input.SameScreen && screen.Selection is { Length: > 0 } selection)
         {
             sb.Append("<selected>\n").Append(Clean.Block(selection, MostSelection)).Append("\n</selected>\n");
@@ -88,7 +88,11 @@ public sealed class Prompt : IPrompt
         if (title.Length > 0) sb.Append("window: ").Append(title).Append('\n');
         if (screen.Url is { Length: > 0 } url) sb.Append("page: ").Append(Address(url)).Append('\n');
         if (screen.Blocked) sb.Append("This app runs as administrator, so Windows hides its controls and blocks clicks and typing here: only the owner can use it. Other apps still work.\n");
-        else Controls(sb, screen);
+        else
+        {
+            Controls(sb, screen);
+            if (screen.Text is not { Length: > 0 }) sb.Append(GoesOn(screen, "look"));
+        }
         if (screen.Windows.Count == 0) return;
         sb.Append("windows:\n");
         foreach (var w in screen.Windows.Take(MostWindows))
@@ -99,6 +103,17 @@ public sealed class Prompt : IPrompt
             sb.Append(w.Front ? " (front)" : w.Minimized ? " (minimized)" : "").Append('\n');
         }
     }
+
+    /// <summary>
+    /// A list of thirty with fourteen of them on screen looks complete. Without this line Claude enters fourteen and says that all are in.
+    /// Not when the text holds all of it anyway: scrolling would only cost a turn.
+    /// </summary>
+    private static string GoesOn(ScreenState screen, string next) => (screen.MoreAbove == true, screen.MoreBelow == true) switch
+    {
+        (var above, true) => $"(not all of it is shown: it goes on {(above ? "above and " : "")}below. scroll down 9, then {next}, shows more)\n",
+        (true, false) => $"(not all of it is shown: this is the end, and it begins further up. scroll top, then {next}, shows that)\n",
+        _ => "",
+    };
 
     private static void Background(StringBuilder sb, TurnInput input)
     {

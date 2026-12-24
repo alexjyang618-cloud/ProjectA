@@ -92,6 +92,29 @@ public static class ScreenInputChecks
         Is("join", Choose.Join([("Total", new Box(0, 0, 50, 20)), ("12", new Box(90, 1, 20, 20)), ("Next", new Box(0, 30, 50, 20)), ("••••", new Box(0, 60, 50, 20))], 100) == "Total  12\nNext"
             && Choose.Join([("A paragraph with a", new Box(0, 0, 400, 60)), ("bold", new Box(120, 20, 40, 20)), ("word.", new Box(164, 20, 40, 20))], 100) == "A paragraph with a bold word.");
 
+        // What goes on beyond the edge.
+        order = 0;
+        Edges? Edge(double at, double view) => Extent.Of(new Part(frame, at, view));
+        Is("edges", Edge(0, 40) is { Below: true, Above: false } && Edge(50, 40) is { Below: true, Above: true } && Edge(100, 40) is { Below: false, Above: true }
+            // One percent of a hundred screens is a screen, one of two screens a line.
+            && Edge(99, 1) is { Below: true } && Edge(99, 50) is { Below: false } && Edge(0, 99) is { Below: false } && Edge(-1, 100) is null && Edge(0, 0) is null && Edge(double.NaN, 40) is null);
+        Node[] Cells(int first, int shown, int filled) => [.. Enumerable.Range(0, shown).SelectMany(r => Enumerable.Range(0, 3).Select(c => N(Kind.DataItem, $"{(char)('A' + c)}{first + r}", 100 + c * 80, 740 - 24 * (shown - r), value: r < filled ? "x" : "")).Select(Cell))];
+        // An empty cell says that it has a value too.
+        static Node Cell(Node n) => new() { Type = n.Type, Name = n.Name, Box = n.Box, Order = n.Order, Values = true, Value = n.Value };
+        Is("sheet", Extent.Sheet(Cells(1, 20, 20), frame, 1) is { Below: true, Above: false, At: null } && Extent.Sheet(Cells(1, 20, 19), frame, 1) is { Below: true } && Extent.Sheet(Cells(1, 20, 12), frame, 1) is { Below: false }
+            && Extent.Sheet(Cells(8, 20, 3), frame, 1) is { Below: false, Above: true } && Extent.Sheet(many, frame, 1) is null
+            // An app that leaves out the empty cells: the last filled row stands far above the edge.
+            && Extent.Sheet([.. Cells(1, 20, 20).Where(n => n.Box.Y < 500)], frame, 1) is { Below: false });
+        order = 0;
+        var mails = Enumerable.Range(0, 20).Select(i => N(Kind.ListItem, "Mail " + i, 10, 100 + i * 30, 280, 28)).ToList();
+        Node[] mail = [.. mails, N(Kind.Button, "Reply", 600, 110), N(Kind.Button, "Forward", 700, 110), N(Kind.TreeItem, "Inbox", 5, 60)];
+        var (rows, open, box) = (new Part(new Box(0, 90, 300, 700), 0, 10), new Part(new Box(300, 90, 700, 700), 0, 50), new Part(new Box(600, 100, 200, 100), 0, 50));
+        Is("main part", Extent.Main([open, rows, box], mail, frame) == rows && Extent.Main([box], mail, frame) is null && Extent.Main([box, new Part(frame, 0, 20)], mail, frame)?.Box == frame && Extent.Main([rows, open], [], frame) == open);
+        Is("samples", Extent.Samples(mail, null, frame) is [var middle] && middle == mails[10] && Extent.Samples([], null, frame).Count == 0);
+        Is("all of the text", Extent.Covers(new(frame, true, false), new(frame, true, false, 0)) && !Extent.Covers(new(frame, true, false), new(frame, true, true, 50)) && !Extent.Covers(new(frame, false, true), new(frame, true, false, 0))
+            // The page's own text says nothing about a list inside of it that fills while it scrolls.
+            && !Extent.Covers(new(frame, true, true), new(new Box(200, 100, 700, 600), true, false, 0)) && !Extent.Covers(null, new(frame, true, false, 0)));
+
         // Keys.
         static short Us(char ch) => ch switch { '?' => 0x1BF, '=' => 0xBB, '1' => 0x31, _ => -1 };
         Is("keys", KeyCodes.Find("ctrl", Us) == (0x11, false) && KeyCodes.Find("T", Us) == ('T', false) && KeyCodes.Find("?", Us) == (0xBF, true) && KeyCodes.Find("f11", Us) == (0x7A, false)
@@ -346,6 +369,92 @@ public static class ScreenInputChecks
         var ok = down.Ok && some.Contains("some") && end.Ok && bottom.Contains("end") && top.Ok && back.Contains("top") && again.Fact.Contains("nothing moved");
         return (ok, $"{down.Fact} ({some}); {end.Fact} ({bottom}); {again.Fact}; {top.Fact} ({back})");
     });
+
+    // ---- what goes on beyond the edge ------------------------------------------------------------------------------
+
+    private static string Edge(ScreenState s) => $"above {s.MoreAbove?.ToString() ?? "?"}, below {s.MoreBelow?.ToString() ?? "?"}, at {s.ScrolledTo:0.#}{(s.Text is null ? "" : s.TextWhole ? ", all of the text" : ", some of the text")}";
+
+    /// <summary>A long page says that it goes on: below at the top, both ways in the middle, above at its end. Its text is all there without scrolling.</summary>
+    public static Task<(bool Ok, string Note)> LongPageGoesOn(string outDir) => WithEdge(outDir, async (hwnd, _) =>
+    {
+        var top = await LookAwake(hwnd);
+        var text = await Eyes.LookAsync(true, default);
+        await Hands.DoAsync(new Step.Scroll(5), top, null, default);
+        var some = await Eyes.SettleAsync(false, TimeSpan.FromSeconds(2), default);
+        await Hands.DoAsync(new Step.Scroll(1, true), some, null, default);
+        var end = await Eyes.SettleAsync(true, TimeSpan.FromSeconds(2), default);
+        var ok = top is { MoreBelow: true, MoreAbove: false } && text is { MoreBelow: true, TextWhole: true } && some is { MoreBelow: true, MoreAbove: true } && end is { MoreBelow: false, MoreAbove: true };
+        return (ok, $"top: {Edge(top)}; with text: {Edge(text)}; some way down: {Edge(some)}; end: {Edge(end)}");
+    });
+
+    /// <summary>A page that fits says nothing, although a small box on it scrolls.</summary>
+    public static Task<(bool Ok, string Note)> ShortPageGoesNowhere(string outDir) => WithEdge(outDir, async (hwnd, _) =>
+    {
+        var state = await LookAwake(hwnd);
+        var text = await Eyes.LookAsync(true, default);
+        return (state.MoreBelow != true && state.MoreAbove != true && text.MoreBelow != true, $"{Edge(state)}; with text: {Edge(text)}");
+    }, ShortPage);
+
+    /// <summary>A page like a mail program: the page stands still, and the list in it scrolls.</summary>
+    public static Task<(bool Ok, string Note)> ListInAPageGoesOn(string outDir) => WithEdge(outDir, async (hwnd, _) =>
+    {
+        var top = await LookAwake(hwnd);
+        await Hands.DoAsync(new Step.Scroll(1, true), top, null, default);
+        var end = await Eyes.SettleAsync(false, TimeSpan.FromSeconds(2), default);
+        return (top is { MoreBelow: true, MoreAbove: false } && end is { MoreBelow: false, MoreAbove: true }, $"top: {Edge(top)}; end: {Edge(end)}, last: {end.Controls.LastOrDefault()?.Label}");
+    }, ListPage);
+
+    /// <summary>A long text in Notepad, too long to be read at once.</summary>
+    public static Task<(bool Ok, string Note)> LongTextGoesOn(string outDir) => WithNotepad(outDir, string.Join("\r\n", Enumerable.Range(1, 600).Select(i => $"Line {i} of a text that is much longer than the window.")), async (hwnd, _) =>
+    {
+        var top = await Eyes.LookAsync(true, default);
+        await Hands.DoAsync(new Step.Key(["ctrl", "end"]), top, null, default);
+        var end = await Eyes.SettleAsync(false, TimeSpan.FromSeconds(2), default);
+        return (top is { MoreBelow: true, MoreAbove: false, TextWhole: false } && end is { MoreBelow: false, MoreAbove: true }, $"top: {Edge(top)}; end: {Edge(end)}");
+    });
+
+    /// <summary>Three lines in Notepad: nothing more to see.</summary>
+    public static Task<(bool Ok, string Note)> ShortTextGoesNowhere(string outDir) => WithNotepad(outDir, "one\r\ntwo\r\nthree", async (_, _) =>
+    {
+        var state = await Eyes.LookAsync(true, default);
+        return (state.MoreBelow != true && state.MoreAbove != true, Edge(state));
+    });
+
+    /// <summary>What it costs on a page as big as a mailbox: the questions alone, twenty times. A read gets no longer than that by them.</summary>
+    public static Task<(bool Ok, string Note)> GoesOnIsCheap(string outDir) => WithEdge(outDir, async (hwnd, _) =>
+    {
+        var state = await LookAwake(hwnd);
+        var (found, times) = await Worker.Run("extent", () =>
+        {
+            var uia = new Uia();
+            var frame = ScreenNative.Bounds(hwnd);
+            var nodes = uia.Ask(uia.Root(hwnd)!, false, true) ?? [];
+            for (int i = 0; i < nodes.Count; i++) nodes[i].Order = i;
+            var page = nodes.Where(n => n.Page).MaxBy(n => Choose.Overlap(n.Box, frame));
+            var times = new List<double>();
+            Edges? edges = null;
+            for (int i = 0; i < 20; i++)
+            {
+                var clock = Stopwatch.StartNew();
+                edges = Extent.Read(uia, nodes, page, frame, 1, () => false);
+                times.Add(clock.Elapsed.TotalMilliseconds);
+            }
+            return (edges, times);
+        });
+        times.Sort();
+        return (state.MoreBelow == true && found is { Below: true } && times[10] < 20, $"{Edge(state)}, read in {state.ReadMs:0} ms; the questions alone {times[0]:0.0} to {times[^1]:0.0} ms, median {times[10]:0.0}");
+    }, MailPage, "Compose");
+
+    private const string ShortPage = """
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cue test page</title><style>body{font:18px "Segoe UI",sans-serif;margin:16px} #box{width:220px;height:90px;overflow:auto;border:1px solid #888}</style></head>
+        <body><h1>Short</h1><p><button>Press me</button></p><div id="box" tabindex="0">one<br>two<br>three<br>four<br>five<br>six<br>seven<br>eight<br>nine<br>ten</div><p>That is all.</p></body></html>
+        """;
+
+    private const string ListPage = """
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cue test page</title><style>html,body{height:100%;margin:0;overflow:hidden;font:18px "Segoe UI",sans-serif} header{height:60px} #list{position:absolute;top:60px;left:160px;right:0;bottom:0;overflow:auto} #list button{display:block;margin:6px}</style></head>
+        <body><header><button>Press me</button></header><div id="list"></div>
+        <script>for(let i=1;i<=80;i++){const b=document.createElement('button');b.textContent='Person '+i;document.getElementById('list').append(b)}</script></body></html>
+        """;
 
     // ---- Cue's own overlay, and an app that hangs --------------------------------------------------------------------
 
