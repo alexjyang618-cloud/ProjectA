@@ -129,6 +129,99 @@ public class RunnerTests
         Assert.Equal(1, rig.Pc.Settles);
     }
 
+    // ---- drop-downs and boxes ----
+
+    private static ScreenState NewHire(string country = "Choose...", bool phone = false) => Screens.Of("Google Chrome", "chrome.exe", 9, "New hire",
+        ("field", "Name"), ("field", "Email"), ("popup", "Country"), ("popup", "Office"), ("checkbox", "Laptop"), ("checkbox", "Phone"), ("radio", "Part-time"), ("field", "City"), ("button", "Save")) with { Url = "https://people.example/new" } is var s
+        ? s with { Controls = [.. s.Controls.Select(c => c.Label switch { "Country" => c with { Value = country }, "Phone" => c with { On = phone }, "Laptop" => c with { On = true }, _ => c })] } : s;
+
+    [Fact]
+    public async Task A_whole_record_goes_in_with_one_answer_and_no_wait_before_save()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = NewHire();
+        var settled = -1;
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Click { Label: "Save" }) settled = rig.Pc.Settles; return StepResult.Did("ok"); };
+        rig.Brain.Then(new Step.Type(1, "Ann"), new Step.Type(2, "ann@x.example"), new Step.Pick(3, "Canada"), new Step.Pick(4, "Boston", "Office"), new Step.Check(5, "Laptop", false), new Step.Check(6, "Phone"), new Step.Check(7, "Part-time"),
+            new Step.Pick(8, "Boston"), new Step.Click(9, "Save"), new Step.Done());
+        await rig.Ask(Long);
+        Assert.Equal(9, rig.Pc.Did.Count);
+        Assert.Equal(new Step.Pick(4, "Boston"), rig.Pc.Steps[3]);
+        Assert.Equal((0, 1, 1), (settled, rig.Pc.Settles, rig.Prompt.Turns.Count));
+        Assert.Contains(rig.Stage.Shows, s => s is { Line: "Choosing “Canada”", Doing: Doing.Clicking });
+        Assert.Contains(rig.Stage.Shows, s => s.Line == "Clearing “Laptop”");
+        Assert.Contains("Chose “Canada” in “Country”", rig.Stage.Shows.Last().Trail);
+        Assert.Contains("Ticked “Phone”", rig.Stage.Shows.Last().Trail);
+    }
+
+    [Fact]
+    public async Task A_text_for_a_drop_down_is_a_choice_and_an_entry_called_by_its_own_number_is_clicked()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = NewHire();
+        rig.Brain.Then(new Step.Type(3, "Canada\n"), new Step.Pick(7, "Part-time"), new Step.Pick(3, "Chile", "Choose..."), new Step.Done());
+        await rig.Ask(Long);
+        Assert.Equal<Step>([new Step.Pick(3, "Canada"), new Step.Click(7, "Part-time"), new Step.Pick(3, "Chile")], rig.Pc.Steps);
+    }
+
+    [Fact]
+    public async Task A_name_that_is_not_in_the_list_brings_the_list_and_costs_no_strike()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = NewHire();
+        rig.Pc.OnStep = (s, _) => s is Step.Pick { Option: not "United States" } ? new(false, "\"USA\" is not in \"Country\"", "United Kingdom\nUnited States") : StepResult.Did("ok");
+        rig.Brain.Then(new Step.Pick(3, "USA"), new Step.Click(9, "Save")).Then(new Step.Pick(3, "America"), new Step.Click(9, "Save")).Then(new Step.Pick(3, "United States"), new Step.Click(9, "Save"), new Step.Done());
+        await rig.Ask(Long);
+        // Save waits for the right one, and two wrong names in a row call no stronger model.
+        Assert.Single(rig.Pc.Steps, s => s is Step.Click);
+        Assert.Equal([Tier.Quick], rig.Brain.Begun);
+        Assert.DoesNotContain(rig.Brain.Warmed, t => t != Tier.Quick);
+        Assert.Equal(("Choosing “USA”", "United Kingdom\nUnited States", false), Assert.Single(rig.Prompt.Turns[1].Results));
+        Assert.Contains("not done: \"USA\" is not in \"Country\"", rig.FactsOf(1));
+    }
+
+    [Fact]
+    public async Task The_same_wrong_name_again_is_a_miss()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = NewHire();
+        rig.Pc.OnStep = (_, _) => new(false, "\"USA\" is not in \"Country\"", "United Kingdom");
+        rig.Brain.Always = _ => [new Step.Pick(3, "USA"), new Step.Done()];
+        await rig.Ask(Long);
+        Assert.True(rig.Brain.Begun.Count > 1);
+        Assert.Equal(Mode.Error, rig.Stage.Now.Mode);
+        Assert.InRange(rig.Prompt.Turns.Count, 3, 12);
+    }
+
+    [Fact]
+    public async Task A_box_that_is_right_already_is_done()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = NewHire(phone: true);
+        rig.Pc.OnStep = (_, _) => StepResult.Did("\"Phone\" is already on");
+        rig.Brain.Then(new Step.Check(6, "Phone"));
+        rig.Brain.Then(new Step.Done());
+        await rig.Ask(Long);
+        Assert.Equal<Step>([new Step.Check(6, "Phone")], rig.Pc.Steps);
+        Assert.Contains("\"Phone\" is already on", rig.FactsOf(1));
+    }
+
+    [Fact]
+    public async Task A_yes_to_a_choice_is_for_the_same_list_only()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = NewHire();
+        rig.Safety.Rule = (s, _, _) => s is Step.Pick or Step.Check ? new(Ruling.Ask, "Really?") : Verdict.Allow;
+        rig.Brain.Then(new Step.Pick(3, "Canada"), new Step.Done());
+        rig.Speak(Long);
+        await rig.Until(() => rig.Stage.Questions.Count == 1);
+        // Another field came in above it meanwhile.
+        rig.Pc.Screen = Screens.Of("Google Chrome", "chrome.exe", 9, "New hire", ("button", "Help"), ("field", "Name"), ("field", "Email"), ("popup", "Country")) with { Url = "https://people.example/new" };
+        rig.Stage.Yes.SetResult(true);
+        await rig.Until(() => !rig.Conductor.Busy && rig.Pc.Did.Count == 1);
+        Assert.Equal(new Step.Pick(4, "Canada"), rig.Pc.Steps[0]);
+    }
+
     [Fact]
     public async Task A_question_that_the_last_click_brings_up_is_not_left_open()
     {
@@ -831,7 +924,7 @@ public class RunnerTests
         {
             [Doing.Reading] = [new Step.Look(), new Step.Read(), new Step.See(), new Step.Clipboard()],
             [Doing.Searching] = [new Step.Find("a"), new Step.Search("a"), new Step.Web("a", "b"), new Step.Weather("a")],
-            [Doing.Clicking] = [new Step.Click(1), new Step.Point(1, 1, "a"), new Step.Drag(1, 2)],
+            [Doing.Clicking] = [new Step.Click(1), new Step.Pick(1, "a"), new Step.Check(1), new Step.Point(1, 1, "a"), new Step.Drag(1, 2)],
             [Doing.Typing] = [new Step.Type(1, "a"), new Step.Write("a"), new Step.Key(["ctrl", "s"])],
             [Doing.Command] = [new Step.Run("a")],
             [Doing.Scene] = [new Step.Scene(SceneAct.Open, "a"), new Step.Stage("a"), new Step.Put(Slot.Left, PutKind.App, "a"), new Step.Curtain("a")],

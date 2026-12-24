@@ -42,6 +42,25 @@ public class StepParserTests
         { "type 4 \"“curly” inside\"", new Step.Type(4, "“curly” inside") },
         { "type \"=SUM(B2:B11)\"", new Step.Type(null, "=SUM(B2:B11)") },
         { "type 4 \"caf\\u00e9\"", new Step.Type(4, "café") },
+        { "pick 7 \"Canada\"", new Step.Pick(7, "Canada") },
+        { "pick 7 “Canada”.", new Step.Pick(7, "Canada") },
+        { "pick 7 Canada", new Step.Pick(7, "Canada") },
+        { "pick 7 \"Country\" \"Canada\"", new Step.Pick(7, "Canada", "Country") },
+        { "pick 7 “Country” “Canada”", new Step.Pick(7, "Canada", "Country") },
+        { "pick 7 \"Screen\" \"15\\\" wide\"", new Step.Pick(7, "15\" wide", "Screen") },
+        { "pick 7 \"New\\nYork\"", new Step.Pick(7, "New York") },
+        { "pick 7 \"Canada\" (closes by itself)", new Step.Pick(7, "Canada") },
+        { "choose 7 \"Canada\"", new Step.Pick(7, "Canada") },
+        { "select 7 \"Country\" \"Canada\"", new Step.Pick(7, "Canada", "Country") },
+        { "check 9 \"Events\"", new Step.Check(9, "Events") },
+        { "check 9", new Step.Check(9) },
+        { "uncheck 9 \"Events\"", new Step.Check(9, "Events", false) },
+        { "uncheck 9 “Events”.", new Step.Check(9, "Events", false) },
+        { "check 9 \"Events\" off", new Step.Check(9, "Events", false) },
+        { "check 9 \"Events\" on", new Step.Check(9, "Events") },
+        { "check 9 off", new Step.Check(9, null, false) },
+        { "check 9 \"On sale\"", new Step.Check(9, "On sale") },
+        { "check 9 \"Turn it off\"", new Step.Check(9, "Turn it off") },
         { "scroll down 9", new Step.Scroll(9) },
         { "scroll up 3", new Step.Scroll(-3) },
         { "scroll down", new Step.Scroll(9) },
@@ -150,6 +169,8 @@ public class StepParserTests
     [Theory]
     [InlineData("")] [InlineData("   ")] [InlineData("Sure! I'll do that.")] [InlineData("click")] [InlineData("click Save")] [InlineData("click \"Save\"")] [InlineData("click four \"Save\"")] [InlineData("click -4 \"Save\"")] [InlineData("click 4.5 \"Save\"")]
     [InlineData("click 0 \"Save\"")] [InlineData("click 999999 \"Save\"")] [InlineData("click ４ \"Save\"")] [InlineData("click 4 7")] [InlineData("click 4 \"Save\" and then 5 \"Open\" too")] [InlineData("type")] [InlineData("type 4")]
+    [InlineData("pick 7")] [InlineData("pick 7 \"\"")] [InlineData("pick \"Canada\"")] [InlineData("pick Canada")] [InlineData("choose 2 of these")] [InlineData("Choose 2 of these.")] [InlineData("select 7")] [InlineData("select \"Canada\"")] [InlineData("pick one of them")]
+    [InlineData("check")] [InlineData("Check the page.")] [InlineData("check the page")] [InlineData("check \"Events\"")] [InlineData("check 9 boxes")] [InlineData("Check 9 of them.")] [InlineData("uncheck")] [InlineData("uncheck 9 on")] [InlineData("check 0 \"Events\"")]
     [InlineData("key")] [InlineData("key foo")] [InlineData("key ctrl+")] [InlineData("scroll")] [InlineData("scroll left")] [InlineData("scroll 9")] [InlineData("scroll down nine")] [InlineData("scroll down 0")] [InlineData("drag 3")] [InlineData("drag 3 3")] [InlineData("point 640 \"x\"")] [InlineData("point 640 210")] [InlineData("point -5 210 \"x\"")]
     [InlineData("look at the list")] [InlineData("read the book")] [InlineData("see you later")] [InlineData("wait for it")] [InlineData("open")] [InlineData("open \"\"")] [InlineData("Open the file and click Save.")] [InlineData("Type your name in the box.")]
     [InlineData("focus Chrome")] [InlineData("close the window")] [InlineData("close 2 now")] [InlineData("minimize")] [InlineData("snap 2")] [InlineData("snap left")] [InlineData("snap 2 sideways")] [InlineData("go back")] [InlineData("go \"best pizza\"")] [InlineData("go home")] [InlineData("web")]
@@ -166,6 +187,7 @@ public class StepParserTests
         Assert.Null(StepParser.Parse("click 11 \"All Clear\" | done"));
         Assert.Equal<Step>([new Step.Type(null, "a | b"), new Step.Done()], StepParser.ParseLine("type \"a | b\" | done"));
         Assert.Equal<Step>([new Step.Say("“a | b”"), new Step.Done()], StepParser.ParseLine("say \"“a | b”\" | done"));
+        Assert.Equal<Step>([new Step.Pick(7, "Canada"), new Step.Check(9, "Events", false), new Step.Check(10)], StepParser.ParseLine("pick 7 \"Canada\" | uncheck 9 \"Events\" | check 10"));
         // One bad part: nothing runs.
         Assert.Empty(StepParser.ParseLine("click 11 \"a\" | explode | done"));
         // A pipe in PowerShell is not a step mark.
@@ -200,7 +222,7 @@ public class StepParserTests
     [Fact]
     public void NeverThrowsOnRubbish()
     {
-        var bits = new[] { "click", "type", "say", "\"", "\\", "4", "|", " ", "“", "”", "put", "left", "web", "\\n", "'", "`", ".", "remind", "2026-12-24", "17:30", "key", "+", "ctrl", "\u202e", "😀", "\ud83d", "-", "C:\\", "timer", "10m", "«", "run", "$(" };
+        var bits = new[] { "click", "pick", "check", "uncheck", "off", "7", "type", "say", "\"", "\\", "4", "|", " ", "“", "”", "put", "left", "web", "\\n", "'", "`", ".", "remind", "2026-12-24", "17:30", "key", "+", "ctrl", "\u202e", "😀", "\ud83d", "-", "C:\\", "timer", "10m", "«", "run", "$(" };
         var random = new Random(7);
         for (var i = 0; i < 60_000; i++)
         {

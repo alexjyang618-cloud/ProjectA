@@ -19,7 +19,10 @@ public interface IEyes
 /// <summary>Acts on the front window with real mouse and keyboard input or UI Automation. Refuses to act when the window behind 'seen' is no longer in front.</summary>
 public interface IHands
 {
-    /// <summary>Click, Type, Key, Scroll, Drag, Point, Write.</summary>
+    /// <summary>
+    /// Click, Type, Pick, Check, Key, Scroll, Drag, Point, Write. A Pick that misses because the name is not there, or fits several, has the
+    /// names that are there in Data.
+    /// </summary>
     Task<StepResult> DoAsync(Step step, ScreenState seen, Picture? picture, CancellationToken ct);
 }
 
