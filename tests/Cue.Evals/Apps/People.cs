@@ -162,6 +162,9 @@ internal sealed class PeopleSite : FakeWindow
     /// <summary>What was typed in and never saved.</summary>
     public string Left => Where == Form ? name.Text : "";
 
+    /// <summary>After a save the start date stays in the form, as many forms do it with what is the same for the next one.</summary>
+    public bool KeepsDate { get; init; }
+
     /// <param name="onTab">The roster to show on a tab of its own, or null.</param>
     public PeopleSite(FakeDesktop pc, IReadOnlyList<Person>? onTab = null) : base(pc, "Google Chrome", "chrome.exe")
     {
@@ -178,7 +181,7 @@ internal sealed class PeopleSite : FakeWindow
 
     private void Empty()
     {
-        name.Set(""); mail.Set(""); start.Set("");
+        name.Set(""); mail.Set(""); if (!KeepsDate) start.Set("");
         ticked.Clear(); ticked.UnionWith(Roster.Usual);
         chosen["Department"] = chosen["Office"] = None;
         contract = Roster.Contracts[0]; open = null; Focus = null;
