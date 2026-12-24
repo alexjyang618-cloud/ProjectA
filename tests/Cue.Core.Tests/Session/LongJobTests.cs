@@ -116,7 +116,8 @@ public class LongJobTests
         var (i, asked) = (0, 0);
         List<DateTime> tries = [];
         rig.Brain.Always = _ => { if (++asked <= 5) return form.Enter(i++); tries.Add(rig.Time.Now); return [Busy]; };
-        await rig.Ask(FormPc.Ask, 100);
+        // More than a minute on the pretend clock: three seconds here, and the real limit only ends a test that hangs.
+        await rig.Ask(FormPc.Ask, 100, 90);
         Assert.Equal(4, tries.Count);
         Assert.InRange((tries[1] - tries[0]).TotalSeconds, 5, 14);
         Assert.InRange((tries[2] - tries[1]).TotalSeconds, 15, 40);
@@ -399,7 +400,9 @@ public class LongJobTests
         var form = new FormPc(rig, 20) { Late = TimeSpan.FromMilliseconds(ms) };
         var i = 0;
         rig.Brain.Always = _ => i == 20 ? [new Step.Done()] : [.. Enumerable.Range(0, 5).SelectMany(_ => (Step[])[.. form.Fill(i++), FormPc.Save]), Look];
-        await rig.Ask(FormPc.Ask, 20);
+        // Twenty items on a slow page are half a minute on the pretend clock. The limit in real seconds only ends a test that hangs:
+        // on a slow machine this one needed more than the usual ten.
+        await rig.Ask(FormPc.Ask, ms >= 1_000 ? 100 : 20, 90);
         Assert.Equal(Enumerable.Range(0, 20).Select(n => $"{form.Names[n]},p{n}@x.org"), form.Full);
         Assert.Equal(5, rig.Prompt.Turns.Count);
         Assert.Equal("Done. 20 entered.", rig.Stage.Now.Line);

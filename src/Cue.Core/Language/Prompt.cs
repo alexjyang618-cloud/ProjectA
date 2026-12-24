@@ -253,6 +253,7 @@ public sealed class Prompt : IPrompt
         Control? last = null;
         var lastLabel = "";
         var shown = 0;
+        bool popups = false, boxes = false;
         foreach (var c in screen.Controls)
         {
             var wide = c.Role is "row" or "listitem" or "treeitem" or "link";
@@ -265,6 +266,7 @@ public sealed class Prompt : IPrompt
             if (last is not null && Same(last, lastLabel, c, label)) continue;
             if (++shown > MostControls) continue;
             last = c; lastLabel = label;
+            popups |= c.Role == "popup"; boxes |= c.Role is "checkbox" or "switch";
             sb.Append(c.N).Append(' ').Append(c.Role);
             if (label.Length > 0) sb.Append(' ').Append(label);
             // For tabs and rows only the chosen one is news.
@@ -283,7 +285,21 @@ public sealed class Prompt : IPrompt
             sb.AppendJoin(",", numbers.Take(12)).Append(numbers.Count > 12 ? ",… " : " ").Append(role).Append(" (no name)\n");
         if (shown > MostControls) sb.Append($"({shown - MostControls} more controls further down)\n");
         else if (screen.Partial) sb.Append("(there may be more controls)\n");
+        sb.Append(Forms(popups, boxes));
     }
+
+    /// <summary>
+    /// The two steps for forms are taught here, on a screen that has a drop-down, and not among the steps of the system prompt. One
+    /// line there made the quick model write a sum without its step in up to three of four answers on a sheet that has no form at all
+    /// (measured, twenty runs each, with and without the line). So a request that meets no form reads what it always read. Boxes alone
+    /// do not bring the line: every list of mail has them.
+    /// </summary>
+    internal static string Forms(bool popups, bool boxes) => (popups, boxes) switch
+    {
+        (true, true) => "(for example: pick 7 \"Canada\" chooses in a popup, with no click before it; check 9 \"News\" or uncheck 9 \"News\" sets a box, whatever it is now)\n",
+        (true, false) => "(for example: pick 7 \"Canada\" chooses in a popup, with no click before it)\n",
+        _ => "",
+    };
 
     /// <summary>A link inside a row inside a list item, all with one name, is one thing to click.</summary>
     private static bool Same(Control a, string la, Control b, string lb)

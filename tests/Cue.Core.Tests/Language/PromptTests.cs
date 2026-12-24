@@ -33,6 +33,25 @@ public class PromptTests
     }
 
     [Fact]
+    public void TheStepsForFormsAreTaughtWhereADropDownIs()
+    {
+        // Not in the system prompt: it reads as it did before there were such steps.
+        var rules = Prompt.System(new Settings(), []);
+        Assert.DoesNotContain("pick 7", rules);
+        Assert.DoesNotContain("uncheck", rules);
+        var form = new ScreenState { App = "Chrome", Controls = [C(1, "field", "Name", null, ""), C(2, "popup", "Country", null, "Choose"), C(3, "checkbox", "News", false)] };
+        Assert.Contains("(for example: pick 7 \"Canada\" chooses in a popup, with no click before it; check 9 \"News\" or uncheck 9 \"News\" sets a box, whatever it is now)\n", Turn(form, "fill this in"));
+        var list = new ScreenState { App = "Chrome", Controls = [C(1, "popup", "Sort by", null, "Date"), C(2, "button", "Go")] };
+        Assert.Contains("(for example: pick 7 \"Canada\" chooses in a popup, with no click before it)\n", Turn(list, "sort by name"));
+        Assert.DoesNotContain("check 9", Turn(list, "sort by name"));
+        // Boxes alone are everywhere, in every list of mail, and bring nothing.
+        var mail = new ScreenState { App = "Chrome", Controls = [C(1, "checkbox", "Select", false), C(2, "switch", "Dark", true)] };
+        Assert.DoesNotContain("for example", Turn(mail, "archive it"));
+        // And a screen that is shown again as it was has no list, so no line either.
+        Assert.DoesNotContain("for example", Turn(form, "go on", i => i with { First = false, SameScreen = true }));
+    }
+
+    [Fact]
     public void RulesAreShort()
     {
         // About 2.8 characters a token on the quick model (measured): 8,700 is about 3,100 tokens, all from the cache.
