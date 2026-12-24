@@ -683,11 +683,12 @@ public class ConductorTests
         return rig;
     }
 
-    private static async Task Goes(Rig rig, string words, string request)
+    private static async Task Goes(Rig rig, string words, string request, bool asks = false)
     {
         rig.Brain.Then(Save, new Step.Done());
         var (turns, did) = (rig.Prompt.Turns.Count, rig.Pc.Did.Count);
         rig.Speak(words);
+        if (asks) { await rig.Until(() => rig.Stage.Now.Mode == Mode.Asking); rig.Speak("yes"); }
         await rig.Until(() => rig.Prompt.Turns.Count > turns && rig.Pc.Did.Count > did && !rig.Conductor.Busy);
         Assert.Equal(request, rig.Prompt.Turns[turns].Request);
         Assert.Equal(request, rig.Conductor.Recent.All[^1].Request);
@@ -797,6 +798,79 @@ public class ConductorTests
         await Goes(rig, "keep going", Vendors);
     }
 
+    /// <summary>"No, volume 30" took the job back. Nobody wants it again forty minutes later.</summary>
+    [Theory]
+    [InlineData("no, volume 30")]
+    [InlineData("actually volume 30")]
+    public async Task What_the_owner_took_back_does_not_go_on(string words)
+    {
+        using var rig = await Halfway();
+        rig.Speak(words);
+        await rig.Until(() => !rig.Conductor.Busy && rig.Conductor.Recent.All.Count == 2);
+        rig.Time.Advance(TimeSpan.FromMinutes(40));
+        Assert.Null(rig.Conductor.Recent.Unfinished());
+        rig.Brain.Then(new Step.Done());
+        await rig.Ask("continue");
+        Assert.Equal("continue", rig.Prompt.Turns[^1].Request);
+    }
+
+    /// <summary>The owner stopped a clean-up, wrote an essay since, and says "finish it".</summary>
+    [Theory]
+    [InlineData("finish it", "yes")]
+    [InlineData("continue", "go on")]
+    [InlineData("go on", "no")]
+    [InlineData("finish up", null)]
+    public async Task An_older_job_goes_on_only_after_a_yes(string words, string? answer)
+    {
+        using var rig = await Halfway();
+        rig.Keys.Esc();
+        await rig.Until(() => !rig.Conductor.Busy);
+        rig.Brain.Then(new Step.Type(2, "a"), new Step.Click(1, "Save"), new Step.Type(4, "b"), new Step.Click(1, "Save"), new Step.Done());
+        await rig.Ask("put the first half of my essay into the document");
+        var turns = rig.Prompt.Turns.Count;
+        rig.Brain.Then(Save, new Step.Done());
+        rig.Speak(words);
+        await rig.Until(() => rig.Stage.Now is { Mode: Mode.Asking, YesNo: true });
+        Assert.Equal($"Go on with “{Vendors}”?", rig.Stage.Now.Line);
+        Assert.Equal(turns, rig.Prompt.Turns.Count);
+        if (answer is not null) rig.Speak(answer);
+        await rig.Until(() => !rig.Conductor.Busy, stepMs: answer is null ? 2_000 : 5);
+        if (answer is "yes" or "go on") Assert.Equal(Vendors, rig.Prompt.Turns[^1].Request); else Assert.Equal(turns, rig.Prompt.Turns.Count);
+        // Without a yes it is still there, for when it is wanted.
+        Assert.Equal(answer is not ("yes" or "go on"), rig.Conductor.Recent.Unfinished() is not null);
+    }
+
+    [Fact]
+    public async Task A_button_of_that_name_is_meant_and_not_the_job()
+    {
+        using var rig = await Halfway();
+        rig.Keys.Esc();
+        await rig.Until(() => !rig.Conductor.Busy);
+        rig.Pc.Screen = Screens.Of("Setup", "setup.exe", 8, "Setup", ("button", "Continue"), ("button", "Cancel"));
+        rig.Brain.Then(new Step.Click(1, "Continue"), new Step.Done());
+        await rig.Ask("continue");
+        Assert.Equal(("continue", false), (rig.Prompt.Turns[^1].Request, rig.Prompt.Turns[^1].Done.Any(d => d.StartsWith("this job had stopped"))));
+        // Claude still knows what stopped before.
+        Assert.Equal(Vendors, Assert.Single(rig.Prompt.Turns[^1].Works).Request);
+        rig.Pc.Screen = Screens.Editor();
+        await Goes(rig, "keep going", Vendors, asks: true);
+    }
+
+    /// <summary>Claude is shown 4,000 characters, and the newest words are at the end.</summary>
+    [Theory]
+    [InlineData(3_990)]
+    [InlineData(40)]
+    public async Task New_words_are_never_cut_off(int length)
+    {
+        using var rig = new Rig();
+        var old = new string('a', length);
+        rig.Conductor.Recent.Keep(new(rig.Conductor.Recent.Add(old, "x", "", "").Id, rig.Time.Now, old, Ending.Stopped, "stopped"));
+        rig.Brain.Then(Save, new Step.Done());
+        rig.Speak("keep going but skip Texas");
+        await rig.Until(() => rig.Pc.Did.Count == 1 && !rig.Conductor.Busy);
+        Assert.EndsWith(". Keep going but skip Texas", new Cue.Core.Language.Prompt().Turn(rig.Prompt.Turns[0]));
+    }
+
     [Fact]
     public async Task Go_on_can_be_an_answer_and_the_rest_can_be_of_a_newer_job()
     {
@@ -807,7 +881,7 @@ public class ConductorTests
         await rig.Ask("put the first sheet into the table");
         rig.Brain.Then(new Step.Done());
         await rig.Ask("go on");
-        Assert.Equal("put the first sheet into the table", rig.Prompt.Turns[^1].Works[^1].Request);
+        Assert.Equal(("go on", "put the first sheet into the table"), (rig.Prompt.Turns[^1].Request, rig.Prompt.Turns[^1].Recent[^1].Request));
         var e = rig.Conductor.Recent.Add("enter the first five", "done", "", "");
         rig.Conductor.Recent.Keep(new(e.Id, rig.Time.Now, "enter the first five") { Put = [("Name", ["a"], 5)] });
         rig.Brain.Then(new Step.Done());

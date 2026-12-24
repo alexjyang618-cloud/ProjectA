@@ -114,14 +114,26 @@ public class HalfwayTests
         Left();
         rig.Brain.Then(new Step.Click(1, "Save"), new Step.Done());
         await GoOn(4);
+        // Nor was a timer nothing: asked again, it would be set twice.
+        Left();
+        rig.Brain.Then(new Step.Timer(TimeSpan.FromMinutes(30), "Dentist"), new Step.Done());
+        await GoOn(5);
+        Assert.Single(rig.Conductor.Timers.All);
+        Left();
+        rig.Brain.Then(new Step.Run("Get-Date")).Then(new Step.Done());
+        await GoOn(7);
+        // To look something up is not the work itself.
+        Left();
+        rig.Brain.Then(new Step.Find("vendors")).Then(new Step.Done()).Then(new Step.Done());
+        await GoOn(10);
         // A question that was only answered had nothing to do in the first place.
         Left();
         rig.Brain.Then(new Step.Say("Until May."), new Step.Done());
-        await GoOn(5);
+        await GoOn(11);
         // Any other request may well have nothing to do.
         rig.Brain.Then(new Step.Done());
         await rig.Ask("is there anything to do here for you");
-        Assert.Equal(6, rig.Prompt.Turns.Count);
+        Assert.Equal(12, rig.Prompt.Turns.Count);
     }
 
     [Fact]

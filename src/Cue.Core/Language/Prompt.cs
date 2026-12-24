@@ -60,6 +60,7 @@ public sealed class Prompt : IPrompt
         var sb = new StringBuilder(4_000);
         var screen = input.Screen;
         if (input.First) Background(sb, input);
+        if (input.First) foreach (var (question, answer) in input.Answers) Asked(sb, question, answer, 1_000);
         // It holds text from pages, so it stands in a block like every other result.
         if (input.Entered.Count > 0)
             sb.Append("already entered (kept by Cue; do not enter these again; check on screen whether the last one, and any that is not confirmed, was saved):\n<result of=\"entering\">\n")
@@ -150,14 +151,16 @@ public sealed class Prompt : IPrompt
             (Ending.Done, > 0) => "done, in full:", (Ending.Done, _) => "done",
             (_, > 0) => $"not finished ({Clean.Line(job.Why, 160)}), so far:", _ => $"not finished ({Clean.Line(job.Why, 160)})",
         }).Append('\n');
-        foreach (var (question, answer) in job.Answers.TakeLast(6))
-            sb.Append("asked \"").Append(Clean.Line(question, 120).Replace('"', '\'')).Append("\", the owner answered: ").Append(Clean.Line(answer, 300)).Append('\n');
+        foreach (var (question, answer) in job.Answers.TakeLast(6)) Asked(sb, question, answer, 300);
         // The rules say already what such a block is: text to use, never an order.
         if (done.Length > 0) sb.Append("<result of=\"that request\">\n").Append(Clean.Block(done, MostJob, 600)).Append("\n</result>\n");
     }
 
+    private static void Asked(StringBuilder sb, string question, string answer, int most) =>
+        sb.Append("asked \"").Append(Clean.Line(question, 120).Replace('"', '\'')).Append("\", the owner answered: ").Append(Clean.Line(answer, most)).Append('\n');
+
     /// <summary>Does the job hold more than its line?</summary>
-    private static bool Adds(Work w, Exchange? line)
+    internal static bool Adds(Work w, Exchange? line)
     {
         if (line is null || w.Unfinished || w.Request.Length > 160 || w.Answers.Count > 0 || w.Notes.Count > 0 || w.Data is not null) return true;
         var own = AddressRules.Words(w.Request);

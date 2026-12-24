@@ -15,10 +15,17 @@ public interface ISafety
 
     /// <summary>A new request: nothing that was typed, shown or approved before counts any more.</summary>
     void Begin() { }
+    /// <summary>The request goes on with an older one. Only these words of it are from now: an old "share it" is no yes to sharing now.</summary>
+    void GoesOn(Func<string> now) { }
     /// <summary>Claude is about to get this window. Not null: it must not, and this says why.</summary>
     string? Showing(ScreenState seen) => null;
     /// <summary>Claude gets this too: files, command output, the clipboard, facts. Such text must not leave in an address.</summary>
     void Gave(string text, bool facts = false) { }
+    /// <summary>
+    /// Claude is told this of an earlier request. It is as private as what was <see cref="Gave"/>, but Claude may have written it, so an
+    /// address in it is not one that a page shows.
+    /// </summary>
+    void Told(string text) => Gave(text);
     /// <summary>What a Pick on this screen really chose, as the entry itself is written. Questions show that name from now on.</summary>
     void Took(int control, string option, ScreenState seen) { }
     /// <summary>"Yes" to what? This step can only be judged on a screen that was read with its text.</summary>
@@ -71,6 +78,8 @@ public sealed record Work(int Id, DateTime At, string Request, Ending Ending = E
     /// <summary>Step by step, for a job that goes on.</summary>
     public IReadOnlyList<string> Facts { get; init; } = [];
     public Tier Tier { get; init; }
+    /// <summary>The jobs that this one went on from, by their Id: "also set them all to active" is nothing without its list.</summary>
+    public IReadOnlyList<int> After { get; init; } = [];
 
     /// <summary>Enough was done that somebody may come back to it after a few other things.</summary>
     public bool Big => Lines.Count > 1 || Put.Sum(p => p.Count) + Clicked.Sum(c => c.Count) >= 4;
@@ -91,6 +100,8 @@ public sealed record TurnInput
     public IReadOnlyList<(string What, string Data)> Pages { get; init; } = [];
     /// <summary>What was entered so far, one line for each item: only for a conversation that starts in the middle of a job. Untrusted.</summary>
     public IReadOnlyList<string> Entered { get; init; } = [];
+    /// <summary>Cue's questions and the owner's answers, all of them, for a conversation that has not heard them. Trusted.</summary>
+    public IReadOnlyList<(string Question, string Answer)> Answers { get; init; } = [];
     /// <summary>Results the last steps asked for: files found, command output, clipboard, forecast, the owner's answer. Untrusted except the owner's answer.</summary>
     public IReadOnlyList<(string What, string Data, bool Trusted)> Results { get; init; } = [];
     public IReadOnlyList<Exchange> Recent { get; init; } = [];

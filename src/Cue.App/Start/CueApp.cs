@@ -261,7 +261,7 @@ internal sealed class CueApp : IDisposable
     }
 
     /// <summary>The lid was closed. A request must not go on clicking when the PC wakes up, perhaps the next morning.</summary>
-    private void OnPower(object sender, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Suspend) conductor.Cancel(); }
+    private void OnPower(object sender, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Suspend) conductor.Cancel(); else if (e.Mode == PowerModes.Resume) conductor.Woke(); }
 
     private void Show()
     {

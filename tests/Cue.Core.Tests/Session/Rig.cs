@@ -51,7 +51,7 @@ internal sealed class Rig : IDisposable
     public async Task Ask(string words, double stepMs = 5, int realSeconds = 10)
     {
         Speak(words);
-        await Until(() => !Conductor.Busy && Conductor.Recent.All.LastOrDefault()?.Request == words, "the request to end", stepMs, realSeconds);
+        await Until(() => !Conductor.Busy && Conductor.Recent.All.LastOrDefault()?.Request == Cue.Core.Language.AddressRules.Masked(words), "the request to end", stepMs, realSeconds);
     }
 
     public IReadOnlyList<string> FactsOf(int turn) { lock (Prompt.Turns) return Prompt.Turns[turn].Done; }

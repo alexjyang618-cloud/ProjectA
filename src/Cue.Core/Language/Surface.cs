@@ -47,6 +47,8 @@ internal static partial class Surface
     public static bool Account(ScreenState s) => AccountHost().IsMatch(Host(s)) || s.Url is { } u && AccountPage().IsMatch(u);
     /// <summary>Windows itself: its settings, the taskbar and the Start menu.</summary>
     public static bool System(ScreenState s) => s.Exe.Length == 0 || Explorer(s) || Starters.Contains(s.Exe) || s.Exe.ToLowerInvariant() is "systemsettings.exe" or "applicationframehost.exe" or "shellexperiencehost.exe" or "winlogon.exe";
+    /// <summary>Here a field called "B6" is a cell. In a form it is question six.</summary>
+    public static bool Sheet(ScreenState s) => s.Exe.ToLowerInvariant() is "excel.exe" or "soffice.bin" or "et.exe" || Host(s) == "docs.google.com" && Path(s).Contains("/spreadsheets/", StringComparison.Ordinal);
     /// <summary>Documents that undo a deleted row, slide or comment.</summary>
     public static bool Undoes(ScreenState s) => s.Exe.ToLowerInvariant() is "excel.exe" or "winword.exe" or "powerpnt.exe" || Host(s) == "docs.google.com" && Path(s).Contains("/d/", StringComparison.Ordinal);
     public static bool Explorer(ScreenState s) => s.Exe.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase);

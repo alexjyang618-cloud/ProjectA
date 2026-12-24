@@ -185,6 +185,9 @@ public sealed partial class Conductor : IRunHost, IDisposable
     /// <summary>Stops listening, talking and whatever runs, as Esc does. For the tray menu and for a locked screen.</summary>
     public void Cancel() => OnEscape();
 
+    /// <summary>The PC was asleep. Timers may not have counted that, but the hour for which jobs are kept is one by the clock on the wall.</summary>
+    public void Woke() => box.Post(Fade);
+
     /// <summary>Ends once everything that was going on inside is finished. For tests.</summary>
     internal Task SettledAsync() { var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); box.Post(done.SetResult); return done.Task; }
 
@@ -476,7 +479,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
         {
             // It came up while the owner was already talking: a yes to something they had not seen is none, so it stays open.
             var unseen = spoken is not null && spoken.Asked != a.Question;
-            if (a.Question is { } q && AnswerTo(q, words) is { } answer && (q.YesNo || !unseen))
+            // "Go on with that job?" "Go on" is a yes, and nowhere else.
+            if (a.Question is { } q && (q.YesNo && a.Run.Maybe is not null && FollowUp.GoOn(words) ? "yes" : AnswerTo(q, words)) is { } answer && (q.YesNo || !unseen))
             {
                 glance?.Dispose();
                 if (unseen) { Render(Current(a)); a.Run.Gate.Resume(); return null; }
@@ -503,17 +507,14 @@ public sealed partial class Conductor : IRunHost, IDisposable
             if (a.Question is null && !a.Run.Settled && a.Run.Request.Length < LongestJoined && !(Router.Replaces(words) && runner.Plain(words, a.Run.Screen)))
             {
                 Close(a, null);
-                return Begin(Joined(a.Run.Request, words), handsFree, glance, a.Run);
+                return Begin(Run.Joined(a.Run.Request, words), handsFree, glance, a.Run, words);
             }
-            Close(a, a.Question is { } left ? $"was asked \"{Words.Cut(left.What, 80)}\" and said something new instead" : a.Run.Settled ? "" : "the owner said something new, so it stopped there");
+            Close(a, a.Question is { } left ? $"was asked \"{Words.Cut(left.What, 80)}\" and said something new instead" : a.Run.Settled ? "" : "the owner said something new, so it stopped there", taken: Router.Replaces(words));
         }
         // After "Shall I open Paint instead?" an "okay" is an answer, and Claude has to hear it.
         else if (Router.IsStop(words) || Router.IsNod(words) && !Recent.JustAsked) { glance?.Dispose(); Hush(); Hide(); return null; }
-        if (FollowUp.GoOn(words, out var more) && Left(words) is { } before) return Begin(more.Length > 0 ? Joined(before.Request, words) : before.Request, handsFree, glance, before: before);
-        return Begin(words, handsFree, glance);
+        return Begin(words, handsFree, glance, left: FollowUp.GoOn(words, out var more) ? Left(words) : null, more: more.Length > 0 ? words : "");
     }
-
-    private static string Joined(string request, string words) => $"{request.TrimEnd(' ', '.', ',')}. {Spoken.Upper(words)}";
 
     /// <summary>The job that "keep going" means, or null when the words mean something else this time.</summary>
     private Work? Left(string words)
@@ -553,12 +554,12 @@ public sealed partial class Conductor : IRunHost, IDisposable
 
     // ---- requests --------------------------------------------------------------------------------------------------
 
-    private Active Begin(string words, bool handsFree, Glance? glance, Run? unfinished = null, Work? before = null)
+    private Active Begin(string words, bool handsFree, Glance? glance, Run? unfinished = null, string added = "", Work? left = null, string more = "")
     {
         var speak = settings().Speak;
         var run = new Run(++count, words, speak == "always" || (speak == "tapped" && handsFree), handsFree) { Era = unfinished?.Era ?? Recent.Era };
-        if (unfinished is not null) run.Continue(unfinished);
-        if (before is not null) run.Continue(before);
+        if (unfinished is not null) run.Continue(unfinished, added);
+        if (left is not null) run.MayGoOn(left, more);
         var a = active = new Active(run);
         staging = null;
         if (glance is null) { glance = new Glance(eyes, time); glance.Start(again: false); }
@@ -609,12 +610,13 @@ public sealed partial class Conductor : IRunHost, IDisposable
 
     /// <summary>Ends a request before it is done. It is told to stop at once; nothing here waits for it.</summary>
     /// <param name="why">How it ended, for the history. Null: it goes on as a part of the next one.</param>
-    private void Close(Active a, string? why)
+    /// <param name="taken">The owner's new words took it back: "no, volume 30". Then "continue" does not mean it any more.</param>
+    private void Close(Active a, string? why, bool taken = false)
     {
         LetGo(a);
         Hush();
         // Settled: only the last word was missing.
-        if (why is not null) Record(a.Run, a.Run.Settled ? Ending.Done : Ending.Stopped, why);
+        if (why is not null) Record(a.Run, a.Run.Settled ? Ending.Done : taken ? Ending.Declined : Ending.Stopped, why);
         _ = a.Stop.CancelAsync();
         a.Run.Gate.Resume();
     }
@@ -630,7 +632,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         if (!run.Record()) return;
         Recent.Since(run.Era, () =>
         {
-            var e = Recent.Add(run.Request, run.Outcome(why), run.Screen.App, run.Screen.Title, run.Card.Length > 0 ? run.Card : run.Said);
+            var e = Recent.Add(Language.AddressRules.Masked(run.Request), Language.AddressRules.Masked(run.Outcome(why)), run.Screen.App, run.Screen.Title, run.Card.Length > 0 ? run.Card : run.Said);
             if (run.Claude) Recent.Keep(run.Kept(e.Id, e.At, ending, why), run.From?.Id);
         });
         Fade();
@@ -640,6 +642,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private void Fade()
     {
         fade?.Dispose();
+        if (Recent.All.Count == 0 && active is null) newest = null;
         fade = Recent.Fade() is { } next && !closed ? time.CreateTimer(_ => box.Post(Fade), null, next + TimeSpan.FromSeconds(1), Timeout.InfiniteTimeSpan) : null;
     }
 

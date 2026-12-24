@@ -117,6 +117,8 @@ internal sealed partial class Rounds
     // Items of one and the same field in a row, with nothing else changing.
     private string alone = "";
     private int aloneLooks;
+    /// <summary>The window of the last step is a sheet.</summary>
+    private bool sheet;
     /// <summary>The drop-down that was opened last: what is picked next belongs to it.</summary>
     private string popup = "";
 
@@ -239,11 +241,14 @@ internal sealed partial class Rounds
     {
         lock (gate)
         {
+            sheet = Surface.Sheet(on);
             switch (step)
             {
                 case Step.Type t:
                     var into = target ?? on.Controls.FirstOrDefault(c => c.Focused);
                     var got = Enter(into, t.Text, on);
+                    // Typing ends with Enter then. In a chat that sends the message, in a document it is only a new line.
+                    if (effect == Effect.Large && t.Text.EndsWith('\n') && (into?.Role != "textarea" || Surface.Chat(on))) CountClick("Enter key");
                     // In a text area the line break at the end is a part of the text.
                     if (effect == Effect.Large && t.Text.EndsWith('\n') && into?.Role != "textarea") Commit("Enter", true, false, on);
                     return got;
@@ -544,7 +549,7 @@ internal sealed partial class Rounds
     {
         value = value.Trim();
         // In a sheet every cell is a field of its own. What counts there is the column and the order.
-        if (Cell().Match(name) is { Success: true } cell) (name, value) = ("column " + cell.Groups[1].Value, $"{name}: {value}");
+        if (sheet && Cell().Match(name) is { Success: true } cell) (name, value) = ("column " + cell.Groups[1].Value, $"{name}: {value}");
         var i = fields.FindIndex(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
         if (i < 0)
         {

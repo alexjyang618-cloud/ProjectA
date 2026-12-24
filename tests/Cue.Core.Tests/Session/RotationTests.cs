@@ -388,4 +388,36 @@ public class RotationTests
         Assert.Equal(Progress.None, after.Rounds.Did(new Step.Type(1, form.Names[1]), name, Effect.Small, ScreenState.None));
         await Task.CompletedTask;
     }
+
+    /// <summary>"Which ones?" "Only the ones in Berlin": three results later that must still hold, in every conversation and after a stop.</summary>
+    [Fact]
+    public async Task Every_new_conversation_hears_all_that_the_owner_answered()
+    {
+        using var rig = new Rig();
+        var form = new FormPc(rig, 30);
+        var (n, i) = (0, 0);
+        rig.Brain.Size = k => 5_000 * k;
+        rig.Stage.Answer.TrySetResult("only the ones in Berlin");
+        var inner = rig.Pc.OnStep!;
+        rig.Pc.OnStep = (s, on) => s is Step.Clipboard ? StepResult.Did("read the clipboard", "clip " + n) : inner(s, on);
+        rig.Brain.Always = _ => ++n switch { 1 => [new Step.Ask("Which ones?")], 2 or 3 or 4 => [new Step.Clipboard()], _ => i == 25 ? [new TaskCompletionSource().Task] : form.Enter(i++) };
+        rig.Speak(FormPc.Ask);
+        await rig.Until(() => i == 25 && form.Saved.Count == 25);
+        rig.Keys.Esc();
+        await rig.Until(() => !rig.Conductor.Busy);
+        rig.Brain.Always = _ => [new Step.Look(), new Step.Say("All are in."), new Step.Done()];
+        var before = rig.Prompt.Turns.Count;
+        rig.Speak("keep going");
+        await rig.Until(() => rig.Prompt.Turns.Count > before && !rig.Conductor.Busy);
+        var starts = rig.Prompt.Turns.Where(t => t.First).Skip(1).ToList();
+        Assert.InRange(starts.Count, 3, 6);
+        Assert.All(starts, t =>
+        {
+            Assert.Equal([("Which ones?", "only the ones in Berlin")], t.Answers);
+            var told = new Prompt().Turn(t);
+            Assert.Equal(2, told.Split("only the ones in Berlin").Length);
+            Assert.Contains("\nasked \"Which ones?\", the owner answered: only the ones in Berlin\n", told);
+        });
+        Assert.All(rig.Prompt.Turns.Where(t => !t.First), t => Assert.Empty(t.Answers));
+    }
 }

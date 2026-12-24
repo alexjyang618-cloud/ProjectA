@@ -47,7 +47,11 @@ public sealed partial class Safety : ISafety
     /// <summary>Unknown pages that the owner has agreed to give text to, for this request.</summary>
     private readonly HashSet<string> handed = [];
 
-    public void Begin() { lock (gate) Reset(); }
+    /// <summary>In a request that goes on with an older one: what the owner said since then.</summary>
+    private Func<string>? sinceThen;
+
+    public void Begin() { lock (gate) { Reset(); sinceThen = null; } }
+    public void GoesOn(Func<string> now) { lock (gate) sinceThen = now; }
 
     private void Reset()
     {
@@ -73,6 +77,7 @@ public sealed partial class Safety : ISafety
     }
 
     public void Gave(string text, bool facts = false) { lock (gate) given.Add(text, facts); }
+    public void Told(string text) { lock (gate) given.Add(text, shown: false); }
 
     public bool NeedsText(Step step, ScreenState seen)
     {
@@ -757,7 +762,7 @@ public sealed partial class Safety : ISafety
 
     private bool Mentioned(string phrase)
     {
-        var words = AddressRules.Words(request);
+        var words = AddressRules.Words(sinceThen?.Invoke() ?? request);
         if (phrase.StartsWith("admit", StringComparison.Ordinal) && words.Contains("let")) return true;
         return phrase.Split(' ').Any(w => w.Length > 2 && (words.Contains(w) || words.Any(o => o.Length > 3 && (o.StartsWith(w, StringComparison.Ordinal) || w.StartsWith(o, StringComparison.Ordinal)))));
     }

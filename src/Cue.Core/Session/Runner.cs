@@ -109,16 +109,17 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         {
             var lane = "instant";
             t.Safety.Begin();
-            Carry();
             try
             {
+                if (run.Maybe is not null && await GoOnAsync().ConfigureAwait(false) is { } no) return end = no;
+                Carry();
                 var latest = glance.Latest;
                 // What Claude had begun is no plain command, also when its first words sound like one.
                 var instant = run.From is null ? t.Router.Match(run.Request, latest) : null;
                 if (instant is null && latest is null && run.From is null) { latest = await glance.TakeAsync(Token).ConfigureAwait(false); instant = t.Router.Match(run.Request, latest); }
                 if (instant is not null && await InstantAsync(instant, latest).ConfigureAwait(false) is { } quick) return end = quick;
                 lane = "claude"; instantly = false; run.Claude = true;
-                now = instant is null ? await glance.TakeAsync(Token).ConfigureAwait(false) : await ReadAsync(() => t.Eyes.LookAsync(false, Token), TimeSpan.FromSeconds(4)).ConfigureAwait(false);
+                now = instant is null && !asked ? await glance.TakeAsync(Token).ConfigureAwait(false) : await ReadAsync(() => t.Eyes.LookAsync(false, Token), TimeSpan.FromSeconds(4)).ConfigureAwait(false);
                 planned = run.Screen = now;
                 changed = false;
                 Recall();
@@ -263,7 +264,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             var show = picture is not null && !pictureOld && !ReferenceEquals(sawPicture, talk) ? picture : null;
             if (show is not null) sawPicture = talk;
             // A new conversation has not seen what the last one was given, such as the files that were found.
-            if (first) { results.InsertRange(0, given.TakeLast(3)); given.Clear(); shown = null; }
+            if (first) { results.InsertRange(0, given.Where(g => !g.Trusted).TakeLast(3)); results.RemoveAll(r => r.Trusted); given.Clear(); shown = null; }
             // The list of controls and the text of a page are long. The same read is sent once; the hands still get the read itself.
             var screen = planned.Text is not null && ReferenceEquals(planned, shown) ? planned with { Text = null } : planned;
             var same = shown is not null && Aim.Same(shown, planned);
@@ -287,7 +288,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             else done = [.. done.Select(f => f.Length > 300 && f.StartsWith(Run.NoteMark, StringComparison.Ordinal) ? "your note is kept" : f)];
             var input = new TurnInput
             {
-                Request = run.Request, First = first, Screen = screen, SameScreen = same, Done = done, Pages = first ? PagesRead() : [], Results = [.. results], Entered = first ? run.Rounds.Ledger : [],
+                Request = run.Request, First = first, Screen = screen, SameScreen = same, Done = done, Pages = first ? PagesRead() : [], Results = [.. results], Entered = first ? run.Rounds.Ledger : [], Answers = first ? run.Answers : [],
                 Recent = first ? t.Recent.Now() : [], Works = first ? run.Works ?? [] : [], Facts = first ? Known() : [], SceneNames = first ? t.Scenes?.Names ?? [] : [], CurrentScene = t.Scenes?.Current,
                 Picture = show, Now = t.Clock.Now, FromUtc = TimeZoneInfo.Local.GetUtcOffset(t.Clock.Now),
             };
@@ -629,7 +630,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             Halt();
             if (t.Safety.NeedsText(aimed, on)) on = await WithTextAsync(on).ConfigureAwait(false);
 
-            var verdict = t.Safety.Check(aimed, on, picture, run.OwnersWords, t.Settings());
+            var verdict = Judged(aimed, on);
             if (verdict.Ruling == Ruling.Refuse)
             {
                 refusals++; allRefusals++;
