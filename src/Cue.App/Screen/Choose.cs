@@ -113,6 +113,9 @@ internal static partial class Choose
     [GeneratedRegex(@"password|passcode|passphrase|passwort|kennwort|mot de passe|contraseña|\bclave\b|\bsenha\b|wachtwoord|\bpin\b|\bcvv\b|\bcvc\b|security code|card number|seed phrase|recovery (?:phrase|key)|secret key|api key", RegexOptions.IgnoreCase)]
     private static partial Regex PrivateName();
 
+    /// <summary>A field that holds a password, a PIN or a card number, also when it shows it in the clear.</summary>
+    public static bool Private(Node n) => n.Password || n.Type is Kind.Edit or Kind.Document or Kind.ComboBox or Kind.Spinner && !n.Page && (PrivateName().IsMatch(n.Name) || PrivateName().IsMatch(n.Help));
+
     public static string? ValueOf(Node n, string role)
     {
         if (n.Password || role == "password" || role is "field" or "textarea" && (PrivateName().IsMatch(n.Name) || PrivateName().IsMatch(n.Help))) return null;

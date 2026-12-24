@@ -12,6 +12,7 @@ internal static class PageText
 {
     public const int Most = 12_000, SelectionMost = 12_000;
     public const string OnlyDrawn = "[This page is drawn as a picture, so its words are missing here. Selected words can be read: after key ctrl+a, read gives all of them.]\n";
+    public const string Recognised = "[This page is drawn as a picture. The words that show now were recognised and are listed with the controls. After key ctrl+a, read gives the whole text.]\n";
     public const string Below = "\n\n[Further down, not on screen now:]\n", Above = "\n\n[Further up, not on screen now:]\n";
 
     /// <summary>Whose text was read, and whether it holds everything below and above what is on screen, too.</summary>

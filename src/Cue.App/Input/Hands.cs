@@ -238,6 +238,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
 
     private StepResult Click(Step.Click step, ScreenState seen, CancellationToken ct)
     {
+        if (seen.Find(step.N) is { Role: Control.Words } words) return ClickWords(step, words, seen, ct);
         var control = Named(seen, step.N, step.Label);
         var front = InFront(seen, ct);
         var node = Live(seen, control, front, ct);
@@ -347,6 +348,36 @@ public sealed partial class Hands(Eyes eyes) : IHands
             }
         }
         int x = (int)Math.Floor(sx), y = (int)Math.Floor(sy);
+        MayClickAt(x, y, front);
+        // A click in another window brings that one forward, so only a click in the front window checks for it.
+        ClickAt(x, y, step.Kind, front, ct);
+        var did = step.Kind switch { ClickKind.Double => "double-clicked", ClickKind.Right => "right-clicked", _ => "clicked" };
+        return StepResult.Did($"{did} at {step.X} {step.Y}{(step.Name.Length > 0 ? $", {Quote(step.Name)}" : "")}");
+    }
+
+    /// <summary>
+    /// A line that was recognised in a picture. Windows knows nothing of it, so Cue looks at the spot once more right before: the page may
+    /// have scrolled, and then the click would land on something else.
+    /// </summary>
+    private StepResult ClickWords(Step.Click step, Control words, ScreenState seen, CancellationToken ct)
+    {
+        var front = InFront(seen, ct);
+        if (front.Hwnd != (nint)seen.Handle) throw new MissedException($"{front.App} opened another window since. Look again first");
+        var now = Bounds(front.Hwnd);
+        if (Math.Abs(now.W - seen.Bounds.W) > 6 || Math.Abs(now.H - seen.Bounds.H) > 6) throw new MissedException("the window changed its size since. Look again first");
+        var was = words.Box with { X = words.Box.X + now.X - seen.Bounds.X, Y = words.Box.Y + now.Y - seen.Bounds.Y };
+        if (eyes.WordsAt(front, words.Label, was) is not { } box) throw new MissedException($"{Quote(words)} is not where it was. Look again first");
+        ct.ThrowIfCancellationRequested();
+        int x = (int)Math.Floor(box.MidX), y = (int)Math.Floor(box.MidY);
+        MayClickAt(x, y, front);
+        ClickAt(x, y, step.Kind, front, ct);
+        return StepResult.Did($"{step.Kind switch { ClickKind.Double => "double-clicked", ClickKind.Right => "right-clicked", _ => "clicked" }} {Quote(words)}");
+    }
+
+    /// <summary>Nothing of another program lies over this point.</summary>
+    /// <param name="front">Null: the point may be in any window.</param>
+    private static void MayClickAt(int x, int y, AppWindow? front)
+    {
         var under = WindowFromPoint(new POINT { X = x, Y = y });
         var pid = Pid(under);
         if (pid == Environment.ProcessId)
@@ -356,10 +387,6 @@ public sealed partial class Hands(Eyes eyes) : IHands
         else if (Blocked(pid)) throw new MissedException("that window runs as administrator, and Windows lets no normal program click there");
         else if (front is not null && !front.IsDesktop && pid != front.Pid && pid != front.AppPid && GetAncestor(under, GA_ROOT) != front.Hwnd)
             throw new MissedException($"{AppWindow.Of(GetAncestor(under, GA_ROOT), wait: false)?.App ?? "another window"} covers that spot now");
-        // A click in another window brings that one forward, so only a click in the front window checks for it.
-        ClickAt(x, y, step.Kind, front, ct);
-        var did = step.Kind switch { ClickKind.Double => "double-clicked", ClickKind.Right => "right-clicked", _ => "clicked" };
-        return StepResult.Did($"{did} at {step.X} {step.Y}{(step.Name.Length > 0 ? $", {Quote(step.Name)}" : "")}");
     }
 
     // ---- type and write --------------------------------------------------------------------------------------------
