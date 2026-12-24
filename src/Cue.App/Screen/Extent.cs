@@ -4,10 +4,13 @@ using Cue.Core;
 namespace Cue.App.Screen;
 
 /// <summary>One part of a window that scrolls up and down: where it is, how far it is scrolled, and how much of it shows at once (both in percent).</summary>
-internal sealed record Part(Box Box, double At, double View);
+/// <param name="Element">The live UI Automation element.</param>
+internal sealed record Part(Box Box, double At, double View, object? Element = null);
 
 /// <summary>Whether what was read goes on beyond the edge. At: percent, null when only the edges are known.</summary>
-internal sealed record Edges(Box Box, bool Below, bool Above, double? At);
+/// <param name="Element">The part that scrolls. Null for a sheet.</param>
+/// <param name="Sheet">The cells of a spreadsheet: its rows are counted, its scroll bar means nothing.</param>
+internal sealed record Edges(Box Box, bool Below, bool Above, double? At, object? Element = null, bool Sheet = false);
 
 /// <summary>
 /// Notices that a list or page goes on where the window ends. A list of thirty with fourteen of them on screen looks complete to
@@ -27,7 +30,7 @@ internal static partial class Extent
         var parts = new List<Part>();
         foreach (var node in Samples(nodes, page, frame))
             if (stop()) return null;
-            else if (uia.ScrollsAround(node) is { } part && !parts.Contains(part)) parts.Add(part);
+            else if (uia.ScrollsAround(node) is { } part && !parts.Any(p => p.Box == part.Box && p.At == part.At && p.View == part.View)) parts.Add(part);
         return Main(parts, nodes, frame) is { } main ? Of(main) : null;
     }
 
@@ -68,8 +71,95 @@ internal static partial class Extent
     {
         if (!(p.At is >= 0 and <= 100) || !(p.View is > 0 and <= 100)) return null;
         var rest = (100 - p.View) / p.View;
-        return new(p.Box, (100 - p.At) / 100 * rest > 0.05, p.At / 100 * rest > 0.05, p.At);
+        return new(p.Box, (100 - p.At) / 100 * rest > 0.05, p.At / 100 * rest > 0.05, p.At, p.Element);
     }
+
+    // ---- scrolling by one page -------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// How much of a page is shown twice. An eighth, and in a small window at least the height of a row and of the headings that some
+    /// pages keep over their lists.
+    /// </summary>
+    /// <param name="cutFrom">Where the list of controls ended early: what is below that was not shown, so it does not count as seen.</param>
+    public static double Overlap(Box part, double scale, double? cutFrom = null)
+    {
+        if (part.H <= 0) return 0.5;
+        var twice = Math.Clamp(60 * scale / part.H, 0.125, 0.5);
+        return cutFrom is { } y && y < part.Bottom ? Math.Min(twice + (part.Bottom - y) / part.H, 0.8) : twice;
+    }
+
+    private static double Screens(Part p) => p.At / 100 * (100 - p.View) / p.View;
+
+    /// <summary>How many of its own heights the part has moved, also when it got longer meanwhile.</summary>
+    public static double Moved(Part was, Part now) => Math.Abs(Screens(now) - Screens(was));
+
+    /// <summary>The place, in percent, one page on from where it was. Now has the length to reckon with: some pages grow while they scroll.</summary>
+    public static double Next(Part was, Part now, bool down, double overlap) =>
+        now.View >= 100 ? 0 : Math.Clamp((Screens(was) + (down ? 1 : -1) * (1 - overlap)) * now.View / (100 - now.View) * 100, 0, 100);
+
+    /// <summary>
+    /// Turns the wheel over a sheet until the last row that was shown is the first one, or as near to that as notches allow.
+    /// </summary>
+    /// <param name="was">The rows that were shown; all: every row on screen before.</param>
+    /// <param name="turn">Turns so many notches, positive is down, and says which rows are on screen then.</param>
+    /// <returns>The rows at the end; the same as all when nothing moved, empty when they could not be read.</returns>
+    public static List<int> PageSheet(List<int> was, List<int> all, bool down, int lines, Func<int, List<int>> turn, Func<bool> late)
+    {
+        var next = lines < 0 ? 1 : Math.Max(1, (Unfrozen(was).Count - 1) / Math.Max(1, lines));
+        var (sent, now, back) = (0, all, false);
+        while (next != 0)
+        {
+            var before = now;
+            now = turn(down ? next : -next);
+            sent += next;
+            // It stands at its first or last row.
+            if (now.Count == 0 || now.SequenceEqual(before) || late()) break;
+            next = Correct(was, Shown(was, all, now, down), down, sent);
+            // Once back is enough: ahead again would only go to and fro.
+            if (back && next > 0 || sent + next <= 0) break;
+            back |= next < 0;
+        }
+        return now;
+    }
+
+    /// <summary>When the list ended early before, it will on the next screen too. Going up, that is where the seam is.</summary>
+    public static List<int> Shown(List<int> was, List<int> all, List<int> now, bool down) => !down && was.Count < all.Count ? [.. now.Take(was.Count)] : now;
+
+    /// <summary>
+    /// What is still to scroll in a sheet, in notches: ahead when most of what is on screen was there before, back (negative) when rows
+    /// were passed over. 0: it is right as it is.
+    /// </summary>
+    /// <param name="sent">The notches turned so far.</param>
+    public static int Correct(IReadOnlyList<int> was, IReadOnlyList<int> now, bool down, int sent)
+    {
+        // Going up is going down with the rows counted from the other end.
+        static List<int> Up(IEnumerable<int> rows) => [.. rows.Select(r => -r).Reverse()];
+        var (old, seen) = down ? (Unfrozen(was), Unfrozen(now)) : (Up(Unfrozen(was)), Up(Unfrozen(now)));
+        if (old.Count == 0 || seen.Count == 0 || sent <= 0 || seen[^1] <= old[^1]) return 0;
+        var each = Math.Max(1.0, (seen[^1] - old[^1]) / (double)sent);
+        var last = seen.IndexOf(old[^1]);
+        if (last < 0) return seen[0] <= old[^1] + 1 ? 0 : -(int)Math.Ceiling((seen[0] - old[^1]) / each);
+        return last > seen.Count / 2 ? (int)(last / each) : 0;
+    }
+
+    /// <summary>Rows that were on neither screen, as far as their numbers tell: a filter hides some too.</summary>
+    public static bool Skipped(IReadOnlyList<int> was, IReadOnlyList<int> now, bool down) => Correct(was, now, down, 1) < 0;
+
+    /// <summary>The rows that move: not the headings that are frozen at the top.</summary>
+    public static List<int> Unfrozen(IReadOnlyList<int> rows)
+    {
+        if (rows.Count < 2 || rows[0] != 1) return [.. rows];
+        for (var i = 1; i < rows.Count; i++) if (rows[i] != rows[i - 1] + 1) return [.. rows.Skip(i)];
+        return [.. rows];
+    }
+
+    private static List<(Node Node, int Row)> Cells(IReadOnlyList<Node> nodes) =>
+        [.. nodes.Where(n => n is { Type: Kind.DataItem, Web: false, Values: true, Popup: false }).Select(n => (Node: n, Name: CellName().Match(n.Name)))
+            .Where(c => c.Name.Success).Select(c => (c.Node, int.Parse(c.Name.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)))];
+
+    /// <summary>The numbers of the rows of a sheet that are on screen, the first one first; only those above a height, when one is given.</summary>
+    public static List<int> Rows(IReadOnlyList<Node> nodes, double? above = null) =>
+        [.. Cells(nodes).GroupBy(c => c.Row).Where(r => above is not { } y || r.All(c => c.Node.Box.Y < y - 1)).Select(r => r.Key).Order()];
 
     [GeneratedRegex(@"^[A-Z]{1,3}([1-9]\d{0,6})$")] private static partial Regex CellName();
 
@@ -79,15 +169,15 @@ internal static partial class Extent
     /// </summary>
     public static Edges? Sheet(IReadOnlyList<Node> nodes, Box frame, double scale)
     {
-        var cells = nodes.Where(n => n is { Type: Kind.DataItem, Web: false, Values: true, Popup: false }).Select(n => (Node: n, Name: CellName().Match(n.Name)))
-            .Where(c => c.Name.Success).Select(c => (c.Node, Row: int.Parse(c.Name.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture))).ToList();
+        var cells = Cells(nodes);
         if (cells.Count < 4) return null;
         var rows = cells.Select(c => c.Row).Distinct().OrderDescending().ToList();
         var filled = cells.Where(c => c.Node.Value.Length > 0).ToList();
         // An app that leaves out empty cells has a filled one last, wherever that is. Below the grid are the tabs, the scroll bar and the status bar.
         var below = filled.Any(c => c.Row >= rows[Math.Min(1, rows.Count - 1)] && c.Node.Box.Bottom > frame.Bottom - 130 * scale);
         // With the first rows frozen, row 1 stays: then nothing is said about what is above.
-        return new(frame, below, filled.Count > 0 && rows[^1] > 1, null);
+        // Where it is scrolled to, of all the rows a sheet can have: tells one part of the list from the next. Frozen rows do not count.
+        return new(frame, below, filled.Count > 0 && rows[^1] > 1, 100.0 * (rows[0] - rows.Count) / 1_048_576, Sheet: true);
     }
 
     /// <summary>The text that was read holds everything of the part that scrolls, so there is nothing to scroll for.</summary>

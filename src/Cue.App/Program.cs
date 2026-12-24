@@ -39,6 +39,8 @@ internal static class Program
         var folders = Array.IndexOf(args, "--data") is >= 0 and var i && i + 1 < args.Length
             ? new DataFolders(Path.Combine(Path.GetFullPath(args[i + 1]), "roaming"), Path.Combine(Path.GetFullPath(args[i + 1]), "local")) : DataFolders.Default;
         using var log = new LogFile(folders.Logs);
+        // up: the app loop was reached, so a failure from here on is no failed start. leaving: Cue was asked to go.
+        bool up = false, leaving = false;
         AppDomain.CurrentDomain.UnhandledException += (_, e) => { if (e.ExceptionObject is Exception x) Log.Error("crash", x); log.Dispose(); };
         TaskScheduler.UnobservedTaskException += (_, e) => { Log.Error("task", e.Exception.InnerException ?? e.Exception); e.SetObserved(); };
         try
@@ -51,15 +53,33 @@ internal static class Program
             // One broken window must not end a Cue that is in the middle of something.
             app.DispatcherUnhandledException += (_, e) => { Log.Error("window", e.Exception); e.Handled = true; };
             using var cue = new CueApp(app.Dispatcher, folders, log, quiet);
-            cue.Quit += app.Shutdown;
+            void Go() { Volatile.Write(ref leaving, true); app.Shutdown(); }
+            cue.Quit += Go;
             var waits = new[]
             {
                 ThreadPool.RegisterWaitForSingleObject(knock, (_, _) => app.Dispatcher.BeginInvoke(cue.Knocked), null, -1, false),
-                ThreadPool.RegisterWaitForSingleObject(leave, (_, _) => app.Dispatcher.BeginInvoke(app.Shutdown), null, -1, false),
+                ThreadPool.RegisterWaitForSingleObject(leave, (_, _) => app.Dispatcher.BeginInvoke(Go), null, -1, false),
             };
-            app.SessionEnding += (_, _) => cue.Flush();
+            app.SessionEnding += (_, _) => { Volatile.Write(ref leaving, true); cue.Flush(); };
+            up = true;
             app.Run();
+            Volatile.Write(ref leaving, true);
             foreach (var w in waits) w.Unregister(null);
+        }
+        // Seen on the owner's laptop: the drawing thread of Windows failed while Cue was closing for an update. The message below then
+        // said that Cue could not start and waited for a click, Cue never left, and the installer gave up. On the way out there is
+        // nobody to tell and nothing left to save: what is wrong goes into the log, and Cue goes.
+        catch (Exception e) when (up && Volatile.Read(ref leaving))
+        {
+            Log.Error("close", e);
+            return 0;
+        }
+        // After hours of work it is no failed start either, and saying so would send the owner looking in the wrong place.
+        catch (Exception e) when (up)
+        {
+            Log.Error("crash", e);
+            MessageBox.Show($"Cue stopped because something went wrong: {e.Message}\n\nStart it again from the Start menu. The log is in {log.Folder}.", "Cue", MessageBoxButton.OK, MessageBoxImage.Error);
+            return 1;
         }
         catch (Exception e)
         {

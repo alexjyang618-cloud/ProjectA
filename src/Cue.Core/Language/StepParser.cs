@@ -117,8 +117,7 @@ public static partial class StepParser
             case "right": return Click(rest, ClickKind.Right);
             case "point": return Point(rest);
             case "type": return Type(rest);
-            // "choose 2 of these" is no step, so only the word that the prompt teaches may go without quotes.
-            case "pick": return Pick(rest, bare: word == "pick");
+            case "pick": return Pick(rest);
             case "check": return Check(rest, true);
             case "uncheck": return Check(rest, false);
             case "key":
@@ -211,15 +210,25 @@ public static partial class StepParser
         return Quoted.Last(rest) is { Length: > 0 } text ? new Step.Type(null, text) : null;
     }
 
-    /// <summary>pick 7 "Canada", or with the control's name first, as in a click: pick 7 "Country" "Canada".</summary>
-    private static Step? Pick(string rest, bool bare)
+    /// <summary>
+    /// pick 7 "Canada", or with the control's name: pick 7 "Country" "Canada", pick 7 "Canada" in "Country". The name stands in quotes:
+    /// "pick 2 or 3 songs you like" is a sentence, and a field would get its words.
+    /// </summary>
+    private static Step? Pick(string rest)
     {
         if (Numbered().Match(rest) is not { Success: true } m || Int(m.Groups[1].Value) is not { } n) return null;
         var tail = m.Groups[2].Value.Trim();
         string? label = null;
-        if (tail.Length > 0 && Quoted.IsDouble(tail[0]) && Quoted.First(tail, QuoteMode.Text, out var more) is { } first && more.Length > 0 && Quoted.IsDouble(more[0])) (label, tail) = (OneLine(first), more);
-        if (Quoted.Last(tail, QuoteMode.Text, out var quoted) is not { } said || !quoted && !bare) return null;
-        return OneLine(said) is { Length: > 0 } option ? new Step.Pick(n, option, label is { Length: > 0 } ? label : null) : null;
+        if (tail.Length > 0 && Quoted.IsDouble(tail[0]) && Quoted.First(tail, QuoteMode.Text, out var more) is { } first && more.Length > 0)
+        {
+            if (Quoted.IsDouble(more[0])) (label, tail) = (first, more);
+            else if (InList().Match(more) is { Success: true } at) return Of(first, at.Groups[1].Value);
+            // Two pairs of quotes and words between them: which part is the name is a guess. An odd one is an inch mark: "15" wide".
+            else if (tail.Count(Quoted.IsDouble) % 2 == 0 && !Quoted.Ends(tail)) return null;
+        }
+        return Quoted.Last(tail, QuoteMode.Text, out var quoted) is { } option && quoted ? Of(option, label) : null;
+
+        Step? Of(string option, string? of) => OneLine(option) is { Length: > 0 } name ? new Step.Pick(n, name, OneLine(of ?? "") is { Length: > 0 } control ? control : null) : null;
     }
 
     /// <summary>check 9 | check 9 "Events" | check 9 "Events" off. Without a number it is a sentence: "check the page".</summary>
@@ -242,7 +251,10 @@ public static partial class StepParser
 
     private static Step? Scroll(string rest)
     {
-        var words = Word(rest).Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => w is not ("to" or "the" or "of" or "page")).ToArray();
+        var words = Word(rest).Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => w is not ("to" or "the" or "of")).ToArray();
+        // "scroll down page", also "scroll down one page" and "scroll page down". Several at once would pass over what is on them.
+        if (words.Any(w => w is "page" or "pages") && words.Except(["page", "pages", "a", "one", "next", "previous"]).Where(w => Int(w) is null).ToArray() is [("down" or "up") and var to]) return new Step.Scroll(to == "down" ? 1 : -1, Page: true);
+        words = [.. words.Where(w => w != "page")];
         switch (words)
         {
             case ["top"] or ["up", "top" or "end"]: return new Step.Scroll(-1, true);
@@ -488,6 +500,7 @@ public static partial class StepParser
     [GeneratedRegex(@"^(?:[-*•>:]\s+|\d{1,2}[.)]\s+)")] private static partial Regex Marker();
     [GeneratedRegex(@"^(volume|media|brightness)\s", RegexOptions.IgnoreCase)] private static partial Regex OwnVerb();
     [GeneratedRegex(@"^#?(\d+)(?![\d.]*\.\d)[,:.]?(?:\s+|(?=[""“])|$)(.*)$")] private static partial Regex Numbered();
+    [GeneratedRegex(@"^(?:in|from|for|on|under)\s+[""“]([^""“”]+)[""”]\.?$", RegexOptions.IgnoreCase)] private static partial Regex InList();
     [GeneratedRegex(@"^((?:[""“'].*[""”'])?)\s*\b(on|off)\.?$", RegexOptions.IgnoreCase)] private static partial Regex OnOff();
     [GeneratedRegex(@"^(?:(single|double|right)\s+)?(\d{1,5})\s*[,x ]\s*(\d{1,5})(?:\s+|(?=[""“]))(.+)$", RegexOptions.IgnoreCase)] private static partial Regex PointArgs();
     [GeneratedRegex(@"^([""“].*[""”])\s+(double|right)$", RegexOptions.IgnoreCase)] private static partial Regex PointKind();

@@ -26,6 +26,8 @@ public interface ISafety
     /// address in it is not one that a page shows.
     /// </summary>
     void Told(string text) => Gave(text);
+    /// <summary>What a Pick on this screen really chose, as the entry itself is written. Questions show that name from now on.</summary>
+    void Took(int control, string option, ScreenState seen) { }
     /// <summary>"Yes" to what? This step can only be judged on a screen that was read with its text.</summary>
     bool NeedsText(Step step, ScreenState seen) => false;
 }
@@ -94,6 +96,8 @@ public sealed record TurnInput
     public bool SameScreen { get; init; }
     /// <summary>Steps already done for this request, in plain words, with notes.</summary>
     public IReadOnlyList<string> Done { get; init; } = [];
+    /// <summary>Pages that were read earlier in a long job, most often the list it copies: only for a conversation that starts in the middle. Untrusted.</summary>
+    public IReadOnlyList<(string What, string Data)> Pages { get; init; } = [];
     /// <summary>What was entered so far, one line for each item: only for a conversation that starts in the middle of a job. Untrusted.</summary>
     public IReadOnlyList<string> Entered { get; init; } = [];
     /// <summary>Cue's questions and the owner's answers, all of them, for a conversation that has not heard them. Trusted.</summary>

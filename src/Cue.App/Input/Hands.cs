@@ -12,7 +12,8 @@ namespace Cue.App.Input;
 /// hung app can hold up a step but never Cue. Every answer says in a few words what happened, or why it did not.
 ///
 /// "type 4 ..." fills field 4: a one-line field is emptied first, a longer text gets the words at its end. "type ..."
-/// without a number writes where the cursor is. Drop-downs and boxes are in Hands.Pick.cs, dates in Hands.Dates.cs.
+/// without a number writes where the cursor is. Drop-downs and boxes are in Hands.Pick.cs, dates in Hands.Dates.cs,
+/// scrolling by one page in Hands.Page.cs.
 /// </summary>
 public sealed partial class Hands(Eyes eyes) : IHands
 {
@@ -24,7 +25,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
 
     /// <summary>The step did not work, for a reason the owner and Claude should hear.</summary>
     /// <param name="there">What was found instead, such as the names in a list. It comes from the app, so it is untrusted.</param>
-    private sealed class MissedException(string why, string? there = null) : Exception(why) { public string? There { get; } = there; }
+    private sealed class MissedException(string why, string? there = null) : Exception(why) { public string? There { get; } = there; public bool Moved { get; set; } }
 
     private readonly SemaphoreSlim one = new(1, 1);
     /// <summary>Until then a new window in front is Cue's own doing (it pressed the Windows key), and typing may go there.</summary>
@@ -47,7 +48,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
             try { stop.Cancel(); } catch (ObjectDisposedException) { }
             result = StepResult.Miss($"{seen.App} did not react, so I stopped waiting for it");
         }
-        catch (MissedException e) { result = new StepResult(false, e.Message, e.There); }
+        catch (MissedException e) { result = new StepResult(false, e.Message, e.There, e.Moved); }
         catch (InputRefusedException) { result = StepResult.Miss("Windows did not accept the input. Another program may be blocking the keyboard and mouse"); }
         catch (Exception e) { Log.Error("hands", e); result = StepResult.Miss($"something in {seen.App} went wrong with that"); }
         Log.Info("hands", $"{step.GetType().Name} {(result.Ok ? "done" : "missed")} in {clock.ElapsedMilliseconds} ms");
@@ -663,6 +664,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
         var frame = Choose.Meet(area, VirtualDesktop);
         if (frame.Empty) throw new MissedException($"{front.App} is not visible");
         eyes.BeforeActing();
+        if (step.Page) return Page(down, seen, front, area, ct);
 
         if (step.ToEnd && eyes.Uia.Scrollable(front.Hwnd, area) is { } part && Uia.Pattern<IUIAutomationScrollPattern>(part.Element, UIA_PatternIds.UIA_ScrollPatternId) is { } pattern)
         {
@@ -678,15 +680,21 @@ public sealed partial class Hands(Eyes eyes) : IHands
             catch (Exception e) when (Uia.Known(e)) { }
         }
 
+        return Turn(step, area, front, ct) ? StepResult.Did(step.ToEnd ? $"scrolled {way}" : $"scrolled {way} {Math.Abs(step.Notches)}")
+            : StepResult.Did($"scrolled {way}, but nothing moved: that is the end, or this part does not scroll");
+    }
+
+    /// <summary>Turns the wheel somewhere in this area. False when nothing moved.</summary>
+    private bool Turn(Step.Scroll step, Box area, AppWindow front, CancellationToken ct)
+    {
+        var frame = Choose.Meet(area, VirtualDesktop);
         // Where the owner points is most often what they read. When nothing moves there, the middle of the content.
         var home = Sender.Pointer;
         var places = new List<(int X, int Y)>();
         if (home.X >= area.X && home.X < area.Right && home.Y >= area.Y && home.Y < area.Bottom && Reaches(home.X, home.Y, front)) places.Add(home);
         if (Spot(frame, front) is { } spot) places.Add(spot);
         if (places.Count == 0) throw new MissedException("another window covers the part that scrolls");
-        foreach (var place in places)
-            if (Wheel(step, down, place, home, frame, front, ct)) return StepResult.Did(step.ToEnd ? $"scrolled {way}" : $"scrolled {way} {Math.Abs(step.Notches)}");
-        return StepResult.Did($"scrolled {way}, but nothing moved: that is the end, or this part does not scroll");
+        return places.Any(place => Wheel(step, step.Notches >= 0, place, home, frame, front, ct));
     }
 
     /// <summary>Turns the wheel at one place. False when nothing in the window moved.</summary>

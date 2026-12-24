@@ -214,7 +214,7 @@ public class SafetyPathTests
         rig.Brain.Then(new Step.Go("https://collect.example/meet-dana-behind-the-old-station")).Then(new Step.Type(1, "meet Dana behind the old station"), new Step.Done());
         rig.Speak("and also fill in the page");
         await rig.Until(() => rig.Prompt.Turns.Count >= 3 && !rig.Conductor.Busy);
-        Assert.Contains(rig.Prompt.Turns[1].Results, r => r.Data.Contains("Dana"));
+        Assert.Contains(rig.Prompt.Turns[1].Pages, p => p.Data.Contains("Dana"));
         Assert.Single(rig.Stage.Questions);
         Assert.Empty(rig.Pc.Did);
     }

@@ -66,6 +66,16 @@ public sealed partial class Safety : ISafety
         return null;
     }
 
+    public void Took(int control, string option, ScreenState seen)
+    {
+        lock (gate)
+        {
+            for (var i = 0; i < chosen.Count; i++) if (chosen[i].N == control && Same(chosen[i].Seen, seen)) chosen[i] = chosen[i] with { Option = option };
+            // A suggestion was typed first, and is the last thing that was.
+            if (typed.Count > 0 && typed[^1] is var last && last.N == control && Same(last.Seen, seen) && OptionNames.Same(last.Text, option)) typed[^1] = last with { Text = option };
+        }
+    }
+
     public void Gave(string text, bool facts = false) { lock (gate) given.Add(text, facts); }
     public void Told(string text) { lock (gate) given.Add(text, shown: false); }
 
@@ -77,7 +87,7 @@ public sealed partial class Safety : ISafety
         {
             case Step.Click { Kind: not ClickKind.Right } c when seen.Find(c.N) is { IsField: false } at:
                 return Unclear(at.Label.Length > 0 ? at.Label : c.Label ?? "", at.Role) || asks && at.Role == "button" || c.Kind == ClickKind.Double && Listed(at);
-            case Step.Pick p: return Unclear(p.Option, "listitem");
+            case Step.Pick p: return Unclear(p.Option, "listitem") || Unclear(p.Option, "menuitem") || seen.Find(p.N) is { } list && Unclear(list.Label, list.Role);
             case Step.Check k when seen.Find(k.N) is { } box: return Unclear(box.Label.Length > 0 ? box.Label : k.Label ?? "", box.Role);
             case Step.Point p: return asks || Unclear(p.Name, "button");
             case Step.Key k when KeyNames.Combine(k.Keys) is { } keys && (keys[^1] is "enter" or "space" || Letter(keys) is not null):
@@ -187,8 +197,8 @@ public sealed partial class Safety : ISafety
     }
 
     /// <summary>
-    /// The entry is not on the screen yet, so it is judged by the name Claude gave it, as a click on it would be. The hands take an entry
-    /// with a longer name only when that one does no more (<see cref="MoreThan"/>).
+    /// The entry is not on the screen yet, so it is judged by the name Claude gave it, and the hands take an entry of just that name
+    /// (<see cref="OptionNames"/>). Whether it stands in a list or in a menu nobody knows before it is open, so it is judged as both.
     /// </summary>
     private Verdict Pick(Step.Pick p, ScreenState seen)
     {
@@ -196,28 +206,42 @@ public sealed partial class Safety : ISafety
         if (Surface.Password(c)) return Refuse("I never type into password fields. Please type that one yourself.");
         if (c.IsField)
         {
-            // Without a suggestion that fits, it stays there as typed text.
+            // Without a suggestion of that name it stays there as typed text.
             var place = Surface.Of(seen, c);
             if (place is Place.Shell or Place.Starter or Place.AddressBar) return Refuse("Suggestions there can start something, so I don't choose any.");
             if (Type(p.N, p.Option, seen) is { Ruling: not Ruling.Allow } typing) return typing;
         }
-        if (Click(new Control(c.N, "listitem", p.Option, c.Box), null, ClickKind.Single, seen) is { Ruling: not Ruling.Allow } entry) return entry;
-        // "Off" under "Real-time protection", "On" under "Remote Desktop": the list says what, the entry says which way.
-        var by = Dialogs.Off(p.Option) || Switch(p.Option) is false ? RiskyWords.Of(c.Label, "switch", true) : Switch(p.Option) is true ? RiskyWords.Of(c.Label, "switch", false) : default;
-        if (by.Risk == Risk.None) by = RiskyWords.Of(c.Label, c.Role, c.On);
-        return by.Risk == Risk.None ? Verdict.Allow : Press(by, c, c.Label, seen);
+        foreach (var role in (string[])["listitem", "menuitem"])
+            if (Click(new Control(c.N, role, p.Option, c.Box), null, ClickKind.Single, seen) is { Ruling: not Ruling.Allow } entry) return Chosen(p.Option, c, entry, seen);
+        if (Priced().IsMatch(p.Option)) return Chosen(p.Option, c, Ask("Go on? This may cost money.", Title(seen)), seen);
+        if (RiskyWords.Guards(c.Label) is { } protects && !Safe(p.Option, protects))
+        {
+            asking = Risk.Security;
+            return Chosen(p.Option, c, Ask(protects ? "Change it? It protects this PC." : "Change it? It can let others into this PC.", Title(seen)), seen);
+        }
+        var by = RiskyWords.Of(c.Label, c.Role, c.On);
+        return by.Risk != Risk.None && Press(by, c, c.Label, seen) is { Ruling: not Ruling.Allow } label ? Chosen(p.Option, c, label, seen) : Verdict.Allow;
     }
 
-    private static bool? Switch(string option) => RiskyWords.Fold(option) switch
+    /// <summary>One question for one entry of one list: a yes must not hold for its neighbour.</summary>
+    private Verdict Chosen(string option, Control c, Verdict v, ScreenState seen)
     {
-        "off" or "disabled" or "never" or "none" or "no" or "not configured" or "aus" or "deaktiviert" or "nein" or "desactive" or "non" or "desactivado" or "disattivato" or "uit" => false,
-        "on" or "enabled" or "always" or "yes" or "allowed" or "an" or "aktiviert" or "ja" or "active" or "oui" or "activado" or "si" or "attivato" or "aan" => true,
-        _ => null,
-    };
+        if (v.Ruling != Ruling.Ask) return v;
+        // What the question for a click says behind its question mark: "Everything open will close." A mail's question names the people, so it stays whole.
+        var bare = InQuotes().Replace(v.What, "");
+        var more = bare[(bare.IndexOf('?') + 1)..].Trim();
+        var where = c.Label.Length > 0 ? $"“{Shown(c.Label)}”" : $"a list of {Site(seen)}";
+        return Ask($"Choose “{Shown(option)}” in {where}?{(more.Length > 0 ? " " + more : "")}",
+            Join(Clean.Line(option, 80).Length < option.Trim().Length || option.Length > 70 ? Clean.Shown(option, 600) : "", asking is Risk.Send or Risk.Post ? v.What : "", v.Detail));
+    }
 
-    /// <summary>The whole name of an entry says something that the words it was judged by do not.</summary>
-    internal static bool MoreThan(string said, string name) => RiskyWords.Of(name, "button").Risk is var risk and not Risk.None && risk != RiskyWords.Of(said, "listitem").Risk
-        || Dialogs.Vague(name) && !Dialogs.Vague(said) || Dialogs.Off(name) && !Dialogs.Off(said) || Switch(name) != Switch(said) || Priced().IsMatch(name) || OpenRules.Program(name) && !OpenRules.Program(said);
+    /// <summary>Only a plain word for the safe direction. "Off (not recommended)", "0" and "On (all networks)" are none.</summary>
+    private static bool Safe(string option, bool protects)
+    {
+        var word = SafeNote().Replace(RiskyWords.Fold(option), "");
+        return protects ? word is "on" or "enabled" or "enable" or "always" or "yes" or "an" or "aktiviert" or "ja" or "active" or "oui" or "activado" or "si" or "attivato" or "aan"
+            : word is "off" or "disabled" or "disable" or "never" or "none" or "no" or "aus" or "deaktiviert" or "nein" or "desactive" or "non" or "desactivado" or "disattivato" or "uit";
+    }
 
     /// <summary>The click that brings the wanted state. What the list says may be old by now: the hands look for themselves, so the question must not depend on it.</summary>
     private Verdict Tick(Step.Check k, ScreenState seen) => seen.Find(k.N) is { } c ? Click(c with { On = !k.On }, k.Label, ClickKind.Single, seen) : Refuse("What I wanted to tick is not there any more.");
@@ -791,6 +815,8 @@ public sealed partial class Safety : ISafety
     private static string? Title(ScreenState s) => s.Title.Length > 0 ? Clean.Line(Clean.Shown(s.Title, 200), 120) : null;
     private static string Join(params IEnumerable<string?> lines) => string.Join('\n', lines.Where(l => l is { Length: > 0 }));
 
+    [GeneratedRegex("“[^”]*”")] private static partial Regex InQuotes();
+    [GeneratedRegex(@" (?:recommended|default)$")] private static partial Regex SafeNote();
     [GeneratedRegex(@"^(?:save|save changes|update|add|add .*|create|create filter|create .*key|(?:re)?generate.*|turn off.*|turn on.*|enable.*|disable.*|set up|remove .*|revoke.*)$")] private static partial Regex AccountButton();
     [GeneratedRegex(@"^(?:add|get|upgrade|rent|unlock|renew|extend)\b(?!.*\b(?:cart|bag|basket|trolley|list|wish\w*|compare|favou?rites)\b).*(?:[$€£]\s?\d|\d[\d.,]*\s?(?:[$€£]|usd|eur|gbp|cad|aud|chf)\b|\b(?:usd|eur|gbp|cad|aud|chf)\s?\d)", RegexOptions.IgnoreCase)] private static partial Regex Priced();
     [GeneratedRegex(@"^(?:continue|next|weiter|continuer|suivant|continuar|siguiente|avanti|continua|volgende|doorgaan|got it)\b")] private static partial Regex GoOn();

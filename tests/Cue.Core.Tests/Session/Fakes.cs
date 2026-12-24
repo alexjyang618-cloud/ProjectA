@@ -44,6 +44,8 @@ internal sealed class FakePc : IEyes, IHands, IShell
     public volatile TaskCompletionSource? Hold;
     public bool Deaf, EyesHang;
     public int Looks, Settles, Pictures;
+    /// <summary>Before every read: what a page does by itself meanwhile.</summary>
+    public Action? OnRead;
     /// <summary>Actions that were told to stop while they were held.</summary>
     public int Stopped;
     public readonly ConcurrentQueue<(Step Step, ScreenState Seen)> Did = new();
@@ -54,6 +56,7 @@ internal sealed class FakePc : IEyes, IHands, IShell
     public Task<ScreenState> SettleAsync(bool withText, TimeSpan atMost, CancellationToken ct) { Interlocked.Increment(ref Settles); return Read(withText, ct); }
     private async Task<ScreenState> Read(bool text, CancellationToken ct)
     {
+        OnRead?.Invoke();
         if (EyesHang) await new TaskCompletionSource().Task.WaitAsync(ct);
         return Screen with { Text = text ? Screen.Text ?? "the words of the page" : null };
     }
@@ -184,6 +187,7 @@ internal sealed class FakeSafety : ISafety
     public void Told(string text) => Real?.Told(text);
     public string? Showing(ScreenState seen) => Real?.Showing(seen);
     public void Gave(string text, bool facts) => Real?.Gave(text, facts);
+    public void Took(int control, string option, ScreenState seen) => Real?.Took(control, option, seen);
     public bool NeedsText(Step step, ScreenState seen) => Real?.NeedsText(step, seen) ?? false;
 }
 
@@ -232,7 +236,7 @@ internal sealed class FakeStage : IStage, IAsker, IVoiceOut, ISpeaks
     public readonly ConcurrentQueue<Show> Shows = new();
     public readonly ConcurrentQueue<(string Title, string Text)> Toasts = new();
     public readonly ConcurrentQueue<string> Said = new();
-    public readonly ConcurrentQueue<string> Questions = new();
+    public readonly ConcurrentQueue<string> Questions = new(), Details = new();
     public volatile TaskCompletionSource<bool> Yes = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public volatile TaskCompletionSource<string?> Answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public int Hushed, Closed;
@@ -244,6 +248,6 @@ internal sealed class FakeStage : IStage, IAsker, IVoiceOut, ISpeaks
     public void Toast(string title, string text) => Toasts.Enqueue((title, text));
     public void Say(string text) => Said.Enqueue(text);
     public void Stop() => Interlocked.Increment(ref Hushed);
-    public async Task<bool> ConfirmAsync(string what, string? detail, CancellationToken ct) { Questions.Enqueue(what); try { return await Yes.Task.WaitAsync(ct); } catch (OperationCanceledException) { Interlocked.Increment(ref Closed); return false; } }
+    public async Task<bool> ConfirmAsync(string what, string? detail, CancellationToken ct) { Questions.Enqueue(what); Details.Enqueue(detail ?? ""); try { return await Yes.Task.WaitAsync(ct); } catch (OperationCanceledException) { Interlocked.Increment(ref Closed); return false; } }
     public async Task<string?> AskAsync(string question, CancellationToken ct) { Questions.Enqueue(question); try { return await Answer.Task.WaitAsync(ct); } catch (OperationCanceledException) { Interlocked.Increment(ref Closed); return null; } }
 }

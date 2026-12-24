@@ -44,20 +44,29 @@ the main part of the window goes on (`Extent`: a few questions beside the read, 
 one line. In a sheet the last rows decide, because a sheet can always be scrolled further. No line when nothing is known, and none when
 the text that was read holds the rest anyway.
 
+The same line teaches `scroll down page`, which is in no rule. It goes on by what Claude was shown, less an eighth, so that no row lies
+between two looks: in a small window nine notches of the wheel are more than one page. `Extent` reckons how far, `Hands.Page` goes there
+and looks whether that is true. In a sheet the numbers of the rows are compared, because its scroll bar means nothing. When the list of
+controls ended early, the page ends there too. Where a list is known to go on, notches that Claude asks for become a page, and after one
+scroll Claude looks before the next. The owner's own "scroll down" goes as far as ever.
+
 ## Forms
 
 - `pick` and `check` say which state is wanted, not where to click, so all fields of a form fit in one answer: nothing opens that Claude would have to see first, and a box that is right already stays right.
 - The entries of a drop-down do not exist until it is open, so the list of controls never holds them. A `pick` that finds no such name brings the names that are there, as untrusted data; that is news and no miss.
-- An entry is judged by the name Claude gave it, before the list is open. So the hands take an entry with a longer name only when it is the only one that fits and does no more than that (`OptionNames`, `Safety.MoreThan`).
+- An entry is judged by the name Claude gave it, before the list is open, as an entry of a list and of a menu, whichever is stricter. So the hands take only an entry of just that name (`OptionNames`): capitals, accents, spaces and the kind of quote make no difference, everything else does. A guess would put wrong data into a form and let a question speak of something else.
+- A choice counts when the control shows that very name or the entry says that it is chosen, never because something changed. A menu entry, or a box that has not changed yet, is not pressed a second time.
+- `StepResult.Moved`: the hands saw a page, window or question come up, so the next step is aimed and judged on a new read. A key right after a choice or a tick always is.
 - Measured in Chromium: a value set on a `<select>` or on a date field is ignored without an error, and the value of a date field can be an old one. Its parts take digits and tell the truth.
 
 ## A job with many items
 
 "Put everyone on this list into the form" is right after sixty turns and wrong after forty circles. `Rounds` tells the two apart from the steps that worked, never from what Claude says:
 
-- An *input* is a text typed into a field or something picked, that was not entered before in this job. A *round* is a new input and then a click on something like Save (or Enter), or eight new inputs in a sheet. The same record again is neither.
-- `Limits` has two numbers for everything: since the last progress (40 turns, 6 minutes) and for the whole request (800 turns, an hour). A request without progress knows only the first. At the second the job ends as `EndKind.Paused`: nothing is wrong, it can go on.
-- A round also forgets circles, misses, refusals and broken answers, because the next item starts with the same empty form.
+- An *item* is what was put in before a click on something like Save (or Enter). It is confirmed when the form is empty again or gone. When the form still shows it after two seconds, it is not: the next item is not written over it, its line is marked, and a correction takes the place of that line. Only confirmed items are called "entered".
+- A *round* is an item whose whole record is new on this page. Single values prove nothing: in a roster of shifts every name and every day comes back. The same record again, another text in the same field, a search and Cancel are no rounds.
+- `Limits` has two numbers for everything: since the last progress (40 turns, 6 minutes) and for the whole request (800 turns, an hour). At the second the job ends as `EndKind.Paused`: nothing is wrong, it can go on. Reading a new part of a list counts as progress too, but never as an item.
+- From two items on a request is a job. Then a round also forgets circles, misses, refusals and broken answers, because the next item starts with the same empty form. One form or one message is an ordinary request and knows nothing of this.
 - When Claude does not answer in the middle of a job, it is asked again after 5, 15 and 45 seconds.
 - After about 60,000 tokens a new conversation goes on after the next round. It gets the pages that were read, the notes, and one line for each item that was entered, so that nothing is entered twice. The policy is asked again which model may go on.
 - These lines and `Run.Entered` hold typed text. They stay in memory and never reach the log; passwords, card numbers and keys are not kept at all.

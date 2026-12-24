@@ -17,6 +17,12 @@ internal sealed class FormPc
     public bool Slow, Saving;
     /// <summary>Changes what the window looks like, although nothing got on.</summary>
     public int Clock;
+    /// <summary>What the form does not take: it says so in its text and keeps the values.</summary>
+    public Func<IReadOnlyDictionary<int, string>, bool> Refuses = _ => false;
+    /// <summary>The page empties the form so long after Save.</summary>
+    public TimeSpan Late;
+    private DateTime? empties;
+    public readonly List<string> Full = [];
 
     public FormPc(Rig rig, int people, bool onList = false)
     {
@@ -24,6 +30,7 @@ internal sealed class FormPc
         Names = [.. Enumerable.Range(1, people).Select(Name)];
         OnList = onList;
         rig.Pc.OnStep = Do;
+        rig.Pc.OnRead = () => { if (empties <= rig.Time.Now) { empties = null; values.Clear(); Draw(); } };
         Draw();
     }
 
@@ -65,7 +72,11 @@ internal sealed class FormPc
             case Step.Click { N: 3 }: open = true; break;
             case Step.Click { N: 4 }: if (!values.Remove(4)) values[4] = "on"; break;
             case Step.Click { N: 6 or 7 }: values[3] = "Germany"; open = false; break;
-            case Step.Click { N: 5 }: Saved.Add(values.GetValueOrDefault(1, "")); values.Clear(); Saving = Slow; break;
+            case Step.Click { N: 5 } when Refuses(values): break;
+            case Step.Click { N: 5 }:
+                Saved.Add(values.GetValueOrDefault(1, "")); Full.Add(values.GetValueOrDefault(1, "") + "," + values.GetValueOrDefault(2, ""));
+                if (Late > TimeSpan.Zero) empties = rig.Time.Now + Late; else values.Clear();
+                Saving = Slow; break;
         }
         Draw();
         return StepResult.Did(fact);
