@@ -72,8 +72,9 @@ public static class AppChecks
     /// <summary>
     /// The published Cue, started fresh, and the type key is the very first thing that is asked of it: once soon after a start by
     /// hand, while "Cue is ready" is still up, and once after a quiet start, as with Windows. The words are typed at once, without
-    /// waiting for the box. Every letter has to be in the box and none in the app below, and the box keeps the keyboard. Then
-    /// the same again in the same Cue, which finds what was typed before.
+    /// waiting for the box. Every letter has to be in the box and none in the app below, and the box keeps the keyboard, also
+    /// while "Cue is ready" leaves. Then the same again in the same Cue, which finds what was typed before. And a window that
+    /// comes to the front by itself in the middle of the words gets none of them: the box takes the keyboard back.
     /// </summary>
     [Limit(300)]
     public static async Task<(bool Ok, string Note)> TheFirstBoxKeepsEveryKey(string outDir)
@@ -105,13 +106,20 @@ public static class AppChecks
             if (!await ScreenInputChecks.Front(notepad)) return (false, "Notepad did not stay in front");
             var first = await TypeAtOnce(cue.Id, notepad, "", "add a line about the lamps");
             Program.Shoot(Path.Combine(outDir, $"app-first-box-{name}.png"));
+            // "Cue is ready" has had its time by then and leaves, while the owner is still at the words.
+            var stays = quiet ? first : await TypeAtOnce(cue.Id, notepad, first.InBox, " in the hall", waitMs: 11_000);
             var back = await PutAway(notepad);
             // Esc keeps the words for the next time.
-            var second = await TypeAtOnce(cue.Id, notepad, first.InBox, " and one about the garden");
+            var second = await TypeAtOnce(cue.Id, notepad, stays.InBox, " and one about the garden");
             back &= await PutAway(notepad);
-            var log = LogOf(data).Split('\n').Where(l => l.Contains(" stage: ", StringComparison.Ordinal)).Select(l => "\n    " + l.Trim());
-            var ok = first.Ok && second.Ok && back;
-            return (ok, $"the first time {first.Note}; the second time {second.Note}{(back ? "" : "; AFTER ESC NOTEPAD WAS NOT IN FRONT AGAIN")}{(ok ? "" : string.Concat(log))}");
+            var third = await TypeAtOnce(cue.Id, notepad, second.InBox, " while a window comes up", comesUp: true);
+            back &= await PutAway(notepad);
+            var log = LogOf(data).Split('\n').Where(l => l.Contains(" stage: ", StringComparison.Ordinal)).Select(l => "\n    " + l.Trim()).ToList();
+            // Once, for the window that came up, and never for the box's own coming and going.
+            var tookBack = log.Count(l => l.Contains("the box has it back", StringComparison.Ordinal));
+            var ok = first.Ok && stays.Ok && second.Ok && third.Ok && back && tookBack == 1;
+            return (ok, $"the first time {first.Note}{(quiet ? "" : $"; ten seconds later {stays.Note}")}; the second time {second.Note}; with a window that comes up by itself {third.Note}"
+                + $"{(tookBack == 1 ? "" : $"; THE LOG HAS THE BOX TAKE THE KEYBOARD BACK {tookBack} TIMES")}{(back ? "" : "; AFTER ESC NOTEPAD WAS NOT IN FRONT AGAIN")}{(ok ? "" : string.Concat(log))}");
         }
         finally
         {
@@ -126,29 +134,52 @@ public static class AppChecks
     private sealed record Typed(bool Ok, string Note, string InBox);
 
     /// <summary>The type key and, without a pause, the words. Who had the keyboard all the while, and where the letters are afterwards.</summary>
-    /// <param name="had">What the box brings back from the last time.</param>
-    private static async Task<Typed> TypeAtOnce(int cue, nint notepad, string had, string words)
+    /// <param name="had">What the box holds already, or brings back from the last time.</param>
+    /// <param name="waitMs">The box is open: only this pause, and then more words.</param>
+    /// <param name="comesUp">In the middle of the words the app below comes to the front by itself, as a program does that has just finished loading.</param>
+    private static async Task<Typed> TypeAtOnce(int cue, nint notepad, string had, string words, int waitMs = 0, bool comesUp = false)
     {
         IReadOnlyList<(double Ms, nint Hwnd, uint Pid, string Who)> seen;
+        var came = true;
         using (var fronts = new Fronts())
         {
-            await Rig.PressAsync(30, Rig.Ctrl, Rig.Alt, Rig.Space);
-            await Rig.TypeAsync(words);
+            if (waitMs > 0) await Task.Delay(waitMs); else await Rig.PressAsync(30, Rig.Ctrl, Rig.Alt, Rig.Space);
+            if (comesUp)
+            {
+                await Rig.TypeAsync(words[..(words.Length / 2)]);
+                came = ComesUp(notepad);
+                // Longer than Cue needs to notice, shorter than a slow typist's pause between two letters.
+                await Task.Delay(150);
+                await Rig.TypeAsync(words[(words.Length / 2)..]);
+            }
+            else await Rig.TypeAsync(words);
             await Task.Delay(400);
             seen = fronts.Seen;
         }
         var mine = seen.FirstOrDefault(s => s.Pid == cue);
         var got = mine.Hwnd != 0;
-        // From the moment the box has the keyboard, nobody else may have it.
-        var kept = got && seen.SkipWhile(s => s.Pid != cue).All(s => s.Pid == cue);
+        // From the moment the box has the keyboard, nobody else may have it. A window that came up by itself had it for a moment, and no longer.
+        // (Too short a moment to be sure of seeing it here: Cue's log says that it happened.)
+        var kept = got && (comesUp ? seen[^1].Pid == cue : seen.SkipWhile(s => s.Pid != cue).All(s => s.Pid == cue));
         var inBox = got ? await Task.Run(() => ScreenInputChecks.TextOf(mine.Hwnd)) : "";
         var under = await Task.Run(() => ScreenInputChecks.TextOf(notepad));
         var (whole, clean) = (inBox == had + words, under == Below);
-        if (got && kept && whole && clean) return new(true, $"the box had the keyboard after {mine.Ms:0} ms and kept it, with all {words.Length} letters", inBox);
-        var note = (got ? kept ? $"the box had the keyboard after {mine.Ms:0} ms" : "THE BOX LOST THE KEYBOARD" : "THE BOX NEVER HAD THE KEYBOARD")
-            + $"; in the box: [{inBox}]{(whole ? "" : $" AND NOT [{had + words}]")}; {(clean ? "nothing went to the app below" : $"THE APP BELOW HAS [{under.ReplaceLineEndings(" / ")}]")}"
+        if (got && kept && whole && clean && came)
+            return new(true, waitMs > 0 ? $"the box still had the keyboard, with all {words.Length} letters" : $"the box had the keyboard after {mine.Ms:0} ms and {(comesUp ? "took it back" : "kept it")}, with all {words.Length} letters", inBox);
+        var note = (got ? kept ? $"the box had the keyboard after {mine.Ms:0} ms" : comesUp ? "THE BOX DID NOT TAKE THE KEYBOARD BACK" : "THE BOX LOST THE KEYBOARD" : "THE BOX NEVER HAD THE KEYBOARD")
+            + $"{(came ? "" : ", NOTEPAD COULD NOT COME TO THE FRONT")}; in the box: [{inBox}]{(whole ? "" : $" AND NOT [{had + words}]")}; {(clean ? "nothing went to the app below" : $"THE APP BELOW HAS [{under.ReplaceLineEndings(" / ")}]")}"
             + $"; in front were: {string.Join(", ", seen.Select(s => $"{s.Ms:0} ms {s.Who}"))}";
-        return new(false, note, got && !inBox.StartsWith('<') ? inBox : "");
+        return new(false, note, got && !inBox.StartsWith('<') ? inBox : had);
+    }
+
+    /// <summary>A window comes to the front the way a program brings its own there: once, with no click and no key of the owner's.</summary>
+    private static bool ComesUp(nint hwnd)
+    {
+        var theirs = UiNative.GetWindowThreadProcessId(UiNative.GetForegroundWindow(), out _);
+        var me = UiNative.GetCurrentThreadId();
+        var joined = theirs != 0 && theirs != me && UiNative.AttachThreadInput(me, theirs, true);
+        try { return UiNative.SetForegroundWindow(hwnd); }
+        finally { if (joined) UiNative.AttachThreadInput(me, theirs, false); }
     }
 
     /// <summary>Esc puts the box away, and the app below has the keyboard again.</summary>

@@ -43,6 +43,10 @@ public sealed class Keys : IKeys, IDisposable
     private POINT cursor;
     private readonly Dictionary<int, KeySpec> hotkeys = [];
     private long lastKeyAt;
+    private long actedAt = long.MinValue / 2;       // the owner's last click, or shortcut that may lead to another window
+    private int holdAsked;
+    private volatile bool boxed;
+    private const int ActedMs = 2000;
 
     private readonly Lock recordGate = new();
     private TaskCompletionSource<string?>? recording;
@@ -121,6 +125,25 @@ public sealed class Keys : IKeys, IDisposable
     /// kept from the app below and goes on now, to whatever is in front.
     /// </summary>
     public void PassOn() => Send(WM_PASS);
+
+    /// <summary>
+    /// The typing box lost the keyboard to a window that came to the front by itself, and takes it back. Until <see cref="PassOn"/>
+    /// the owner's keys wait, from the very next one.
+    /// </summary>
+    public void Hold() { Volatile.Write(ref holdAsked, 1); Send(WM_SETTLE); }
+
+    /// <summary>The typing box is open. Then the mouse is watched too, so that a click on another window is known as the owner's.</summary>
+    public bool Boxed
+    {
+        get => boxed;
+        set { if (boxed == value) return; boxed = value; Send(WM_SETTLE); }
+    }
+
+    /// <summary>
+    /// The owner has just clicked, or pressed a shortcut that may lead to another window (Alt+Tab, the Windows key, Ctrl+Shift+Esc).
+    /// A window that comes to the front then is their doing. From any thread.
+    /// </summary>
+    public bool OwnerActed => Environment.TickCount64 - Volatile.Read(ref actedAt) < ActedMs;
 
     /// <summary>
     /// Waits for the owner to press the key they want and gives its name for the settings ("rightctrl", "ctrl+win",
@@ -276,7 +299,8 @@ public sealed class Keys : IKeys, IDisposable
     /// </summary>
     private void Settle()
     {
-        var want = acting || watch.Holding || stop is not null || owed != 0 || Environment.TickCount64 - spentAt < DoubleClickMs;
+        if (Interlocked.Exchange(ref holdAsked, 0) != 0) wait.Begin(Environment.TickCount64);
+        var want = acting || boxed || watch.Holding || stop is not null || owed != 0 || Environment.TickCount64 - spentAt < DoubleClickMs;
         if (want && mouse == 0)
         {
             mouse = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, GetModuleHandleW(null), 0);
@@ -355,8 +379,10 @@ public sealed class Keys : IKeys, IDisposable
         {
             var now = lastKeyAt = Environment.TickCount64;
             var down = (int)wParam is WM_KEYDOWN or WM_SYSKEYDOWN;
+            if (Volatile.Read(ref holdAsked) != 0 && Interlocked.Exchange(ref holdAsked, 0) != 0) wait.Begin(now);
             // Typing into Cue's own box or settings is not a takeover, nor are the keys that wait for the box.
             keep = watch.Key(k->VkCode, k->ScanCode, down, now, acting && !wait.On && Pid(GetForegroundWindow()) != Environment.ProcessId, signals);
+            if (down && !keep && Leads(k->VkCode)) Volatile.Write(ref actedAt, now);
             if (signals.Contains(KeySignal.TypeBox)) wait.Begin(now);
             // Whoever holds a talk key now speaks instead: nothing waits for the box any longer, and Windows has to know that key as it is.
             else if (wait.On && watch.Holding) Send(WM_PASS);
@@ -367,6 +393,13 @@ public sealed class Keys : IKeys, IDisposable
         return keep ? 1 : CallNextHookEx(keyboard, code, wParam, lParam);
     }
 
+    /// <summary>A key of the owner's that may bring another window to the front: the Windows key, or any key while Ctrl, Alt or Win is held.</summary>
+    private static bool Leads(uint vk)
+    {
+        static bool Held(int key) => (GetAsyncKeyState(key) & 0x8000) != 0;
+        return vk is 0x5B or 0x5C || KeySpec.ModOf(vk) == Mods.None && (Held(0x11) || Held(0x12) || Held(0x5B) || Held(0x5C));
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private unsafe nint OnMouse(int code, nint wParam, nint lParam)
     {
@@ -375,6 +408,7 @@ public sealed class Keys : IKeys, IDisposable
             try
             {
                 var m = (MSLLHOOKSTRUCT*)lParam;
+                if ((int)wParam is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN or WM_XBUTTONDOWN && m->ExtraInfo != OwnInput) Volatile.Write(ref actedAt, Environment.TickCount64);
                 if ((int)wParam is WM_LBUTTONUP or WM_RBUTTONUP)
                 {
                     if (owed != (int)wParam || m->ExtraInfo == OwnInput) return CallNextHookEx(mouse, code, wParam, lParam);

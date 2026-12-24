@@ -30,6 +30,13 @@ public sealed class Stage : IStage, IAsker, IDisposable
     /// owner pressed meanwhile can go where they belong now. On the UI thread.
     /// </summary>
     public event Action? Settled;
+    /// <summary>
+    /// A window came to the front by itself while the owner types, and the box takes the keyboard back: until <see cref="Settled"/>
+    /// the owner's keys should wait. On the UI thread.
+    /// </summary>
+    public event Action? Lost;
+    /// <summary>Whether the owner has just clicked or pressed a shortcut that leads elsewhere: then a window that comes to the front is their doing.</summary>
+    public Func<bool> OwnerActed { get; set; } = () => false;
     /// <summary>The stop button was pressed by something that is not the mouse, such as a screen reader. On the UI thread.</summary>
     public event Action? Stopped;
     /// <summary>Where the stop button is on the screen: left, top, right, bottom in pixels, all 0 when there is none. On the UI thread.</summary>
@@ -60,6 +67,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
     private string draft = "";
     private nint before;                    // the app that had the focus before the typed box took it
     private bool hadFocus, gone;
+    private int tookBack;                   // times this box took the keyboard back from a window that came by itself
 
     private double level;
     private long levelAt;
@@ -112,6 +120,16 @@ public sealed class Stage : IStage, IAsker, IDisposable
         {
             // A click somewhere else puts the typed box away, as a search box does. The words are kept for the next time.
             if (typing is null || question is not null || !hadFocus) return;
+            hadFocus = false;
+            if (tookBack == 0 && !OwnerActed())
+            {
+                // Nobody clicked and no shortcut led there: a window came to the front by itself, or Windows moved the keyboard while the
+                // box took it. It must not get what the owner is typing. Once: a window that insists has a reason.
+                tookBack++;
+                Lost?.Invoke();
+                ui.BeginInvoke(DispatcherPriority.Input, () => Try("take back", TakeBack));
+                return;
+            }
             // Who it was, Windows knows a moment later.
             _ = Task.Delay(60).ContinueWith(_ => Log.Info("stage", $"the typed box lost the keyboard to {UiNative.Who(UiNative.GetForegroundWindow())}"), TaskScheduler.Default);
             CloseBox(false, "another window came to the front");
@@ -587,6 +605,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         var fresh = !window.View.Up;
         before = Below();
         hadFocus = false;
+        tookBack = 0;
         box = make;
         typing = make(text);
         kept = false;
@@ -606,6 +625,22 @@ public sealed class Stage : IStage, IAsker, IDisposable
         if (typing is null) return;
         typing.Box.Focus();
         System.Windows.Input.Keyboard.Focus(typing.Box);
+    }
+
+    /// <summary>The box has the keyboard again, and what the owner typed meanwhile goes into it. Where Windows does not allow that, the box is put away as before.</summary>
+    private void TakeBack()
+    {
+        try
+        {
+            if (typing is null || question is not null) return;
+            var front = UiNative.GetForegroundWindow();
+            var who = front == window.Handle ? "nobody, in the end," : UiNative.Who(front);
+            var got = window.TakeFocus(out var how);
+            Focus();
+            Log.Info("stage", $"{who} took the keyboard from the typed box unasked; the box {(got ? "has it back" : "DID NOT GET IT BACK")} ({how})");
+            if (!got) CloseBox(false, "another window came to the front");
+        }
+        finally { Settled?.Invoke(); }
     }
 
     /// <summary>The app that gets the focus back. After a click on the icon by the clock the taskbar has it, and no request is about the taskbar.</summary>
