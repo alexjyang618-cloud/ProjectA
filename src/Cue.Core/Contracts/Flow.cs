@@ -167,6 +167,10 @@ public interface IEars
     event Action<string>? Finished;
 }
 
+public enum TouchKind { Click, Key, Wheel }
+/// <summary>Something the owner did in another app. Of a key only that there was one. The place is that of a click, in screen pixels.</summary>
+public readonly record struct Touch(TouchKind Kind, double X = 0, double Y = 0);
+
 /// <summary>Global keys. All events come on the UI thread.</summary>
 public interface IKeys
 {
@@ -184,4 +188,10 @@ public interface IKeys
     event Action? TookOver;
     /// <summary>True while Cue itself sends input, so its own keys never count as the owner's.</summary>
     bool Acting { get; set; }
+    /// <summary>
+    /// True while Cue shows the owner where to click and waits for it. Then what they do comes as <see cref="Touched"/> and never as
+    /// <see cref="TookOver"/>. Escape works as ever.
+    /// </summary>
+    bool Guiding { get => false; set { } }
+    event Action<Touch>? Touched { add { } remove { } }
 }

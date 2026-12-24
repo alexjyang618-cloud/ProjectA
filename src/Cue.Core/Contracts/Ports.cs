@@ -28,6 +28,26 @@ public interface IHands
     Task<StepResult> DoAsync(Step step, ScreenState seen, Picture? picture, CancellationToken ct);
 }
 
+/// <summary>What the owner is shown: where, and the words beside it.</summary>
+/// <param name="Place">In screen pixels, as it was when the screen was read.</param>
+/// <param name="Control">The control there, which may move. Null: a place in a picture.</param>
+public sealed record Mark(string Caption, Box Place, ScreenState Seen, Control? Control = null);
+
+/// <summary>
+/// The ring that shows the owner where to click. Every click goes through it, it never gets the keyboard, and Cue does not see it itself.
+/// Calls come from any thread and return at once.
+/// </summary>
+public interface IRing
+{
+    /// <summary>Follows its control until it is hidden or shows something else.</summary>
+    void Show(Mark mark);
+    void Hide();
+    /// <summary>Where the control is now, or null while it cannot be seen: scrolled away, covered, or gone.</summary>
+    Box? Now { get; }
+    /// <summary>It came into sight (true) or went out of it. Also said once after <see cref="Show"/>. From any thread.</summary>
+    event Action<bool>? Sight;
+}
+
 /// <summary>Apps, windows, files, sound and the rest of Windows.</summary>
 public interface IShell
 {

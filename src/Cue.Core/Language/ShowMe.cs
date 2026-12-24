@@ -1,0 +1,81 @@
+using System.Text.RegularExpressions;
+
+namespace Cue.Core.Language;
+
+/// <summary>
+/// "Show me how to add a layer mask", "where is the mute button?": requests in which the owner wants to click for themselves. The step for
+/// it stands in no rule. Claude is told of it in the turns of such a request, so that no other request pays for it or reads differently.
+/// What is missed here is answered in words, as ever. A wrong hit costs about a hundred tokens, because the line leaves it to Claude.
+/// The tests are two lists: a new word needs a row in the first and must leave the second alone.
+/// </summary>
+internal static partial class ShowMe
+{
+    /// <summary>What Claude is told, before the REQUEST.</summary>
+    public const string Line = """
+        (Asked for the way to do something in an app, which button to press, or where a button, menu or setting is: the owner clicks, never you. show 12 "Click ..." puts a ring and your words, at most 8, at control 12 until they have done it. Then look, and show the next control, also each field to fill in and the Save at the end. Nothing left to show: say "That was it.", done. Open a closed app or page yourself. Where a meeting, mail, file or person is, and what they want to see: as always.)
+        """;
+    /// <summary>With a picture.</summary>
+    public const string InPicture = "(show 640 210 \"Click here\" puts the ring at that place of the picture.)";
+
+    public static bool Asked(string words) => (Shown().IsMatch(words) || Where().IsMatch(words)) && !DoIt().IsMatch(words);
+
+    /// <summary>
+    /// The clicks are the owner's without a doubt, so a click of Claude's is a slip and is shown in place of done. "Where is the budget
+    /// review?" is none of these: to answer it a mail may have to be opened.
+    /// </summary>
+    public static bool Theirs(string words) => (Shown().IsMatch(words) || Where().IsMatch(words) && Things().IsMatch(words)) && !DoIt().IsMatch(words);
+
+    /// <summary>Asked where one thing is, and this is the thing: once the owner has clicked it, there is nothing more to say.</summary>
+    public static bool Found(string words, string label) => Where().IsMatch(words) && !Shown().IsMatch(words)
+        && Session.Spoken.Tokens(label).Where(w => w.Length > 2).Intersect(Session.Spoken.Tokens(words)).Any();
+
+    /// <summary>"The PDF is saved. That was it.", with a ring around anything: it was meant to be said.</summary>
+    public static bool Ends(string caption) => End().IsMatch(caption);
+
+    /// <summary>
+    /// show 3 "Click Layout to find the margins", and 3 is Insert: the words say which one is meant. Null when they name no control, or the
+    /// numbered one. Only what stands right after the verb counts: "Click here, then Save" is not about Save.
+    /// </summary>
+    public static Control? Named(string caption, Control at, IReadOnlyList<Control> all)
+    {
+        if (Verb().Match(caption) is not { Success: true } verb) return null;
+        var rest = Session.Spoken.Tokens(caption[verb.Length..]);
+        bool Begins(Control c) => Session.Spoken.Tokens(c.Label) is { Length: > 0 } name && name.Length <= rest.Length && name.SequenceEqual(rest[..name.Length]);
+        if (Begins(at) || at.Label.Length > 0 && caption.Contains(at.Label, StringComparison.OrdinalIgnoreCase)) return null;
+        var named = all.Where(Begins).ToList();
+        if (named.Count == 0) return null;
+        var longest = named.Max(c => Session.Spoken.Tokens(c.Label).Length);
+        return named.Where(c => Session.Spoken.Tokens(c.Label).Length == longest).ToList() is [var one] ? one : null;
+    }
+
+    /// <summary>"Done", "what's next": the owner did what was shown. Right after a walk that ended, it goes on.</summary>
+    public static bool Next(string words) => Onward().IsMatch(string.Join(' ', Session.Spoken.Tokens(words)));
+
+    /// <summary>Said while the ring waits, and about what it shows: "I don't see it", "no, the other one", "what does that do?"</summary>
+    public static bool About(string words) => Session.Router.Replaces(words) || Unsure().IsMatch(words);
+
+    private const string Thing = @"(?:button|menu|setting|settings|option|tab|icon|switch|toggle|checkbox|box|field|slider|link|command|tool|control)";
+
+    /// <summary>"No, do it for me": the owner has had enough of being shown.</summary>
+    [GeneratedRegex(@"\b(?:you do (?:it|that)|do (?:it|that|this) (?:for me|yourself)|just do (?:it|that))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DoIt();
+    [GeneratedRegex(@"\bwhere (?:do|can|would|should) i\b|\b" + Thing + @"\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Things();
+    [GeneratedRegex(@"\bthat (?:was|is) (?:it|all)\b|\bthat['’]s (?:it|all)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex End();
+    [GeneratedRegex(@"^(?:click|press|open|choose|pick|select|tap)(?: on)?(?: the)? ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Verb();
+
+    [GeneratedRegex(@"\b(?:(?:show|teach) (?:me|us) (?:how|where|what to|which|the way|the steps)|(?:how|where)\b.*\b(?:show|teach|guide) me\b|walk (?:me|us) (?:through|to)|(?:guide|talk|take|lead) me through|guide me\b|teach me\b|help me find (?:the|a|my) (?:\w+ ){0,4}" + Thing + @"\b|show me (?:the|a|my) (?:\w+ ){0,4}(?:button|menu|setting|option|tab|icon|switch|toggle|checkbox|slider)\b|point (?:me to|out|at) (?:the|a|my) |step by step|(?:which|what) (?:\w+ ){0,2}(?:do|should|must) i (?:click|press|go to)|let me (?:do|click) it myself|i(?:'ll| will| want to) (?:do|click) it myself)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Shown();
+
+    // "How do you say where is the train station in French" asks for words. So the "where" begins the request, or something the owner wants told.
+    [GeneratedRegex(@"(?:^(?:(?:hey|okay|ok|so|and|um|uh|please|cue)[ ,]+)*|\b(?:tell me|show me|find out|know|see|find)[ ,]+)where(?:'s|’s| is| are| i| do i| can i| would i| should i| did (?:\w+ ){1,3}(?:put|hide|go))\b|\bi (?:can't|can’t|cannot|don't|don’t) (?:find|see) (?:the|a|my|any) (?:\w+ ){0,4}" + Thing + @"\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Where();
+
+    [GeneratedRegex(@"^(?:(?:okay|ok|yes|yep|alright|and|so)\s)*(?:done|i(?:m| am) done|did it|i did(?: it| that)?|i(?:ve| have) (?:done|clicked)(?: it| that)?|i clicked(?: it| that| on it)?|clicked(?: it)?|next(?: step| one| please)?|whats next|what is next|what now|now what|and now|then what|and then|keep going|go on|continue)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Onward();
+
+    [GeneratedRegex(@"\b(?:i (?:can't|can’t|cannot|don't|don’t|do not) (?:see|find|have|get)|not there|isn't there|isn’t there|nothing happen(?:s|ed)|did(?:n't|n’t| not) work|wrong (?:one|button|place)|what (?:does|is|are) (?:that|this|it|these|those)|why (?:that|this)|which one|where(?: is it)?[?]?$|the other one)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Unsure();
+}

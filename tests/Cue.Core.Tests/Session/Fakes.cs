@@ -16,6 +16,24 @@ internal sealed class FakeKeys : IKeys
     public void Box() => TypeBox?.Invoke();
     public void Esc() => Escape?.Invoke();
     public void Touch() => TookOver?.Invoke();
+    public volatile bool GuidingNow;
+    public bool Guiding { get => GuidingNow; set => GuidingNow = value; }
+    public event Action<Touch>? Touched;
+    /// <summary>What the real keys do: while Cue shows the way it is no taking over.</summary>
+    public void Owner(Touch touch) { if (GuidingNow) Touched?.Invoke(touch); else if (ActingNow) TookOver?.Invoke(); }
+}
+
+internal sealed class FakeRing : IRing
+{
+    public readonly ConcurrentQueue<Mark> Marks = new();
+    public volatile bool Up;
+    /// <summary>What comes up can be seen at once.</summary>
+    public bool Seen = true;
+    public Box? Now { get; set; }
+    public event Action<bool>? Sight;
+    public void Show(Mark mark) { Up = true; Now = Seen ? mark.Place : null; Marks.Enqueue(mark); Sight?.Invoke(Seen); }
+    public void Hide() => Up = false;
+    public void See(bool on) { Now = on ? Marks.Last().Place : null; Sight?.Invoke(on); }
 }
 
 internal sealed class FakeEars : IEars

@@ -33,6 +33,12 @@ public abstract record Step
     /// <summary>point 640 210 "red play button": clicks a place in the newest picture, in picture pixels.</summary>
     public sealed record Point(int X, int Y, string Name, ClickKind Kind = ClickKind.Single) : Step;
 
+    /// <summary>
+    /// show 12 "Click Layer": a ring around control 12 with these words beside it, until the owner has done it. show 640 210 "Click here": the
+    /// same around a place in the newest picture (then N is null). It presses nothing.
+    /// </summary>
+    public sealed record Show(int? N, string Caption, int X = 0, int Y = 0) : Step;
+
     // ---- look again (each ends the turn; the next turn holds what was asked for) ----
     /// <summary>look: the controls of the front window again.</summary>
     public sealed record Look : Step;

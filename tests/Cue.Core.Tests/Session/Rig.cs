@@ -8,6 +8,7 @@ internal sealed class Rig : IDisposable
     public readonly VirtualTime Time = new();
     public readonly FakeKeys Keys = new();
     public readonly FakeEars Ears = new();
+    public readonly FakeRing Ring = new();
     public readonly FakePc Pc = new();
     public readonly FakePrompt Prompt = new();
     public readonly FakeBrain Brain;
@@ -25,7 +26,7 @@ internal sealed class Rig : IDisposable
         Folders = new DataFolders(folder, folder);
         Brain = new FakeBrain(Prompt);
         before?.Invoke(this);
-        Conductor = new Conductor(Keys, Ears, Pc, Pc, Pc, Brain, Prompt, new FakeReader(), Safety, Policy, Scenes, Stage, Stage, Stage, Time, () => Settings, Folders, Time);
+        Conductor = new Conductor(Keys, Ears, Pc, Pc, Pc, Brain, Prompt, new FakeReader(), Safety, Policy, Scenes, Stage, Stage, Stage, Time, () => Settings, Folders, Time) { Ring = Ring };
     }
 
     /// <summary>Lets the work on other threads go on, moving the clock a little each time, until something is true.</summary>

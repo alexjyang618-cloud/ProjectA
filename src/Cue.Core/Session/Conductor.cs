@@ -89,6 +89,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
         public Run Run { get; } = run;
         public CancellationTokenSource Stop { get; } = new();
         public Question? Question;
+        /// <summary>The owner is being shown where to click, and has the PC.</summary>
+        public volatile Guide? Guide;
         public bool Over;
         public readonly TaskCompletionSource Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -121,6 +123,9 @@ public sealed partial class Conductor : IRunHost, IDisposable
     public Timers Timers { get; }
     public FactBook Facts { get; }
     public RecentTalk Recent { get; }
+
+    /// <summary>What shows the owner where to click. Without it Claude is told that it cannot show anything.</summary>
+    public IRing? Ring { get; set; }
 
     /// <summary>A request is running. From any thread.</summary>
     public bool Busy => Volatile.Read(ref active) is not null;
@@ -490,6 +495,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
                 a.Run.Gate.Resume();
                 return null;
             }
+            // While the ring waits, "done" and "what's next" say that it was done.
+            if (a.Guide is { Over: false } guide && Language.ShowMe.Next(words)) { glance?.Dispose(); Back(false); guide.Said(); return null; }
             // "Okay", "thanks" and "keep going" while Cue works are no new request, and no reason to give this one up.
             // A question before something risky stays open: "great" is no clear yes, and "volume 20" has nothing to do with it.
             var open = a.Question is null or { YesNo: true };
@@ -504,7 +511,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
             if (open && !Router.Replaces(words) && runner.Beside(words) is { } beside) { glance?.Dispose(); Back(false); _ = Task.Run(() => BesideAsync(beside)); return null; }
             // "Tell Mia I'm on my way" and, while that is being typed, "and open my calendar": nobody took the first one back. And "no,
             // tell Sam instead" only makes sense together with it. Claude gets both, with what is done already.
-            if (a.Question is null && !a.Run.Settled && a.Run.Request.Length < LongestJoined && !(Router.Replaces(words) && runner.Plain(words, a.Run.Screen)))
+            // While the ring waits only what is said about it belongs to it: "I don't see it". Anything else is new, and ends it.
+            if (a.Question is null && (!a.Run.Settled || a.Guide is { Over: false } && Language.ShowMe.About(words)) && a.Run.Request.Length < LongestJoined && !(Router.Replaces(words) && runner.Plain(words, a.Run.Screen)))
             {
                 Close(a, null);
                 return Begin(Run.Joined(a.Run.Request, words), handsFree, glance, a.Run, words);
@@ -596,6 +604,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
             EndKind.Declined => (Ending.Declined, "the owner said no"), EndKind.Stopped => (Ending.Stopped, "stopped"), _ => (Ending.Done, ""),
         };
         Record(a.Run, ending, why);
+        if (end.Kind == EndKind.Quiet) { if (listen is null) { newest = null; Hide(); } return; }
         var failed = end.Kind == EndKind.Failed;
         var last = a.Run.Show() with { Mode = failed ? Mode.Error : Mode.Answer, Line = end.Line };
         // The owner is talking: what they say comes first. If it was nothing, this is still shown.
@@ -664,6 +673,15 @@ public sealed partial class Conductor : IRunHost, IDisposable
     }
 
     void IRunHost.Speak(Run run, string text) => Speak(run, text);
+
+    Guide? IRunHost.Guide(Run run, Mark mark, Action<bool> sight)
+    {
+        lock (acting)
+        {
+            if (Ring is not { } ring || Volatile.Read(ref active) is not { Over: false } a || a.Run != run) return null;
+            return a.Guide = new Guide(keys, ring, mark, time, () => Volatile.Read(ref listen) is not null || Volatile.Read(ref typing), sight);
+        }
+    }
 
     private void Speak(Run run, string text)
     {
