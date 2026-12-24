@@ -21,6 +21,9 @@ internal sealed class Glass : FrameworkElement
     private double round;
     private ImageSource? behind;
 
+    /// <summary>For the checks: how often any glass was drawn anew. Moving it should not need that.</summary>
+    internal static int Drawn { get; private set; }
+
     /// <param name="depth">How strong the shadow is: 1 for the text, less for smaller things.</param>
     public Glass(double depth = 1)
     {
@@ -94,6 +97,7 @@ internal sealed class Glass : FrameworkElement
 
     private void Pane()
     {
+        Drawn++;
         using var dc = pane.RenderOpen();
         if (Nothing) return;
         var now = Theme.Now;

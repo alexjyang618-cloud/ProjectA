@@ -395,6 +395,8 @@ public static class WholeChecks
             var work = rig.Conductor.SubmitAsync("write a long list");
             UiNative.RECT at = default;
             var there = await Rig.UntilAsync(() => { at = rig.Stage.StopNow; return at.Width > 0 && Ms(asked, Now) > 700; }, 10);
+            // The owner aims at what stands still.
+            for (int i = 0, still = 0; i < 60 && still < 6; i++) { var last = at; await Task.Delay(50); at = rig.Stage.StopNow; still = at.Equals(last) ? still + 1 : 0; }
             Shoot(outDir, "whole-7-stop-button");
             int x = (at.Left + at.Right) / 2, y = (at.Top + at.Bottom) / 2;
             // A click of Cue's own at the same place belongs to the app below.

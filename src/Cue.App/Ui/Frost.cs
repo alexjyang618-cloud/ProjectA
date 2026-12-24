@@ -27,9 +27,14 @@ internal sealed class Frost : IDisposable
     private Thread? worker;
     private RECT want;
     private double scale = 1;
-    private bool on, gone, owed;        // owed: the next picture is handed over even if it looks like the last one
+    private bool on, gone, still = true;
+    private bool owed;        // owed: the next picture is handed over even if it looks like the last one
 
     public Frost(Dispatcher ui) => this.ui = ui;
+
+    /// <summary>For the checks: how often the screen was read. While something moves on it, each time costs a frame.</summary>
+    internal static int Reads => Volatile.Read(ref reads);
+    private static int reads;
 
     /// <summary>The blurred picture, or null while there is none.</summary>
     public BitmapSource? Picture { get; private set; }
@@ -39,11 +44,14 @@ internal sealed class Frost : IDisposable
     public event Action? Changed;
 
     /// <summary>Keeps this piece of the screen in the glass until <see cref="Rest"/>. Only when Cue's windows are left out of screenshots.</summary>
-    public void Watch(RECT place, double scale)
+    /// <param name="still">Nothing of the overlay moves. While it does, one picture has to do: reading the screen would cost it frames.</param>
+    public void Watch(RECT place, double scale, bool still = true)
     {
         lock (gate)
         {
-            if (gone || on && Same(place, want) && scale == this.scale) return;
+            var goOn = still && !this.still;
+            this.still = still;
+            if (gone || on && Same(place, want) && scale == this.scale) { if (goOn) wake.Set(); return; }
             owed |= !on;
             (want, this.scale, on) = (place, scale, true);
             worker ??= Begin();
@@ -64,6 +72,7 @@ internal sealed class Frost : IDisposable
     {
         lock (gate) on = false;
         Picture = null;
+        wake.Set();         // it may be waiting for something to come to rest, and must not keep its picture until then
     }
 
     private Thread Begin()
@@ -77,6 +86,7 @@ internal sealed class Frost : IDisposable
     {
         using var camera = new Camera();
         var (same, failed) = (0, 0);
+        var given = false;
         while (true)
         {
             RECT place;
@@ -86,8 +96,10 @@ internal sealed class Frost : IDisposable
                 if (gone) return;
                 (place, units) = (want, scale);
                 if (!on) place = default;
-                else if (owed) { camera.Forget(); owed = false; }
+                else if (owed) { camera.Forget(); (owed, given) = (false, false); }
+                if (on && given && !still) units = 0;
             }
+            if (units == 0) { wake.WaitOne(); continue; }
             if (place.Width <= 0) { camera.Forget(); same = failed = 0; wake.WaitOne(); continue; }
             var began = Environment.TickCount64;
             try
@@ -95,6 +107,7 @@ internal sealed class Frost : IDisposable
                 if (camera.Take(place, units) is { } p)
                 {
                     failed = 0;
+                    given = true;
                     same = p.New ? 0 : same + 1;
                     if (p.New) ui.BeginInvoke(DispatcherPriority.Render, () => Hand(p.Picture, p.Where));
                 }
@@ -149,6 +162,7 @@ internal sealed class Frost : IDisposable
             var screen = GetDC(0);
             if (screen == 0) return null;
             bool ok;
+            Interlocked.Increment(ref reads);
             try { ok = BitBlt(dc, 0, 0, w * cell, h * cell, screen, r.Left, r.Top, SRCCOPY); GdiFlush(); }
             finally { ReleaseDC(0, screen); }
             if (!ok) return null;

@@ -22,6 +22,8 @@ public sealed class Drop(double up, double soft, double turn, double leave)
     public double Speed { get; private set; }
     /// <summary>It is down, or on its way down.</summary>
     public bool Here { get; private set; }
+    /// <summary>It is on its way, down or up.</summary>
+    public bool Moving => moving;
     /// <summary>Nothing of it can be seen and it is not coming.</summary>
     public bool Away => !Here && !moving;
 

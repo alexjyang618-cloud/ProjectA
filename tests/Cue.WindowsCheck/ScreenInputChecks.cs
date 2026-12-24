@@ -261,8 +261,7 @@ public static class ScreenInputChecks
         var ok = true;
         async Task Do(string want, Func<ScreenState, Step> plan)
         {
-            await Awake(hwnd);
-            var state = await Eyes.LookAsync(false, default);
+            var state = await LookAwake(hwnd);
             var clock = Stopwatch.StartNew();
             var result = await Hands.DoAsync(plan(state), state, null, default);
             var ms = clock.ElapsedMilliseconds;
@@ -547,8 +546,7 @@ public static class ScreenInputChecks
         var ok = true;
         async Task Do(string want, Func<ScreenState, Step> plan)
         {
-            await Awake(hwnd);
-            var state = await Eyes.LookAsync(false, default);
+            var state = await LookAwake(hwnd);
             var clock = Stopwatch.StartNew();
             var result = await Hands.DoAsync(plan(state), state, null, default);
             var ms = clock.ElapsedMilliseconds;
@@ -602,7 +600,7 @@ public static class ScreenInputChecks
     /// <summary>At 150 percent, as on the owner's laptop: what is read, clicked, typed and pointed at is still in the right place.</summary>
     public static Task<(bool Ok, string Note)> LargerPage(string outDir) => WithEdge(outDir, async (hwnd, _) =>
     {
-        var state = await Eyes.LookAsync(false, default);
+        var state = await LookAwake(hwnd);
         var button = state.Controls.First(c => c.Label == "Press me");
         var clicked = await Hands.DoAsync(new Step.Click(button.N, "Press me"), state, null, default);
         var one = await TitleUntil(hwnd, "clicked");
@@ -783,8 +781,11 @@ public static class ScreenInputChecks
         var folder = Path.Combine(Path.GetTempPath(), "cue-check-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(Path.Combine(folder, inside));
         var file = Path.Combine(folder, inside, "cue-check.html");
-        // The page itself says when all of it is there: on a machine that is short of memory half a page was seen for seconds.
-        await File.WriteAllTextAsync(file, (page ?? Page).Replace("</body>", "<script>addEventListener('load',()=>{document.title+=', all of it'})</script></body>", StringComparison.Ordinal));
+        // The page itself says when all of it is there and runs: on a machine that is short of memory half a page was seen for seconds, and
+        // a whole one stood still for five while its window answered. It runs when for a second no beat was late. Hidden ones beat slowly.
+        const string says = "<script>addEventListener('load',()=>{let calm=0,last=performance.now();const beat=setInterval(()=>{const now=performance.now();"
+            + "calm=now-last<150?calm+1:0;last=now;if(calm>=20||document.hidden){clearInterval(beat);document.title+=', all of it'}},50)})</script></body>";
+        await File.WriteAllTextAsync(file, (page ?? Page).Replace("</body>", says, StringComparison.Ordinal));
         var edge = new[] { Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.ProgramFiles }
             .Select(f => Path.Combine(Environment.GetFolderPath(f), "Microsoft", "Edge", "Application", "msedge.exe")).FirstOrDefault(File.Exists);
         if (edge is null) return (false, "Edge is not installed here");
@@ -881,12 +882,25 @@ public static class ScreenInputChecks
 
     /// <summary>
     /// Waits while the program stands still. A browser on a busy server does that for seconds at a time. What Cue makes of a program
-    /// that hangs has a check of its own (<see cref="HungApp"/>); the others are about programs that work.
+    /// that hangs has a check of its own (<see cref="HungApp"/>); the others are about programs that work. Asked the way Cue asks:
+    /// Windows calls a program hung after five seconds, Cue reads nothing from it after half a second.
     /// </summary>
     private static async Task Awake(nint hwnd)
     {
         var clock = Stopwatch.StartNew();
-        for (var calm = 0; calm < 3 && clock.ElapsedMilliseconds < 30_000; await Task.Delay(50)) calm = PcNative.IsHungAppWindow(hwnd) ? 0 : calm + 1;
+        for (var calm = 0; calm < 5 && clock.ElapsedMilliseconds < 30_000; await Task.Delay(50))
+            calm = await Task.Run(() => ScreenNative.Answers(hwnd, 100)) ? calm + 1 : 0;
+    }
+
+    /// <summary>What is on the screen of a program that works. When it stood still just then, and only then, Cue looks again.</summary>
+    private static async Task<ScreenState> LookAwake(nint hwnd)
+    {
+        for (var looks = 1; ; looks++)
+        {
+            await Awake(hwnd);
+            var state = await Eyes.LookAsync(false, default);
+            if (looks == 4 || state is not { Partial: true, Controls.Count: 0 }) return state;
+        }
     }
 
     /// <summary>The editor's text through a second UI Automation client, read again until it matches or two seconds pass.</summary>

@@ -26,6 +26,8 @@ internal sealed class StageView : Canvas
     private readonly GlassBox text = new(), note = new();
     private readonly Drop orbDrop = new(-112, 0.66, 0.255, 0.34), textDrop = new(-160, 0.70, 0.27, 0.33), noteDrop = new(-160, 0.70, 0.27, 0.33);
     private Glide notePlace = new(Under, 0.085);
+    // What drops is laid out where it will hang and only shifted from there, so that on its way nothing has to be drawn again.
+    private readonly TranslateTransform orbShift = new(), textShift = new(), noteShift = new();
     private double unlit;
     private bool noted;                      // a message has its place under the text
     private ImageSource? frost;
@@ -37,6 +39,8 @@ internal sealed class StageView : Canvas
         ClipToBounds = true;                     // what hangs above the edge is not there
         Background = null;                       // nothing drawn means the pointer goes through
         foreach (var e in new UIElement[] { note, text, collar, orb }) Children.Add(e);
+        orb.RenderTransform = collar.RenderTransform = orbShift;
+        (text.RenderTransform, note.RenderTransform) = (textShift, noteShift);
         AutomationProperties.SetName(this, "Cue");
         SizeChanged += (_, _) => { Refit(Calm, Calm); Place(); Moved?.Invoke(); };
         text.Resized += OnResized;
@@ -73,8 +77,13 @@ internal sealed class StageView : Canvas
     public bool Lively => orbDrop.Here && orb.Look is not (OrbLook.Rest or OrbLook.Waiting);
 
     /// <summary>The parts the pointer may use, in this view's units.</summary>
-    public Rect Panel => text.Panel;
-    public Rect Note => note.Panel;
+    public Rect Panel => Shifted(text.Panel, textShift);
+    public Rect Note => Shifted(note.Panel, noteShift);
+    private static Rect Shifted(Rect place, TranslateTransform by) => place.IsEmpty ? place : Rect.Offset(place, 0, by.Y);
+    /// <summary>Something is dropping in or leaving.</summary>
+    public bool Moving => orbDrop.Moving || textDrop.Moving || noteDrop.Moving;
+    /// <summary>For the checks: where the upper edge of the orb's box is now.</summary>
+    internal double OrbTop => GetTop(orb) + orbShift.Y;
     /// <summary>The stop button, or empty.</summary>
     public Rect Stop
     {
@@ -93,7 +102,7 @@ internal sealed class StageView : Canvas
             var foot = Under;
             if (Up) foot = Math.Max(foot, Under + Math.Max(text.Tall, 60));
             if (NoteUp) foot = Math.Max(foot, notePlace.Target + note.Tall);
-            foot = Math.Max(foot, Math.Max(Up ? text.Panel.Bottom : 0, NoteUp ? note.Panel.Bottom : 0));
+            foot = Math.Max(foot, Math.Max(Up ? text.Panel.Bottom : 0, NoteUp ? note.Panel.Bottom : 0));     // where they hang, not where they are on the way
             var wide = Math.Max(400, Math.Max(text.Act?.Most ?? 0, note.Act?.Most ?? 0));
             return new(Math.Max(0, (Room - wide) / 2), 0, Math.Min(Room, wide), Math.Min(Tall, foot));
         }
@@ -181,7 +190,7 @@ internal sealed class StageView : Canvas
     private static double Hidden(double place, GlassBox box) => -(place + box.Tall + Glass.Shade);
 
     /// <summary>The message hangs under the text, or moves up when that goes.</summary>
-    private void Lay() { notePlace.Target = Up ? Under + text.Tall + Between : Under; if (Calm) notePlace.Jump(notePlace.Target); }
+    private void Lay() { notePlace.Target = Up ? Under + text.Tall + Between : Under; if (Calm || noteDrop.Away) notePlace.Jump(notePlace.Target); }
 
     /// <summary>The message is short and has to be seen, so a long card makes room for it: cards can be scrolled.</summary>
     private void Refit(bool textNow, bool noteNow)
@@ -242,14 +251,31 @@ internal sealed class StageView : Canvas
         var pixel = VisualTreeHelper.GetDpi(this).DpiScaleY is > 0 and var d ? d : 1;
         double Snap(double v) => Math.Round(v * pixel) / pixel;
         var middle = Room / 2;
-        var left = Snap(middle - orb.Width / 2);
-        var top = Snap(Top + orbDrop.Value);
-        SetLeft(orb, left); SetTop(orb, top);
+        double left = Snap(middle - orb.Width / 2), top = Snap(Top);
+        if (GetLeft(orb) != left) SetLeft(orb, left);
+        if (GetTop(orb) != top) SetTop(orb, top);
         collar.Put(new(left, top, orb.Width, orb.Height), orb.Width / 2);
-        text.Place(middle, Under + textDrop.Value, Snap);
-        note.Place(middle, notePlace.Value + noteDrop.Value, Snap);
+        text.Place(middle, Under, Snap);
+        note.Place(middle, notePlace.Target, Snap);
+        var slide = notePlace.Value - notePlace.Target;         // the text above it grew or went
+        Shift(orbShift, orbDrop.Value, orbDrop.Moving, pixel, orb, collar);
+        Shift(textShift, textDrop.Value, textDrop.Moving, pixel, text);
+        Shift(noteShift, noteDrop.Value + slide, noteDrop.Moving || slide != 0, pixel, note);
         orb.Visibility = collar.Visibility = orbDrop.Away ? Visibility.Hidden : Visibility.Visible;
         text.Visibility = textDrop.Away ? Visibility.Hidden : Visibility.Visible;
         note.Visibility = noteDrop.Away ? Visibility.Hidden : Visibility.Visible;
+    }
+
+    /// <summary>
+    /// On its way each of them is one finished picture that is moved, also by parts of a pixel: whole ones would make the slow end of
+    /// the spring step along. At rest it stands on whole pixels and is drawn sharp again.
+    /// </summary>
+    private static void Shift(TranslateTransform by, double to, bool moving, double pixel, params UIElement[] what)
+    {
+        // The last half pixel nobody sees, but between two pixels text is a little soft.
+        if (Math.Abs(to * pixel) < 0.5) to = 0;
+        if (by.Y != to) by.Y = to;
+        foreach (var e in what)
+            if (moving != e.CacheMode is not null) e.CacheMode = moving ? new BitmapCache(pixel) { SnapsToDevicePixels = false } : null;
     }
 }

@@ -66,7 +66,9 @@ internal sealed class Rig : IAsyncDisposable
         var own = Log.Sink;
         Log.Sink = line => { own?.Invoke(line); sink?.Invoke(line); if (line.Contains(" 0x", StringComparison.Ordinal)) errors.Enqueue(line[13..]); };
         var pretend = new Pretend((settings, where, rules, ledger) => new ClaudeBrain(settings, where, rules, ledger, world.ForBrain(), new BrainTimes()), mic);
-        app = await Ui.Value.InvokeAsync(() => new CueApp(Ui.Value, folders, log, true, pretend)).Task.WaitAsync(TimeSpan.FromSeconds(20));
+        // The first start on a test machine, two slow cores that also hold the speech models, took 2 to 50 seconds; the ones after it less
+        // than one. How fast Cue is has checks of its own, this only ends a start that hangs.
+        app = await Ui.Value.InvokeAsync(() => new CueApp(Ui.Value, folders, log, true, pretend)).Task.WaitAsync(TimeSpan.FromSeconds(120));
         app.Stage.Wanted += what => stage.Enqueue((what, Stopwatch.GetTimestamp()));
         app.Conductor.Began += words => began.Enqueue((words, Stopwatch.GetTimestamp()));
         // The very first start of all has to find the installed apps, and the recogniser takes a few seconds to load.

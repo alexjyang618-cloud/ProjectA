@@ -113,6 +113,9 @@ The orb and the text are two things. Each moves by itself.
 Every movement can turn round halfway and keeps its speed. With reduced motion (Cue's own setting, or Windows') nothing travels: things
 appear and leave at once, and the orb holds still but still shows its state, the time and your voice.
 
+What drops or leaves is drawn once and then only moved, by parts of a pixel, and the glass keeps its picture until it hangs still. The movement
+starts when the window's first picture is on the screen. The log says how evenly each drop ran.
+
 Frames are only drawn while something moves. The orb is drawn 60 times a second while Cue listens or works, 30 times while something is only up, and
 not at all in the dark.
 
