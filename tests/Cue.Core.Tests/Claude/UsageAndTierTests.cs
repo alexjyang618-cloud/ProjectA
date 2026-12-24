@@ -219,6 +219,14 @@ public sealed class UsageAndTierTests : IDisposable
     [InlineData("sign everyone up from this sheet")]
     [InlineData("make a calendar event for each date here")]
     [InlineData("create a contact for each row in the sheet")]
+    [InlineData("enter this list into the form")]
+    [InlineData("copy the list into the form")]
+    [InlineData("copy the table into the form")]
+    [InlineData("fill the form with the list")]
+    [InlineData("go through the list and enter them")]
+    [InlineData("enter my contacts into the crm")]
+    [InlineData("put these into the form")]
+    [InlineData("fill in one form per person")]
     public void A_list_that_goes_somewhere_is_a_list_job(string request) => Assert.True(TierPolicy.ListJob(TierPolicy.Folded(request)), request);
 
     [Theory]
@@ -240,6 +248,12 @@ public sealed class UsageAndTierTests : IDisposable
     [InlineData("make a backup for every day")]
     [InlineData("read me the names on this list")]
     [InlineData("put on some music for everyone")]
+    [InlineData("enter full screen on every monitor")]
+    [InlineData("add everything to the shopping list")]
+    [InlineData("put my contacts on the left")]
+    [InlineData("put this on the list")]
+    [InlineData("copy the table into the email")]
+    [InlineData("book one room per night")]
     public void Everyday_orders_are_no_list_job(string request) => Assert.False(TierPolicy.ListJob(TierPolicy.Folded(request)), request);
 
     [Theory]
