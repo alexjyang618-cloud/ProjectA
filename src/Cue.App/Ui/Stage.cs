@@ -106,7 +106,10 @@ public sealed class Stage : IStage, IAsker, IDisposable
         window.Deactivated += (_, _) => Try("deactivated", () =>
         {
             // A click somewhere else puts the typed box away, as a search box does. The words are kept for the next time.
-            if (typing is not null && question is null && hadFocus) CloseBox(false);
+            if (typing is null || question is not null || !hadFocus) return;
+            // Who it was, Windows knows a moment later.
+            _ = Task.Delay(60).ContinueWith(_ => Log.Info("stage", $"the typed box lost the keyboard to {UiNative.Who(UiNative.GetForegroundWindow())}"), TaskScheduler.Default);
+            CloseBox(false, "another window came to the front");
         });
         window.Closing += (_, e) => e.Cancel = !gone;
         Theme.Changed += OnTheme;
@@ -148,7 +151,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
     });
 
     /// <summary>Opens the typed box with the cursor in it. When it is open already, closes it.</summary>
-    public void ToggleTypeBox() => Post("type box", () => { if (typing is not null && question is null) CloseBox(true); else OpenBox(); });
+    public void ToggleTypeBox() => Post("type box", () => { if (typing is not null && question is null) CloseBox(true, "the type key again"); else OpenBox(); });
 
     /// <summary>Opens the typed box with the cursor in it.</summary>
     public void OpenTypeBox() => Post("type box", OpenBox);
@@ -217,7 +220,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         {
             // The owner is typing the next request; only the talk key (or a question, above) takes the stage from them.
             if (show.Mode is not Mode.Listening) return;
-            CloseBox(true);
+            CloseBox(true, "the talk key");
         }
         // Whoever reads an answer or reaches for its buttons keeps it. It leaves when the pointer does, or with Esc.
         if (show.Mode is Mode.Hidden && near && total > 0 && Stopwatch.GetElapsedTime(dismissedAt).TotalSeconds > 0.5) { kept = true; return; }
@@ -501,7 +504,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
     private void Open(Question q)
     {
         if (q.Answer.IsCompleted) return;
-        if (typing is not null) CloseBox(true);
+        if (typing is not null) CloseBox(true, "a question came");
         Rehearsed();
         question = q;
         kept = false;
@@ -561,16 +564,17 @@ public sealed class Stage : IStage, IAsker, IDisposable
     private void OpenBox()
     {
         if (question is not null) return;
-        if (typing is not null) { window.TakeFocus(); typing.Box.Focus(); return; }
+        if (typing is not null) { window.TakeFocus(out _); typing.Box.Focus(); return; }
         var view = window.View;
         view.Calm = Calm;
-        StartTyping(text => new("", text, typedBefore, sent => Try("submit", () => Send(sent)), () => Try("close box", () => CloseBox(true))), draft);
+        StartTyping(text => new("", text, typedBefore, sent => Try("submit", () => Send(sent)), () => Try("close box", () => CloseBox(true, "Esc"))), draft);
         Typing?.Invoke(true);
     }
 
     private void StartTyping(Func<string, TypeAct> make, string text)
     {
         Rehearsed();
+        var began = Stopwatch.GetTimestamp();
         var fresh = !window.View.Up;
         before = Below();
         hadFocus = false;
@@ -583,8 +587,9 @@ public sealed class Stage : IStage, IAsker, IDisposable
         Ring();
         window.Typing = true;
         Reveal(fresh && !window.View.NoteUp);
-        window.TakeFocus();
+        var got = window.TakeFocus(out var how);
         Focus();
+        Log.Info("stage", $"the typed box {(got ? "has" : "DID NOT GET")} the keyboard ({how}) {Stopwatch.GetElapsedTime(began).TotalMilliseconds:0} ms after it was asked for");
     }
 
     private void Focus()
@@ -614,9 +619,10 @@ public sealed class Stage : IStage, IAsker, IDisposable
         window.Through = true;
     }
 
-    private void CloseBox(bool giveBack)
+    private void CloseBox(bool giveBack, string why)
     {
         if (typing is null) return;
+        Log.Info("stage", "the typed box was put away: " + why);
         draft = typing.Box.Text;
         StopTyping(giveBack);
         // A request may have gone on behind the box.

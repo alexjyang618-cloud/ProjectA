@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using Cue.App.Start;
+using Cue.App.Ui;
+using Cue.App.Voice;
 using Cue.Core;
 
 namespace Cue.WindowsCheck;
@@ -10,27 +12,33 @@ public static class AppChecks
 {
     private static string Exe => Path.GetFullPath(Environment.GetEnvironmentVariable("CUE_EXE") ?? "out/Cue/Cue.exe");
 
+    /// <summary>The published Cue with its files in this folder.</summary>
+    private static Process Start(string data, params string[] args)
+    {
+        var info = new ProcessStartInfo(Exe) { UseShellExecute = false };
+        foreach (var a in args.Concat(["--data", data])) info.ArgumentList.Add(a);
+        return Process.Start(info)!;
+    }
+
+    /// <summary>What that Cue wrote into its log so far.</summary>
+    private static string LogOf(string data)
+    {
+        var folder = Path.Combine(data, "local", "logs");
+        if (!Directory.Exists(folder)) return "";
+        return string.Concat(Directory.GetFiles(folder).Select(f => { using var s = new StreamReader(new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); return s.ReadToEnd(); }));
+    }
+
     /// <summary>The published Cue.exe: first start, a second start, and "--quit".</summary>
     public static async Task<(bool Ok, string Note)> StartsAndLeaves(string outDir)
     {
         if (!File.Exists(Exe)) return (false, "there is no " + Exe);
         var data = Path.Combine(Path.GetTempPath(), "cue-check-" + Guid.NewGuid().ToString("N"));
-        Process Start(params string[] args)
-        {
-            var info = new ProcessStartInfo(Exe) { UseShellExecute = false };
-            foreach (var a in args.Concat(["--data", data])) info.ArgumentList.Add(a);
-            return Process.Start(info)!;
-        }
+        Process Start(params string[] args) => AppChecks.Start(data, args);
+        string Log() => LogOf(data);
         var clock = Stopwatch.StartNew();
         using var cue = Start();
         try
         {
-            string Log()
-            {
-                var folder = Path.Combine(data, "local", "logs");
-                if (!Directory.Exists(folder)) return "";
-                return string.Concat(Directory.GetFiles(folder).Select(f => { using var s = new StreamReader(new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); return s.ReadToEnd(); }));
-            }
             while (!Log().Contains("all parts are up") && clock.Elapsed.TotalSeconds < 40 && !cue.HasExited) await Task.Delay(100);
             var up = clock.ElapsedMilliseconds;
             if (cue.HasExited) return (false, $"it ended by itself with {cue.ExitCode}\n{Log()}");
@@ -55,6 +63,132 @@ public static class AppChecks
             if (!cue.HasExited) cue.Kill(true);
             try { Directory.Delete(data, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
+    }
+
+    // ---- the typing box of a Cue that has just started -------------------------------------------------------------
+
+    private const string Below = "Things to do";
+
+    /// <summary>
+    /// The published Cue, started fresh, and the type key is the very first thing that is asked of it: once soon after a start by
+    /// hand, while "Cue is ready" is still up, and once after a quiet start, as with Windows. The words are typed at once, without
+    /// waiting for the box. Every letter has to be in the box and none in the app below, and the box keeps the keyboard. Then
+    /// the same again in the same Cue, which finds what was typed before.
+    /// </summary>
+    [Limit(300)]
+    public static async Task<(bool Ok, string Note)> TheFirstBoxKeepsEveryKey(string outDir)
+    {
+        if (!File.Exists(Exe)) return (false, "there is no " + Exe);
+        var all = new List<(bool Ok, string Note)>();
+        foreach (var quiet in new[] { false, true })
+        {
+            var (ok, note) = await ScreenInputChecks.WithNotepad(outDir, Below, (notepad, _) => AFreshCue(outDir, notepad, quiet));
+            all.Add((ok, $"{(quiet ? "started quietly, as with Windows" : "started by hand")}: {note}"));
+        }
+        return (all.All(a => a.Ok), string.Join("\n", all.Select(a => a.Note)));
+    }
+
+    private static async Task<(bool Ok, string Note)> AFreshCue(string outDir, nint notepad, bool quiet)
+    {
+        var data = Path.Combine(Path.GetTempPath(), "cue-check-" + Guid.NewGuid().ToString("N"));
+        new Settings { Onboarded = true }.Save(Path.Combine(data, "roaming"));
+        var name = quiet ? "quiet" : "by-hand";
+        using var cue = Start(data, quiet ? [Autostart.Switch] : []);
+        try
+        {
+            var clock = Stopwatch.StartNew();
+            while (!LogOf(data).Contains("all parts are up") && clock.Elapsed.TotalSeconds < 60 && !cue.HasExited) await Task.Delay(100);
+            if (cue.HasExited) return (false, $"it ended by itself with {cue.ExitCode}\n{LogOf(data)}");
+            if (!LogOf(data).Contains("all parts are up")) return (false, "it did not come up\n" + LogOf(data));
+            // The time an owner needs from the click on Cue to the keys. After a start with Windows it is always more.
+            await Task.Delay(quiet ? 4000 : 1500);
+            if (!await ScreenInputChecks.Front(notepad)) return (false, "Notepad did not stay in front");
+            var first = await TypeAtOnce(cue.Id, notepad, "", "add a line about the lamps");
+            Program.Shoot(Path.Combine(outDir, $"app-first-box-{name}.png"));
+            var back = await PutAway(notepad);
+            // Esc keeps the words for the next time.
+            var second = await TypeAtOnce(cue.Id, notepad, first.InBox, " and one about the garden");
+            back &= await PutAway(notepad);
+            var log = LogOf(data).Split('\n').Where(l => l.Contains(" stage: ", StringComparison.Ordinal)).Select(l => "\n    " + l.Trim());
+            var ok = first.Ok && second.Ok && back;
+            return (ok, $"the first time {first.Note}; the second time {second.Note}{(back ? "" : "; AFTER ESC NOTEPAD WAS NOT IN FRONT AGAIN")}{(ok ? "" : string.Concat(log))}");
+        }
+        finally
+        {
+            try { using var quit = Start(data, "--quit"); quit.WaitForExit(15_000); }
+            catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+            if (!cue.HasExited) cue.Kill(true);
+            try { File.WriteAllText(Path.Combine(outDir, $"app-first-box-{name}.txt"), LogOf(data)); } catch (IOException) { }
+            try { Directory.Delete(data, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private sealed record Typed(bool Ok, string Note, string InBox);
+
+    /// <summary>The type key and, without a pause, the words. Who had the keyboard all the while, and where the letters are afterwards.</summary>
+    /// <param name="had">What the box brings back from the last time.</param>
+    private static async Task<Typed> TypeAtOnce(int cue, nint notepad, string had, string words)
+    {
+        IReadOnlyList<(double Ms, nint Hwnd, uint Pid, string Who)> seen;
+        using (var fronts = new Fronts())
+        {
+            await Rig.PressAsync(30, Rig.Ctrl, Rig.Alt, Rig.Space);
+            await Rig.TypeAsync(words);
+            await Task.Delay(400);
+            seen = fronts.Seen;
+        }
+        var mine = seen.FirstOrDefault(s => s.Pid == cue);
+        var got = mine.Hwnd != 0;
+        // From the moment the box has the keyboard, nobody else may have it.
+        var kept = got && seen.SkipWhile(s => s.Pid != cue).All(s => s.Pid == cue);
+        var inBox = got ? await Task.Run(() => ScreenInputChecks.TextOf(mine.Hwnd)) : "";
+        var under = await Task.Run(() => ScreenInputChecks.TextOf(notepad));
+        var (whole, clean) = (inBox == had + words, under == Below);
+        if (got && kept && whole && clean) return new(true, $"the box had the keyboard after {mine.Ms:0} ms and kept it, with all {words.Length} letters", inBox);
+        var note = (got ? kept ? $"the box had the keyboard after {mine.Ms:0} ms" : "THE BOX LOST THE KEYBOARD" : "THE BOX NEVER HAD THE KEYBOARD")
+            + $"; in the box: [{inBox}]{(whole ? "" : $" AND NOT [{had + words}]")}; {(clean ? "nothing went to the app below" : $"THE APP BELOW HAS [{under.ReplaceLineEndings(" / ")}]")}"
+            + $"; in front were: {string.Join(", ", seen.Select(s => $"{s.Ms:0} ms {s.Who}"))}";
+        return new(false, note, got && !inBox.StartsWith('<') ? inBox : "");
+    }
+
+    /// <summary>Esc puts the box away, and the app below has the keyboard again.</summary>
+    private static async Task<bool> PutAway(nint notepad)
+    {
+        await Rig.PressAsync(30, 0x1B);
+        var back = await Rig.UntilAsync(() => Win32.GetForegroundWindow() == notepad, 3);
+        if (!back) await ScreenInputChecks.Front(notepad);
+        // The overlay is gone from the screen a moment later.
+        await Task.Delay(700);
+        return back;
+    }
+
+    /// <summary>Which window has the keyboard, looked at every millisecond: each change with its time and the program it belongs to.</summary>
+    private sealed class Fronts : IDisposable
+    {
+        private readonly List<(double Ms, nint Hwnd, uint Pid, string Who)> seen = [];
+        private readonly long from = Stopwatch.GetTimestamp();
+        private readonly Thread thread;
+        private volatile bool over;
+
+        public Fronts()
+        {
+            thread = new Thread(() =>
+            {
+                for (nint last = -1; !over; Thread.Sleep(1))
+                {
+                    var now = Win32.GetForegroundWindow();
+                    if (now == last) continue;
+                    last = now;
+                    var change = (Stopwatch.GetElapsedTime(from).TotalMilliseconds, now, Win32.Pid(now), UiNative.Who(now));
+                    lock (seen) seen.Add(change);
+                }
+            }) { IsBackground = true, Name = "front watch", Priority = ThreadPriority.AboveNormal };
+            thread.Start();
+        }
+
+        public IReadOnlyList<(double Ms, nint Hwnd, uint Pid, string Who)> Seen { get { lock (seen) return [.. seen]; } }
+
+        public void Dispose() { over = true; thread.Join(1000); }
     }
 
     /// <summary>A Cue that was unzipped into Downloads finds a home: copied whole, replaced whole, and in the Start menu.</summary>

@@ -143,12 +143,12 @@ internal sealed class StageWindow : Window
     }
 
     /// <summary>Takes the focus for typing. False when Windows did not allow it; a click on the box still works then.</summary>
-    public bool TakeFocus()
+    /// <param name="how">For the log: which way it took.</param>
+    public bool TakeFocus(out string how)
     {
         Typing = true;
-        var got = Raise(hwnd);
+        var got = Raise(hwnd, out how);
         Activate();
-        if (!got) Log.Info("stage", "the typed box did not get the focus");
         return got;
     }
 }
