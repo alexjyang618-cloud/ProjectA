@@ -267,7 +267,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 screen = screen with { Controls = [], Text = null, Selection = null };
                 if (!run.Facts.Contains(secret)) run.Know(secret);
             }
-            else if (planned.Text is { Length: > 0 }) run.Read(planned);
+            else run.Read(planned);
             visited.Add(planned.Handle);
             var facts = run.Facts;
             List<string> done = [.. facts.Skip(told)];

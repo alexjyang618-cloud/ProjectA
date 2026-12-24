@@ -65,9 +65,28 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
 
     /// <summary>What was entered so far, one item after the other.</summary>
     public Rounds Rounds => rounds;
-    /// <summary>The newest text read from each of the last two windows, the oldest first: most often the list and the form.</summary>
+    /// <summary>What was read last in each of the last two windows, the oldest first: most often the list and the form.</summary>
     public IReadOnlyList<ScreenState> Pages => pages;
-    public void Read(ScreenState page) => pages = [.. pages.Where(p => p.Handle != page.Handle).TakeLast(1), page];
+
+    /// <summary>
+    /// Claude was shown this. A page with its text is kept, and so are the rows of a list or a sheet, which Claude often copies
+    /// without reading the text. A text is worth more than the rows of the same window.
+    /// </summary>
+    public void Read(ScreenState page)
+    {
+        if (page.Text is not { Length: > 0 } && (Rows(page).Length == 0 || pages.Any(p => p.Handle == page.Handle && p.Text is { Length: > 0 }))) return;
+        pages = [.. pages.Where(p => p.Handle != page.Handle).TakeLast(1), page];
+    }
+
+    /// <summary>The words of a page that was kept.</summary>
+    public static string TextOf(ScreenState page) => page.Text is { Length: > 0 } text ? text : Rows(page);
+
+    /// <summary>A few entries may be a menu, and beside a drop-down they are its choices: neither is a list to work through.</summary>
+    private static string Rows(ScreenState page)
+    {
+        var rows = page.Controls.Where(c => c.Role is "row" or "listitem" or "treeitem" && c.Label.Length > 0).ToList();
+        return rows.Count < 4 || page.Controls.Any(c => c.Role == "popup") ? "" : string.Join('\n', rows.Select(c => c.Value is { Length: > 0 } value && value != c.Label ? $"{c.Label}: {value}" : c.Label));
+    }
 
     /// <summary>All is done that Claude had to do; only its last word is missing.</summary>
     public bool Settled { get; set; }

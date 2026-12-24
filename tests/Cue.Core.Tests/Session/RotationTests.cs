@@ -52,6 +52,21 @@ public class RotationTests
         Assert.All(turns.Where(t => !t.First), t => { Assert.Empty(t.Entered); Assert.DoesNotContain(t.Done, f => f.Contains("the list: ")); });
     }
 
+    /// <summary>The cells of a sheet stand in the list of controls, so Claude has no reason to read its text.</summary>
+    [Fact]
+    public void The_rows_of_a_list_are_kept_too_but_not_the_choices_of_a_drop_down()
+    {
+        static ScreenState On(long window, string? text, params (string Role, string Label, string? Value)[] all) =>
+            new() { App = "App " + window, Handle = window, Text = text, Controls = [.. all.Select((c, i) => new Control(i + 1, c.Role, c.Label, default, null, c.Value))] };
+        var sheet = On(1, null, ("button", "File", null), ("row", "A1", "Ann Lee"), ("row", "B1", "Sales"), ("row", "A2", "Bob"), ("row", "B2", "Design"));
+        var form = On(2, null, ("popup", "Office", null), ("listitem", "Austin", null), ("listitem", "Berlin", null), ("listitem", "Boston", null), ("listitem", "Lisbon", null));
+        var run = new Run(1, "x", false);
+        run.Read(sheet); run.Read(form);
+        Assert.Equal("A1: Ann Lee\nB1: Sales\nA2: Bob\nB2: Design", Run.TextOf(Assert.Single(run.Pages)));
+        run.Read(sheet with { Text = "Ann Lee  Sales" }); run.Read(sheet);
+        Assert.Equal("Ann Lee  Sales", Run.TextOf(Assert.Single(run.Pages)));
+    }
+
     [Fact]
     public async Task The_old_conversation_is_given_back_before_the_next_one_begins()
     {

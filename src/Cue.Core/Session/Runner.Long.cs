@@ -120,8 +120,8 @@ internal sealed partial class Runner
             tier = t.Policy.GoOn(tier);
         }
 
-        /// <summary>The pages that were read, for a conversation that has not seen them. The one in front comes with its text anyway.</summary>
+        /// <summary>The pages that were read, for a conversation that has not seen them. The one in front is there anyway, with its rows, and mostly with its text.</summary>
         private IEnumerable<(string What, string Data, bool Trusted)> PagesRead() =>
-            run.Pages.Where(p => planned.Text is null || p.Handle != planned.Handle).Select(p => ($"read earlier: {Words.Cut(p.Title.Length > 0 ? p.Title : p.App, 60)}", p.Text ?? "", false));
+            run.Pages.Where(p => p.Handle != planned.Handle || planned.Text is null && p.Text is { Length: > 0 }).Select(p => ($"read earlier: {Words.Cut(p.Title.Length > 0 ? p.Title : p.App, 60)}", Run.TextOf(p), false));
     }
 }
