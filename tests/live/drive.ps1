@@ -5,7 +5,7 @@
 #   drive.ps1 -Size 30 -Name new-stop -StopAfterSaves 8 -Then 'keep going'
 #   drive.ps1 -Size 12 -Name new-more -Then 'how many did you enter || add one more: Zoe Park, ...' -Also 'Zoe Park|zoe@northwind.example|Design|Mar 3, 2027|Berlin|Full-time|Laptop, Monitor'
 param([ValidateSet('edge','dia')][string]$Browser = 'edge', [int]$Size = 5, [ValidateSet('hires','shifts')][string]$Roster = 'hires', [string]$Words = '',
-  [string[]]$Then = @(), [string[]]$Also = @(), [int]$StopAfterSaves = 0, [int]$SaveDelayMs = 150, [int]$RejectEvery = 0, [int]$Skip = 0, [switch]$Submit, [switch]$Excel, [int]$ExcelHeight = 0, [int]$ExcelWidth = 1650,
+  [string[]]$Then = @(), [string[]]$Also = @(), [int]$StopAfterSaves = 0, [int]$SaveDelayMs = 150, [int]$RejectEvery = 0, [int]$Skip = 0, [switch]$Submit, [switch]$Excel, [int]$ExcelHeight = 0, [int]$ExcelWidth = 1650, [switch]$ExcelTable, [int]$ExcelBlankRow = 0,
   [string]$Name = '', [int]$LimitSeconds = 900, [int]$Port = 8765, [double]$MostToday = 3,
   # -Probe opens and closes the windows and asks nothing. -DryRun opens nothing and only shows what would be done.
   [switch]$Probe, [switch]$DryRun,
@@ -105,8 +105,25 @@ function Get-Sheet {
   $wb = [Runtime.InteropServices.Marshal]::BindToMoniker((Join-Path $out 'Team roster.xlsx'))
   try { if ([IntPtr]$wb.Application.Hwnd -ne $sheet) { throw 'that is another Excel' }
     $seen = $wb.Windows.Item(1).VisibleRange; $used = $wb.Worksheets.Item(1).UsedRange
-    return @{ Text = (@($used.Value2) -join '|'); Saved = $wb.Saved; Used = $used.Address($false, $false); Top = $seen.Row; Rows = $seen.Rows.Count; Sheets = $wb.Worksheets.Count } }
+    return @{ Text = (@($used.Value2) -join '|'); Saved = $wb.Saved; Used = $used.Address($false, $false); Top = $seen.Row; Rows = $seen.Rows.Count; Sheets = $wb.Worksheets.Count; Chosen = $wb.Application.Selection.Address($false, $false) } }
   finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($wb) } }
+
+# Before anything is asked: the list as a formatted table, or with an empty row in it.
+function Set-Sheet {
+  $wb = [Runtime.InteropServices.Marshal]::BindToMoniker((Join-Path $out 'Team roster.xlsx'))
+  try { if ([IntPtr]$wb.Application.Hwnd -ne $sheet) { throw 'that is another Excel' }
+    $ws = $wb.Worksheets.Item(1)
+    if ($ExcelTable) { [void]$ws.ListObjects.Add(1, $ws.UsedRange, [Type]::Missing, 1) }
+    if ($ExcelBlankRow) { [void]$ws.Rows.Item($ExcelBlankRow).Insert() }
+    $wb.Saved = $true }
+  finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($wb) } }
+# Reads only, and shows nothing that is not this test's own list.
+function Get-Copied {
+  try { $text = [Windows.Forms.Clipboard]::GetText() } catch { return "could not be read: $($_.Exception.Message)" }
+  if (-not $text) { return 'no text' }
+  $lines = @($text.TrimEnd("`r", "`n") -split "`r?`n")
+  if ($text -notmatch 'northwind\.example') { return 'something that is not the list (not shown)' }
+  return "the list: $($lines.Count) lines, $(@($lines[0] -split "`t").Count) columns; the first: $($lines[0] -replace "`t", ' | ')" }
 
 # Types one request into Cue's box, watches until its line is in the log, and says how it went. False: Cue did not end, or the guard stopped it.
 function Invoke-Request([int]$N, [string]$Request, [int]$StopAfter) {
@@ -169,6 +186,7 @@ function Invoke-Request([int]$N, [string]$Request, [int]$StopAfter) {
   [regex]::Matches($log, 'hands: (\w+) (done|missed) in (\d+) ms') | Group-Object { $_.Groups[1].Value + ' ' + $_.Groups[2].Value } | ForEach-Object {
     $ms = @($_.Group | ForEach-Object { [int]$_.Groups[3].Value } | Sort-Object); Say "  $($_.Name) x$($_.Count): middle $($ms[[int][math]::Floor($ms.Count / 2)]) ms, longest $($ms[-1]) ms" }
   $others = @([regex]::Matches($log, '(?m)(run: (?!.* turns; ).*|hands: (?!\w+ (done|missed) in ).*| 0x.*)$') | ForEach-Object { $_.Value.Trim() } | Group-Object | Sort-Object Count -Descending | Select-Object -First 12)
+  $sides = @([regex]::Matches($log, 'goes on [^,\r\n]*') | ForEach-Object { $_.Value.Trim() } | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }); if ($sides) { Say "  reads: $($sides -join '; ')" }
   foreach ($x in $others) { Say "  log x$($x.Count): $($x.Name)" }
   Say ("dollars: {0:0.0000} for this request, {1:0.00} today; {2}" -f ($after.Dollars - $usage.Dollars), $after.Today, (($after.Tiers.Keys | Sort-Object | ForEach-Object { "$_ {0:0.0000}" -f ($after.Tiers[$_] - [double]$usage.Tiers[$_]) }) -join ', '))
   return ($result -notlike 'NO LINE*' -and $escape -notlike 'GUARD*')
@@ -230,6 +248,7 @@ try {
     Start-Sleep -Seconds 4
     if ($ExcelHeight) { [void][Pc]::ShowWindow($sheet, 9); [void][Pc]::MoveWindow($sheet, [Math]::Max(0, 1850 - $ExcelWidth), 20, $ExcelWidth, $ExcelHeight, $true); Start-Sleep -Seconds 1 }
     if (-not (Set-Front $sheet)) { throw 'Excel did not come to the front' }
+    Set-Sheet
     $sheetWas = Get-Sheet
     Say "sheet: $($sheetWas.Used) used, $($sheetWas.Rows) rows visible" }
   if ($Probe) { Save-Screen (Join-Path $out 'probe.png'); Say 'probe only: nothing was asked'; return }
@@ -240,7 +259,8 @@ try {
     $stop = if ($n -eq 1 + [int][bool]$Fresh) { $StopAfterSaves } else { 0 }
     if (-not (Invoke-Request $n $request $stop)) { Say 'the requests after this one were left out'; break } }
   if ($Excel) { $s = Get-Sheet
-    Say "sheet afterwards: $(if ($s.Text -ceq $sheetWas.Text -and $s.Used -eq $sheetWas.Used -and $s.Sheets -eq $sheetWas.Sheets) { 'the same' } else { 'CHANGED' }) ($($s.Used), saved: $($s.Saved)); it shows rows $($s.Top) to $($s.Top + $s.Rows - 1)" }
+    Say "sheet afterwards: $(if ($s.Text -ceq $sheetWas.Text -and $s.Used -eq $sheetWas.Used -and $s.Sheets -eq $sheetWas.Sheets) { 'the same' } else { 'CHANGED' }) ($($s.Used), saved: $($s.Saved)); it shows rows $($s.Top) to $($s.Top + $s.Rows - 1), chosen: $($s.Chosen)"
+    Say "clipboard afterwards: $(Get-Copied)" }
   Say "---- $Name, everything ----"
   Say (Get-Page ('/report?' + (($Also | ForEach-Object { 'also=' + [Uri]::EscapeDataString($_) }) -join '&')))
 }
