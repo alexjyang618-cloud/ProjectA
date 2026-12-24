@@ -112,7 +112,6 @@ public class RotationTests
             foreach (var top in new[] { 1, 14 }) run.Read(top == silent ? Part(top, top + 13) with { ScrolledTo = null } : Part(top, top + 13));
             Assert.Equal(names[..27], Run.TextOf(Assert.Single(run.Pages)).Split('\n'));
         }
-        // Without a seam every line is there once, as before.
     }
 
     [Fact]

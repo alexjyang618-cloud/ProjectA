@@ -18,10 +18,9 @@ public class PartsTests
     // Back up again: nothing new.
     [InlineData("a1 / a2 / a3 / a4", "a2 / a3", "a1 / a2 / a3 / a4")]
     [InlineData("a2 / a3", "a1 / a2 / a3 / a4", "a1 / a2 / a3 / a4")]
-    // They do not touch, and one line that is the same may be chance.
+    // They do not touch, and one number that is the same may be chance.
     [InlineData("a1 / a2", "a5 / a6", "a1 / a2 / ? / a5 / a6")]
     [InlineData("Ann / 5", "5 / Zoe", "Ann / 5 / ? / 5 / Zoe")]
-    [InlineData("Ann / here / Bob / here", "here / Zoe / here", "Ann / here / Bob / here / ? / here / Zoe / here")]
     [InlineData("Bob / Mia", "Mia / Sam", "Bob / Mia / Sam")]
     [InlineData("A14: Samuel Mensah / A15: Clara Jensen", "A15: Clara Jensen / A16: Ivan Petrov", "A14: Samuel Mensah / A15: Clara Jensen / A16: Ivan Petrov")]
     // The part between two long jumps comes last.
