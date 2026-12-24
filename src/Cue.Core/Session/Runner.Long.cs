@@ -98,7 +98,7 @@ internal sealed partial class Runner
         {
             if (run.Rounds.Count == 0) return;
             if (run.Rounds.Waiting && changed) { await SettleAsync(wantText).ConfigureAwait(false); settled = true; }
-            if (sentTurn != turns || heldTold == turns || !run.Rounds.Held || await ResetAsync().ConfigureAwait(false)) return;
+            if (sentTurn != turns || heldTold == turns || !run.Rounds.Held || run.Rounds.Keeps || await ResetAsync().ConfigureAwait(false)) return;
             heldTold = turns;
             wantText = true;
             // No words: only that it happened, and when.
@@ -108,7 +108,7 @@ internal sealed partial class Runner
 
         /// <summary>
         /// What Claude says about how many are in, against what was counted. The owner goes by that sentence, it is spoken, and it is what a
-        /// later "how many did you enter" is answered from. Only when every item is confirmed: then the count is a fact.
+        /// later "how many did you enter" is answered from. Only when the count is a fact.
         /// </summary>
         private async Task<string> CountedAsync(string text)
         {
@@ -116,7 +116,8 @@ internal sealed partial class Runner
             // "Save", and the sentence right after it: the last one may just be going in.
             await SavedAsync().ConfigureAwait(false);
             var all = run.Rounds.Sure;
-            if (all == 0 || run.Rounds.Ledger.Count != all) return text;
+            // A wrong number of Cue's own, said with certainty, would be worse than one of Claude's.
+            if (!run.Rounds.Certain || run.Rounds.Ledger.Count != all) return text;
             var told = Claims.Put(text, [all, all - counted], $"Done. {all} entered.");
             if (told != text) Log.Info("run", $"Claude said another number than the {all} items that were counted");
             return told;
@@ -157,7 +158,7 @@ internal sealed partial class Runner
             if (finished && sentTurn == turns && run.Said.Length == 0 && run.Rounds.Storing) await ResetAsync(2 * Limits.Peek).ConfigureAwait(false);
             if (run.Rounds.Count == 0 || doubts >= 3) return false;
             await SavedAsync().ConfigureAwait(false);
-            if (sentTurn != turns || !run.Rounds.Held) return false;
+            if (sentTurn != turns || !run.Rounds.Held || run.Rounds.Keeps) return false;
             doubts++;
             wantText = true;
             if (!await last.FinishAsync(TimeSpan.FromSeconds(4)).WaitAsync(Token).ConfigureAwait(false)) Retire();

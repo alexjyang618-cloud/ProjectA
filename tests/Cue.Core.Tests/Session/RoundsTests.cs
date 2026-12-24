@@ -360,7 +360,7 @@ public class RoundsTests
         Assert.True(r.Waiting);
         Assert.False(copy.Waiting);
         Assert.Equal((181, 180), (copy.Count, r.Count));
-        Assert.Equal("181. Last -> Save", copy.Ledger[^1]);
+        Assert.Equal("181. Last -> Save (not confirmed)", copy.Ledger[^1]);
         Type(copy, Name, $"Person 3 {new string('x', 90)}"); Type(copy, Mail, new string('y', 90) + 3);
         Assert.Equal(Progress.None, Done(copy));
         Assert.Equal(180, r.Count);

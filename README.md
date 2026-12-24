@@ -42,9 +42,9 @@ While you talk, Cue turns the sound of other programs down, and back up when you
 
 ### Long lists
 
-"Put everyone on this list into the new hire form." Cue reads the list, also the part below the edge of the window, and fills in the form person by person: text, dates, drop-downs and boxes. It checks after each save that the form took it, and at the end it says how many are in.
+"Put everyone on this list into the new hire form." Cue reads the list, also the part below the edge of the window, and fills in the form person by person: text, dates, drop-downs and boxes. After each save it looks whether the form let go of the entry, and at the end it says how many are in and which one to check when it could not tell.
 
-It keeps going for as long as it gets somewhere, up to an hour. If it stops before the end, because of the hour, because you stopped it or because Claude did not answer, it says how far it got, and **"keep going"** goes on from there without entering anybody twice.
+It keeps going for as long as it gets somewhere, up to an hour. If it stops before the end, because of the hour, because you stopped it or because Claude did not answer, it says how far it got, and **"keep going"** goes on from there. It knows who is in already, and looks again at the one it was on when it stopped.
 
 ### Scenes
 

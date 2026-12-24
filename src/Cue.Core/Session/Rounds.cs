@@ -78,14 +78,14 @@ internal sealed partial class Rounds
     private enum State { Waiting, Idle, Held, Unsure, Confirmed }
 
     /// <summary>One line of the ledger. Raw: it comes from the record of an earlier job as it is.</summary>
-    private sealed record Entry(int No) { public string Text = "", End = ""; public State State; public bool Raw; }
+    private sealed record Entry(int No) { public string Text = "", End = "", Name = ""; public State State; public bool Raw; }
 
     /// <summary>What was in the form when a button was clicked.</summary>
     private sealed record Item(IReadOnlyList<Put> Puts, string End, bool Link, ScreenState On)
     {
         /// <summary>The button is one that saves, by its name or because it did so before.</summary>
         public bool Saves;
-        public State State; public Entry? Line; public bool? Repeats;
+        public State State; public Entry? Line; public bool? Repeats; public string? Group;
         /// <summary>Cue itself went to another window or page since, so that the form is gone says nothing.</summary>
         public bool Away;
         /// <summary>
@@ -101,8 +101,8 @@ internal sealed partial class Rounds
     /// <summary>Hashes of every state a form was in while it was filled in, and of every item.</summary>
     private readonly HashSet<string> parts = [], sets = [];
     private readonly List<Entry> lines = [];
-    /// <summary>How the items of one kind of form ended.</summary>
-    private sealed record Sum(int Sure, int Unsure, int Typed, IReadOnlyList<string> Ends);
+    /// <summary>How the items of one kind of form ended, and which fields it has.</summary>
+    private sealed record Sum(int Sure, int Unsure, int Typed, IReadOnlyList<string> Ends, IReadOnlyList<string> Fields);
     private readonly Dictionary<string, Sum> sums = [];
     private int numbered, dropped, saved, batches, values, repeats;
 
@@ -120,6 +120,15 @@ internal sealed partial class Rounds
     private Item? item, held;
     /// <summary>The last item of the run before this one, which had stopped before anybody knew whether it was saved.</summary>
     private Item? stopped;
+    /// <summary>The newest items that the form still showed after Save. Whether it had refused them comes out when it takes another one.</summary>
+    private List<Item> tries = [];
+    /// <summary>How many of them in a row were followed by another item, and nothing ever emptied the form.</summary>
+    private int kept;
+    private const int KeepsAfter = 3, MostTries = 10;
+    /// <summary>One item at least is counted by what is likely and not by what was seen: its form had kept something, or was not looked at.</summary>
+    private bool doubt;
+    /// <summary>Where the last item was entered.</summary>
+    private ScreenState last = ScreenState.None;
     /// <summary>What is pending was typed by the run before, which stopped then.</summary>
     private bool carried;
     /// <summary>What was in the first item.</summary>
@@ -150,10 +159,20 @@ internal sealed partial class Rounds
             item = Mine(before.item);
             held = ReferenceEquals(before.held, before.item) ? item : Mine(before.held);
             stopped = Mine(before.stopped);
-            // Nobody has looked what became of it. Whoever goes on may still see the form empty, but what else is in front then says nothing.
-            if (item is { State: State.Waiting }) Judge(null);
-            if (item is not null) (item.Away, stopped) = (true, item);
-            carried = pending.Count > 0 && held is null;
+            (kept, last, doubt) = (before.kept, before.last, before.doubt);
+            tries = [.. before.tries.Select(x => Mine(x)!)];
+            // Nobody has looked what became of it, or it was still in the form. An empty form proves nothing any more either: whoever goes on
+            // later may find it empty because the owner has loaded the page again. So it stays open, until the same one is entered again.
+            var unseen = item is { State: State.Waiting };
+            if (unseen) Judge(null);
+            if (unseen && item is { State: State.Unsure, Line: { } line })
+            {
+                (stopped, line.State, doubt) = (item, State.Held, true);
+                tries.Add(item);
+            }
+            if (held is not null) { stopped = held; GiveUp(false); pending = []; }
+            item = null;
+            carried = pending.Count > 0;
         }
     }
 
@@ -176,6 +195,13 @@ internal sealed partial class Rounds
     public bool Held { get { lock (gate) return item is { State: State.Held }; } }
     /// <summary>The same after any click, also one that may only have opened something.</summary>
     public bool Holds { get { lock (gate) return item is { State: State.Held or State.Idle }; } }
+    /// <summary>
+    /// This form keeps what is in it, also when it has saved: a settings page, many programs. That it still shows an item says nothing
+    /// then, so nobody waits for it to be emptied.
+    /// </summary>
+    public bool Keeps { get { lock (gate) return kept >= KeepsAfter; } }
+    /// <summary>The job is over, and nobody will know more about the item that such a form still shows. It counts like those before it.</summary>
+    public void Close() { lock (gate) if (kept >= KeepsAfter) { GiveUp(); pending = []; } }
     /// <summary>The last round ended with a button that is known to end one. A drop-down can be a button too.</summary>
     public bool Clean { get; private set; }
     /// <summary>So many items in a row were only another text in the same field, and the screen stayed as it was.</summary>
@@ -195,7 +221,7 @@ internal sealed partial class Rounds
                 {
                     if (most.Unsure == 0) return (most.Typed * 2 > all ? $"I entered {all}" : $"I got {all} done") + (repeats > 0 ? " (some more than once)" : "");
                     if (most.Ends.Contains("")) return $"I filled in {all}";
-                    if (most.Ends is ["Enter"]) return values > 1 ? $"I entered {values} values" : "";
+                    if (most.Ends is ["Enter"]) return $"I entered {Math.Max(values, all)} values";
                     return most.Ends is [var one] && one != "Ctrl+S" ? $"I clicked “{Words.Cut(one, 30)}” {all} times" : $"I saved {all} times";
                 }
                 return batches >= Limits.Job ? $"I entered {values} values" : "";
@@ -215,8 +241,11 @@ internal sealed partial class Rounds
             {
                 var far = Far;
                 if (far.Length == 0) return "";
+                // One name to look for is worth more than two numbers.
+                if (Largest is { Sure: > 0, Unsure: 1 } near && repeats == 0 && lines.Where(l => l.State != State.Confirmed).ToList() is [{ Name: { Length: > 0 } name }] && name != Kept)
+                    return $"Done. {near.Sure} entered. Check “{name}”: I could not see whether that one was saved.";
                 var sure = Largest is { Sure: > 0, Unsure: > 0 } most ? $"; {most.Sure} {(most.Sure == 1 ? "is" : "are")} confirmed" : "";
-                return (Sure > 0 ? $"Done. {Sure} entered." : far.StartsWith("I got ", StringComparison.Ordinal) && repeats == 0 ? $"Done with {Largest!.Sure}." : $"Done. {far}{sure}.") + (pending.Any(p => !p.Old && !p.Already && p.Kind != Kind.Row) && batches == 0 ? " One more is begun and not saved." : "");
+                return (Sure > 0 ? $"Done. {Sure} entered." : far.StartsWith("I got ", StringComparison.Ordinal) && repeats == 0 ? $"Done with {Largest!.Sure}." : $"Done. {far}{sure}.") + (Begun && batches == 0 ? " One more is begun and not saved." : "");
             }
         }
     }
@@ -236,7 +265,7 @@ internal sealed partial class Rounds
             {
                 if (saved != 1 || batches > 0 || pending.Count > 0 || lines is not [{ State: State.Confirmed, Raw: false } line] || !Stores().IsMatch(RiskyWords.Fold(line.End))) return null;
                 if (first is not { Count: > 1 }) return null;
-                return first[0] is { Kind: Kind.Text, Value.Length: > 0, Role: not "textarea" } name ? $"Done. “{name.Shown}” is saved." : "Done. Saved.";
+                return first.FirstOrDefault(p => p.Kind == Kind.Text) is { Value.Length: > 0, Role: not "textarea" } name && Names(name.Field) ? $"Done. “{name.Shown}” is saved." : "Done. Saved.";
             }
         }
     }
@@ -244,11 +273,31 @@ internal sealed partial class Rounds
     /// <summary>How many items were typed in, when that is certain: every one was confirmed. Otherwise 0.</summary>
     public int Sure
     {
-        get { lock (gate) return dropped == 0 && batches == 0 && Largest is { Unsure: 0 } most && most.Typed == most.Sure && most.Sure >= Limits.Job && repeats == 0 && pending.Count == 0 && lines.All(l => l.State == State.Confirmed) ? most.Sure : 0; }
+        get { lock (gate) return dropped == 0 && batches == 0 && Largest is { Unsure: 0 } most && most.Typed == most.Sure && most.Sure >= Limits.Job && repeats == 0 && !Begun && lines.All(l => l.State == State.Confirmed) ? most.Sure : 0; }
     }
 
-    /// <summary>A form with two pages has two kinds of items, and the larger number is that of the whole ones.</summary>
-    private Sum? Largest => sums.Count == 0 ? null : sums.Values.MaxBy(e => e.Sure + e.Unsure);
+    /// <summary>The count is a fact: every item was seen gone from its form after its own Save, and no line was ever put together from two.</summary>
+    public bool Certain { get { lock (gate) return !doubt && Sure > 0; } }
+
+    private static bool Names(string field) => Naming().IsMatch(field) && !NoName().IsMatch(field);
+
+    /// <summary>
+    /// The items as the owner would count them. A form with several pages has several kinds, so "Next" is left out when there is something
+    /// better, and of kinds with the same button only the largest counts. Two forms with buttons of their own are two lists.
+    /// </summary>
+    private Sum? Largest
+    {
+        get
+        {
+            if (sums.Count == 0) return null;
+            List<Sum> whole = [.. sums.Values.Where(s => s.Sure + s.Unsure > 0 && !s.Ends.All(e => Onward().IsMatch(RiskyWords.Fold(e))))];
+            if (whole.Count < 2 || whole.SelectMany(s => s.Ends).Distinct().Count() < whole.Sum(s => s.Ends.Count)) return (whole.Count > 0 ? whole : [.. sums.Values]).MaxBy(s => s.Sure + s.Unsure);
+            return new(whole.Sum(s => s.Sure), whole.Sum(s => s.Unsure), whole.Sum(s => s.Typed), [.. whole.SelectMany(s => s.Ends)], []);
+        }
+    }
+
+    /// <summary>The next item of the list is in the form. A text in some other field of the page is not.</summary>
+    private bool Begun => Same(page, last) && pending.FirstOrDefault(p => p.Kind != Kind.Row) is { } p0 && sums.Values.Any(s => s.Fields.Contains(p0.Field)) && pending.Any(p => !p.Old && !p.Already && p.Kind != Kind.Row);
 
     /// <summary>A copy that does not change any more.</summary>
     public Entered Entered
@@ -404,8 +453,10 @@ internal sealed partial class Rounds
         }
         var put = new Put(kind, name, Hash(name + "=" + Fold(value)), Words.Cut(shown.ReplaceLineEndings(" ").Trim(), MostValue), at?.Role ?? "", at?.Label ?? "", secret ? "" : value, at?.Value ?? "", already);
         // The same field once more: the newer one is what stands there, and that is no getting on. The cursor has no name to go by.
-        var again = pending.RemoveAll(p => kind == Kind.Row ? p.Key == put.Key : name.Length > 0 && p.Field == name && p.Kind == kind) > 0;
-        pending.Add(put);
+        // It takes the same place: the first field is the one that names the item.
+        var place = pending.FindIndex(p => kind == Kind.Row ? p.Key == put.Key : name.Length > 0 && p.Field == name && p.Kind == kind);
+        var again = place >= 0;
+        if (again) pending[place] = put; else pending.Add(put);
         var isNew = parts.Add(Set(pending, on)) && !again && !already;
         if (kind == Kind.Text && !again)
         {
@@ -427,6 +478,7 @@ internal sealed partial class Rounds
         var it = new Item([.. pending], "", false, page) { State = State.Unsure };
         Write(it);
         it.Line!.State = State.Held;
+        doubt = true;
         Tally(it, 1);
         return Round(it, null);
     }
@@ -466,7 +518,16 @@ internal sealed partial class Rounds
     public Progress Look(ScreenState now)
     {
         // A read that hung says nothing.
-        lock (gate) return item is null || now.Partial && now.Controls.Count == 0 ? Progress.None : Judge(now);
+        lock (gate)
+        {
+            if (now.Partial && now.Controls.Count == 0) return Progress.None;
+            if (item is not null) return Judge(now);
+            // The last record of forms that save by themselves: after it there is no other one that is typed.
+            if (pending.Count == 0 || held is not null || now.Handle != page.Handle || Same(page, now) || !sums.Values.Any(s => s.Ends.Contains(""))) return Progress.None;
+            var got = Left(now);
+            pending = [];
+            return got;
+        }
     }
 
     private enum Form { Unknown, Holds, Empty, Part, Gone, Asks }
@@ -502,6 +563,14 @@ internal sealed partial class Rounds
             if (it.State is State.Unsure or State.Confirmed) Tally(it, -1);
         }
         (it.State, it.Gone) = (next, form == Form.Gone);
+        if (next == State.Idle && form == Form.Gone && sums.Values.Any(s => s.Ends.Contains("")))
+        {
+            // On to the next one of the forms that save by themselves.
+            (page, pending, item) = (it.On, [.. it.Puts], null);
+            got = Left(now!);
+            pending = [];
+            return got;
+        }
         if (next == State.Idle) { pending = [.. it.Puts, .. pending]; return got; }
         got = Write(it);
         if (next == State.Held)
@@ -511,6 +580,8 @@ internal sealed partial class Rounds
             return got;
         }
         (pending, held) = ([], null);
+        doubt |= next == State.Unsure || form == Form.Empty && it.Puts.Any(p => p is { Kind: Kind.Text or Kind.Pick, Already: false, Value.Length: > 0 } && now!.Controls.Any(c => c.Role == p.Role && c.Label == p.Label && c.Value is { } v && Shows(v, p.Value)));
+        if (next == State.Confirmed) Taken(it);
         // One big form is one item. A sheet that is saved now and then stays the sheet it was.
         if (cells < 2 * Batch) (cells, batches) = (0, 0);
         Tally(it, 1);
@@ -547,14 +618,13 @@ internal sealed partial class Rounds
         it.Repeats ??= sets.Contains(Set(it.Puts, it.On)) && !(held is { Repeats: not true } h && Set(h.Puts, h.On) == Set(it.Puts, it.On));
         if (it.Line is null)
         {
-            var texts = it.Puts.Where(p => p.Kind == Kind.Text).ToList();
-            var rest = texts.Count > 0 ? texts : it.Puts;
-            // One field alone: another text in it is more likely the correction than the next item.
-            if (held?.Line is { } line && (rest.Any(p => p.Old) || rest.Count == 1 || Set(held.Puts, held.On) == Set(it.Puts, it.On))) it.Line = line;
-            else { got = GiveUp(); Append(it.Line = new Entry(++numbered)); stopped = null; }
+            // Save once more, perhaps with a field that was still missing: the same line. Everything else gets one of its own, because a form that keeps its values looks
+            // exactly like one that has refused them, and an item without a line is entered twice later on.
+            if (held?.Line is { } line && (Set(held.Puts, held.On) == Set(it.Puts, it.On) || held.Puts.All(h => it.Puts.Any(p => p.Old && p.Key == h.Key)))) it.Line = line;
+            else { got = GiveUp(Name(held) != Name(it) || tries.Count >= 2); Append(it.Line = new Entry(++numbered)); stopped = null; }
         }
         it.Line.Text = (it.Repeats == true ? "same as before: " : "") + Shown(it.Puts);
-        (it.Line.End, it.Line.State) = (it.End, it.State);
+        (it.Line.End, it.Line.State, it.Line.Name) = (it.End, it.State, (it.Puts.FirstOrDefault(p => p.Kind == Kind.Text && Names(p.Field)) ?? it.Puts.FirstOrDefault(p => p.Kind != Kind.Row))?.Shown ?? "");
         return got;
     }
 
@@ -562,20 +632,48 @@ internal sealed partial class Rounds
     /// The work goes on without an answer to what became of the item that the form still showed. A settings page looks like that after
     /// every Save, so it counts, but not as confirmed, and its line keeps the mark.
     /// </summary>
-    private Progress GiveUp()
+    /// <param name="next">The next item came after it, and not another try with the same one.</param>
+    private Progress GiveUp(bool next = true)
     {
         if (held is not { } it) return Progress.None;
         held = null;
+        doubt = true;
+        if (next) kept++;
+        tries.Add(it);
+        if (tries.Count > MostTries) tries.RemoveAt(0);
         it.State = State.Unsure;
         Tally(it, 1);
         return Round(it, null);
     }
 
+    /// <summary>
+    /// The form was emptied. So the same button, which had left everything standing before, had refused that: earlier tries with the same
+    /// name are this item, and it takes over their line. One with another name was never saved, and its line goes on saying so.
+    /// </summary>
+    private void Taken(Item it)
+    {
+        List<Item> refused = [.. tries.Where(x => x.End == it.End && Same(x.On, it.On) && x.Puts.Count > 1 && Name(x) == Name(it) && x.Line is not null && !ReferenceEquals(x.Line, it.Line))];
+        (tries, kept) = ([], 0);
+        if (refused.Count == 0 || it.Line is not { } mine) return;
+        doubt = true;
+        foreach (var x in refused) { Tally(x, -1); sets.Remove(Set(x.Puts, x.On)); }
+        var at = lines.IndexOf(refused[0].Line!);
+        lines.RemoveAll(l => ReferenceEquals(l, mine) || refused.Any(x => ReferenceEquals(x.Line, l)));
+        it.Line = new Entry(refused[0].Line!.No) { Text = mine.Text, End = mine.End, State = mine.State, Name = mine.Name };
+        lines.Insert(Math.Clamp(at, 0, lines.Count), it.Line);
+        numbered = Math.Max(it.Line.No, lines.Max(l => l.No));
+    }
+
+    /// <summary>What names an item: its first field, with what is in it.</summary>
+    private static string Name(Item? it) => it?.Puts.FirstOrDefault(p => p.Kind != Kind.Row)?.Key ?? "";
+
     private Progress Round(Item it, ScreenState? now)
     {
         Clean = it.Saves;
         var isNew = it.Repeats != true && sets.Add(Set(it.Puts, it.On));
-        var one = it.Puts.Where(p => !p.Already).Select(p => p.Field).Distinct().ToList();
+        var one = it.Puts.Where(p => !p.Already && !p.Old).Select(p => p.Field).Distinct().ToList();
+        // In a form with more fields, another name is another item. Another phone number again and again is not.
+        if (one.Count == 1 && it.Puts.Count(p => !p.Already) > 1 && one[0] == it.Puts[0].Field) one = [];
         var looks = now is null ? HashCode.Combine(it.On.Handle, Address(it.On)) : Frame(now);
         // "ref 1", Save, "ref 2", Save, and nothing on the screen ever changes.
         Alone = it.State != State.Confirmed && one.Count == 1 && one[0] == alone && looks == aloneLooks ? Alone + 1 : 0;
@@ -592,13 +690,16 @@ internal sealed partial class Rounds
     private void Tally(Item it, int by)
     {
         saved += by;
+        if (by > 0) last = it.On;
         // The same record once more is no other item, and the owner should hear of it.
         if (it.Repeats == true) { repeats += by; return; }
-        // Items of one form begin with the same field, whether they end with "Save and add another" or, the last one, with "Save".
-        var group = it.Puts.FirstOrDefault(p => p.Kind != Kind.Row && p.Field.Length > 0)?.Field ?? "-> " + it.End;
-        var was = sums.GetValueOrDefault(group) ?? new(0, 0, 0, []);
+        // Items of one form have fields in common, whether they end with "Save and add another" or, the last one, with "Save", and also when
+        // the date is only typed for the first one.
+        var mine = it.Puts.Where(p => p.Kind != Kind.Row && p.Field.Length > 0).Select(p => p.Field).ToList();
+        var group = it.Group ??= mine.Count == 0 ? "-> " + it.End : sums.FirstOrDefault(s => s.Value.Fields.Intersect(mine).Any()).Key ?? mine[0];
+        var was = sums.GetValueOrDefault(group) ?? new(0, 0, 0, [], []);
         var (sure, unsure) = it.State == State.Confirmed ? (by, 0) : (0, by);
-        sums[group] = new(was.Sure + sure, was.Unsure + unsure, was.Typed + (it.Puts.Any(p => p.Kind != Kind.Row) ? by : 0), was.Ends.Contains(it.End) ? was.Ends : [.. was.Ends, it.End]);
+        sums[group] = new(was.Sure + sure, was.Unsure + unsure, was.Typed + (it.Puts.Any(p => p.Kind != Kind.Row) ? by : 0), was.Ends.Contains(it.End) ? was.Ends : [.. was.Ends, it.End], [.. was.Fields.Union(mine)]);
     }
 
     /// <summary>What the form shows after the click.</summary>
@@ -625,9 +726,11 @@ internal sealed partial class Rounds
         }
         // A name or a tag that Enter turns into a small box of its own. The form around it is still being filled in.
         if (empty > 0 && holds == 0 && it.End == "Enter" && puts.Count == 1 && now.Controls.Any(c => c.IsField && c.Role != "search" && !Surface.Bar(c) && !(c.Role == puts[0].Role && c.Label == puts[0].Label))) return Form.Part;
-        // Some forms keep a day or a department for the next item, and others empty only what is wrong. So with something left in it, the
-        // form is empty only when the first field is, the one that names the item.
-        return empty > 0 && (holds == 0 || first) ? Form.Empty : holds > 0 ? Form.Holds : gone == puts.Count ? Form.Gone : Form.Unknown;
+        // The same with the name before it.
+        if (it.End == "Enter" && empty == 1 && holds > 0 && now.Controls.FirstOrDefault(c => c.Role == puts[^1].Role && c.Label == puts[^1].Label) is { } tag && !Shows(tag.Value ?? "", puts[^1].Value)) return Form.Part;
+        // Some forms keep a day or a department for the next item, and others empty only what is wrong. When most of it is empty, it is the
+        // first. When only the name is, it can be either.
+        return empty > 0 && (holds == 0 || empty > holds) ? Form.Empty : first ? Form.Unknown : holds > 0 ? Form.Holds : gone == puts.Count ? Form.Gone : Form.Unknown;
     }
 
     private static bool Has(ScreenState s, Put p) => s.Controls.Any(c => c.Role == p.Role && c.Label == p.Label);
@@ -648,7 +751,7 @@ internal sealed partial class Rounds
         if (step is not (Step.Type or Step.Pick or Step.Check or Step.Write)) return false;
         lock (gate)
         {
-            if (item is not { State: State.Held or State.Idle } it || !Same(it.On, on)) return false;
+            if (kept >= KeepsAfter || item is not { State: State.Held or State.Idle } it || !Same(it.On, on)) return false;
             var n = step switch { Step.Type t => t.N, Step.Pick p => p.N, Step.Check c => c.N, _ => null };
             var at = n is { } number ? on.Find(number) : on.Controls.FirstOrDefault(c => c.Focused);
             if (at?.Role == "textarea") return false;
@@ -726,6 +829,11 @@ internal sealed partial class Rounds
     [GeneratedRegex(@"^(?:save|submit|add|create|send|finish|done|ok|okay|confirm|apply|update|post|publish|register|book|insert|record|enter|complete|order|pay|archive|move|mark|reply|approve|accept|invite|assign|delete|remove|store|speichern|sichern|hinzufugen|senden|absenden|anlegen|enregistrer|envoyer|ajouter|valider|guardar|enviar|anadir|agregar|crear|salvar|adicionar|salva|invia|aggiungi|opslaan|verzenden|toevoegen|spara|lagre|gem|tallenna|zapisz|ulozit|mentes|kaydet|сохранить)\b|^(?:next|continue|weiter|suivant|siguiente|avanti|volgende)(?: (?:step|page|one|item|person|record))?$|\b(?:save|submit|speichern)\b")] private static partial Regex Saves();
     /// <summary>What is sent to somebody or put into a cart is not among them: that ends as it always did.</summary>
     [GeneratedRegex(@"^(?:save|create|record|speichern|sichern|anlegen|enregistrer|guardar|crear|salvar|salva|opslaan|spara)\b|^(?:add|insert|hinzufugen|ajouter|anadir|agregar|aggiungi|toevoegen)$")] private static partial Regex Stores();
+    /// <summary>Fields that say what an item is called. A date, an amount or a login does not.</summary>
+    [GeneratedRegex(@"\b(?:name|full ?name|title|subject|titel|betreff|nom|titre|objet|nombre|titulo|asunto|nome|titolo|oggetto|naam|onderwerp|namn|navn|nazwa|tytul)\b")] private static partial Regex Naming();
+    [GeneratedRegex(@"\b(?:user|login|account|file|domain|host|screen|nick)\b")] private static partial Regex NoName();
+    /// <summary>It leads to the next page of the same form.</summary>
+    [GeneratedRegex(@"\b(?:next|continue|weiter|suivant|siguiente|avanti|volgende)\b")] private static partial Regex Onward();
     /// <summary>What is in the form is thrown away.</summary>
     [GeneratedRegex(@"^(?:cancel|discard|abort|clear|reset|abbrechen|verwerfen|zurucksetzen|annuler|cancelar|descartar|annulla|annuleren|avbryt|anuluj)(?: (?:all|form|changes|everything|fields|entry))?$")] private static partial Regex Drops();
     /// <summary>It leads away from the form or closes something in front of it. Nothing is saved by that.</summary>

@@ -611,7 +611,7 @@ public class LongJobTests
         using var rig = new Rig();
         rig.Settings = new Settings { Speak = "always" };
         var page = new LivePage(rig, false, false);
-        Step wrong = new Step.Say("All 13 people from the roster are saved in the new hire form. The page said 12, but 13 were listed.");
+        Step wrong = new Step.Say("All 13 people from the roster are saved in the new hire form.");
         Step[] all = [.. Enumerable.Range(0, 12).SelectMany(k => page.Enter(k, k == 11))];
         if (sameAnswer) rig.Brain.Then([.. all, wrong, new Step.Done()]); else rig.Brain.Then([.. all, Look]).Then(wrong, new Step.Done());
         await rig.Ask("put everyone on this list into the form", 20);
@@ -640,6 +640,21 @@ public class LongJobTests
         rig.Brain.Then([.. page.Enter(7, true), new Step.Done()]);
         await rig.Ask("add one more, person 7", 20);
         Assert.Equal("Done. “Person 7” is saved.", rig.Stage.Now.Line);
+    }
+
+    [Theory]
+    [InlineData("Name", "Email", "Zoe Park", "Done. “Zoe Park” is saved.")] [InlineData("Event title", "Room", "Dentist", "Done. “Dentist” is saved.")]
+    [InlineData("Quantity", "Color", "3", "Done. Saved.")] [InlineData("Date", "Hours", "2026-12-24", "Done. Saved.")] [InlineData("User name", "Team", "alex", "Done. Saved.")]
+    public async Task Only_a_name_is_used_as_a_name(string one, string two, string value, string end)
+    {
+        using var rig = new Rig();
+        string[] values = ["", ""];
+        void Draw() => rig.Pc.Screen = Page("https://a.example/new", ("field", one, values[0]), ("field", two, values[1]), ("button", "Save", null));
+        Draw();
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Type { N: { } n } t) values[n - 1] = t.Text; else values = ["", ""]; Draw(); return StepResult.Did("ok"); };
+        rig.Brain.Then(new Step.Type(1, value), new Step.Type(2, "x"), new Step.Click(3, "Save"), new Step.Done());
+        await rig.Ask("fill this in and save it");
+        Assert.Equal(end, rig.Stage.Now.Line);
     }
 
     /// <summary>Stopped after eight, and then "keep going": the owner reads the count of the whole job.</summary>
@@ -677,12 +692,12 @@ public class LongJobTests
         rig.Speak("keep going");
         await rig.Until(() => form.Saved.Count == 20 && !rig.Conductor.Busy);
         Assert.Equal(form.Names, form.Saved);
-        // Stopped in the very click, nobody can know about that one.
-        Assert.Equal(when == "in the click" ? "Done. I filled in 20; 19 are confirmed." : "Done. 20 entered.", rig.Stage.Now.Line);
+        // Stopped before anybody had looked, nobody can know about that one. The owner hears which one it is.
+        Assert.Equal(when is "in the click" or "before the form was seen empty" ? "Done. 19 entered. Check “Person Number9 Of List”: I could not see whether that one was saved." : "Done. 20 entered.", rig.Stage.Now.Line);
         Assert.Equal(20, Lines(rig).Count);
     }
 
-    /// <summary>One save where nobody could tell. The owner hears both numbers, and never only the last click.</summary>
+    /// <summary>One save where nobody could tell. The owner hears which one, and never only the last click.</summary>
     [Fact]
     public async Task What_is_not_confirmed_is_said_at_the_end()
     {
@@ -694,7 +709,7 @@ public class LongJobTests
         rig.Pc.OnRead = () => { before?.Invoke(); form.Draw(); if (form.Saved.Count == 3) rig.Pc.Screen = rig.Pc.Screen with { Controls = [.. rig.Pc.Screen.Controls.Select(c => c with { Value = null })] }; };
         rig.Brain.Always = _ => i == 6 ? [new Step.Done()] : form.Enter(i++);
         await rig.Ask(FormPc.Ask);
-        Assert.Equal("Done. I clicked “Save and add another” 6 times; 5 are confirmed.", rig.Stage.Now.Line);
+        Assert.Equal("Done. 5 entered. Check “Person Number3 Of List”: I could not see whether that one was saved.", rig.Stage.Now.Line);
     }
 
     // What a second look at all this found: see also RoundsTests.
@@ -763,8 +778,9 @@ public class LongJobTests
         rig.Pc.OnStep = (s, _) => { if (s is Step.Type { N: { } n } t) values[n] = t.Text; if (s is Step.Click) values[2] = ""; Draw(); return StepResult.Did("ok"); };
         for (var i = 0; i < 4; i++) rig.Brain.Then(new Step.Type(1, "P" + i), new Step.Type(2, "bad" + i), new Step.Click(3, "Save"), Look);
         await rig.Ask("enter everyone from the list into the form", 50);
-        Assert.DoesNotContain("entered", rig.Stage.Now.Line);
+        Assert.Equal("Done. I clicked “Save” 4 times.", rig.Stage.Now.Line);
         Assert.Contains(rig.Prompt.Turns, t => t.Done.Any(f => f.StartsWith("the form still shows the last item")));
+        Assert.Equal(4, Lines(rig).Count);
         Assert.All(Lines(rig), l => Assert.EndsWith("(not confirmed)", l));
     }
 
@@ -821,8 +837,9 @@ public class LongJobTests
         await rig.Ask("change the phone of everyone on the list", 20);
         Assert.Equal(60, entered);
         Assert.NotEqual(Mode.Error, rig.Stage.Now.Mode);
-        Assert.InRange(Lines(rig).Count, 59, 60);
-        Assert.DoesNotContain("entered", rig.Stage.Now.Line);
+        Assert.Equal(60, Lines(rig).Count);
+        Assert.All(Lines(rig), l => Assert.EndsWith(" (not confirmed)", l));
+        Assert.Equal("Done. I filled in 60.", rig.Stage.Now.Line);
     }
 
     [Fact]

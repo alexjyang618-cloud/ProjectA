@@ -113,12 +113,13 @@ public class MemoryTests
         rig.Speak(more);
         await rig.Until(() => rig.Prompt.Turns.Count == 2);
         // What is entered is told once: as the ledger of this request, and not in the record of the first half as well.
-        Assert.Equal(["1. Acme -> Save"], rig.Prompt.Turns[1].Entered);
+        // It was stopped before anybody had looked at the form.
+        Assert.Equal(["1. Acme -> Save (not confirmed)"], rig.Prompt.Turns[1].Entered);
         Assert.All(rig.Prompt.Turns[1].Works, w => Assert.Empty(w.Lines));
         await rig.Until(() => rig.Pc.Did.Count == 4 && !rig.Conductor.Busy);
         Assert.Equal(["Name x2: Acme | Borealis"], Put(Last(rig)));
         Assert.Equal([("Save", 2)], Last(rig).Clicked);
-        Assert.Equal(["1. Acme -> Save", "2. Borealis -> Save"], Last(rig).Lines);
+        Assert.Equal(["1. Acme -> Save (not confirmed)", "2. Borealis -> Save"], Last(rig).Lines);
         Assert.Equal(Ending.Done, Last(rig).Ending);
         Assert.Single(rig.Conductor.Recent.For("and again"));
         Assert.Null(rig.Conductor.Recent.Unfinished());
