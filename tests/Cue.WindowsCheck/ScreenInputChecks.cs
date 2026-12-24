@@ -781,8 +781,11 @@ public static class ScreenInputChecks
         var folder = Path.Combine(Path.GetTempPath(), "cue-check-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(Path.Combine(folder, inside));
         var file = Path.Combine(folder, inside, "cue-check.html");
-        // The page itself says when all of it is there: on a machine that is short of memory half a page was seen for seconds.
-        await File.WriteAllTextAsync(file, (page ?? Page).Replace("</body>", "<script>addEventListener('load',()=>{document.title+=', all of it'})</script></body>", StringComparison.Ordinal));
+        // The page itself says when all of it is there and runs: on a machine that is short of memory half a page was seen for seconds, and
+        // a whole one stood still for five while its window answered. It runs when for a second no beat was late. Hidden ones beat slowly.
+        const string says = "<script>addEventListener('load',()=>{let calm=0,last=performance.now();const beat=setInterval(()=>{const now=performance.now();"
+            + "calm=now-last<150?calm+1:0;last=now;if(calm>=20||document.hidden){clearInterval(beat);document.title+=', all of it'}},50)})</script></body>";
+        await File.WriteAllTextAsync(file, (page ?? Page).Replace("</body>", says, StringComparison.Ordinal));
         var edge = new[] { Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.ProgramFiles }
             .Select(f => Path.Combine(Environment.GetFolderPath(f), "Microsoft", "Edge", "Application", "msedge.exe")).FirstOrDefault(File.Exists);
         if (edge is null) return (false, "Edge is not installed here");
