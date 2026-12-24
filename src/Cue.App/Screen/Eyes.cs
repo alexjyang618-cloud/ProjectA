@@ -83,7 +83,7 @@ public sealed class Eyes : IEyes, IDisposable
         public volatile PageText.Reach? Reach;
         public volatile Edges? Edges;
         public volatile Node? Focus;
-        public volatile IReadOnlyList<Box> Covers = [], Vaults = [];
+        public volatile IReadOnlyList<Box> Vaults = [];
         public readonly List<Node> Nodes = [];
         public Box Frame;
         public double Scale = 1;
@@ -154,7 +154,7 @@ public sealed class Eyes : IEyes, IDisposable
         // without them nobody would know that they are missing. A click on them says that they are out of view.
         var edges = d.Edges;
         var later = Later((nint)front.Hwnd, edges, nodes);
-        var picked = Choose.Pick(nodes, d.Frame, d.Covers, d.Scale, part: edges?.Box, after: later?.Next);
+        var picked = Choose.Pick(nodes, d.Frame, d.Scale, part: edges?.Box, after: later?.Next);
         var controls = picked.Controls;
         if (secret) controls = [.. controls.Select(c => c with { Value = null })];
         var page = MainPage(nodes, d.Frame);
@@ -252,7 +252,6 @@ public sealed class Eyes : IEyes, IDisposable
         // A window that has only just opened can be too busy for the first question. An empty screen would cost Claude a whole turn.
         if (root is null && !Stop()) { Thread.Sleep(50); root = ui.Root(front.Hwnd); }
         var popups = front.Popups().Select(ui.Root).OfType<IUIAutomationElement>().ToList();
-        d.Covers = front.Covers();
         if (root is null) { d.Way = "no root"; return; }
 
         // The keyboard and the selection first: "this" in the owner's words is most often there. While Cue's own box has the keyboard, there is nothing to ask.

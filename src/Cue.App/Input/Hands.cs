@@ -200,7 +200,8 @@ public sealed partial class Hands(Eyes eyes) : IHands
             var over = pid == Environment.ProcessId;
             if (!over && !Belongs(hwnd, pid, front, node))
             {
-                cover ??= AppWindow.Of(GetAncestor(hwnd, GA_ROOT), wait: false)?.App ?? "another window";
+                var root = GetAncestor(hwnd, GA_ROOT);
+                cover ??= ClassName(root) is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" ? "the taskbar. snap 1 full, then look" : AppWindow.Of(root, wait: false)?.App ?? "another window";
                 continue;
             }
             if (over) { cover ??= "Cue"; if (LetThrough.Can(hwnd)) return (px, py, true); continue; }

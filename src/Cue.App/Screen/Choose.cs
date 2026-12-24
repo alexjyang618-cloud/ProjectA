@@ -219,20 +219,20 @@ internal static partial class Choose
     // ---- the list --------------------------------------------------------------------------------------------------
 
     /// <param name="frame">The front window. Only what shows inside it counts, apart from menus.</param>
-    /// <param name="covers">Other apps' windows on top of it.</param>
-    public static Picked Pick(IReadOnlyList<Node> nodes, Box frame, IReadOnlyList<Box> covers, double scale, int most = Most, Box? part = null, double? after = null)
+    /// <param name="part">The part that scrolls. What lies under another window, such as the taskbar, counts like everything else: a row that was left
+    /// out for that would be missing, and nobody would know. A click on it says what covers it.</param>
+    /// <param name="after">The list begins at this height, because the one before showed what is above.</param>
+    public static Picked Pick(IReadOnlyList<Node> nodes, Box frame, double scale, int most = Most, Box? part = null, double? after = null)
     {
-        bool InPart(Candidate c) => !c.Front && (part is not { } p || c.Node.Box.MidX > p.X && c.Node.Box.MidX < p.Right && c.Node.Box.MidY > p.Y && c.Node.Box.MidY < p.Bottom);
+        bool InPart(Candidate c) => !c.Front && (part is not { } p || c.Node.Box.MidX > p.X && c.Node.Box.MidX < p.Right && c.Node.Box.MidY > p.Y);
         var all = new List<Candidate>();
-        // A see-through layer over everything (a dimmer, a game overlay) hides nothing.
-        var hiding = covers.Where(c => Overlap(c, frame) < 0.8 * Area(frame)).ToList();
         var (dates, inside) = Dates(nodes);
         foreach (var n in nodes)
         {
             var box = n.Box;
             if (inside.Contains(n)) continue;
             if (!n.Enabled || box.W <= 2 || box.H <= 2) continue;
-            if (!n.Popup && (!box.Hits(frame) || hiding.Any(c => Inside(box, c)))) continue;
+            if (!n.Popup && !box.Hits(frame)) continue;
             var parts = dates.GetValueOrDefault(n);
             if ((parts is null ? Role(n, frame, scale) : "field") is not { } role) continue;
             var c1 = new Candidate(n, role, Label(n, role), parts);

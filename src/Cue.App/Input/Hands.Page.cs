@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Cue.App.Pc;
 using Cue.App.Screen;
 using Cue.Core;
 using Interop.UIAutomationClient;
@@ -23,6 +24,12 @@ public sealed partial class Hands
         var way = down ? "down" : "up";
         var end = StepResult.Did($"nothing was scrolled: this is the {(down ? "end" : "beginning")}");
         var reading = front.Hwnd == (nint)seen.Handle ? eyes.ReadingOf(seen) : null;
+        if (Pulled(front, ct))
+        {
+            // A list that ended early is given once more, from the top of this screen: what stood where has changed.
+            if (eyes.ShowAll() | reading?.Rest is not null) return StepResult.Did("the window hung over the edge of the screen, so it was pulled onto it, and nothing was scrolled yet: look, then go on");
+            area = Choose.Meet(area, Bounds(front.Hwnd)) is { Empty: false } still ? still : area;
+        }
         // A crowded screen first: what did not fit on the list is on the next one, and nothing has to move.
         if (down ? reading is not null && eyes.ShowRest(front.Hwnd, reading) : eyes.ShowAll())
             return StepResult.Did(down ? "went on one page: the rest of this screen, which did not fit on the list" : "went back one page: the beginning of this screen");
@@ -48,6 +55,23 @@ public sealed partial class Hands
         var notches = lines < 0 ? 1 : Math.Clamp((int)(0.8 * area.H / (100 * ScaleOf(front.Hwnd) * lines / 3)), 1, 30);
         return Turn(new Step.Scroll(down ? notches : -notches), area, front, ct) ? StepResult.Did($"scrolled {way} about a page")
             : StepResult.Did($"nothing was scrolled: this is the {(down ? "end" : "beginning")}, or this part does not scroll");
+    }
+
+    /// <summary>
+    /// What hangs over the edge, or lies under the taskbar, can neither be clicked nor, in some apps, be read. In a list that is the last
+    /// rows, and no scrolling brings them up. True: the window was moved.
+    /// </summary>
+    private static bool Pulled(AppWindow front, CancellationToken ct)
+    {
+        if (front.IsDesktop || PcNative.IsZoomed(front.Hwnd)) return false;
+        var work = PcNative.WorkArea(front.Hwnd);
+        var frame = Bounds(front.Hwnd);
+        if (Extent.OnScreen(frame, new Box(work.Left, work.Top, work.Width, work.Height)) is not { } goal) return false;
+        // It goes on on another monitor, and can be seen there.
+        if (GetAncestor(WindowFromPoint(new POINT { X = (int)frame.MidX, Y = (int)(frame.Bottom > work.Bottom ? frame.Bottom - 6 : frame.Y + 6) }), GA_ROOT) == front.Hwnd) return false;
+        if (Desk.FitAsync(front.Hwnd, goal, work, ct).GetAwaiter().GetResult() is not { } got || got == frame) return false;
+        Rest(Choose.Meet(got, VirtualDesktop), ct);
+        return true;
     }
 
     private static string TooFar(bool down) => $"scrolled {(down ? "down" : "up")} by more than one page, so some of it was passed over and not shown: scroll {(down ? "up" : "down")} page, then look, shows that";

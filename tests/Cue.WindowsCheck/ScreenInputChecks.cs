@@ -40,7 +40,7 @@ public static class ScreenInputChecks
                 Value = value, Values = value.Length > 0 || type == Kind.Edit, Toggles = toggles, Toggle = toggle, Selects = selects, Selected = selected, Password = password,
                 Focused = focused, Inside = inside, Id = id, Texts = texts, Focusable = focusable, Expands = expands, HasKids = type == Kind.Document,
             };
-        Choose.Picked Pick(int most, params Node[] nodes) => Choose.Pick(nodes, frame, [], 1, most);
+        Choose.Picked Pick(int most, params Node[] nodes) => Choose.Pick(nodes, frame, 1, most);
         string Show(Choose.Picked p) => string.Join(" | ", p.Controls.Select(c => $"{c.N} {c.Role} {c.Label}"));
 
         // Reading order, menus first, repeats gone.
@@ -68,7 +68,7 @@ public static class ScreenInputChecks
             var (lists, seam, toolbar) = (0, true, true);
             for (; lists < 12; )
             {
-                var one = Choose.Pick(crowd, frame, [], 1, part: pane, after: after);
+                var one = Choose.Pick(crowd, frame, 1, part: pane, after: after);
                 var labels = one.Controls.Select(c => c.Label).ToList();
                 seam &= lists == 0 || labels.Any(there.Contains) && labels.Any(l => l != "Compose" && there.Contains(l));
                 toolbar &= labels.Contains("Compose");
@@ -151,6 +151,9 @@ public static class ScreenInputChecks
         Is("all of the text", Extent.Covers(new(frame, true, false), new(frame, true, false, 0)) && !Extent.Covers(new(frame, true, false), new(frame, true, true, 50)) && !Extent.Covers(new(frame, false, true), new(frame, true, false, 0))
             // The page's own text says nothing about a list inside of it that fills while it scrolls.
             && !Extent.Covers(new(frame, true, true), new(new Box(200, 100, 700, 600), true, false, 0)) && !Extent.Covers(null, new(frame, true, false, 0)));
+
+        Is("on the screen", Extent.OnScreen(new Box(20, 20, 1100, 781), new Box(0, 0, 1024, 720)) == new Box(20, 0, 1100, 720) && Extent.OnScreen(new Box(20, 400, 500, 400), new Box(0, 0, 1024, 720)) == new Box(20, 320, 500, 400)
+            && Extent.OnScreen(new Box(-8, 0, 1040, 722), new Box(0, 0, 1024, 720)) is null && Extent.OnScreen(new Box(0, -300, 500, 400), new Box(0, -1080, 1920, 1040)) == new Box(0, -440, 500, 400));
 
         // Page by page: of whatever length, nothing is passed over, and little is shown twice.
         foreach (var (length, view, row) in new[] { (10_000.0, 700.0, 24.0), (3000, 200, 24), (900, 820, 40), (100_000, 400, 90), (1200, 640, 61) })
@@ -501,10 +504,11 @@ public static class ScreenInputChecks
     });
 
     /// <summary>From the top to the end by "scroll down page", as in a long job: every number that was on some screen, how many screens, and how it ended.</summary>
-    private static async Task<(List<int> Missing, int Stops, bool Ended, string Note)> PageThrough(int all, bool text, Func<ScreenState, IEnumerable<int>> numbers, int most = 40)
+    private static async Task<(List<int> Missing, int Stops, bool Ended, string Note)> PageThrough(int all, bool text, string word, Func<ScreenState, IEnumerable<int>> numbers, int most = 40)
     {
         var met = new HashSet<int>();
         var facts = new List<string>();
+        var screens = new List<string>();
         var state = await Eyes.LookAsync(text, default);
         var seams = 0;
         for (var stops = 1; ; stops++)
@@ -512,6 +516,7 @@ public static class ScreenInputChecks
             var here = numbers(state).ToHashSet();
             if (stops > 1 && !here.Overlaps(met)) seams++;
             met.UnionWith(here);
+            screens.Add(here.Count == 0 ? "none" : $"{here.Min()}-{here.Max()}{(here.Count == here.Max() - here.Min() + 1 ? "" : $" ({here.Count})")} at {state.ScrolledTo:0.###}");
             var more = state.MoreBelow;
             var done = await Hands.DoAsync(new Step.Scroll(1, Page: true), state, null, default);
             facts.Add(done.Fact);
@@ -519,10 +524,25 @@ public static class ScreenInputChecks
             {
                 var missing = Enumerable.Range(1, all).Where(n => !met.Contains(n)).ToList();
                 var ended = more == false && done.Fact.Contains("this is the end", StringComparison.Ordinal);
-                return (missing, stops, ended, $"{stops} screens, {all - missing.Count} of {all} seen{(missing.Count > 0 ? $", MISSING {string.Join(",", missing.Take(12))}" : "")}, {seams} without a row that was there before; {string.Join(" / ", facts.Distinct())}; {Edge(state)}");
+                return (missing, stops, ended, $"{stops} screens, {all - missing.Count} of {all} seen{(missing.Count > 0 ? $", MISSING {string.Join(",", missing.Take(12))}" : "")}, {seams} without a row that was there before; {string.Join(" / ", facts.Distinct())}; {Edge(state)}; shown: {string.Join(", ", screens)}; window {Where(state.Bounds)}, screen {Where(ScreenNative.VirtualDesktop)}{(missing.Count == 0 ? "" : "; " + await Task.Run(() => WhereAre((nint)state.Handle, word, missing)))}");
             }
             state = await Eyes.SettleAsync(text, TimeSpan.FromSeconds(2), default);
         }
+    }
+
+    private static string Where(Box b) => $"{b.Y:0} to {b.Bottom:0}";
+
+    /// <summary>What another client is told about rows that Cue did not list: where they are, and whether the app calls them hidden.</summary>
+    private static string WhereAre(nint hwnd, string word, List<int> missing)
+    {
+        try
+        {
+            using var uia = new UIA3Automation();
+            var root = uia.FromHandle(hwnd);
+            return string.Join(", ", new[] { missing[0], missing[^1] }.Distinct().Select(n => root.FindFirstDescendant(c => c.ByName($"{word} {n}")) is { } el
+                ? $"{word} {n} is at {el.BoundingRectangle.Top} to {el.BoundingRectangle.Bottom}{(el.IsOffscreen ? ", called hidden" : "")}" : $"{word} {n} is not there"));
+        }
+        catch (Exception e) { return e.GetType().Name; }
     }
 
     private static IEnumerable<int> Numbers(IEnumerable<string> lines, string word) =>
@@ -534,7 +554,7 @@ public static class ScreenInputChecks
     /// <summary>A long page, paragraph by paragraph. Its text would have all of it at once; here only what stands on screen counts.</summary>
     public static Task<(bool Ok, string Note)> PagesOfALongPage(string outDir) => WithEdge(outDir, async (_, _) =>
     {
-        var (missing, stops, ended, note) = await PageThrough(70, true, s => Written(s, "Paragraph"));
+        var (missing, stops, ended, note) = await PageThrough(70, true, "Paragraph", s => Written(s, "Paragraph"));
         return (missing.Count == 0 && ended && stops < 15, note);
     });
 
@@ -544,7 +564,7 @@ public static class ScreenInputChecks
     /// </summary>
     public static Task<(bool Ok, string Note)> PagesOfAListInAPage(string outDir) => WithEdge(outDir, async (_, _) =>
     {
-        var (missing, stops, ended, note) = await PageThrough(80, false, s => Named(s, "Person"));
+        var (missing, stops, ended, note) = await PageThrough(80, false, "Person", s => Named(s, "Person"));
         return (missing.Count == 0 && ended && stops < 15, note);
     }, ListPage);
 
@@ -552,7 +572,7 @@ public static class ScreenInputChecks
     [Limit(180)]
     public static Task<(bool Ok, string Note)> PagesInASmallWindow(string outDir) => WithEdge(outDir, async (_, _) =>
     {
-        var (missing, stops, ended, note) = await PageThrough(80, false, s => Named(s, "Person"));
+        var (missing, stops, ended, note) = await PageThrough(80, false, "Person", s => Named(s, "Person"));
         var met = new HashSet<int>();
         var state = await Eyes.LookAsync(false, default);
         for (var i = 0; i < 40; i++)
@@ -571,7 +591,7 @@ public static class ScreenInputChecks
     public static Task<(bool Ok, string Note)> PagesOfACrowdedPage(string outDir) => WithEdge(outDir, async (_, _) =>
     {
         var first = await Eyes.LookAsync(false, default);
-        var (missing, stops, ended, note) = await PageThrough(1200, false, s => Named(s, "Box"));
+        var (missing, stops, ended, note) = await PageThrough(1200, false, "Box", s => Named(s, "Box"));
         // Back at the top the list begins at the beginning.
         await Hands.DoAsync(new Step.Scroll(-1, true), await Eyes.LookAsync(false, default), null, default);
         var top = await Eyes.SettleAsync(false, TimeSpan.FromSeconds(2), default);
@@ -584,7 +604,7 @@ public static class ScreenInputChecks
     [Limit(180)]
     public static Task<(bool Ok, string Note)> PagesOfALongText(string outDir) => WithNotepad(outDir, string.Join("\r\n", Enumerable.Range(1, 600).Select(i => $"Line {i} of a text that is much longer than the window.")), async (_, _) =>
     {
-        var (missing, _, ended, note) = await PageThrough(600, true, s => Written(s, "Line"));
+        var (missing, _, ended, note) = await PageThrough(600, true, "Line", s => Written(s, "Line"));
         return (missing.Count == 0 && ended, note);
     });
 
@@ -616,7 +636,7 @@ public static class ScreenInputChecks
                 if (!await Front(hwnd)) return (false, "Excel did not come to the front");
                 await Eyes.SettleAsync(false, TimeSpan.FromSeconds(3), default);
                 // Its rows are called "A2", and what they hold is their value.
-                var (missing, _, ended, note) = await PageThrough(60, false, s => Numbers(s.Controls.Where(c => c.Role == "row").Select(c => c.Value ?? ""), "Person"));
+                var (missing, _, ended, note) = await PageThrough(60, false, "Person", s => Numbers(s.Controls.Where(c => c.Role == "row").Select(c => c.Value ?? ""), "Person"));
                 ok &= missing.Count == 0 && ended;
                 notes.Add($"{(frozen ? "frozen heading" : "plain")}: {note}");
             }
@@ -833,7 +853,7 @@ public static class ScreenInputChecks
                 ms = clock.ElapsedMilliseconds;
                 for (int i = 0; i < nodes.Count; i++) nodes[i].Order = i;
                 uia.NameTheNameless(nodes, () => false);
-                return [.. Choose.Pick(nodes, frame, [], 1, 2000).Controls.Select(c => $"{c.Role} {c.Label} {c.Value} {c.On} {c.Box.X:0} {c.Box.Y:0}")];
+                return [.. Choose.Pick(nodes, frame, 1, 2000).Controls.Select(c => $"{c.Role} {c.Label} {c.Value} {c.On} {c.Box.X:0} {c.Box.Y:0}")];
             }
             Names(true, out _);
             var one = Names(false, out var ms1);

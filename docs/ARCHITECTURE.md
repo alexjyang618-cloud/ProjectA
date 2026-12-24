@@ -48,7 +48,8 @@ The same line teaches `scroll down page`, which is in no rule. It goes on by wha
 between two looks: in a small window nine notches of the wheel are more than one page. `Extent` reckons how far, `Hands.Page` goes there
 and looks whether that is true. In a sheet the numbers of the rows are compared, because its scroll bar means nothing. A screen with
 more controls than the list has room for is more than one page: its rest comes first, and nothing moves. What hangs over the edge of the
-screen is listed too, because a list that is scrolled to its end has its last rows there. Where a list is known to go on, notches that Claude asks for become a page, and after one
+screen or lies under the taskbar is listed too, because a list that is scrolled to its end has its last rows there, and before the first
+page such a window is pulled onto its screen. Where a list is known to go on, notches that Claude asks for become a page, and after one
 scroll Claude looks before the next. The owner's own "scroll down" goes as far as ever.
 
 ## Forms

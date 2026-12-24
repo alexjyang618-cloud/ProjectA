@@ -74,6 +74,14 @@ internal static partial class Extent
         return new(p.Box, (100 - p.At) / 100 * rest > 0.05, p.At / 100 * rest > 0.05, p.At, p.Element);
     }
 
+    /// <summary>Where a window has to stand so that none of it hangs over the top or the bottom of its screen: moved, and only made lower when it is higher than the screen. Null: it stands well.</summary>
+    public static Box? OnScreen(Box window, Box work)
+    {
+        if (window.Y >= work.Y - 2 && window.Bottom <= work.Bottom + 2) return null;
+        var h = Math.Min(window.H, work.H);
+        return new Box(window.X, Math.Clamp(window.Y, work.Y, work.Bottom - h), window.W, h);
+    }
+
     // ---- scrolling by one page -------------------------------------------------------------------------------------
 
     /// <summary>
@@ -184,7 +192,7 @@ internal static partial class Extent
 
     /// <summary>The first control with a name from this height on, in the part that scrolls.</summary>
     public static Node? First(IReadOnlyList<Node> nodes, Box part, double from) =>
-        nodes.Where(n => !n.Popup && !n.Page && n.Name.Length > 0 && n.Box.Y >= from && n.Box.MidX > part.X && n.Box.MidX < part.Right && n.Box.MidY < part.Bottom).MinBy(n => (n.Box.Y, n.Box.X));
+        nodes.Where(n => !n.Popup && !n.Page && n.Name.Length > 0 && n.Box.Y >= from && n.Box.MidX > part.X && n.Box.MidX < part.Right).MinBy(n => (n.Box.Y, n.Box.X));
 
     public static bool StillThere(IEnumerable<Node> nodes, Node first) => nodes.Any(n => n.Type == first.Type && n.Name == first.Name && Math.Abs(n.Box.Y - first.Box.Y) < 4 && Math.Abs(n.Box.X - first.Box.X) < 4);
 
