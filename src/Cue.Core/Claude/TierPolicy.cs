@@ -107,25 +107,28 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
     internal static bool ListJob(string text)
     {
         if (ForEach().IsMatch(text)) return true;
-        var records = Records().IsMatch(text);
-        var several = records || Several().IsMatch(text);
-        if (several && Keying().IsMatch(text)) return true;
+        var record = Records().Match(text);
+        var several = record.Success || Several().IsMatch(text);
+        var whole = WholeList().IsMatch(text);
+        if ((several || whole) && Keying().IsMatch(text)) return true;
         if (!Entering().IsMatch(text)) return false;
-        return several && Place().IsMatch(text) || records && FromTo().IsMatch(text) || FromAList().IsMatch(text);
+        // One word is not both what goes in and where it goes: "put my contacts on the left".
+        var rest = record.Success ? text.Remove(record.Index, record.Length) : text;
+        return several && Place().IsMatch(rest) || record.Success && FromTo().IsMatch(text) || FromAList().IsMatch(text) || whole && Into().IsMatch(text);
     }
 
     /// <summary>"Press enter" is a key, and "make" and "create" alone say nothing: "create a table with all the months" is one thing.</summary>
-    [GeneratedRegex(@"(?<!\b(press|hit|tap|push|the) )\benter\b(?! (key|button)\b)|\b(put|add|fill|copy|type|input|transfer|import|log|record|register|key|sign (\w+ )?up|do (the|this|that) [\w ]{0,20}?forms?)\b")]
+    [GeneratedRegex(@"(?<!\b(press|hit|tap|push|the) )\benter\b(?! (key|button|full ?screen)\b)|\b(put|add|fill|copy|type|input|transfer|import|log|record|register|key|sign (\w+ )?up|do (the|this|that) [\w ]{0,20}?forms?)\b")]
     private static partial Regex Entering();
 
-    [GeneratedRegex(@"(?<!\b(press|hit|tap|push|the) )\benter\b(?! (key|button)\b)|\b(input|register|key in)\b")]
+    [GeneratedRegex(@"(?<!\b(press|hit|tap|push|the) )\benter\b(?! (key|button|full ?screen)\b)|\b(input|register|key in)\b")]
     private static partial Regex Keying();
 
-    [GeneratedRegex(@"\b((each|every|everyone|everybody)\b(?! (day|time|week|month|morning|night))|everything\b|all (of )?(the|these|those|my|our) \w+|all of them\b|them all\b|all \d+ \w+)")]
+    [GeneratedRegex(@"\b((each|every|everyone|everybody)\b(?! (day|time|week|month|morning|night))|everything (on|in|from)\b|all (of )?(the|these|those|my|our) \w+|all of them\b|them all\b|all \d+ \w+|(these|those) (in|into|onto|to)\b)")]
     private static partial Regex Several();
 
     /// <summary>Things that are kept as records, said as several: "these five people", "the 30 rows", "the vendors".</summary>
-    [GeneratedRegex(@"\b((these|those) (\w+ )?" + Kept + @"|(the|these|those|all|first|last|next|top|other) (\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty) (\w+ )?" + Kept + @"|the (new |other |remaining )?" + Kept + @")\b")]
+    [GeneratedRegex(@"\b((these|those) (\w+ )?" + Kept + @"|(the|these|those|all|first|last|next|top|other) (\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty) (\w+ )?" + Kept + @"|the (new |other |remaining )?" + Kept + @"|(my|our) (\w+ )?(contacts|" + Kept + @"))\b")]
     private static partial Regex Records();
 
     private const string Kept = "(people|persons|names|rows|entries|records|customers|clients|vendors|suppliers|employees|hires|students|members|guests|users|leads|attendees|applicants|candidates|patients|participants|items|orders|lines|products|invoices|addresses|shifts|tasks|tickets)";
@@ -137,11 +140,19 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
     [GeneratedRegex(@"\bfrom\b.+\b(to|into|onto)\b")]
     private static partial Regex FromTo();
 
+    /// <summary>The list said as one thing: "enter this list", "go through the list and enter them".</summary>
+    [GeneratedRegex(@"\b(this|that|the|my|our) [\w ]{0,20}?(list|sheet|spreadsheet|table|roster)\b")]
+    private static partial Regex WholeList();
+
+    /// <summary>"Copy the list into the form", "fill the form with the list". Not "copy the link from the table" and not "put this on the list".</summary>
+    [GeneratedRegex(@"\b(list|sheet|spreadsheet|table|roster)\b.*\b(into|onto) (the|this|that|my|our|a) [\w ]{0,20}?(forms?|crm|database|tracker|system|site|website|portal|calendar|contacts|app)\b|\bforms? (with|from|using) (the|this|that|my|our) [\w ]{0,20}?(list|sheet|spreadsheet|table|roster)\b")]
+    private static partial Regex Into();
+
     /// <summary>"The song in this list to my favourites" and "milk on the list and send it to Mia" are one thing each: "in" and "on" need "into".</summary>
     [GeneratedRegex(@"\b((from|off) (this|that|the|my|our) [\w ]{0,20}?(list|sheet|spreadsheet|table|roster)\b.*\b(to|into|onto) |(on|in) (this|that|the|my|our) [\w ]{0,20}?(list|sheet|spreadsheet|table|roster)\b.*\b(into|onto) )")]
     private static partial Regex FromAList();
 
-    [GeneratedRegex(@"\b(make|create|add|write|book|schedule|set up) (a|an|one) [\w ]{1,30}?\bfor (each|every)\b(?! (day|time|week|month|morning|night))")]
+    [GeneratedRegex(@"\b(make|create|add|write|book|schedule|set up|fill (in|out)) (a|an|one) [\w ]{1,30}?\b(for (each|every)\b(?! (day|time|week|month|morning|night))|per (person|row|entry|record|customer|client|vendor|employee|student|member|guest|user|lead|name|item|order|line|contact)\b)")]
     private static partial Regex ForEach();
 
     [GeneratedRegex(@"\b(set ?up|build|make|create|prepare|stage|get)\b.*\b(scene|work ?space|desk|desktop) (for|to|with|so|where)\b|\bnew scene\b")]

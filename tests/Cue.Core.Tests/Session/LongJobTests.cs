@@ -800,7 +800,7 @@ public class LongJobTests
         rig.Pc.OnStep = (s, _) => { if (s is Step.Type { N: { } n } t) values[n] = t.Text; if (s is Step.Click) values[2] = ""; Draw(); return StepResult.Did("ok"); };
         for (var i = 0; i < 4; i++) rig.Brain.Then(new Step.Type(1, "P" + i), new Step.Type(2, "bad" + i), new Step.Click(3, "Save"), Look);
         await rig.Ask("enter everyone from the list into the form", 50);
-        Assert.Equal("Done. I clicked “Save” 4 times.", rig.Stage.Now.Line);
+        Assert.Equal("Done. I clicked “Save” 4 times, but I could not see that any of them was saved. Please check the list.", rig.Stage.Now.Line);
         Assert.Contains(rig.Prompt.Turns, t => t.Done.Any(f => f.StartsWith("the form still shows the last item")));
         Assert.Equal(4, Lines(rig).Count);
         Assert.All(Lines(rig), l => Assert.EndsWith("(not confirmed)", l));

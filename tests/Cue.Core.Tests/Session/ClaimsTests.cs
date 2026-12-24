@@ -30,6 +30,7 @@ public class ClaimsTests
     [InlineData("Everybody is in.", null)]
     [InlineData("13 entered, Omar failed.", null)] [InlineData("11 are saved and one was a duplicate.", null)] [InlineData("Room 14 was added for Zoe.", null)] [InlineData("Order 4711 is saved.", null)]
     [InlineData("I entered 11 and Omar has no phone number.", null)] [InlineData("Saved 12 people and 3 notes.", null)] [InlineData("Alle 13 sind eingetragen.", null)] [InlineData("Dana was added to team 9.", null)]
+    [InlineData("I entered 7 with a laptop.", null)] [InlineData("I entered 7 who have a laptop.", null)] [InlineData("I entered 7 out of the list.", null)] [InlineData("I entered 7 people so far.", null)]
     [InlineData("The 12 people are entered and saved.", 12)] [InlineData("I've added all 12 people from the list to the form.", 12)]
     public void Only_a_plain_count_is_a_count(string sentence, int? says) => Assert.Equal(says, Claims.Entered(sentence));
 

@@ -127,6 +127,8 @@ internal sealed partial class Rounds
     private const int KeepsAfter = 3, MostTries = 10;
     /// <summary>One item at least is counted by what is likely and not by what was seen: its form had kept something, or was not looked at.</summary>
     private bool doubt;
+    /// <summary>First fields of the items that were taken: a name that is there twice is a list with several items for one person.</summary>
+    private readonly HashSet<string> names = [];
     /// <summary>Where the last item was entered.</summary>
     private ScreenState last = ScreenState.None;
     /// <summary>What is pending was typed by the run before, which stopped then.</summary>
@@ -161,6 +163,7 @@ internal sealed partial class Rounds
             stopped = Mine(before.stopped);
             (kept, last, doubt) = (before.kept, before.last, before.doubt);
             tries = [.. before.tries.Select(x => Mine(x)!)];
+            names = [.. before.names];
             // Nobody has looked what became of it, or it was still in the form. An empty form proves nothing any more either: whoever goes on
             // later may find it empty because the owner has loaded the page again. So it stays open, until the same one is entered again.
             var unseen = item is { State: State.Waiting };
@@ -244,6 +247,8 @@ internal sealed partial class Rounds
                 // One name to look for is worth more than two numbers.
                 if (Largest is { Sure: > 0, Unsure: 1 } near && repeats == 0 && lines.Where(l => l.State != State.Confirmed).ToList() is [{ Name: { Length: > 0 } name }] && name != Kept)
                     return $"Done. {near.Sure} entered. Check “{name}”: I could not see whether that one was saved.";
+                if (Largest is { Sure: 0, Unsure: var some } && !far.EndsWith(" values", StringComparison.Ordinal) && !far.StartsWith("I filled in", StringComparison.Ordinal))
+                    return $"Done. {far}, but I could not see that {(some == 2 ? "either" : "any")} of them was saved. Please check the list.";
                 var sure = Largest is { Sure: > 0, Unsure: > 0 } most ? $"; {most.Sure} {(most.Sure == 1 ? "is" : "are")} confirmed" : "";
                 return (Sure > 0 ? $"Done. {Sure} entered." : far.StartsWith("I got ", StringComparison.Ordinal) && repeats == 0 ? $"Done with {Largest!.Sure}." : $"Done. {far}{sure}.") + (Begun && batches == 0 ? " One more is begun and not saved." : "");
             }
@@ -621,7 +626,8 @@ internal sealed partial class Rounds
             // Save once more, perhaps with a field that was still missing: the same line. Everything else gets one of its own, because a form that keeps its values looks
             // exactly like one that has refused them, and an item without a line is entered twice later on.
             if (held?.Line is { } line && (Set(held.Puts, held.On) == Set(it.Puts, it.On) || held.Puts.All(h => it.Puts.Any(p => p.Old && p.Key == h.Key)))) it.Line = line;
-            else { got = GiveUp(Name(held) != Name(it) || tries.Count >= 2); Append(it.Line = new Entry(++numbered)); stopped = null; }
+            // The name that is still in the form is no new item, whatever else is typed: a form that takes nothing would go on for ever.
+            else { var same = held is not null && Name(held) == Name(it); got = GiveUp(!same || tries.Count >= 2); if (same) got = Progress.None; Append(it.Line = new Entry(++numbered)); stopped = null; }
         }
         it.Line.Text = (it.Repeats == true ? "same as before: " : "") + Shown(it.Puts);
         (it.Line.End, it.Line.State, it.Line.Name) = (it.End, it.State, (it.Puts.FirstOrDefault(p => p.Kind == Kind.Text && Names(p.Field)) ?? it.Puts.FirstOrDefault(p => p.Kind != Kind.Row))?.Shown ?? "");
@@ -652,7 +658,10 @@ internal sealed partial class Rounds
     /// </summary>
     private void Taken(Item it)
     {
-        List<Item> refused = [.. tries.Where(x => x.End == it.End && Same(x.On, it.On) && x.Puts.Count > 1 && Name(x) == Name(it) && x.Line is not null && !ReferenceEquals(x.Line, it.Line))];
+        // Only when the name was left alone and the rest was put right, and when no other item of this list has that name. "Ann, day 2" and
+        // "Ann, day 3" are two shifts, and a line too many is checked once, while one too few is entered twice.
+        var other = !names.Add(Name(it)) || it.Puts.FirstOrDefault(p => p.Kind != Kind.Row) is not { Old: true };
+        List<Item> refused = other ? [] : [.. tries.Where(x => x.End == it.End && Same(x.On, it.On) && x.Puts.Count > 1 && Name(x) == Name(it) && x.Line is not null && !ReferenceEquals(x.Line, it.Line))];
         (tries, kept) = ([], 0);
         if (refused.Count == 0 || it.Line is not { } mine) return;
         doubt = true;
