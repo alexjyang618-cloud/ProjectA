@@ -46,8 +46,10 @@ internal sealed class Uia
         // With its children, whose text names what has no name of its own. A browser puts names together itself, and a page is big: there the element alone will do.
         full = Request(TreeScope.TreeScope_Element | TreeScope.TreeScope_Children, everything);
         alone = Request(TreeScope.TreeScope_Element, everything);
-        entry = Request(TreeScope.TreeScope_Element | TreeScope.TreeScope_Children, [.. everything, UIA_RuntimeIdPropertyId]);
-        entryAlone = Request(TreeScope.TreeScope_Element, [.. everything, UIA_RuntimeIdPropertyId]);
+        // Few properties: a list of 250 entries has to come within one call, and the browser needs a good while for each property.
+        int[] short_ = [UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_BoundingRectanglePropertyId, UIA_IsEnabledPropertyId, UIA_IsPasswordPropertyId, UIA_HelpTextPropertyId, UIA_FrameworkIdPropertyId, UIA_RuntimeIdPropertyId];
+        entry = Request(TreeScope.TreeScope_Element | TreeScope.TreeScope_Children, short_);
+        entryAlone = Request(TreeScope.TreeScope_Element, short_);
         mark = Request(TreeScope.TreeScope_Element, UIA_RuntimeIdPropertyId);
         brief = Request(TreeScope.TreeScope_Element | TreeScope.TreeScope_Children, UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_BoundingRectanglePropertyId);
         piece = Request(TreeScope.TreeScope_Element, UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_BoundingRectanglePropertyId,
@@ -434,14 +436,41 @@ internal sealed class Uia
 
     // ---- lists that open -------------------------------------------------------------------------------------------
 
-    /// <summary>The entries of lists and menus somewhere inside an element, also those that are scrolled away. The id tells one from another across calls.</summary>
-    public List<(Node Node, string Id)> Entries(object root, bool web, bool popup)
+    /// <summary>
+    /// The entries of lists and menus somewhere inside an element, also those that are scrolled away. The id tells one from another
+    /// across calls. Null: the app did not answer in time, which is not the same as an empty list.
+    /// </summary>
+    /// <param name="name">Only those called this, whatever the capitals. In a long list that is many times faster than asking for all.</param>
+    public List<(Node Node, string Id)>? Entries(object root, bool web, bool popup, string? name = null)
     {
-        var output = new List<(Node, string)>();
-        var found = Try(() => ((IUIAutomationElement)root).FindAllBuildCache(TreeScope.TreeScope_Descendants, entries, web ? entryAlone : entry));
-        for (int i = 0, n = Math.Min(found?.Length ?? 0, 2000); i < n; i++)
-            if (Try(() => found!.GetElement(i)) is { } el && ToNode(el, popup) is { } node) output.Add((node, Id(el)));
-        return output;
+        var clock = Stopwatch.StartNew();
+        try
+        {
+            var which = name is null ? entries : uia.CreateAndCondition(entries, uia.CreatePropertyConditionEx(UIA_NamePropertyId, name, PropertyConditionFlags.PropertyConditionFlags_IgnoreCase));
+            var found = ((IUIAutomationElement)root).FindAllBuildCache(TreeScope.TreeScope_Descendants, which, web ? entryAlone : entry);
+            var output = new List<(Node, string)>();
+            for (int i = 0, n = Math.Min(found?.Length ?? 0, 2000); i < n; i++)
+                if (Try(() => found!.GetElement(i)) is { } el && ToEntry(el, popup) is { } node) output.Add((node, Id(el)));
+            if (clock.ElapsedMilliseconds > 200) Log.Info("uia", $"{output.Count} entries in {clock.ElapsedMilliseconds} ms");
+            return output;
+        }
+        catch (Exception e) when (Known(e)) { Log.Error($"uia entries after {clock.ElapsedMilliseconds} ms", e); return null; }
+    }
+
+    private static Node? ToEntry(IUIAutomationElement el, bool popup)
+    {
+        try
+        {
+            var r = el.CachedBoundingRectangle;
+            var node = new Node
+            {
+                Element = el, Popup = popup, Type = el.CachedControlType, Name = el.CachedName ?? "", Help = el.CachedHelpText ?? "", Framework = el.CachedFrameworkId ?? "",
+                Enabled = el.CachedIsEnabled != 0, Box = new Box(r.left, r.top, r.right - r.left, r.bottom - r.top),
+            };
+            if (node.Name.Length == 0 || node.Name.Contains('.')) node.Inside = Inside(el, node.Type);
+            return node;
+        }
+        catch (Exception e) when (Known(e)) { return null; }
     }
 
     /// <summary>Which entries are there already, before a list is opened. Null when the app did not say.</summary>
@@ -471,15 +500,21 @@ internal sealed class Uia
         return Try(() => store.FindItemByProperty(null!, UIA_NamePropertyId, name)) is { } el ? Built(el) : null;
     }
 
-    /// <summary>All entries of such a list, one after the other, for as long as there is time.</summary>
-    public List<Node> AllStored(Node owner, int most, Func<bool> stop)
+    /// <summary>
+    /// The names of all entries of such a list, one after the other, for as long as there is time. They are not built for it when
+    /// that can be avoided: it scrolls the list and takes ten times as long.
+    /// </summary>
+    public List<string> AllStored(Node owner, int most, Func<bool> stop)
     {
-        var output = new List<Node>();
+        var output = new List<string>();
         if (Pattern<IUIAutomationItemContainerPattern>(owner.Element, UIA_PatternIds.UIA_ItemContainerPatternId) is not { } store) return output;
         IUIAutomationElement? last = null;
         while (output.Count < most && !stop() && Try(() => store.FindItemByProperty(last!, 0, null!)) is { } el)
         {
-            if (Built(el) is { } node) output.Add(node);
+            var name = Try(() => el.CurrentName);
+            // Should one not even tell its name before it is built, it has to be.
+            if (string.IsNullOrEmpty(name)) name = Built(el)?.Name;
+            if (!string.IsNullOrEmpty(name)) output.Add(name);
             last = el;
         }
         return output;
@@ -494,9 +529,45 @@ internal sealed class Uia
     /// <summary>The chosen entry of a list or drop-down, by name. Empty when there is none or it does not say.</summary>
     public string Chosen(Node node)
     {
-        if (Pattern<IUIAutomationSelectionPattern>(node.Element, UIA_PatternIds.UIA_SelectionPatternId) is not { } pattern) return "";
-        if (Try(() => pattern.GetCurrentSelection()) is not { } chosen || chosen.Length != 1) return "";
-        return Try(() => chosen.GetElement(0).BuildUpdatedCache(full)) is { } el && ToNode(el, false) is { } entry ? Choose.Label(entry, "listitem") : "";
+        // Only the name is asked for. A list of WPF that was not opened yet has not built its chosen entry, and asked for a place, a state
+        // and all the rest such an entry gives nothing at all.
+        static string Name(IUIAutomationElement? el) => el is null ? "" : Choose.Clean(Try(() => el.CurrentName), Choose.LabelMax) is var name && name.StartsWith("System.", StringComparison.Ordinal) ? "" : name;
+        var found = -1;
+        var name = "";
+        if (Pattern<IUIAutomationSelectionPattern>(node.Element, UIA_PatternIds.UIA_SelectionPatternId) is { } pattern && Try(() => pattern.GetCurrentSelection()) is { } chosen)
+        {
+            found = Try(() => (object)chosen.Length) is int n ? n : -2;
+            if (found == 1) name = Name(Try(() => chosen.GetElement(0)));
+        }
+        var way = "selection";
+        if (name.Length == 0 && found != 0 && Pattern<IUIAutomationItemContainerPattern>(node.Element, UIA_PatternIds.UIA_ItemContainerPatternId) is { } store)
+        {
+            way = "container";
+            name = Name(Try(() => store.FindItemByProperty(null!, UIA_SelectionItemIsSelectedPropertyId, true)));
+        }
+        // No names in the log, only whether there was one.
+        if (name.Length == 0 && found != 0) Log.Info("uia", $"a drop-down does not say what is chosen: {found} selected, asked the {way}");
+        return name;
+    }
+
+    /// <summary>
+    /// The window of a drop-down of Windows' own kind, also when the element is the field inside of it. 0: it is none. Programs give the
+    /// class a name of their own around the old one: "WindowsForms10.COMBOBOX.app.0", "TComboBox".
+    /// </summary>
+    public nint Classic(Node node)
+    {
+        if (node.Web) return 0;
+        var el = node.Element as IUIAutomationElement;
+        for (var n = 0; n < 2 && el is not null; n++)
+        {
+            nint hwnd = 0;
+            var from = el;
+            try { hwnd = from.CurrentNativeWindowHandle; } catch (Exception e) when (Known(e)) { }
+            if (hwnd != 0 && ScreenNative.ClassName(hwnd) is var name && name.Contains("COMBOBOX", StringComparison.OrdinalIgnoreCase) && !name.Contains("COMBOBOXEX", StringComparison.OrdinalIgnoreCase)) return hwnd;
+            if (node.Type != Kind.Edit) return 0;
+            el = Try(() => walker.GetParentElement(from));
+        }
+        return 0;
     }
 
     /// <summary>What drop-downs show that have no value of their own, as those of WPF.</summary>
@@ -504,9 +575,8 @@ internal sealed class Uia
     {
         foreach (var node in nodes)
         {
-            if (most <= 0 || stop()) return;
             if (node is not { Type: Kind.ComboBox, Web: false, Password: false } || node.Value.Length > 0) continue;
-            most--;
+            if (most-- <= 0 || stop()) { Log.Info("uia", "no time to ask what is chosen in a drop-down"); return; }
             node.Value = Chosen(node);
         }
     }

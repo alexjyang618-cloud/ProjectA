@@ -14,8 +14,8 @@ public static partial class WhenText
     /// <summary>Said when a text cannot be read.</summary>
     public const string HowTo = "write a date as 2026-12-24, a time as 14:30, both as 2026-12-24 14:30";
 
-    /// <summary>The day, the time or both, or null. 03/04/2027 is a different day in Boston and in Berlin, so it is none.</summary>
-    public static (DateOnly? Date, TimeOnly? Time)? Read(string text)
+    /// <summary>The day, the time or both, or null. 03/04/2027 is a different day in Boston and in Berlin, so it is none unless the field itself shows the order.</summary>
+    public static (DateOnly? Date, TimeOnly? Time)? Read(string text, bool? monthFirst = null)
     {
         var s = Spaces().Replace(text.Trim().TrimEnd('.').Replace(',', ' '), " ").Trim();
         TimeOnly? time = null;
@@ -34,8 +34,9 @@ public static partial class WhenText
         if (Slashes().Match(s) is { Success: true } d)
         {
             int a = int.Parse(d.Groups[1].Value, CultureInfo.InvariantCulture), b = int.Parse(d.Groups[2].Value, CultureInfo.InvariantCulture);
-            if (a <= 12 && b <= 12 && a != b) return null;
-            s = $"{d.Groups[3].Value}-{(a > 12 ? b : a)}-{(a > 12 ? a : b)}";
+            if (a <= 12 && b <= 12 && a != b && monthFirst is null) return null;
+            var dayFirst = a > 12 || b <= 12 && monthFirst == false;
+            s = $"{d.Groups[3].Value}-{(dayFirst ? b : a)}-{(dayFirst ? a : b)}";
         }
         return DateOnly.TryParseExact(s, ["yyyy-M-d", "yyyy/M/d", "d.M.yyyy", "MMM d yyyy", "MMMM d yyyy", "d MMM yyyy", "d MMMM yyyy", "yyyy MMMM d", "yyyy MMM d"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? (date, time) : null;
     }
@@ -81,6 +82,13 @@ public static partial class WhenText
         var date = kinds.Count(k => k is Part.Year or Part.Month or Part.Day);
         var clock = kinds.Count(k => k is Part.Hour or Part.Minute);
         return date is 0 or 3 && clock is 0 or 2 && date + clock > 0 ? kinds : null;
+    }
+
+    /// <summary>Whether a day is written with the month first where this field is. Null when its parts do not say: with the year in front, both are possible.</summary>
+    public static bool? MonthFirst(IReadOnlyList<Part> parts)
+    {
+        var date = parts.Where(p => p is Part.Year or Part.Month or Part.Day).ToList();
+        return date is [Part.Month, Part.Day, Part.Year] ? true : date is [Part.Day, Part.Month, Part.Year] ? false : null;
     }
 
     /// <summary>What is typed into one part.</summary>

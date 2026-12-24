@@ -33,7 +33,7 @@ public sealed partial class Hands
         }
         var dated = kinds.Contains(WhenText.Part.Year);
         var timed = kinds.Contains(WhenText.Part.Hour);
-        if (WhenText.Read(body) is not { } when || dated && when.Date is null || timed && when.Time is null)
+        if (WhenText.Read(body, WhenText.MonthFirst(kinds)) is not { } when || dated && when.Date is null || timed && when.Time is null)
             throw new MissedException($"{Quote(control)} takes {(dated && timed ? "a date and a time" : dated ? "a date" : "a time")}, and {Quote(body)} is not clear: {WhenText.HowTo}");
         var halves = kinds.Contains(WhenText.Part.HalfDay);
         var keys = kinds.Select(k => WhenText.Keys(k, when.Date ?? default, when.Time ?? default, halves)).ToList();

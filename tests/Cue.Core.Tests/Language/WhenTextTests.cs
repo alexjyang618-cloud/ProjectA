@@ -22,6 +22,18 @@ public class WhenTextTests
     public void Unclear(string text) => Assert.Null(Read(text));
 
     [Fact]
+    public void TheOrderOfTheFieldDecides()
+    {
+        Assert.Equal(new DateOnly(2027, 3, 4), Read("03/04/2027", MonthFirst([Part.Month, Part.Day, Part.Year]))?.Date);
+        Assert.Equal(new DateOnly(2027, 4, 3), Read("03/04/2027", MonthFirst([Part.Day, Part.Month, Part.Year, Part.Hour, Part.Minute]))?.Date);
+        Assert.Null(Read("03/04/2027", MonthFirst([Part.Year, Part.Month, Part.Day])));
+        // What can only be one day stays that day.
+        Assert.Equal(new DateOnly(2026, 12, 24), Read("24/12/2026", true)?.Date);
+        Assert.Equal(new DateOnly(2026, 12, 24), Read("12/24/2026", false)?.Date);
+        Assert.Null(Read("13/14/2027", true));
+    }
+
+    [Fact]
     public void ThePartsByNameAndByNumber()
     {
         Assert.Equal([Part.Month, Part.Day, Part.Year], Kinds([("Month Start date", 12), ("Day Start date", 31), ("Year Start date", 275760)])!);
