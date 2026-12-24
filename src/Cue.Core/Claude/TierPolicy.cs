@@ -98,23 +98,51 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
 
     /// <summary>
     /// A list that goes into a form, entry by entry. Measured on eight people with a form of boxes: the quick model saved a wrong box in
-    /// one run of three, the stronger one in none of six. It takes a word for putting things in, and then either several of them
-    /// together with a place for them, or a list they come from and somewhere they go. "Add milk to my list", "put all my windows on the
-    /// left" and "put on some music for everyone" are none of that and stay quick.
+    /// one run of three, the stronger one in none of six. So a miss here costs wrong data saved in silence, and a false hit costs a few
+    /// cents: in doubt it is a list. It takes a word for putting things in and several things, and then a place for them or, for
+    /// records, where they come from and go to; or a list they come from and somewhere they go; or one thing made for each of several.
+    /// "Enter", "input" and "register" need no place. "Add milk to my list", "put all my windows on the left", "copy all the text on this
+    /// page", "sign in to every site" and "put on some music for everyone" are none of that and stay quick.
     /// </summary>
-    internal static bool ListJob(string text) => Entering().IsMatch(text) && (Several().IsMatch(text) && Place().IsMatch(text) || FromAList().IsMatch(text));
+    internal static bool ListJob(string text)
+    {
+        if (ForEach().IsMatch(text)) return true;
+        var records = Records().IsMatch(text);
+        var several = records || Several().IsMatch(text);
+        if (several && Keying().IsMatch(text)) return true;
+        if (!Entering().IsMatch(text)) return false;
+        return several && Place().IsMatch(text) || records && FromTo().IsMatch(text) || FromAList().IsMatch(text);
+    }
 
-    [GeneratedRegex(@"\b(enter|put|add|fill|copy|type|input|transfer|import|log|record|register|key|create|make|sign)\b")]
+    /// <summary>"Press enter" is a key, and "make" and "create" alone say nothing: "create a table with all the months" is one thing.</summary>
+    [GeneratedRegex(@"(?<!\b(press|hit|tap|push|the) )\benter\b(?! (key|button)\b)|\b(put|add|fill|copy|type|input|transfer|import|log|record|register|key|sign (\w+ )?up|do (the|this|that) [\w ]{0,20}?forms?)\b")]
     private static partial Regex Entering();
 
-    [GeneratedRegex(@"\b((each|every|everyone|everybody)\b(?! (day|time|week|month|morning|night))|all (of )?(the|these|those|my|our) \w+)")]
+    [GeneratedRegex(@"(?<!\b(press|hit|tap|push|the) )\benter\b(?! (key|button)\b)|\b(input|register|key in)\b")]
+    private static partial Regex Keying();
+
+    [GeneratedRegex(@"\b((each|every|everyone|everybody)\b(?! (day|time|week|month|morning|night))|everything\b|all (of )?(the|these|those|my|our) \w+|all of them\b|them all\b|all \d+ \w+)")]
     private static partial Regex Several();
 
-    [GeneratedRegex(@"\b(forms?|sheet|spreadsheet|table|roster|list|crm|database|tracker|system|site|page|portal|workbook|calendar|contacts)\b")]
+    /// <summary>Things that are kept as records, said as several: "these five people", "the 30 rows", "the vendors".</summary>
+    [GeneratedRegex(@"\b((these|those) (\w+ )?" + Kept + @"|(the|these|those|all|first|last|next|top|other) (\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty) (\w+ )?" + Kept + @"|the (new |other |remaining )?" + Kept + @")\b")]
+    private static partial Regex Records();
+
+    private const string Kept = "(people|persons|names|rows|entries|records|customers|clients|vendors|suppliers|employees|hires|students|members|guests|users|leads|attendees|applicants|candidates|patients|participants|items|orders|lines|products|invoices|addresses|shifts|tasks|tickets)";
+
+    /// <summary>Not "page": what is on a page is read far more often than a page is filled.</summary>
+    [GeneratedRegex(@"\b(forms?|sheets?|spreadsheet|table|roster|list|crm|database|tracker|system|site|website|portal|workbook|calendar|contacts|excel)\b")]
     private static partial Regex Place();
 
-    [GeneratedRegex(@"\b(from|off|on|in) (this|that|the|my|our) [\w ]{0,20}?(list|sheet|spreadsheet|table|roster)\b.*\b(to|into|onto) ")]
+    [GeneratedRegex(@"\bfrom\b.+\b(to|into|onto)\b")]
+    private static partial Regex FromTo();
+
+    /// <summary>"The song in this list to my favourites" and "milk on the list and send it to Mia" are one thing each: "in" and "on" need "into".</summary>
+    [GeneratedRegex(@"\b((from|off) (this|that|the|my|our) [\w ]{0,20}?(list|sheet|spreadsheet|table|roster)\b.*\b(to|into|onto) |(on|in) (this|that|the|my|our) [\w ]{0,20}?(list|sheet|spreadsheet|table|roster)\b.*\b(into|onto) )")]
     private static partial Regex FromAList();
+
+    [GeneratedRegex(@"\b(make|create|add|write|book|schedule|set up) (a|an|one) [\w ]{1,30}?\bfor (each|every)\b(?! (day|time|week|month|morning|night))")]
+    private static partial Regex ForEach();
 
     [GeneratedRegex(@"\b(set ?up|build|make|create|prepare|stage|get)\b.*\b(scene|work ?space|desk|desktop) (for|to|with|so|where)\b|\bnew scene\b")]
     private static partial Regex NewScene();
