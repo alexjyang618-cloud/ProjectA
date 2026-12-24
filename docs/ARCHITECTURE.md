@@ -57,9 +57,10 @@ the text that was read holds the rest anyway.
 
 "Put everyone on this list into the form" is right after sixty turns and wrong after forty circles. `Rounds` tells the two apart from the steps that worked, never from what Claude says:
 
-- An *input* is a text typed into a field or something picked, that was not entered before in this job. A *round* is a new input and then a click on something like Save (or Enter), or eight new inputs in a sheet. The same record again is neither.
-- `Limits` has two numbers for everything: since the last progress (40 turns, 6 minutes) and for the whole request (800 turns, an hour). A request without progress knows only the first. At the second the job ends as `EndKind.Paused`: nothing is wrong, it can go on.
-- A round also forgets circles, misses, refusals and broken answers, because the next item starts with the same empty form.
+- An *item* is what was put in before a click on something like Save (or Enter). It is confirmed when the form is empty again or gone. When the form still shows it after two seconds, it is not: the next item is not written over it, its line is marked, and a correction takes the place of that line. Only confirmed items are called "entered".
+- A *round* is an item whose whole record is new on this page. Single values prove nothing: in a roster of shifts every name and every day comes back. The same record again, another text in the same field, a search and Cancel are no rounds.
+- `Limits` has two numbers for everything: since the last progress (40 turns, 6 minutes) and for the whole request (800 turns, an hour). At the second the job ends as `EndKind.Paused`: nothing is wrong, it can go on. Reading a new part of a list counts as progress too, but never as an item.
+- From two items on a request is a job. Then a round also forgets circles, misses, refusals and broken answers, because the next item starts with the same empty form. One form or one message is an ordinary request and knows nothing of this.
 - When Claude does not answer in the middle of a job, it is asked again after 5, 15 and 45 seconds.
 - After about 60,000 tokens a new conversation goes on after the next round. It gets the pages that were read, the notes, and one line for each item that was entered, so that nothing is entered twice. The policy is asked again which model may go on.
 - These lines and `Run.Entered` hold typed text. They stay in memory and never reach the log; passwords, card numbers and keys are not kept at all.
