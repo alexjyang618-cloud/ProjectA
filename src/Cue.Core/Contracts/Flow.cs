@@ -28,6 +28,8 @@ public interface ISafety
     /// <param name="line">The owner's old words, or the one line that says what came of them. In an address they are asked about and not refused:
     /// "now to Rome" builds one from the request before it.</param>
     void Told(string text, bool line = false) => Gave(text);
+    /// <summary>The request goes on with one in which the owner asked for several items, such as "now do the rest". No yes comes along with it.</summary>
+    void Several() { }
     /// <summary>What a Pick on this screen really chose, as the entry itself is written. Questions show that name from now on.</summary>
     void Took(int control, string option, ScreenState seen) { }
     /// <summary>"Yes" to what? This step can only be judged on a screen that was read with its text.</summary>

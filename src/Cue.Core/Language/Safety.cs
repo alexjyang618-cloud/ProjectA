@@ -57,7 +57,7 @@ public sealed partial class Safety : ISafety
 
     private void Reset()
     {
-        typed.Clear(); chosen.Clear(); given.Clear(); handed.Clear(); picked.Clear(); filled.Clear();
+        typed.Clear(); chosen.Clear(); given.Clear(); handed.Clear(); picked.Clear(); filled.Clear(); ForgetRepeats();
         request = bar = copiedAt = ""; last = null; asked = null; board = null; tabbed = copied = pasted = sent = muddled = false;
     }
 
@@ -88,7 +88,7 @@ public sealed partial class Safety : ISafety
         switch (step)
         {
             case Step.Click { Kind: not ClickKind.Right } c when seen.Find(c.N) is { IsField: false } at:
-                return Unclear(at.Label.Length > 0 ? at.Label : c.Label ?? "", at.Role) || asks && at.Role == "button" || c.Kind == ClickKind.Double && Listed(at);
+                return at.Role == "button" && SubmitName(at.Label) && Many() || Unclear(at.Label.Length > 0 ? at.Label : c.Label ?? "", at.Role) || asks && at.Role == "button" || c.Kind == ClickKind.Double && Listed(at);
             case Step.Pick p: return Unclear(p.Option, "listitem") || Unclear(p.Option, "menuitem") || seen.Find(p.N) is { } list && Unclear(list.Label, list.Role);
             case Step.Check k when seen.Find(k.N) is { } box: return Unclear(box.Label.Length > 0 ? box.Label : k.Label ?? "", box.Role);
             case Step.Point p: return asks || Unclear(p.Name, "button");
@@ -99,6 +99,7 @@ public sealed partial class Safety : ISafety
             default: return false;
         }
 
+        bool Many() { lock (gate) return ManyItems; }
         bool Unclear(string label, string role) => Dialogs.Vague(label) || Dialogs.Off(label) || RiskyWords.Of(label, role).Risk is var risk and not Risk.None && (risk == Risk.Grant || risk == asked?.Risk);
         bool Listed(Control c) => Surface.Explorer(seen) && c.Role is "listitem" or "row";
     }
@@ -118,8 +119,10 @@ public sealed partial class Safety : ISafety
             if (filled.ContainsKey(seen.Handle)) filled[seen.Handle] = seen;
             if (!Surface.Vault(seen)) given.Add(seen);
             asking = Risk.None;
+            offered = null;
             var verdict = Rule(step, seen, picture, settings);
             if (verdict.Ruling != Ruling.Refuse) Remember(step, seen);
+            if (offered is not null) agreed.Add(offered);
             if (step is Step.Click or Step.Pick or Step.Check or Step.Point or Step.Key or Step.Drag or Step.Open or Step.Go or Step.Web or Step.Run) asked = verdict.Ruling == Ruling.Ask ? (asking, seen) : null;
             return verdict.Ruling == Ruling.Ask && !settings.AskFirst ? Verdict.Allow : verdict;
         }
@@ -137,7 +140,7 @@ public sealed partial class Safety : ISafety
             return Refuse($"{Name(seen)} runs as administrator, so Windows doesn't let me use it. Please do that part yourself.");
         switch (step)
         {
-            case Step.Click c: return Click(c.N, c.Label, c.Kind, seen);
+            case Step.Click c: return Repeated(c, seen, Click(c.N, c.Label, c.Kind, seen));
             case Step.Point p: return Point(p, seen, picture);
             case Step.Type t: return Type(t.N, t.Text, seen);
             case Step.Write w: return Type(null, w.Text, seen, block: true);
@@ -321,7 +324,7 @@ public sealed partial class Safety : ISafety
         // Ctrl+Z brings back a row, a slide or a comment.
         if (by.Risk == Risk.Delete && Surface.Undoes(seen) && !ForGood().IsMatch(RiskyWords.Fold(label)) && !Dialogs.Asks(seen)) return Verdict.Allow;
         // "Delete", yes, and then "Delete this mail? Delete / Cancel": one thing, one question. Money is always asked about.
-        if (by.Risk != Risk.Buy && Following(seen) == by.Risk && seen.Text is not null && !Dialogs.SaysMore(seen)) return Verdict.Allow;
+        if (by.Risk != Risk.Buy && Following(seen) == by.Risk && seen.Text is not null && !Dialogs.SaysMore(seen) && !(by.Risk == Risk.Submit && NextItem(seen))) return Verdict.Allow;
         asking = by.Risk;
         if (by.Risk is Risk.Send or Risk.Post) return SendQuestion(by.Risk, seen);
         // Following a channel costs nothing there.
@@ -677,6 +680,9 @@ public sealed partial class Safety : ISafety
         {
             case Step.Click c:
                 if (asking is Risk.Send or Risk.Post) sent = true;
+                Submitted(c, seen);
+                if (seen.Find(c.N) is { Role: "checkbox" or "radio" or "switch" } ticked) Entry(seen, ticked.Label, ticked.On == true ? "off" : "on");
+                else if (seen.Find(c.N) is { Role: "listitem" } entry) Entry(seen, "(an entry)", entry.Label);
                 if (seen.Find(c.N) is { Role: "row" or "listitem" or "treeitem" or "checkbox" } item && item is not { Role: "checkbox", On: true })
                 {
                     if (item.Role != "checkbox") picked.Clear();
@@ -707,6 +713,7 @@ public sealed partial class Safety : ISafety
                 }
                 Unknown();
                 filled[seen.Handle] = seen;
+                Entry(seen, seen.Find(p.N)?.Label ?? "", p.Option);
                 chosen.RemoveAll(x => x.N == p.N && Same(x.Seen, seen));
                 chosen.Add((p.N, p.Option, seen));
                 if (chosen.Count > 60) chosen.RemoveAt(0);
@@ -715,6 +722,7 @@ public sealed partial class Safety : ISafety
                 if (asking is Risk.Send or Risk.Post) sent = true;
                 Unknown();
                 filled[seen.Handle] = seen;
+                Entry(seen, box.Label, k.On ? "on" : "off");
                 if (box.Role is not ("row" or "listitem" or "treeitem" or "checkbox")) break;
                 // Nothing else is let go: an entry joins those that are chosen, or leaves them.
                 if (picked.Count == 0 && box.Role != "checkbox") picked.AddRange(seen.Controls.Where(c => c is { On: true, Role: "listitem" or "row" or "treeitem" }));
@@ -732,6 +740,8 @@ public sealed partial class Safety : ISafety
                     else if (combo is "ctrl+a" or "esc" or "enter") { bar = ""; pasted = false; }
                 }
                 if (board is null && Stranger(Here(seen), seen) && combo is "ctrl+v" or "shift+insert" or "ctrl+shift+v" && copiedAt != Surface.Host(seen) && (copied || !ClipboardWords().IsMatch(request))) handed.Add(Surface.Host(seen));
+                // It may have handed the form in, so what stands there is no reason for a click on Submit any more.
+                if (keys[^1] is "enter" or "space" && PageOf(seen) is { } sentFrom) entries.Remove(sentFrom);
                 if (keys[^1] == "enter") { typed.Clear(); muddled = false; }
                 else if (keys[^1] is not ("shift" or "ctrl" or "alt") && Here(seen) == Place.Shell) muddled = true;
                 if (combo is "ctrl+c" or "ctrl+x") { copied = true; copiedAt = Surface.Host(seen); board = seen.Selection; }
@@ -752,7 +762,7 @@ public sealed partial class Safety : ISafety
             if (Stranger(place, seen) && given.From(text, Surface.Host(seen), AddressRules.Words(request)) is not null) handed.Add(Surface.Host(seen));
             if (sent) { typed.Clear(); sent = false; }
             var field = moved is null ? Focused(seen) : null;
-            if (field is not { Role: "search" } && text.Trim().Length > 0) filled[seen.Handle] = seen;
+            if (field is not { Role: "search" } && text.Trim().Length > 0) { filled[seen.Handle] = seen; Entry(seen, field?.Label ?? "", text.Trim()); }
             typed.Add((field?.N, text, seen, replacing, field?.Label ?? "")); replacing = false;
         }
     }

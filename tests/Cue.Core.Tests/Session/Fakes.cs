@@ -187,6 +187,7 @@ internal sealed class FakeSafety : ISafety
     public void Told(string text, bool line) => Real?.Told(text, line);
     public string? Showing(ScreenState seen) => Real?.Showing(seen);
     public void Gave(string text, bool facts) => Real?.Gave(text, facts);
+    public void Several() => Real?.Several();
     public void Took(int control, string option, ScreenState seen) => Real?.Took(control, option, seen);
     public bool NeedsText(Step step, ScreenState seen) => Real?.NeedsText(step, seen) ?? false;
 }

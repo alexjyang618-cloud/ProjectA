@@ -40,6 +40,9 @@ internal static partial class Dialogs
         return sentences.FirstOrDefault(x => NoWayBack().IsMatch(x)) ?? (Asks(s) ? sentences.FirstOrDefault(x => Danger().IsMatch(x) || x.EndsWith('?') && Acts().IsMatch(x)) : null);
     }
 
+    /// <summary>Somewhere on this page stands that it costs money or cannot be taken back, whatever button it is about.</summary>
+    public static bool Grave(ScreenState s) => Sentences(s.Title + "\n" + s.Text).Any(x => Money().IsMatch(x) || NoWayBack().IsMatch(x) || Danger().IsMatch(x));
+
     private static IEnumerable<string> Sentences(string text) => Ends().Split(text.Length > 14_000 ? text[..14_000] : text).Select(x => x.Trim()).Where(x => x.Length > 2);
 
     /// <summary>A yes to "Delete a.txt?" also covers the question Windows puts after it, unless that one says something new.</summary>

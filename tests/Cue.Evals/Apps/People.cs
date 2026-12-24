@@ -143,6 +143,10 @@ internal sealed class PeopleSite : FakeWindow
     public List<Person> Stored { get; } = [];
     /// <summary>The page with the form lists below it who is in, as many real ones do.</summary>
     public bool ShowsStored { get; init; }
+    /// <summary>What the two buttons under the form are called: "Save", or a word that Cue asks about.</summary>
+    public string Saves { get; init; } = "Save";
+    /// <summary>One button only, which empties the form for the next one.</summary>
+    public bool OneButton { get; init; }
     /// <summary>What the page complained about, once for every click on Save that did not save.</summary>
     public List<string> Complaints { get; } = [];
     /// <summary>What was typed in and never saved.</summary>
@@ -228,8 +232,8 @@ internal sealed class PeopleSite : FakeWindow
         yield return Popup("Office");
         foreach (var c in Roster.Contracts) yield return Closing(new Item("contract:" + c, "radio", c) { On = contract == c, Click = () => contract = c });
         foreach (var e in Roster.Equipment) yield return Closing(new Item("gets:" + e, "checkbox", e) { On = ticked.Contains(e), Click = () => { if (!ticked.Remove(e)) ticked.Add(e); } });
-        yield return Closing(Button("Save and add another", () => Save(another: true)));
-        yield return Closing(Button("Save", () => Save(another: false)));
+        if (!OneButton) yield return Closing(Button(Saves + " and add another", () => Save(another: true)));
+        yield return Closing(Button(Saves, () => Save(another: OneButton)));
         yield return Closing(Button("Cancel", () => { Empty(); Go(Home); }));
         if (ShowsStored) foreach (var p in Stored) yield return new Item("stored:" + p.Name, "row", $"Added: {p.Name}, {p.Mail}, {p.Department}");
     }

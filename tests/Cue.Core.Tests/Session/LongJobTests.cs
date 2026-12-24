@@ -351,6 +351,100 @@ public class LongJobTests
         if (!save) { Assert.Contains(Tier.Smart, rig.Brain.Begun); Assert.InRange(rig.Prompt.Turns.Count, 2, 10); }
     }
 
+    // ---- one yes for the Submit of a job ----
+
+    private static FormPc Submitting(Rig rig, int people)
+    {
+        rig.Safety.Real = new();
+        var form = new FormPc(rig, people) { Button = "Submit" };
+        form.Draw();
+        var i = 0;
+        rig.Brain.Always = _ => i == people ? [new Step.Done()] : [.. form.Fill(i++), form.Press, Look];
+        return form;
+    }
+
+    [Fact]
+    public async Task Twelve_records_with_a_submit_button_are_one_question()
+    {
+        using var rig = new Rig();
+        var form = Submitting(rig, 12);
+        rig.Stage.Yes.TrySetResult(true);
+        await rig.Ask(FormPc.Ask);
+        AllIn(form);
+        Assert.Equal("Click “Submit” in crm.example-app.io? I won't ask again for this button during this job.", Assert.Single(rig.Stage.Questions));
+        Assert.Contains("Name: " + form.Names[0], rig.Stage.Details.Single());
+    }
+
+    [Fact]
+    public async Task A_no_to_submit_ends_the_job_with_nothing_saved()
+    {
+        using var rig = new Rig();
+        var form = Submitting(rig, 12);
+        rig.Stage.Yes.TrySetResult(false);
+        await rig.Ask(FormPc.Ask);
+        Assert.Empty(form.Saved);
+        Assert.Single(rig.Stage.Questions);
+        Assert.Single(rig.Prompt.Turns);
+    }
+
+    /// <summary>The yes is over with the request: a job that goes on after a stop asks again, once, and so does "now do the rest".</summary>
+    [Theory]
+    [InlineData(true, "keep going")] [InlineData(false, "now do the rest")]
+    public async Task What_goes_on_later_asks_once_more(bool breaks, string next)
+    {
+        using var rig = new Rig();
+        var form = Submitting(rig, 6);
+        rig.Stage.Yes.TrySetResult(true);
+        var (i, stop) = (0, true);
+        rig.Brain.Always = _ => i == 3 && stop || i == 6 ? (stop = false) || breaks && i == 3 ? [new BrainException(BrainState.SignedOut, "Sign in to Claude first.")] : [new Step.Done()] : [.. form.Fill(i++), form.Press, Look];
+        await rig.Ask(FormPc.Ask);
+        Assert.Equal((3, 1), (form.Saved.Count, rig.Stage.Questions.Count));
+        rig.Speak(next);
+        await rig.Until(() => !rig.Conductor.Busy && form.Saved.Count == 6);
+        AllIn(form);
+        Assert.Equal(2, rig.Stage.Questions.Count);
+        Assert.All(rig.Stage.Questions, q => Assert.EndsWith(Cue.Core.Language.Safety.Once, q));
+    }
+
+    [Fact]
+    public async Task A_question_about_submit_that_nobody_answers_is_asked_again_when_the_job_goes_on()
+    {
+        using var rig = new Rig();
+        var form = Submitting(rig, 3);
+        rig.Speak(FormPc.Ask);
+        await rig.Until(() => rig.Stage.Questions.Count == 1);
+        await rig.Until(() => !rig.Conductor.Busy, stepMs: 2000);
+        Assert.Empty(form.Saved);
+        Assert.Contains("Nobody answered", rig.Stage.Now.Line);
+        rig.Stage.Yes.SetResult(true);
+        var i = 0;
+        rig.Brain.Always = _ => i == 3 ? [new Step.Done()] : [.. form.Fill(i++), form.Press, Look];
+        rig.Speak("keep going");
+        await rig.Until(() => !rig.Conductor.Busy && form.Saved.Count == 3);
+        AllIn(form);
+        // The one between them is about the site: what was typed before the stop counts as text from somewhere else by now.
+        Assert.Equal(["Click “Submit” in", "Put text from", "Click “Submit” in"], rig.Stage.Questions.Select(q => string.Join(' ', q.Split(' ').Take(3))));
+    }
+
+    /// <summary>The form keeps what it did not take. Claude mends one field and submits again: that is something new. Submitting it as it is, is not.</summary>
+    [Fact]
+    public async Task Submitting_the_same_form_twice_is_asked_about()
+    {
+        using var rig = new Rig();
+        var form = Submitting(rig, 2);
+        rig.Stage.Yes.TrySetResult(true);
+        var turn = 0;
+        rig.Brain.Always = _ => turn++ switch
+        {
+            0 => [.. form.Fill(0), form.Press, Look],
+            1 => [new Step.Type(2, "right@x.org"), form.Press, Look],
+            2 => [form.Press, Look],
+            _ => [new Step.Done()],
+        };
+        await rig.Ask(FormPc.Ask);
+        Assert.Equal((3, 2), (form.Saved.Count, rig.Stage.Questions.Count));
+    }
+
     // ---- items without a name of their own ----
 
     /// <summary>Four people, five days, three shifts: no value is new after the tenth item, and every item is.</summary>

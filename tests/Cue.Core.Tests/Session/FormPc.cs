@@ -13,6 +13,8 @@ internal sealed class FormPc
     public readonly List<string> Saved = [];
     public readonly string[] Names;
     public bool OnList;
+    public string Button = "Save and add another";
+    public Step Press => new Step.Click(5, Button);
     /// <summary>After Save the page says "Saving..." until somebody waited.</summary>
     public bool Slow, Saving;
     /// <summary>Changes what the window looks like, although nothing got on.</summary>
@@ -57,7 +59,7 @@ internal sealed class FormPc
             rig.Pc.Screen = new ScreenState { App = "Excel", Exe = "excel.exe", Title = "people.xlsx", Handle = 1, Text = List, Windows = [list, form], Controls = [new(1, "button", "Share", new Box(1, 1, 9, 9))] };
             return;
         }
-        List<Control> all = Saving ? [At(1, "button", "Saving")] : [At(1, "field", "Name"), At(2, "field", "Email"), At(3, "popup", "Country"), At(4, "checkbox", "Active", values.ContainsKey(4)), At(5, "button", "Save and add another")];
+        List<Control> all = Saving ? [At(1, "button", "Saving")] : [At(1, "field", "Name"), At(2, "field", "Email"), At(3, "popup", "Country"), At(4, "checkbox", "Active", values.ContainsKey(4)), At(5, "button", Button)];
         if (open) all.AddRange([At(6, "listitem", "Germany"), At(7, "listitem", "France")]);
         rig.Pc.Screen = new ScreenState { App = "Google Chrome", Exe = "chrome.exe", Title = "New person" + (Clock > 0 ? $" ({Clock})" : ""), Url = Address, Handle = 2, Text = "Name Email Country Active", Windows = [form, list], Controls = all };
     }

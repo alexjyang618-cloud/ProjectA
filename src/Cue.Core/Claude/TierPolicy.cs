@@ -48,7 +48,7 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
 
     private bool Saving(Settings s) => s.Power == "saver" || ledger.PaysExtra || ledger.OverSoftLimit(s.DailySoftLimit);
 
-    private static string Folded(string request) => Spaces().Replace(request.Trim().ToLowerInvariant().Replace('’', '\''), " ");
+    internal static string Folded(string request) => Spaces().Replace(request.Trim().ToLowerInvariant().Replace('’', '\''), " ");
 
     internal static Tier Judge(string request, ScreenState screen)
     {
@@ -102,7 +102,7 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
     /// together with a place for them, or a list they come from and somewhere they go. "Add milk to my list", "put all my windows on the
     /// left" and "put on some music for everyone" are none of that and stay quick.
     /// </summary>
-    private static bool ListJob(string text) => Entering().IsMatch(text) && (Several().IsMatch(text) && Place().IsMatch(text) || FromAList().IsMatch(text));
+    internal static bool ListJob(string text) => Entering().IsMatch(text) && (Several().IsMatch(text) && Place().IsMatch(text) || FromAList().IsMatch(text));
 
     [GeneratedRegex(@"\b(enter|put|add|fill|copy|type|input|transfer|import|log|record|register|key|create|make|sign)\b")]
     private static partial Regex Entering();
