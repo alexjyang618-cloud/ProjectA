@@ -50,6 +50,13 @@ public static class ClaudeLocator
         catch (Exception e) when (e is not OperationCanceledException) { Log.Error("claude status", e); return new(exe, null); }
     }
 
+    /// <summary>"2.1.357" from "claude --version", which starts the program for a moment. Null when it did not say.</summary>
+    internal static async Task<string?> VersionAsync(string exe, CancellationToken ct)
+    {
+        try { return (await RunAsync(exe, ["--version"], TimeSpan.FromSeconds(12), ct).ConfigureAwait(false)).Split(' ', '\n')[0].Trim() is { Length: > 0 and < 40 } v && char.IsAsciiDigit(v[0]) ? v : null; }
+        catch (Exception e) when (e is not OperationCanceledException) { Log.Error("claude version", e); return null; }
+    }
+
     /// <summary>The answer is JSON with loggedIn, authMethod and, for a plan, subscriptionType.</summary>
     internal static ClaudeStatus ReadStatus(string exe, string output)
     {

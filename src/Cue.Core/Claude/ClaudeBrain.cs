@@ -26,6 +26,10 @@ internal sealed record BrainTimes
     /// <summary>The smart process starts after the quick one, not beside it: the owner may be about to speak.</summary>
     public TimeSpan SmartDelay { get; init; } = TimeSpan.FromSeconds(3);
     public TimeSpan Clean { get; init; } = TimeSpan.FromSeconds(2);
+    /// <summary>Unused for this long, there is time for the self-test.</summary>
+    public TimeSpan Quiet { get; init; } = TimeSpan.FromSeconds(45);
+    /// <summary>A self-test that could not run is tried again after this, then after twice as long, and so on.</summary>
+    public TimeSpan TestAgain { get; init; } = TimeSpan.FromMinutes(10);
     public Func<Tier, bool, TurnLimits> Limits { get; init; } = TurnLimits.For;
 }
 
@@ -34,6 +38,8 @@ internal sealed record BrainWorld
     public Func<string?> Find { get; init; } = ClaudeLocator.Find;
     public Func<LaunchSpec, IChild> Start { get; init; } = RealChild.Start;
     public Func<string, CancellationToken, Task<ClaudeStatus>> Status { get; init; } = ClaudeLocator.StatusAsync;
+    /// <summary>For a Claude Code that does not give its version by itself.</summary>
+    public Func<string, CancellationToken, Task<string?>> Version { get; init; } = ClaudeLocator.VersionAsync;
 }
 
 /// <summary>
@@ -51,6 +57,7 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
     private readonly UsageLedger ledger;
     private readonly BrainWorld world;
     private readonly Timer timer;
+    private readonly VersionWatch watch;
 
     private readonly Lock gate = new();
     private readonly Dictionary<Lane, List<ClaudeProcess>> pool = Lane.All.ToDictionary(l => l, _ => new List<ClaudeProcess>());
@@ -61,9 +68,12 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
     private long lastUse = Environment.TickCount64, lastFall;
     private DateTime lastTick = DateTime.UtcNow;
     private string? exe;
+    /// <summary>Of the newest process that loaded.</summary>
+    private volatile string? version;
     private (string Text, string Path, string Rules, string Search) files = ("", "", "", "");
     private int falls;
     private bool canClear = true, asked, ticking, disposed;
+    private volatile bool watching;
 
     public ClaudeBrain(Func<Settings> settings, DataFolders folders, Func<string> systemPrompt, UsageLedger ledger)
         : this(settings, folders, systemPrompt, ledger, new(), new()) { }
@@ -71,6 +81,7 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
     internal ClaudeBrain(Func<Settings> settings, DataFolders folders, Func<string> systemPrompt, UsageLedger ledger, BrainWorld world, BrainTimes times)
     {
         (this.settings, this.folders, this.systemPrompt, this.ledger, this.world, Times) = (settings, folders, systemPrompt, ledger, world, times);
+        watch = new(Path.Combine(folders.Local, "claude.json"), times.TestAgain, TestAsync, () => { if (Health.State == BrainState.Ready) Worked(); }, words => Doubted?.Invoke(words));
         timer = new(_ => Safely(Tick), null, Timeout.Infinite, Timeout.Infinite);
     }
 
@@ -78,6 +89,8 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
     public event Action<BrainHealth>? HealthChanged;
     public event Action<TurnUsage>? Used;
     public event Action<BrainActivity>? Activity;
+    /// <summary>A new version of Claude Code does not behave as Cue needs it: the words for the owner, once for each version. Health keeps them.</summary>
+    public event Action<string>? Doubted;
 
     public BrainHealth Health { get { lock (gate) return health; } }
 
@@ -85,6 +98,27 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
     /// <summary>For tests: nobody used Cue for this long, and the clock ticks.</summary>
     internal void PretendUnused(TimeSpan time) { Volatile.Write(ref lastUse, Environment.TickCount64 - (long)time.TotalMilliseconds); _ = Tick(); }
     internal void PretendSleep() { lock (gate) lastTick = DateTime.UtcNow - Times.Tick * 10; }
+
+    // ---- The self-test ----
+
+    /// <summary>From now on each new version of Claude Code is tried once, when nobody needs Claude. Not for the evals, which count their turns.</summary>
+    public void WatchVersions() => watching = true;
+
+    /// <summary>On a process of its own, so that the warm ones stay free for the owner.</summary>
+    private async Task<(string?, Verdict)> TestAsync(CancellationToken ct)
+    {
+        LaunchSpec spec;
+        try { spec = Spec(Tier.Quick); } catch (TurnFailed e) { return (null, new(null, e.Why.State.ToString())); }
+        string? tried = null;
+        // It counts as used, but the owner asked for nothing.
+        var verdict = await SelfTest.RunAsync(spec with { Folder = Path.Combine(folders.Local, "brain", "test") }, world.Start, Times.Limits(Tier.Quick, false),
+            v => tried = v, usage => ledger.Add(Tier.Quick, usage, false), ct).ConfigureAwait(false);
+        return (tried, verdict);
+    }
+
+    /// <summary>It says so itself when it is loaded; only one that does not is asked in another way.</summary>
+    private async Task NoteVersionAsync(ClaudeProcess p) =>
+        version = p.Version ?? (watching && version is null ? await world.Version(p.Spec.Exe, CancellationToken.None).ConfigureAwait(false) : version);
 
     // ---- Lending ----
 
@@ -323,6 +357,7 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
             if (t.Result is { } why) { Log.Info("claude", $"{spec.Lane} did not load: {why.State}"); return; }
             Log.Info("claude", $"{spec.Lane} loaded in {Environment.TickCount64 - p.Born} ms");
             falls = 0;
+            Safely(() => NoteVersionAsync(p));
             if (Health.State is BrainState.Starting or BrainState.Broken) SetHealth(new BrainHealth(BrainState.Ready));
         }, TaskScheduler.Default);
         AskOnce();
@@ -360,7 +395,7 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
 
     private void Unlend(Lane lane) { lock (gate) lent[lane]--; }
 
-    private void Touch() => Volatile.Write(ref lastUse, Environment.TickCount64);
+    private void Touch() { Volatile.Write(ref lastUse, Environment.TickCount64); watch.MakeWay(); }
 
     /// <summary>The PC was asleep: connections are dead without either side knowing, and the first request would hang on one.</summary>
     private bool Slept(DateTime now) => ticking && now - lastTick > Times.Tick * 3;
@@ -370,13 +405,14 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
     {
         List<ClaudeProcess> old = [];
         var idle = TimeSpan.FromMilliseconds(Environment.TickCount64 - Volatile.Read(ref lastUse));
-        bool slept, quick;
+        bool slept, quick, free;
         lock (gate)
         {
             var now = DateTime.UtcNow;
             slept = Slept(now);
             lastTick = now;
             quick = pool[Tier.Quick].Count > 0;
+            free = lent.Values.All(n => n == 0);
             foreach (var (lane, list) in pool)
                 if (slept || idle > (lane == Tier.Quick ? Times.QuickIdle : Times.StrongIdle)) { old.AddRange(list); list.Clear(); }
             foreach (var p in old) all.Remove(p);
@@ -387,6 +423,7 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
         if (slept && quick && idle < Times.QuickIdle) KeepWarm(Tier.Quick);
         // Nobody has to ask first: the icon by the clock shows it.
         if (Health is { State: BrainState.LimitReached, LimitResets: { } at } && at <= DateTimeOffset.Now || Health.State is BrainState.Offline && Network.Up) SetHealth(new BrainHealth(BrainState.Ready));
+        if (watching && free && !slept && idle >= Times.Quiet && version is { } v && Health.State == BrainState.Ready && Network.Up) watch.Quiet(v);
         return Task.CompletedTask;
     }
 
@@ -481,6 +518,8 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
 
     private BrainHealth SetHealth(BrainHealth next)
     {
+        // It works, but not as it should. Every answer that comes says "ready", and must not wipe that out.
+        if (next.State == BrainState.Ready) next = next with { Message = watch.Doubt ?? "" };
         lock (gate)
         {
             if (disposed || health == next) return health;
@@ -525,6 +564,7 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
             foreach (var l in pool.Values) l.Clear();
         }
         timer.Dispose();
+        watch.Dispose();
         Task.WaitAll([.. old.Select(p => Task.Run(p.KillNow))], TimeSpan.FromSeconds(1));
         ledger.Flush();
     }
