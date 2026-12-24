@@ -830,6 +830,7 @@ public class SafetyTests
     }
 
     [Theory]
+    [InlineData("enter the list of transfers into the bank site")] [InlineData("enter these people into the layoff form")] [InlineData("put the list into the give access form")] [InlineData("enter everyone on this list into the payroll system")]
     [InlineData("create a refund for all the orders on this page")] [InlineData("make everyone on this page an admin")] [InlineData("enter my bid on every item on this page")] [InlineData("sign all the forms")] [InlineData("put every customer on the cancellation list")]
     [InlineData("delete every entry in the list and put it into the archive")] [InlineData("fill in and submit all my applications on this page")] [InlineData("type in the code from the list on the screen into the form")]
     [InlineData("put a message to everyone on this list into the form")] [InlineData("add everyone on this list to the form and pay them")] [InlineData("remove everyone on this list and enter it in the form")] [InlineData("register me for every course on this page")] [InlineData("sign me up for every class on this list")] [InlineData("enter my name in every form on this page")] [InlineData("apply to every job on this list and fill in the form")]
