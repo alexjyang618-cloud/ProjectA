@@ -62,9 +62,9 @@ public class KeptFormTests
     [InlineData("date stays", 6, "Done. 6 entered.")] [InlineData("date stays, typed", 6, "Done. 6 entered.")]
     [InlineData("same person, other day", 6, "Done. 6 entered.")]
     // The form keeps all of it.
-    [InlineData("company stays", 6, "Done. I clicked “Save” 6 times.")] [InlineData("company stays", 60, "Done. I clicked “Save” 60 times.")]
-    [InlineData("all typed", 60, "Done. I clicked “Save” 60 times.")] [InlineData("name and team", 60, "Done. I clicked “Save” 60 times.")]
-    [InlineData("keeps, other day", 6, "Done. I clicked “Save” 6 times.")]
+    [InlineData("company stays", 6, "Done. I clicked “Save” 6 times, but I could not see that any of them was saved. Please check the list.")] [InlineData("company stays", 60, "Done. I clicked “Save” 60 times, but I could not see that any of them was saved. Please check the list.")]
+    [InlineData("all typed", 60, "Done. I clicked “Save” 60 times, but I could not see that any of them was saved. Please check the list.")] [InlineData("name and team", 60, "Done. I clicked “Save” 60 times, but I could not see that any of them was saved. Please check the list.")]
+    [InlineData("keeps, other day", 6, "Done. I clicked “Save” 6 times, but I could not see that any of them was saved. Please check the list.")]
     public async Task Every_item_has_a_line_whatever_the_form_keeps(string kind, int count, string end)
     {
         using var rig = new Rig();
@@ -145,8 +145,41 @@ public class KeptFormTests
         var page = new Page(rig, ("field", "Name"), ("field", "Phone"), ("button", "Save")) { On = (p, _) => p.Values.Remove(1) };
         for (var i = 0; i < 4; i++) rig.Brain.Then(Type(1, "P" + i), Type(2, "bad" + i), page.Click("Save"), Look);
         await rig.Ask(Ask, 50);
-        Assert.Equal("Done. I clicked “Save” 4 times.", rig.Stage.Now.Line);
+        Assert.Equal("Done. I clicked “Save” 4 times, but I could not see that any of them was saved. Please check the list.", rig.Stage.Now.Line);
         Assert.Equal(4, Lines(rig).Count);
+    }
+
+    /// <summary>Two shifts of one person. The form was slow or stayed full once, and that shift is in all the same.</summary>
+    [Theory]
+    [InlineData(true)] [InlineData(false)]
+    public async Task Several_items_with_the_same_name_keep_their_lines(bool nameTyped)
+    {
+        using var rig = new Rig();
+        var clicks = 0;
+        var page = new Page(rig, ("field", "Name"), ("field", "Day"), ("field", "Shift"), ("button", "Save"))
+        {
+            On = (p, _) => { p.Save(); if (++clicks == 2) return; p.Values.Remove(2); p.Values.Remove(3); if (nameTyped) p.Values.Remove(1); },
+        };
+        for (var i = 0; i < 4; i++) rig.Brain.Then([.. nameTyped || i == 0 ? [Type(1, "Ann")] : Array.Empty<Step>(), Type(2, "Day " + i), Type(3, "early"), page.Click("Save"), Look]);
+        await rig.Ask(Ask, 50);
+        Assert.Equal(4, page.Saved.Count);
+        Assert.Equal(4, Lines(rig).Count);
+        Assert.Contains("Day 1", Lines(rig)[1]);
+        Assert.EndsWith(" (not confirmed)", Lines(rig)[1]);
+        Assert.Equal($"Done. 3 entered. Check “{(nameTyped ? "Ann" : "Day 1")}”: I could not see whether that one was saved.", rig.Stage.Now.Line);
+    }
+
+    /// <summary>Everything typed again each time, always with another number, and the form takes nothing.</summary>
+    [Fact]
+    public async Task The_same_person_with_ever_another_number_is_no_job()
+    {
+        using var rig = new Rig();
+        var page = new Page(rig, ("field", "Name"), ("field", "Phone"), ("button", "Save"));
+        var n = 0;
+        rig.Brain.Always = _ => [Type(1, "Ann"), Type(2, "555-" + ++n), page.Click("Save"), Look];
+        await rig.Ask(Ask, 50, 30);
+        Assert.Equal(Mode.Error, rig.Stage.Now.Mode);
+        Assert.InRange(rig.Prompt.Turns.Count, 5, Limits.Turns + 3);
     }
 
     /// <summary>One wrong number after the other for the same person is no job, however long it goes on.</summary>
@@ -170,6 +203,8 @@ public class KeptFormTests
     [InlineData("once full", "All 7 people are saved.", "All 7 people are saved.")]
     [InlineData("name only", "I entered 3 people.", "I entered 3 people.")]
     [InlineData("company stays", "All 7 people are saved.", "All 7 people are saved.")]
+    // Every one is confirmed, but the date stayed in the form each time: likely, and no fact.
+    [InlineData("date stays", "All 7 people are saved.", "All 7 people are saved.")]
     [InlineData("empties", "All 7 people are saved.", "Done. 6 entered.")]
     [InlineData("empties", "All 6 are saved. The 2 people from Berlin are saved with the wrong office.", "All 6 are saved. The 2 people from Berlin are saved with the wrong office.")]
     [InlineData("empties", "I entered 4 engineers. I entered 2 designers.", "I entered 4 engineers. I entered 2 designers.")]
@@ -178,11 +213,11 @@ public class KeptFormTests
     {
         using var rig = new Rig();
         var clicks = 0;
-        var page = new Page(rig, ("field", "Name"), ("field", "Company"), ("button", "Save"))
+        var page = new Page(rig, ("field", "Name"), ("field", "Company"), ("button", "Save"), ("field", "Date"))
         {
-            On = (p, _) => { clicks++; p.Save(); if (form == "name only" || form == "company stays") p.Values.Remove(1); else if (form != "once full" || clicks != 3) p.Values.Clear(); },
+            On = (p, _) => { clicks++; p.Save(); if (form == "date stays") { p.Values.Remove(1); p.Values.Remove(2); } else if (form == "name only" || form == "company stays") p.Values.Remove(1); else if (form != "once full" || clicks != 3) p.Values.Clear(); },
         };
-        for (var i = 0; i < 6; i++) rig.Brain.Then([Type(1, "P" + i), .. form == "once full" && i == 3 || form == "company stays" && i > 0 ? Array.Empty<Step>() : [Type(2, "Acme")], page.Click("Save"), Look]);
+        for (var i = 0; i < 6; i++) rig.Brain.Then([Type(1, "P" + i), .. form == "once full" && i == 3 || form == "company stays" && i > 0 ? Array.Empty<Step>() : [Type(2, "Acme")], .. form == "date stays" ? [Type(4, "2027-02-01")] : Array.Empty<Step>(), page.Click("Save"), Look]);
         rig.Brain.Then(new Step.Say(said), new Step.Done());
         await rig.Ask(Ask, 50);
         Assert.Equal(heard, rig.Stage.Now.Line);
