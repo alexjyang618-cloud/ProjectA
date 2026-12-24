@@ -83,6 +83,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         private bool wantText, wantLook, wantWhole, wantPicture;
         private int wantWait;
         private bool missed, stale, moved, waited, finished, looked;
+        /// <summary>The window was scrolled in this turn, and Claude has not seen it since.</summary>
+        private bool scrolled;
         /// <summary>Names that were not in a list, with the list, once Claude has been told what is in it.</summary>
         private readonly HashSet<string> offered = [];
         /// <summary>This turn clicked, typed or opened something.</summary>
@@ -95,6 +97,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         private bool acted;
         /// <summary>The windows Claude was shown.</summary>
         private readonly HashSet<long> visited = [];
+        /// <summary>For <see cref="Aim.Looks"/>.</summary>
+        private readonly Dictionary<(long, string), double> places = [];
 
         private bool staging, spoke, instantly;
         /// <summary>The last yes of the owner that has not been used up: what it was for, and the screen it was given on.</summary>
@@ -204,7 +208,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 if (Spent() is { } spent) return spent;
                 await RenewAsync().ConfigureAwait(false);
                 turns++;
-                missed = stale = moved = waited = finished = looked = spoke = opened = roundNow = false; turnSteps.Clear();
+                missed = stale = moved = waited = finished = looked = spoke = opened = roundNow = scrolled = false; turnSteps.Clear();
                 wantText = wantLook = wantWhole = wantPicture = false; wantWait = 0;
                 Flow flow;
                 try
@@ -370,7 +374,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             // A turn that finished an item is none, also when the next item has the same data.
             if (turnSteps.Count > 0 && !roundNow)
             {
-                var key = string.Join('\n', turnSteps) + "@" + Aim.Looks(textForCircle ? planned with { Text = null } : planned);
+                var key = string.Join('\n', turnSteps) + "@" + Aim.Looks(textForCircle ? planned with { Text = null } : planned, places);
                 circle = seen[key] = seen.GetValueOrDefault(key) + 1;
             }
             textForCircle = false;
@@ -578,6 +582,12 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         {
             run.Settled = false;
             step = Meant(step);
+            if (step is Step.Scroll { Page: true } && scrolled)
+            {
+                // The rest of a list is needed as text when its beginning was read as text.
+                wantText = planned.Text is { Length: > 0 };
+                return Stale("only one scroll at a time, so that nothing is passed over. This is what the first one shows");
+            }
             // Some slips take more than one step to do as they were meant.
             if (step is Step.Close && TabMeant(step) is { } tab)
             {
@@ -672,6 +682,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             if (!result.Ok) { changed |= effect == Effect.Large; return Miss(result.Fact); }
 
             if (hands) moved = opened = true;
+            scrolled |= aimed is Step.Scroll;
             // One yes, one time.
             approved = null;
             run.Know(result.Fact.Length > 0 ? result.Fact : Words.Did(aimed, on));

@@ -135,10 +135,12 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     {
         var before = pages.FirstOrDefault(p => Same(p, page));
         // The next part of a list. Without its first part a new conversation would have to go back for it.
-        if (before is not null && before.ScrolledTo is { } was && page.ScrolledTo is { } at && was != at && TextOf(page) is { Length: > 0 } more)
+        // A slow app does not always say in time where it is scrolled to; its rows are put together all the same.
+        if (before is not null && (before.ScrolledTo is not null || page.ScrolledTo is not null) && before.ScrolledTo != page.ScrolledTo && TextOf(page) is { Length: > 0 } more)
             page = page with
             {
-                Text = Words.Cut(string.Join('\n', (TextOf(before) + "\n" + more).ReplaceLineEndings("\n").Split('\n').Distinct()), MostPage),
+                Text = Words.Cut(string.Join('\n', Join(TextOf(before).ReplaceLineEndings("\n").Split('\n'), more.ReplaceLineEndings("\n").Split('\n'), !(page.ScrolledTo < before.ScrolledTo))), MostPage),
+                ScrolledTo = page.ScrolledTo ?? before.ScrolledTo,
                 MoreAbove = before.MoreAbove != false && page.MoreAbove != false && (before.MoreAbove ?? page.MoreAbove) == true,
                 MoreBelow = before.MoreBelow != false && page.MoreBelow != false && (before.MoreBelow ?? page.MoreBelow) == true,
             };
@@ -147,6 +149,19 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         // A form may have a new address for every item, and must not push out the list it is filled in from.
         if (others.Count > 2) others.Remove(TextOf(others[0]).Length < TextOf(others[1]).Length ? others[0] : others[1]);
         pages = [.. others, page];
+    }
+
+    /// <summary>
+    /// Two parts of a list as one. A page of scrolling repeats the last rows, so the end of one part is the start of the other, and
+    /// two people with the same name stay two. Only where the parts do not meet like that is a line taken once.
+    /// </summary>
+    internal static IEnumerable<string> Join(string[] all, string[] part, bool down)
+    {
+        for (var i = 0; i + part.Length <= all.Length; i++) if (all.AsSpan(i, part.Length).SequenceEqual(part)) return all;
+        var (first, second) = down ? (all, part) : (part, all);
+        for (var n = Math.Min(first.Length, second.Length); n > 0; n--)
+            if (first.AsSpan(first.Length - n).SequenceEqual(second.AsSpan(0, n))) return first.Concat(second.Skip(n));
+        return all.Concat(part).Distinct();
     }
 
     /// <summary>The tabs of a browser are one window. What comes after the question mark is most often about one item.</summary>

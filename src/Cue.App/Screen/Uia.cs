@@ -417,14 +417,19 @@ internal sealed class Uia
     }
 
     /// <summary>The nearest part around a control, or the control itself, that scrolls up and down. One question, however deep the page is.</summary>
-    public Part? ScrollsAround(Node node)
+    public Part? ScrollsAround(Node node) => ToPart(Try(() => scrollers.NormalizeElementBuildCache((IUIAutomationElement)node.Element!, extent)));
+
+    /// <summary>The same part as it is now.</summary>
+    public Part? Measure(object element) => ToPart(Try(() => ((IUIAutomationElement)element).BuildUpdatedCache(extent)));
+
+    private static Part? ToPart(IUIAutomationElement? el)
     {
-        if (Try(() => scrollers.NormalizeElementBuildCache((IUIAutomationElement)node.Element!, extent)) is not { } el || !Flag(el, UIA_ScrollVerticallyScrollablePropertyId)) return null;
+        if (el is null || !Flag(el, UIA_ScrollVerticallyScrollablePropertyId)) return null;
         try
         {
             var r = el.CachedBoundingRectangle;
             return Get(el, UIA_ScrollVerticalScrollPercentPropertyId) is double at && Get(el, UIA_ScrollVerticalViewSizePropertyId) is double view
-                ? new Part(new Box(r.left, r.top, r.right - r.left, r.bottom - r.top), at, view) : null;
+                ? new Part(new Box(r.left, r.top, r.right - r.left, r.bottom - r.top), at, view, el) : null;
         }
         catch (Exception e) when (Known(e)) { return null; }
     }

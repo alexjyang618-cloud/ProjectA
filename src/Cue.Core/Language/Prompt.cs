@@ -114,7 +114,7 @@ public sealed class Prompt : IPrompt
     /// </summary>
     private static string GoesOn(ScreenState screen, string next) => (screen.MoreAbove == true, screen.MoreBelow == true) switch
     {
-        (var above, true) => $"(not all of it is shown: it goes on {(above ? "above and " : "")}below. scroll down 9, then {next}, shows more)\n",
+        (var above, true) => $"(not all of it is shown: it goes on {(above ? "above and " : "")}below. scroll down page, then {next}, shows more)\n",
         (true, false) => $"(not all of it is shown: this is the end, and it begins further up. scroll top, then {next}, shows that)\n",
         _ => "",
     };

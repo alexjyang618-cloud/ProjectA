@@ -134,12 +134,22 @@ internal static partial class Aim
     private static bool Told(bool? before, bool? now) => now is null || (before ?? false) == now;
 
     /// <summary>One number for how a screen looks, to notice when nothing changes.</summary>
-    public static int Looks(ScreenState s)
+    /// <param name="places">
+    /// Where each window and page was scrolled to when that was last known. A slow app does not always say it in time, and then the
+    /// screen counts as standing where it stood: not knowing must not look like a change, or a circle is never noticed.
+    /// </param>
+    public static int Looks(ScreenState s, Dictionary<(long, string), double>? places = null)
     {
         var h = new HashCode();
         h.Add(s.Handle); h.Add(s.Title); h.Add(s.Url); h.Add(s.Text);
         // A page of nothing but text has the same few controls wherever it is scrolled to.
-        h.Add(s.ScrolledTo is { } at ? (int)Math.Round(at * 10) : -1);
+        var at = s.ScrolledTo;
+        if (places is not null)
+        {
+            var here = (s.Handle, Page(s.Url));
+            if (at is { } known) places[here] = known; else if (places.TryGetValue(here, out var was)) at = was;
+        }
+        h.Add(at is { } place ? (int)Math.Round(place * 10) : -1);
         foreach (var c in s.Controls) { h.Add(c.Role); h.Add(c.Label); h.Add(c.Value); h.Add(c.On); h.Add(c.Focused); h.Add((int)c.Box.Y); }
         return h.ToHashCode();
     }

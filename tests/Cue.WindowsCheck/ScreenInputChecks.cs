@@ -54,6 +54,8 @@ public static class ScreenInputChecks
         var many = Enumerable.Range(0, 1000).Select(i => N(Kind.ListItem, "Row " + i, 10, 100 + i * 0.6, 600, 20)).Concat(Enumerable.Range(0, 40).Select(i => N(Kind.Button, "Tool " + i, i * 24, 10, 22, 22))).ToArray();
         var b = Pick(100, many);
         Is("crowd", b.Cut && b.Controls.Count == 100 && b.Controls.Count(c => c.Role == "button") == 40 && b.Controls.Any(c => c.Label == "Row 0"));
+        // The rows that were left out are the last ones, and from where on is known.
+        Is("cut from", b.From is { } y && b.Controls.Where(c => c.Role == "listitem").All(c => c.Box.Y < y) && b.Controls.Count(c => c.Role == "listitem") == 60 && a.From is null);
 
         // A dialog drawn in the page: first in the list, and what it covers is gone.
         order = 0;
@@ -109,8 +111,8 @@ public static class ScreenInputChecks
         Node[] Cells(int first, int shown, int filled) => [.. Enumerable.Range(0, shown).SelectMany(r => Enumerable.Range(0, 3).Select(c => N(Kind.DataItem, $"{(char)('A' + c)}{first + r}", 100 + c * 80, 740 - 24 * (shown - r), value: r < filled ? "x" : "")).Select(Cell))];
         // An empty cell says that it has a value too.
         static Node Cell(Node n) => new() { Type = n.Type, Name = n.Name, Box = n.Box, Order = n.Order, Values = true, Value = n.Value };
-        Is("sheet", Extent.Sheet(Cells(1, 20, 20), frame, 1) is { Below: true, Above: false, At: null } && Extent.Sheet(Cells(1, 20, 19), frame, 1) is { Below: true } && Extent.Sheet(Cells(1, 20, 12), frame, 1) is { Below: false }
-            && Extent.Sheet(Cells(8, 20, 3), frame, 1) is { Below: false, Above: true } && Extent.Sheet(many, frame, 1) is null
+        Is("sheet", Extent.Sheet(Cells(1, 20, 20), frame, 1) is { Below: true, Above: false, At: 0, Sheet: true } && Extent.Sheet(Cells(1, 20, 19), frame, 1) is { Below: true } && Extent.Sheet(Cells(1, 20, 12), frame, 1) is { Below: false }
+            && Extent.Sheet(Cells(8, 20, 3), frame, 1) is { Below: false, Above: true, At: > 0 } && Extent.Sheet(many, frame, 1) is null
             // An app that leaves out the empty cells: the last filled row stands far above the edge.
             && Extent.Sheet([.. Cells(1, 20, 20).Where(n => n.Box.Y < 500)], frame, 1) is { Below: false });
         order = 0;
@@ -122,6 +124,49 @@ public static class ScreenInputChecks
         Is("all of the text", Extent.Covers(new(frame, true, false), new(frame, true, false, 0)) && !Extent.Covers(new(frame, true, false), new(frame, true, true, 50)) && !Extent.Covers(new(frame, false, true), new(frame, true, false, 0))
             // The page's own text says nothing about a list inside of it that fills while it scrolls.
             && !Extent.Covers(new(frame, true, true), new(new Box(200, 100, 700, 600), true, false, 0)) && !Extent.Covers(null, new(frame, true, false, 0)));
+
+        // Page by page: of whatever length, nothing is passed over, and little is shown twice.
+        foreach (var (length, view, row) in new[] { (10_000.0, 700.0, 24.0), (3000, 200, 24), (900, 820, 40), (100_000, 400, 90), (1200, 640, 61) })
+            foreach (var down in new[] { true, false })
+            {
+                var pane = new Box(0, 0, 500, view);
+                Part At(double top) => new(pane, 100 * top / (length - view), 100 * view / length);
+                double top = down ? 0 : length - view, seenTo = down ? view : top;
+                var stops = 1;
+                var gap = false;
+                for (; stops < 2000 && Extent.Of(At(top)) is { } ends && (down ? ends.Below : ends.Above); stops++)
+                {
+                    top = Extent.Next(At(top), At(top), down, Extent.Overlap(pane, 1)) / 100 * (length - view);
+                    // The headings of the page cover the first 50 pixels.
+                    gap |= down ? top + 50 > seenTo : top + view < seenTo + 50;
+                    seenTo = down ? top + view : top;
+                }
+                Is($"pages of {view} in {length}, {(down ? "down" : "up")}: {stops} stops, gap {gap}", !gap && Math.Abs((down ? length : 0) - seenTo) <= 0.06 * view && stops <= 2 + length / view * (view < 300 ? 1.6 : 1.2));
+            }
+        Is("a page that grew", Extent.Moved(new(frame, 50, 10), new(frame, Extent.Next(new(frame, 50, 10), new(frame, 25, 5), true, 0.125), 5)) is > 0.87 and < 0.88);
+        Is("cut list", Extent.Overlap(new Box(0, 100, 500, 800), 1, 700) is > 0.37 and < 0.38 && Extent.Overlap(new Box(0, 100, 500, 800), 1, 120) == 0.8 && Extent.Overlap(new Box(0, 100, 500, 800), 1) == 0.125);
+
+        // A sheet with the wheel: the rows on screen, what one notch really moves, and what Windows says that it moves.
+        foreach (var (shownRows, each, says, fixedRows, listed) in new[] { (14, 3, 3, 0, 14), (35, 3, 3, 0, 29), (35, 3, 3, 1, 35), (8, 3, 3, 0, 8), (40, 6, 3, 0, 40), (40, 1, 3, 0, 40), (30, 3, -1, 0, 30), (20, 10, 10, 2, 20), (5, 3, 3, 0, 5) })
+            foreach (var down in new[] { true, false })
+            {
+                var top = down ? 0 : 200;
+                List<int> On() => [.. Enumerable.Range(1, fixedRows), .. Enumerable.Range(top + fixedRows + 1, shownRows - fixedRows)];
+                List<int> Listed() => [.. On().Take(listed)];
+                var met = new HashSet<int>(Listed());
+                var (most, stops) = (0, 0);
+                for (; stops < 200 && (down ? top < 200 : top > 0); stops++)
+                {
+                    var turns = 0;
+                    Extent.PageSheet(Listed(), On(), down, says, n => { turns++; top = Math.Max(0, top + n * each); return On(); }, () => false);
+                    most = Math.Max(most, turns);
+                    met.UnionWith(Listed());
+                }
+                var missing = Enumerable.Range(1, 200).Where(r => !met.Contains(r)).ToList();
+                Is($"sheet of {shownRows} by {each} ({says}, {fixedRows} fixed, {listed} listed) {(down ? "down" : "up")}: missing {string.Join(",", missing.Take(5))}, {stops} stops, {most} turns", missing.Count == 0 && most <= 5 && stops <= 6 + 200.0 / Math.Max(1, listed - fixedRows - each) * 1.4);
+            }
+        var filtered = new List<int> { 1, 5, 9, 14, 20, 21 };
+        Is("filtered", Extent.Correct(filtered, [21, 30, 44, 50, 51, 52], true, 2) == 0 && Extent.Correct(filtered, [30, 44, 50, 51, 52, 60], true, 2) < 0 && Extent.Skipped([1, 2, 3], [5, 6, 7], true) && !Extent.Skipped([1, 2, 3], [4, 5, 6], true) && Extent.Skipped([5, 6, 7], [1, 2, 3], false));
 
         // Keys.
         static short Us(char ch) => ch switch { '?' => 0x1BF, '=' => 0xBB, '1' => 0x31, _ => -1 };
@@ -428,6 +473,132 @@ public static class ScreenInputChecks
         return (state.MoreBelow != true && state.MoreAbove != true, Edge(state));
     });
 
+    /// <summary>From the top to the end by "scroll down page", as in a long job: every number that was on some screen, how many screens, and how it ended.</summary>
+    private static async Task<(List<int> Missing, int Stops, bool Ended, string Note)> PageThrough(int all, bool text, Func<ScreenState, IEnumerable<int>> numbers, int most = 40)
+    {
+        var met = new HashSet<int>();
+        var facts = new List<string>();
+        var state = await Eyes.LookAsync(text, default);
+        var seams = 0;
+        for (var stops = 1; ; stops++)
+        {
+            var here = numbers(state).ToHashSet();
+            if (stops > 1 && !here.Overlaps(met)) seams++;
+            met.UnionWith(here);
+            var more = state.MoreBelow;
+            var done = await Hands.DoAsync(new Step.Scroll(1, Page: true), state, null, default);
+            facts.Add(done.Fact);
+            if (more != true || stops == most || !done.Ok)
+            {
+                var missing = Enumerable.Range(1, all).Where(n => !met.Contains(n)).ToList();
+                var ended = more == false && done.Fact.Contains("this is the end", StringComparison.Ordinal);
+                return (missing, stops, ended, $"{stops} screens, {all - missing.Count} of {all} seen{(missing.Count > 0 ? $", MISSING {string.Join(",", missing.Take(12))}" : "")}, {seams} without a row that was there before; {string.Join(" / ", facts.Distinct())}; {Edge(state)}");
+            }
+            state = await Eyes.SettleAsync(text, TimeSpan.FromSeconds(2), default);
+        }
+    }
+
+    private static IEnumerable<int> Numbers(IEnumerable<string> lines, string word) =>
+        lines.SelectMany(l => System.Text.RegularExpressions.Regex.Matches(l, word + @" (\d+)\b").Select(m => int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)));
+    private static IEnumerable<int> Named(ScreenState s, string word) => Numbers(s.Controls.Select(c => c.Label), word);
+    /// <summary>Only what is on screen: the text of a page also has the rest, behind a mark.</summary>
+    private static IEnumerable<int> Written(ScreenState s, string word) => Numbers([(s.Text ?? "").Split("[Further")[0]], word);
+
+    /// <summary>A long page, paragraph by paragraph. Its text would have all of it at once; here only what stands on screen counts.</summary>
+    public static Task<(bool Ok, string Note)> PagesOfALongPage(string outDir) => WithEdge(outDir, async (_, _) =>
+    {
+        var (missing, stops, ended, note) = await PageThrough(70, true, s => Written(s, "Paragraph"));
+        return (missing.Count == 0 && ended && stops < 15, note);
+    });
+
+    /// <summary>The list in a page that stands still: every row, and at the end it says so.</summary>
+    public static Task<(bool Ok, string Note)> PagesOfAListInAPage(string outDir) => WithEdge(outDir, async (_, _) =>
+    {
+        var (missing, stops, ended, note) = await PageThrough(80, false, s => Named(s, "Person"));
+        return (missing.Count == 0 && ended && stops < 15, note);
+    }, ListPage);
+
+    /// <summary>The same in a window so small that nine notches of the wheel would jump over rows. And back up again.</summary>
+    [Limit(180)]
+    public static Task<(bool Ok, string Note)> PagesInASmallWindow(string outDir) => WithEdge(outDir, async (_, _) =>
+    {
+        var (missing, stops, ended, note) = await PageThrough(80, false, s => Named(s, "Person"));
+        var met = new HashSet<int>();
+        var state = await Eyes.LookAsync(false, default);
+        for (var i = 0; i < 40; i++)
+        {
+            met.UnionWith(Named(state, "Person"));
+            if (state.MoreAbove != true) break;
+            await Hands.DoAsync(new Step.Scroll(-1, Page: true), state, null, default);
+            state = await Eyes.SettleAsync(false, TimeSpan.FromSeconds(2), default);
+        }
+        var first = await Hands.DoAsync(new Step.Scroll(-1, Page: true), state, null, default);
+        return (missing.Count == 0 && ended && stops > 5 && met.Count == 80 && first.Fact.Contains("this is the beginning", StringComparison.Ordinal), $"down: {note}; up: {met.Count} of 80, {first.Fact}");
+    }, ListPage, "Press me", "", "--window-size=700,420");
+
+    /// <summary>More buttons on one screen than the list has room for: those that did not fit come with the next page.</summary>
+    [Limit(180)]
+    public static Task<(bool Ok, string Note)> PagesOfACrowdedPage(string outDir) => WithEdge(outDir, async (_, _) =>
+    {
+        var first = await Eyes.LookAsync(false, default);
+        var (missing, _, _, note) = await PageThrough(1200, false, s => Named(s, "Box"));
+        // The last screen itself holds more than fits, and then Cue has to say how the rest can be had.
+        var last = missing.Count == 0 || missing[0] > 900 && missing[^1] == 1200 && note.Contains("read shows the rest", StringComparison.Ordinal);
+        return (first.Partial && last, $"the first list {(first.Partial ? "ended early" : "HAD ROOM FOR ALL")}; {note}");
+    }, CrowdedPage);
+
+    /// <summary>Six hundred lines in Notepad.</summary>
+    [Limit(180)]
+    public static Task<(bool Ok, string Note)> PagesOfALongText(string outDir) => WithNotepad(outDir, string.Join("\r\n", Enumerable.Range(1, 600).Select(i => $"Line {i} of a text that is much longer than the window.")), async (_, _) =>
+    {
+        var (missing, _, ended, note) = await PageThrough(600, true, s => Written(s, "Line"));
+        return (missing.Count == 0 && ended, note);
+    });
+
+    /// <summary>
+    /// A real sheet, where Excel is installed: sixty people in seven columns with a frozen heading. Every row is on some list, the end is
+    /// noticed, and neither the cells nor the chosen cell changed. Excel is started for this alone and nothing is saved.
+    /// </summary>
+    [Limit(180)]
+    public static async Task<(bool Ok, string Note)> PagesOfASheet(string outDir)
+    {
+        if (Type.GetTypeFromProgID("Excel.Application") is not { } type) return (true, "Excel is not installed here: NOT CHECKED");
+        Sink(outDir);
+        dynamic excel = Activator.CreateInstance(type)!;
+        try
+        {
+            excel.DisplayAlerts = false;
+            dynamic book = excel.Workbooks.Add();
+            dynamic sheet = book.ActiveSheet;
+            for (var r = 1; r <= 61; r++) sheet.Range[$"A{r}:G{r}"].Value2 = Enumerable.Range(0, 7).Select(c => (object)(r == 1 ? $"Column {c}" : c == 0 ? $"Person {r - 1}" : $"x{r}{c}")).ToArray();
+            excel.Visible = true;
+            var hwnd = (nint)(int)excel.Hwnd;
+            var notes = new List<string>();
+            var ok = true;
+            foreach (var frozen in new[] { false, true })
+            {
+                excel.ActiveWindow.ScrollRow = 1;
+                excel.ActiveWindow.SplitRow = frozen ? 1 : 0;
+                excel.ActiveWindow.FreezePanes = frozen;
+                if (!await Front(hwnd)) return (false, "Excel did not come to the front");
+                await Eyes.SettleAsync(false, TimeSpan.FromSeconds(3), default);
+                // Its rows are called "A2", and what they hold is their value.
+                var (missing, _, ended, note) = await PageThrough(60, false, s => Numbers(s.Controls.Where(c => c.Role == "row").Select(c => c.Value ?? ""), "Person"));
+                ok &= missing.Count == 0 && ended;
+                notes.Add($"{(frozen ? "frozen heading" : "plain")}: {note}");
+            }
+            string cell = excel.ActiveCell.Address, held = Convert.ToString(sheet.Range["A61"].Value2);
+            double filled = excel.WorksheetFunction.CountA(sheet.Cells);
+            return (ok && cell == "$A$1" && held == "Person 60" && filled == 427, $"{string.Join("; ", notes)}; chosen {cell}, {filled} cells hold something");
+        }
+        catch (Exception e) when (e is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException or InvalidCastException) { return (false, $"{e.GetType().Name}: {e.Message}"); }
+        finally
+        {
+            try { foreach (dynamic open in excel.Workbooks) open.Close(false); excel.Quit(); } catch (Exception e) when (e is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
+            Marshal.FinalReleaseComObject((object)excel);
+        }
+    }
+
     /// <summary>What it costs on a page as big as a mailbox: the questions alone, twenty times. A read gets no longer than that by them.</summary>
     public static Task<(bool Ok, string Note)> GoesOnIsCheap(string outDir) => WithEdge(outDir, async (hwnd, _) =>
     {
@@ -456,6 +627,12 @@ public static class ScreenInputChecks
     private const string ShortPage = """
         <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cue test page</title><style>body{font:18px "Segoe UI",sans-serif;margin:16px} #box{width:220px;height:90px;overflow:auto;border:1px solid #888}</style></head>
         <body><h1>Short</h1><p><button>Press me</button></p><div id="box" tabindex="0">one<br>two<br>three<br>four<br>five<br>six<br>seven<br>eight<br>nine<br>ten</div><p>That is all.</p></body></html>
+        """;
+
+    private const string CrowdedPage = """
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cue test page</title><style>body{margin:8px;font:11px "Segoe UI",sans-serif} #all{display:grid;grid-template-columns:repeat(12,1fr);gap:2px} #all button{font-size:10px;height:18px;padding:0}</style></head>
+        <body><p><button>Press me</button></p><div id="all"></div>
+        <script>for(let i=1;i<=1200;i++){const b=document.createElement('button');b.textContent='Box '+i;document.getElementById('all').append(b)}</script></body></html>
         """;
 
     private const string ListPage = """

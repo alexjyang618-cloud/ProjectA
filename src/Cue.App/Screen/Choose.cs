@@ -14,7 +14,8 @@ internal static partial class Choose
 {
     public const int Most = 220, LabelMax = 100, ValueMax = 80;
 
-    public sealed record Picked(IReadOnlyList<Control> Controls, IReadOnlyList<Node> Nodes, bool Cut);
+    /// <param name="From">From this height on, controls were left out because there were too many. The lowest rows of a list go first.</param>
+    public sealed record Picked(IReadOnlyList<Control> Controls, IReadOnlyList<Node> Nodes, bool Cut, double? From = null);
 
     private sealed class Candidate(Node node, string role, string label, IReadOnlyList<Node>? parts = null)
     {
@@ -244,7 +245,9 @@ internal static partial class Choose
         var controls = new List<Control>(ordered.Count);
         foreach (var c in ordered)
             controls.Add(new Control(controls.Count + 1, c.Role, c.Label, c.Node.Box, State(c.Node, c.Role), c.Parts is null ? ValueOf(c.Node, c.Role) : When(c.Parts), c.Focused));
-        return new Picked(controls, ordered.Select(c => c.Node).ToList(), cut);
+        // What has no name or is tiny is left out anywhere, and is no loss.
+        var lost = cut ? all.Except(kept).Where(c => !c.Front && c.Label.Length > 0 && Math.Min(c.Node.Box.W, c.Node.Box.H) >= 8 * scale).Select(c => c.Node.Box.Y).ToList() : [];
+        return new Picked(controls, ordered.Select(c => c.Node).ToList(), cut, lost.Count > 0 ? lost.Min() : null);
     }
 
     /// <summary>

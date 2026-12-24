@@ -251,7 +251,10 @@ public static partial class StepParser
 
     private static Step? Scroll(string rest)
     {
-        var words = Word(rest).Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => w is not ("to" or "the" or "of" or "page")).ToArray();
+        var words = Word(rest).Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => w is not ("to" or "the" or "of")).ToArray();
+        // "scroll down page", also "scroll down one page" and "scroll page down". Several at once would pass over what is on them.
+        if (words.Any(w => w is "page" or "pages") && words.Except(["page", "pages", "a", "one", "next", "previous"]).Where(w => Int(w) is null).ToArray() is [("down" or "up") and var to]) return new Step.Scroll(to == "down" ? 1 : -1, Page: true);
+        words = [.. words.Where(w => w != "page")];
         switch (words)
         {
             case ["top"] or ["up", "top" or "end"]: return new Step.Scroll(-1, true);
