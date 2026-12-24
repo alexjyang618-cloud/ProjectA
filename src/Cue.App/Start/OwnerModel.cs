@@ -139,7 +139,7 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
     // ---- microphone ----
 
     public Task<IReadOnlyList<Choice>> MicrophonesAsync() => Task.Run<IReadOnlyList<Choice>>(() => [.. Ears.Microphones().Select(m => new Choice(m.Id, m.Name))]);
-    public Task<string?> StartMeterAsync(string? microphone) => meter.StartAsync(microphone);
+    public Task<string?> StartMeterAsync(string? microphone) => meter.StartAsync(microphone, home.Now.MicMode);
     public void StopMeter() => meter.Stop();
     public string? Microphone { get => home.Now.Microphone; set => home.Change(s => s with { Microphone = value }); }
     public void OpenMicrophonePrivacy() => Open("ms-settings:privacy-microphone", "");

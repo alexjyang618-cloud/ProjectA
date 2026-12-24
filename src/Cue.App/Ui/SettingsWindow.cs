@@ -187,12 +187,16 @@ public sealed class SettingsWindow : Window
             meter.Start();
         });
         meter = new(model, () => Now.Microphone, Calm, mic) { Margin = new(-Orb.Collar, 8, 0, -4) };
+        var micMode = Parts.Pick("Sound of the microphone", new("default", "As for every app"), Now.MicMode,
+            () => Task.FromResult<IReadOnlyList<Choice>>([new("speech", "Windows setting for speech"), new("raw", "Without effects")]),
+            c => { Change(s => s with { MicMode = c.Id }); meter.Start(); });
         Fill();
         refresh = () => { if (recorder is null) Problem(); };
         return Page("Talking", "Hold a talk key while you speak. Or tap it, speak, and stop.",
             Parts.Tall("Talk keys", Parts.Note("Each of these works. A key you add here stops doing its usual job."), keys, hint, test),
             Parts.Row("Key for typing instead", Parts.Note("Opens a box for a request in writing."), type),
             Parts.Tall("Microphone", null, meter),
+            Parts.Tall("Sound of the microphone", Parts.Note("If Cue often mishears you, try another one. Which is best differs per laptop."), micMode),
             Parts.Tall("After a tap, send when it is quiet for", Parts.Note("Longer if Cue cuts you off, shorter if it waits too long."),
                 Parts.Slider("Quiet before sending", 0.4, 3, 0.1, Now.SilenceMs / 1000.0, v => v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " seconds", v => Change(s => s with { SilenceMs = (int)Math.Round(v * 1000) }))));
     }

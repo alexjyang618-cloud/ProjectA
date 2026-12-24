@@ -40,7 +40,7 @@ public sealed class Ears : IEars, IDisposable
     private volatile Parakeet? recognizer;
     private volatile SileroGate? voices;
     private Task loading = Task.CompletedTask;
-    private string? modelProblem = Loading, takeProblem, chosenMic;
+    private string? modelProblem = Loading, takeProblem, chosenMic, micMode;
     private Take? current;
     private volatile bool disposed;
     private long usedAt;
@@ -60,8 +60,8 @@ public sealed class Ears : IEars, IDisposable
     {
         (this.settings, this.models, this.others) = (settings, models, others);
         Win32.FullSpeed();
-        chosenMic = settings().Microphone;
-        this.mic = mic ?? new Mic(() => chosenMic);
+        (chosenMic, micMode) = (settings().Microphone, settings().MicMode);
+        this.mic = mic ?? new Mic(() => chosenMic, () => micMode);
         this.mic.Changed += Tell;
         models.Changed += OnModels;
         SystemEvents.PowerModeChanged += OnPower;
@@ -96,9 +96,9 @@ public sealed class Ears : IEars, IDisposable
     /// <summary>The settings changed: uses the chosen microphone from the next request on.</summary>
     public void Reload()
     {
-        var now = settings().Microphone;
-        if (now == chosenMic) return;
-        chosenMic = now;
+        var (now, mode) = (settings().Microphone, settings().MicMode);
+        if (now == chosenMic && mode == micMode) return;
+        (chosenMic, micMode) = (now, mode);
         ownerLevel = 0;
         mic.Refresh();
     }
