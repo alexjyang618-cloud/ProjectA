@@ -137,7 +137,7 @@ procedure CurUninstallStepChanged(Step: TUninstallStep);
 begin
   if (Step <> usPostUninstall) or UninstallSilent then Exit;
   { What the owner made is theirs. It goes only when they say so, and the button that keeps it is the one Enter presses. }
-  if MsgBox('Cue is removed.' + #13#10#13#10 + 'Do you also want to delete your scenes, your settings, what Cue remembers and the speech model? This cannot be undone.',
+  if MsgBox('Cue is removed.' + #13#10#13#10 + 'Do you also want to delete your scenes, your settings, what Cue remembers, the requests it kept with their sound, and the speech model? This cannot be undone.',
     mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
   begin
     DelTree(ExpandConstant('{userappdata}\Cue'), True, True, True);

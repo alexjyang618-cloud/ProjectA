@@ -1828,6 +1828,9 @@ public static class UiChecks
         public void Press(bool down) => TalkKey?.Invoke(down);
         public string? KeyProblem => null;
         public bool KeysPaused { get; set; }
+        public int KeptTakes { get; private set; } = 7;
+        public void OpenTakes() { }
+        public Task<string?> DeleteTakesAsync() { KeptTakes = 0; return Task.FromResult<string?>(null); }
         public Task<IReadOnlyList<Choice>> VoicesAsync() => Task.FromResult<IReadOnlyList<Choice>>([new("ava", "Ava (natural)"), new("david", "David")]);
         public void Preview(string voice, double speed, string text) { }
         public Task<IReadOnlyList<DayUse>> UsageAsync() => Task.FromResult<IReadOnlyList<DayUse>>(Empty ? [] :

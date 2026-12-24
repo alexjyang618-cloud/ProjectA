@@ -21,6 +21,8 @@ internal interface IMic : IDisposable
     void Start(Action<ReadOnlySpan<float>> hear, Action<string> failed);
     void Stop();
     void Refresh();
+    /// <summary>For kept takes: which one it is, and how its last opening went.</summary>
+    MicFacts Facts => new();
 }
 
 /// <summary>
@@ -60,10 +62,13 @@ internal sealed class Mic : IMic
     private readonly List<float> ready = new(4800);
     private bool bluetooth, slow, looked;
     private volatile string? openId;
+    private string? namedId;
     private volatile bool changed;
 
     /// <summary>Why recording does not work now, as a sentence for the owner, or null.</summary>
     public string? Problem { get; private set; }
+    public MicFacts Facts { get => facts; private set => facts = value; }
+    private volatile MicFacts facts = new();
     /// <summary><see cref="Problem"/> changed. On the microphone thread.</summary>
     public event Action? Changed;
 
@@ -159,6 +164,7 @@ internal sealed class Mic : IMic
         var clock = Stopwatch.StartNew();
         var tries = 0;
         var any = false;
+        Facts = Facts with { OpenMs = null, FirstSoundMs = null };
         var silentSince = Environment.TickCount64;
         while (!disposed && ReferenceEquals(Wanted, take))
         {
@@ -179,7 +185,7 @@ internal sealed class Mic : IMic
                 while (!disposed && !changed && ReferenceEquals(Wanted, take))
                 {
                     sound.WaitOne(100);
-                    if (Read(take)) { if (!any) Log.Info("mic", $"open after {opened} ms, first sound after {clock.ElapsedMilliseconds} ms"); any = true; silentSince = Environment.TickCount64; tries = 0; }
+                    if (Read(take)) { if (!any) Began(opened, clock.ElapsedMilliseconds); any = true; silentSince = Environment.TickCount64; tries = 0; }
                     // Some drivers stop sending without an error, for example after sleep. A headset takes a while to wake up.
                     else if (Environment.TickCount64 - silentSince > (bluetooth ? 3000 : 700)) throw new TimeoutException();
                 }
@@ -194,6 +200,12 @@ internal sealed class Mic : IMic
             if (changed) continue;
             Rest();
         }
+    }
+
+    private void Began(long opened, long first)
+    {
+        Facts = Facts with { OpenMs = (int)opened, FirstSoundMs = (int)first };
+        Log.Info("mic", $"open after {opened} ms, first sound after {first} ms");
     }
 
     private void Rest()
@@ -263,6 +275,8 @@ internal sealed class Mic : IMic
             if (device is null) return "No microphone was found. Plug one in, or turn it on in Windows Settings, System, Sound.";
             openId = device.ID;
             bluetooth = IsBluetooth(device);
+            // The name is only looked up for another device: this is in the way of the first word.
+            if (openId != namedId) { Facts = new(NameOf(device), bluetooth); namedId = openId; }
             c = device.CreateAudioClient();
             var format = c.MixFormat;
             const AudioClientStreamFlags events = AudioClientStreamFlags.EventCallback;
@@ -361,6 +375,12 @@ internal sealed class Mic : IMic
     }
 
     private static readonly PropertyKey Enumerator = new(new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), 24);
+
+    private static string NameOf(MMDevice device)
+    {
+        try { return device.FriendlyName; }
+        catch (Exception e) { Log.Error("mic", e); return ""; }
+    }
 
     /// <summary>Bluetooth devices sit on a bus whose name starts with BTH.</summary>
     internal static bool IsBluetooth(MMDevice device) => Bus(device).StartsWith("BTH", StringComparison.OrdinalIgnoreCase);
