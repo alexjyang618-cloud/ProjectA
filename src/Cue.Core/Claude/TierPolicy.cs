@@ -54,7 +54,7 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
 
         var judgement = Judgement().IsMatch(text) || Trouble().IsMatch(text);
         var writing = LongWriting().IsMatch(text) || words > 24 && Letter().IsMatch(text);
-        var steps = Actions().Count(text) >= 4 || words >= 60 || ManyItems().IsMatch(text) || ListJob().IsMatch(text);
+        var steps = Actions().Count(text) >= 4 || words >= 60 || ManyItems().IsMatch(text) || ListJob(text);
         var scene = NewScene().IsMatch(text);
         var vague = (screen.Controls.Count >= BigScreen || screen.Partial) && (Vague().IsMatch(text) || Picky().IsMatch(text));
         return judgement || writing || steps || scene || vague ? Tier.Smart : Tier.Quick;
@@ -90,10 +90,23 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
 
     /// <summary>
     /// A list that goes into a form, entry by entry. Measured on eight people with a form of boxes: the quick model saved a wrong box in
-    /// one run of three, the stronger one in none of six. "Add milk to my list" is one thing and stays quick.
+    /// one run of three, the stronger one in none of six. It takes a word for putting things in, and then either several of them
+    /// together with a place for them, or a list they come from and somewhere they go. "Add milk to my list", "put all my windows on the
+    /// left" and "put on some music for everyone" are none of that and stay quick.
     /// </summary>
-    [GeneratedRegex(@"\b(enter|put|add|fill|copy|type|input|transfer|import|log|record|register|key)\b.*\b((all|every|everyone|everybody|each)\b(?! (day|time|week|month|morning|night))|(from|off) (this|that|the|my|our) [\w ]{0,20}?(list|sheet|spreadsheet|table|roster)\b|(people|names|rows|entries|items|contacts|records|ones) (on|in|from) (this|that|the|my|our) )")]
-    private static partial Regex ListJob();
+    private static bool ListJob(string text) => Entering().IsMatch(text) && (Several().IsMatch(text) && Place().IsMatch(text) || FromAList().IsMatch(text));
+
+    [GeneratedRegex(@"\b(enter|put|add|fill|copy|type|input|transfer|import|log|record|register|key|create|make|sign)\b")]
+    private static partial Regex Entering();
+
+    [GeneratedRegex(@"\b((each|every|everyone|everybody)\b(?! (day|time|week|month|morning|night))|all (of )?(the|these|those|my|our) \w+)")]
+    private static partial Regex Several();
+
+    [GeneratedRegex(@"\b(forms?|sheet|spreadsheet|table|roster|list|crm|database|tracker|system|site|page|portal|workbook|calendar|contacts)\b")]
+    private static partial Regex Place();
+
+    [GeneratedRegex(@"\b(from|off|on|in) (this|that|the|my|our) [\w ]{0,20}?(list|sheet|spreadsheet|table|roster)\b.*\b(to|into|onto) ")]
+    private static partial Regex FromAList();
 
     [GeneratedRegex(@"\b(set ?up|build|make|create|prepare|stage|get)\b.*\b(scene|work ?space|desk|desktop) (for|to|with|so|where)\b|\bnew scene\b")]
     private static partial Regex NewScene();
