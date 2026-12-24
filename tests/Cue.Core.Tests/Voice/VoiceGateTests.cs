@@ -76,4 +76,49 @@ public class VoiceGateTests
         Heard(stranger, 0.0005, 20);
         Assert.True(Heard(stranger, 0.015, 30) >= 28);
     }
+
+    /// <summary>A take of an owner whose last one was 0.3 loud. Gives how many of the last 30 frames count.</summary>
+    private static int After(bool tapped, params (double Amp, int Frames)[] sounds)
+    {
+        var before = new DoubleGate(new Always(true));
+        Heard(before, 0.0005, 20);
+        Heard(before, 0.3, 30);
+        var model = new Loud();
+        var g = new DoubleGate(model, before.Owner);
+        g.Reset();
+        if (tapped) ((IVoiceGate)g).Tapped();
+        foreach (var (amp, frames) in sounds[..^1]) Heard(g, amp, frames);
+        return Heard(g, sounds[^1].Amp, sounds[^1].Frames);
+    }
+
+    /// <summary>A voice model that knows noise of a certain loudness for a voice.</summary>
+    private sealed class Loud : IVoiceGate
+    {
+        public bool Hear(ReadOnlySpan<float> frame) => Sound.Peak(frame) > 0.01f;
+        public void Reset() { }
+    }
+
+    [Fact]
+    public void After_a_tap_the_owner_may_speak_much_softer_than_last_time() => Assert.True(After(true, (0.0005, 16), (0.055, 30)) >= 28);
+
+    [Fact]
+    public void And_then_the_soft_ends_of_the_words_count_too() => Assert.True(After(true, (0.0005, 16), (0.055, 20), (0.012, 30)) >= 28);
+
+    [Fact]
+    public void A_voice_that_was_there_before_the_tap_is_not_the_owner() => Assert.Equal(0, After(true, (0.0005, 1), (0.055, 60)));
+
+    [Fact]
+    public void But_the_owner_is_heard_above_it() => Assert.True(After(true, (0.0005, 1), (0.055, 30), (0.2, 30)) >= 27);
+
+    [Fact]
+    public void With_the_key_held_a_soft_voice_from_the_first_moment_is_the_owner() => Assert.True(After(false, (0.0005, 1), (0.055, 40)) >= 27);
+
+    [Fact]
+    public void How_strict_it_is_can_be_chosen()
+    {
+        var g = new DoubleGate(new Always(true), 0, 0.5f);
+        Heard(g, 0.0005, 20);
+        Heard(g, 0.3, 30);
+        Assert.Equal(0, Heard(g, 0.1, 30));
+    }
 }

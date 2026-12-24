@@ -223,6 +223,71 @@ public class ListenerTests
         Assert.Equal("W w w", await l.FinishAsync().WaitAsync(Speed.Enough));    // no more sound comes
     }
 
+    /// <summary>The words of a take when each clip is a word of its own, so that another clip gives another answer.</summary>
+    private static async Task<string> ClipsOf(int delayMs, bool handsFree, Func<int, float[]> more, params float[][] sounds)
+    {
+        string Decode(float[] x)
+        {
+            Thread.Sleep(delayMs);
+            var hash = new HashCode();
+            hash.AddBytes(System.Runtime.InteropServices.MemoryMarshal.AsBytes<float>(x));
+            return $"clip{x.Length}x{(uint)hash.ToHashCode()}";
+        }
+        using var l = new Listener(Decode, new EnergyGate(), 900, handsFree);
+        Play(l, sounds);
+        var done = l.FinishAsync();
+        for (var i = 0; i < 40 && !done.IsCompleted; i++) { l.Hear(more(i)); await Task.Delay(1); }
+        return await done.WaitAsync(Speed.Enough);
+    }
+
+    [Theory]
+    [InlineData(1)]         // the key comes up right after a word
+    [InlineData(2)]         // in the middle of a pause
+    [InlineData(3)]         // before the last word is over
+    [InlineData(4)]         // a long take that is cut
+    [InlineData(5)]         // after a tap
+    public async Task One_recording_gives_the_same_clip_however_slow_the_decoding_is(int take)
+    {
+        var room = Quiet(0.02);
+        var word = Words(1);
+        float[][] sounds = take switch
+        {
+            2 => [Quiet(0.3), Words(4), Quiet(0.1)],
+            3 => [Quiet(0.3), Words(3), word[..1600]],
+            4 => [Quiet(0.3), .. Enumerable.Range(0, 5).SelectMany(_ => new[] { Words(12), Quiet(0.4) }), Words(2)],
+            5 => [Quiet(0.5), Words(3), Quiet(1)],
+            _ => [Quiet(0.3), Words(4)],
+        };
+        float[] More(int i) => take == 3 && 1600 + i * 320 + 320 <= word.Length ? word[(1600 + i * 320)..(1920 + i * 320)] : room;
+        var fast = await ClipsOf(0, take == 5, More, sounds);
+        Assert.StartsWith("Clip", fast);
+        foreach (var delay in new[] { 5, 40, 150 }) Assert.Equal(fast, await ClipsOf(delay, take == 5, More, sounds));
+        if (take == 4) Assert.True(fast.Split(' ').Length > 1, "was not cut");
+    }
+
+    [Fact]
+    public async Task Every_clip_has_silence_before_the_first_sound_and_behind_the_last()
+    {
+        float[] last = [];
+        using var l = new Listener(x => { last = x; return "words"; }, new EnergyGate());
+        Play(l, Words(5));          // the owner was faster than the microphone
+        await End(l);
+        var first = Array.FindIndex(last, v => Math.Abs(v) > 0.05f);
+        var end = Array.FindLastIndex(last, v => Math.Abs(v) > 0.05f);
+        Assert.InRange(first * 1000 / Rate, 500, 510);
+        Assert.InRange((last.Length - end) * 1000 / Rate, 400, 700);
+    }
+
+    [Fact]
+    public async Task Who_holds_the_key_and_thinks_first_loses_nothing()
+    {
+        var p = new Pretend();
+        using var l = new Listener(p.Decode, new EnergyGate());
+        Play(l, Quiet(13), Words(20));      // six seconds without a pause to cut at
+        Assert.Equal(20, (await End(l)).Split(' ').Length);
+        Assert.True(p.Clips.Max() < 9, $"longest clip {p.Clips.Max()} s");
+    }
+
     [Fact]
     public void Levels_come_about_thirty_times_a_second()
     {
