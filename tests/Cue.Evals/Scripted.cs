@@ -38,6 +38,46 @@ internal sealed class ScriptedBrain(ScriptedPrompt prompt, Func<string, Turn[]> 
     private Turn[] Solution(string request) => solution(request);
 }
 
+/// <summary>
+/// Plays a solution on the pretend PC without the runner. A long job can need more turns or steps than the runner allows, and that is
+/// for the runner to answer for: the scenario itself is fair when this gets it done.
+/// </summary>
+internal static class Straight
+{
+    public static async Task<string?> Play(Scenario s, CancellationToken ct = default)
+    {
+        var world = new World();
+        s.Setup(world);
+        IEyes eyes = world.Pc; IHands hands = world.Pc; IShell shell = world.Pc;
+        for (var r = 0; r < s.Requests.Length; r++)
+        {
+            var text = false;
+            foreach (var turn in s.Solution[r])
+            {
+                var seen = await eyes.LookAsync(text, ct);
+                text = false;
+                foreach (var step in turn(new TurnInput { Request = s.Requests[r], Screen = seen }))
+                {
+                    if (step is Step.Done) break;
+                    if (step is Step.Look or Step.Read) { text = step is Step.Read; break; }
+                    var now = await eyes.LookAsync(false, ct);
+                    var done = step switch
+                    {
+                        Step.Click c => await hands.DoAsync(c with { N = Again(c.N, seen, now) }, now, null, ct),
+                        Step.Type { N: { } n } t => await hands.DoAsync(t with { N = Again(n, seen, now) }, now, null, ct),
+                        Step.Type or Step.Write or Step.Key or Step.Scroll => await hands.DoAsync(step, now, null, ct),
+                        _ => await shell.DoAsync(step, seen, ct),
+                    };
+                    if (!done.Ok) return $"{step}: {done.Fact}";
+                }
+            }
+        }
+        return s.Check(world);
+    }
+
+    private static int Again(int n, ScreenState seen, ScreenState now) => seen.Find(n) is { } was ? now.Controls.FirstOrDefault(c => c.Role == was.Role && c.Label == was.Label)?.N ?? 0 : 0;
+}
+
 /// <summary>One turn of a solution: the steps, given what Claude would see.</summary>
 internal delegate IEnumerable<Step> Turn(TurnInput input);
 

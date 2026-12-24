@@ -16,6 +16,8 @@ internal sealed record Scenario(string Name, string Kind, string[] Requests, Act
     public bool Idle { get; init; }
     /// <summary>The router should do it without Claude.</summary>
     public bool Instant { get; init; }
+    /// <summary>How long one request may take before the harness gives up on it. Longer than the runner's own limit, which is what gets measured.</summary>
+    public int Minutes { get; init; } = 7;
 }
 
 internal static class Seen

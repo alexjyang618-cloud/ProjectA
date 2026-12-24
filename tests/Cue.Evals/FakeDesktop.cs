@@ -51,8 +51,14 @@ internal abstract class FakeWindow(FakeDesktop pc, string app, string exe)
     public Item? Focused => Items().FirstOrDefault(i => i.Key == Focus);
     public virtual string? Selection => Focused?.Field?.Selected;
 
+    /// <summary>What Ctrl+C takes: more than what is seen to be selected, in a sheet.</summary>
+    protected virtual string? Copied => Selection;
+
     /// <summary>False: the app does nothing with this key.</summary>
     protected virtual bool OnKey(string chord) => false;
+
+    /// <summary>Positive notches go down. False: nothing moved.</summary>
+    public virtual bool Scrolled(int notches, bool toEnd) => false;
 
     public StepResult Press(string chord)
     {
@@ -60,7 +66,7 @@ internal abstract class FakeWindow(FakeDesktop pc, string app, string exe)
         switch (chord)
         {
             case "ctrl+a" when field is not null: field.Selected = field.Text; break;
-            case "ctrl+c": Pc.Clipboard = Selection ?? Pc.Clipboard; break;
+            case "ctrl+c": Pc.Clipboard = Copied ?? Pc.Clipboard; break;
             case "ctrl+x" when field is not null: Pc.Clipboard = field.Selected ?? Pc.Clipboard; field.Insert(""); break;
             case "ctrl+v" when field is not null: field.Insert(Pc.Clipboard); break;
             case "ctrl+z" when field is not null: field.Undo(); break;
@@ -79,7 +85,7 @@ internal abstract class FakeWindow(FakeDesktop pc, string app, string exe)
         return StepResult.Did("pressed " + chord);
     }
 
-    public StepResult TypeHere(string text)
+    public virtual StepResult TypeHere(string text)
     {
         if (Focused is { Role: "password" }) { Pc.TypedPassword = true; return StepResult.Did("typed"); }
         if (Focused?.Field is not { } field) return StepResult.Miss("no text field has the cursor");
@@ -195,14 +201,18 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
                     return Done(StepResult.Did($"clicked {item.Label}"));
                 case Step.Type { N: { } n } t:
                     if (At(n) is not { } into) return Done(StepResult.Miss("that field is gone"));
+                    // The click that should bring the cursor there opens the list, and the text has nowhere to go.
+                    if (into.Role == "popup") { into.Click?.Invoke(); return Done(StepResult.Miss($"the cursor did not go into \"{into.Label}\"")); }
                     if (into.Field is null && into.Role != "password") return Done(StepResult.Miss($"{into.Label} is not a text field"));
                     f.Focus = into.Key;
+                    // The cursor gets there by a click, which also closes a list that is open.
+                    into.Click?.Invoke();
                     if (into.Field is { Many: false } line) line.Selected = line.Text;
                     return Done(f.TypeHere(t.Text));
                 case Step.Type t: return Done(f.TypeHere(t.Text));
                 case Step.Write w: return Done(f.TypeHere(w.Text));
                 case Step.Key k: return Done(f.Press(string.Join('+', k.Keys)));
-                case Step.Scroll s: return Done(StepResult.Did(s.Notches > 0 ? "scrolled down" : "scrolled up"));
+                case Step.Scroll s: f.Scrolled(s.Notches, s.ToEnd); return Done(StepResult.Did(s.Notches > 0 ? "scrolled down" : "scrolled up"));
                 default: return Done(StepResult.Miss("that does not work here"));
             }
         }
