@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using Cue.Core.Language;
 
 namespace Cue.Core.Session;
 
@@ -212,7 +213,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 if (Spent() is { } spent) return spent;
                 await RenewAsync().ConfigureAwait(false);
                 turns++;
-                missed = stale = moved = waited = finished = looked = spoke = opened = roundNow = scrolled = false; turnSteps.Clear();
+                missed = stale = moved = waited = finished = looked = spoke = opened = roundNow = scrolled = showed = false; turnSteps.Clear();
                 wantText = wantLook = wantWhole = wantPicture = false; wantWait = 0;
                 Flow flow;
                 try
@@ -332,7 +333,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             {
                 // "Fill in the title and the date, then save." or "It is renamed now.": prose in the middle of doing something is
                 // a remark and not an answer, unless it says that something cannot be done.
-                if (turnSteps.Count == 0 && step is Step.Say { Text: var said } && acted && feed.Prose(said) && !Refusal().IsMatch(said)) continue;
+                if (turnSteps.Count == 0 && step is Step.Say { Text: var said } && acted && !run.Walk && feed.Prose(said) && !Refusal().IsMatch(said)) continue;
                 any = true;
                 if (run.Line is SlowLine or TryingLine) (run.Line, run.Doing) = ("", Core.Doing.Nothing);
                 if (firstStep < 0) firstStep = clock.Elapsed.TotalMilliseconds;
@@ -350,6 +351,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 if (planned.Text is not null) run.Hint("nothing has changed, and you have seen all there is: go on without looking");
                 return Flow.Again;
             }
+            // What the owner has done since brings the next thing to show.
+            if (any && showed) return Flow.Again;
             if (any) return Flow.End;
             // Words but no step, or nothing at all. The conversation knows the rules; it only needs to be told.
             return Miss(feed.Dropped > 0
@@ -525,9 +528,14 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             await run.Gate.WhenOpen(Token).ConfigureAwait(false);
             Halt();
             if (++steps - progressStep > Limits.Steps) { end = RunEnd.Fail(Stopped("That took too many steps, so I stopped.")); return Flow.End; }
-            if (step is not Step.Say) spoke = false;
+            if (step is not (Step.Say or Step.Show)) spoke = false;
+            if (step is not (Step.Done or Step.Show)) showed = false;
             switch (step)
             {
+                case Step.Show s: return await ShowAsync(s).ConfigureAwait(false);
+                case Step.Click or Step.Type or Step.Pick or Step.Check or Step.Point or Step.Drag or Step.Write or Step.Key when !instantly && ShowMe.Theirs(run.Request):
+                    return Instead(step) is { } ring ? await ShowAsync(ring).ConfigureAwait(false) : NotTheirs();
+                case Step.Done when run.Walk && WalkOver() is { } over: return over;
                 case Step.Done: finished = true; return Flow.End;
                 // Nothing has changed since the last list, so another look would show the same. What Claude does not know yet is the text;
                 // and when it knows what to do anyway ("look" and then a command), the look is not worth a turn.
@@ -676,6 +684,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             var target = aimed switch { Step.Click c => on.Find(c.N), Step.Type { N: { } n } => on.Find(n), Step.Pick p => on.Find(p.N), Step.Check k => on.Find(k.N), _ => null };
             var before = now;
             run.Under = Words.Doing(aimed, on);
+            run.Walk = false;
             var result = await DoAsync(aimed, on).ConfigureAwait(false);
             host.Acting(run, false, owns);
             var effect = Effects.Of(aimed, target);
@@ -780,19 +789,23 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                     if (box is null) return new(null, planned, wrong!);
                     return await AgainAsync(box).ConfigureAwait(false) is { } tick ? new(k with { N = tick.N }, now) : Gone(k.On ? "check" : "uncheck");
 
+                case Step.Show { N: { } at } show:
+                    if (planned.Find(at) is not { } wanted) return new(null, planned, $"control {at} is not on the list");
+                    return await AgainAsync(wanted).ConfigureAwait(false) is { } ringed ? new(show with { N = ringed.N }, now) : Gone("show");
+
                 case Step.Drag d:
                     if (planned.Find(d.From) is not { } from || planned.Find(d.To) is not { } to) return new(null, planned, "one of these controls is not on the list");
                     return await AgainAsync(from).ConfigureAwait(false) is { } a && await AgainAsync(to).ConfigureAwait(false) is { } b ? new(new Step.Drag(a.N, b.N), now) : Gone("drag");
 
-                case Step.Point:
+                case Step.Point or Step.Show:
                     if (picture is null || pictureOld || pointed)
                     {
                         var none = picture is null;
                         wantPicture = true;
-                        return new(null, now, (none ? "there was no picture to point into" : "the picture was from before the last step") + ", so nothing was clicked. A new picture comes with this turn", true);
+                        return new(null, now, (none ? "there was no picture to point into" : "the picture was from before the last step") + ", so nothing was " + (step is Step.Show ? "shown" : "clicked") + ". A new picture comes with this turn", true);
                     }
                     if (changed) await SettleAsync(false).ConfigureAwait(false);
-                    return Aim.SamePage(planned, now) ? new(step, now) : Gone("point");
+                    return Aim.SamePage(planned, now) ? new(step, now) : Gone(step is Step.Show ? "show" : "point");
 
                 // Several lines for a field of one line, right beside an empty text area: "type 4 "Subject"", then write. The area was meant.
                 case Step.Write { Text: var text } when text.Contains('\n') && lastField is { Role: "field" or "search" } && planned.Controls.Where(c => c.Role == "textarea").Take(2).ToList() is [{ } area]:

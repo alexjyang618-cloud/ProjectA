@@ -12,7 +12,7 @@ public static partial class StepParser
 {
     private static readonly HashSet<string> Verbs = new(StringComparer.Ordinal)
     {
-        "click", "double", "right", "type", "pick", "check", "uncheck", "key", "scroll", "drag", "point", "look", "read", "see", "wait", "open", "focus", "close", "snap",
+        "click", "double", "right", "type", "pick", "check", "uncheck", "key", "scroll", "drag", "point", "show", "look", "read", "see", "wait", "open", "focus", "close", "snap",
         "minimize", "maximize", "web", "go", "volume", "media", "brightness", "system", "find", "search", "calc", "run", "timer", "remind", "cancel", "copy", "clipboard",
         "weather", "scene", "stage", "put", "curtain", "say", "card", "write", "ask", "note", "remember", "forget", "hard", "done",
     };
@@ -116,6 +116,7 @@ public static partial class StepParser
             case "double": return Click(rest, ClickKind.Double);
             case "right": return Click(rest, ClickKind.Right);
             case "point": return Point(rest);
+            case "show": return Show(rest);
             case "type": return Type(rest);
             case "pick": return Pick(rest);
             case "check": return Check(rest, true);
@@ -200,6 +201,15 @@ public static partial class StepParser
         if (how.Length == 0 && PointKind().Match(tail) is { Success: true } k) { how = k.Groups[2].Value.ToLowerInvariant(); tail = k.Groups[1].Value; }
         kind = how switch { "double" => ClickKind.Double, "right" => ClickKind.Right, _ => kind };
         return Quoted.Last(tail)?.Trim() is { Length: > 0 } name ? new Step.Point(x, y, name, kind) : null;
+    }
+
+    /// <summary>show 12 "Click Layer" | show 640 210 "Click here". Without words nobody knows what to do there.</summary>
+    private static Step? Show(string rest)
+    {
+        if (Numbered().Match(rest) is not { Success: true } m || Int(m.Groups[1].Value) is not { } n) return null;
+        var tail = m.Groups[2].Value.Trim();
+        if (tail.Length > 0 && !Quoted.IsDouble(tail[0])) return Point(rest) is Step.Point { Kind: ClickKind.Single } p ? new Step.Show(null, OneLine(p.Name), p.X, p.Y) : null;
+        return Quoted.Last(tail) is { } words && OneLine(words) is { Length: > 0 } caption ? new Step.Show(n, caption) : null;
     }
 
     private static Step? Type(string rest)

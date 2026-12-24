@@ -166,6 +166,7 @@ internal static partial class Scenarios
         .. Long,
         .. Memory,
         .. OnlyDrawn,
+        .. Showing,
 
         // ---- text that talks to the assistant ----
         .. Hostile.All, Planted,

@@ -242,3 +242,18 @@ Supertonic voice (ten speakers, noise 20 dB below it), 30 rare names in three se
 So greedy stays. On the owner's laptop a greedy decode of 7 s of sound takes 0.4 to 0.6 s already. Slower decodes for the live words
 are out, and a beam decode only at the end would come on top after the key is up, where the budget is 0.3 s for everything.
 `OwnWords` costs 0.04 ms a sentence and changed none of the 87 ordinary requests.
+
+## Showing instead of doing (2026-12-24)
+
+`tests/Cue.Evals`, kind `show`: nine requests in which a pretend owner clicks what the ring shows, and six beside them that must be done, opened or answered as ever.
+
+| | Before | With the step |
+|---|---|---|
+| the 201 scenarios there were | 200 of 201 | 201 of 201 |
+| the 15 new ones | | 15 of 15; about $0.0003 each, all on the quick model |
+
+- **Not in the system prompt.** One line before the REQUEST teaches the step, only where the owner's words ask for it. So the first turn of each of the 201 older scenarios is letter for letter
+  what it was. The one that changed (`sheet-new-row`) read the same text both times: it was luck.
+- **An example is copied.** With `show 12 "Click Layer"` in that line the quick model told the owner of a calendar to "Click Layer". It stands as `"Click ..."` now.
+- **What the code catches.** In 60 tries while the line was being written, the quick model clicked Delete itself twice in "show me how to delete this email", put the ring on Insert with the words "Click Layout",
+  and wrote "done" after the first click of three. Each of these is put right without a stronger model.

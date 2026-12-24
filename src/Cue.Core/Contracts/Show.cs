@@ -2,8 +2,8 @@ namespace Cue.Core;
 
 public enum Mode { Hidden, Listening, Thinking, Acting, Answer, Asking, Error }
 
-/// <summary>What kind of thing Cue is doing right now, for the orb. Nothing: it only thinks.</summary>
-public enum Doing { Nothing, Reading, Searching, Clicking, Typing, Working, Command, Scene, Slow }
+/// <summary>What kind of thing Cue is doing right now, for the orb. Nothing: it only thinks. Showing: it waits for the owner to click where the ring is.</summary>
+public enum Doing { Nothing, Reading, Searching, Clicking, Typing, Working, Command, Scene, Slow, Showing }
 
 /// <summary>
 /// What the overlay shows. The conductor (Session/) sends a new one whenever something changes; the window renders the
@@ -29,6 +29,8 @@ public sealed record Show
     /// <summary>Acting only: how far a scene is, 0 to 1.</summary>
     public double? Progress { get; init; }
     public Tier? Tier { get; init; }
+    /// <summary>Cue shows the way and the owner does it. So the PC is theirs, also in the moment in which Cue thinks about what comes next.</summary>
+    public bool Yours { get; init; }
     /// <summary>The request still runs, so this stays until something newer comes: an answer whose longer half is being written has no time limit yet.</summary>
     public bool More { get; init; }
     /// <summary>When the end of something will be hidden, counted from now, or zero. So the ring around the orb shows the time that is really left.</summary>

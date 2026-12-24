@@ -33,12 +33,19 @@ Things to say:
 - "Reply to Sam that I'm in, but later." "Archive the newsletters." "What does she want from me?"
 - "Make this friendlier." with text selected. "Translate this into Spanish."
 - "Play some Miles Davis on YouTube." "How much is the cheapest one here?" "Fill in this form with my details."
+- "Show me how to make the margins narrow." "Where is the mute button?" "Walk me through exporting this as a PDF." Then you click and Cue shows you where: see below.
 - "Do I need an umbrella tomorrow?" "How much space is left on my disk?" "Open the last thing I downloaded."
 - "Remember that my sister is Anna." "Remind me at five to call the bank." "Remind me every weekday at nine to stretch." "Make it a quarter past."
 - While it works: "and open my calendar" is done as well, "no, tell Mia instead" corrects it, "wait" stops it. "Copy that" puts the last answer on the clipboard.
 - When it is done: "also set them all to active", "add one more: Eastgate, Utah", "send the same to Mia". When it stopped halfway: "keep going".
 
 While you talk, Cue turns the sound of other programs down, and back up when you are done. With a Bluetooth headset it listens through the laptop's own microphone, which is ready at once; to use the headset's, choose it in Settings.
+
+### Being shown
+
+Ask to be shown how something is done, or where a button is, and Cue does not do it. It puts a ring around what to click, with a few words beside it. Click it, or type into it, and Cue shows the next one, until it says that this was it.
+
+Your clicks do not stop Cue while a ring is up. **Esc**, "stop" or any new request does. "I don't see it" gets another answer, and "done" or "what's next?" is as good as a click. If you do nothing for a minute, the ring goes away by itself. Cue presses nothing meanwhile, so it never asks before it shows a button, whatever the button does. To have it done after all, say "no, you do it".
 
 ### Long lists
 
@@ -76,6 +83,7 @@ Cue keeps no sound of you. One switch changes that, for finding out why it mishe
 - A job that only clicks through many things, with nothing typed or chosen, still stops after forty turns.
 - A list in a spreadsheet that is wider or longer than its window is read through the clipboard: what you had copied is replaced by the list, and the list stays selected in the sheet. An empty row in the list is noticed; an empty column, or several empty rows together, can still cut it short, so compare the number Cue says at the end with your list.
 - After a part of a list ("the first five"), say "now do the rest". The whole order again enters everybody, also those five, unless the page shows who is in.
+- In an app that shows Cue no names, such as Photoshop or a game, a ring goes by a picture: it can be a little off, it stands still when the content under it moves, and it needs pictures switched on.
 - Names in a drop-down are matched exactly: "Canada" does not choose "Canada (CA)". Cue then tells Claude what the list holds, which costs a turn.
 - Windows does not let Cue control programs that run as administrator.
 - Cue is not signed. On a PC with **Smart App Control** switched on, Windows refuses to start it, without a "Run anyway".

@@ -136,6 +136,10 @@ internal static partial class Aim
         ReferenceEquals(a, b) || a.Handle == b.Handle && a.App == b.App && a.Title == b.Title && a.Url == b.Url && a.Selection == b.Selection && a.Blocked == b.Blocked && a.Partial == b.Partial
         && a.Controls.SequenceEqual(b.Controls) && a.Drawn.SequenceEqual(b.Drawn) && a.Windows.SequenceEqual(b.Windows) && Told(a.MoreBelow, b.MoreBelow) && Told(a.MoreAbove, b.MoreAbove) && Told(a.MoreRight, b.MoreRight) && Told(a.MoreLeft, b.MoreLeft);
 
+    /// <summary>The control is there as it was, and so is everything around it. Which one has the keyboard and what stands in a field does not matter.</summary>
+    public static bool Stands(Control was, ScreenState then, ScreenState now) =>
+        Again(was, then, now) is not null && now.Controls.Select(c => (c.Role, c.Label, c.On)).SequenceEqual(then.Controls.Select(c => (c.Role, c.Label, c.On)));
+
     /// <summary>A read that did not find out has nothing new to say.</summary>
     private static bool Told(bool? before, bool? now) => now is null || (before ?? false) == now;
 

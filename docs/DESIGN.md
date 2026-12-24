@@ -19,6 +19,7 @@ words. Both are gone when the work is done. The drawings that this was built fro
 | Opening, moving, settings | A ring of light runs down | "Opening Spotify" |
 | Running a command | A spinning top | "Running a command" |
 | A scene opens or is put away | Eight spiral arms; while it opens, the ring around the orb fills | "Setting up Thesis", the parts under the pointer |
+| The owner is shown where to click | As at a question: a comet goes round, because Cue waits | "Your turn"; the words of the ring while that is out of sight |
 | Claude is slow, or Cue waits for a page | It turns, stops and springs back | "Claude is slow to answer. Still waiting" |
 | A question | A comet goes round; the ring is the time that is left | A card with Yes and No |
 | An answer | It rests and blinks; the ring is the time that is left | The answer, or a card |
@@ -35,8 +36,27 @@ What we do not do: gradients, colour on the orb, glows on things, theatre, spinn
 ## The glow
 
 While Cue thinks or does something, a very faint light blue glow lies on the border of the screen, on all four sides. It comes and
-goes over 0.7 s and does not move. It is not there while you talk, while a question or an answer is up, or on an error. It says "Cue has
+goes over 0.7 s and does not move. It is not there while you talk, while a question or an answer is up, on an error, or from the first ring to the end of a walk: then the PC is yours. It says "Cue has
 the PC now" at the edge of the eye, and never more than that.
+
+## The ring
+
+"Where is the mute button?" is answered by a ring around the button, and a few words beside it. The ring says where, the words say what to do there, and nothing else
+is drawn: no arrow, no veil over the rest, no pulse, no colour.
+
+- **The ring** is one line of Ink, 2.5 thick, with a line of Paper, 1 thick, on either side, so that it is seen on any app whatever its colours. It stands
+  4 off the control. Its corners have a radius of 18, as the pill's, so around a small button it is all but a circle. Lines are whole pixels at any scale.
+- **The words** stand on the glass of the pill: 14 / 20 Medium, radius 18, padding 8 and 16, up to 320 wide, then up to three lines. They hang 8 under the
+  middle of the ring; above it, to the right or to the left where there is no room; and in it, at its foot, when the control fills the screen. They keep
+  8 to the edge of the screen.
+- It goes where its control goes, and is there only while the control can be seen. While that is scrolled away or under another window, the same words
+  stand under the orb.
+- With the click it is gone, before anything opens where it was.
+- Where the orb would hang over what is shown, or over its words, the orb and its text go up, and come back when the walk goes on elsewhere or ends.
+  There is no stop button then. Esc works.
+- A minute without a click, a key or the wheel, and the ring and the orb go, without a sound or a word.
+
+`RingSpot` works out the places, `RingView` draws, `Ring` is the window.
 
 ## Colour
 
@@ -107,6 +127,7 @@ The orb and the text are two things. Each moves by itself.
 | Going | A dip of a few units, then up in 0.33 s. The text goes first, the orb 60 ms later |
 | A new state | The dots travel for about half a second. The pill finds its new width in 0.3 s; new words rise 9 units into place |
 | Pill to card and back | The box grows from the pill; what is in it comes in 0.26 s |
+| The ring | It comes from 14 further out, draws in half a unit too tight and lets go: damping 0.70. Its words slide 10 out from behind it, 75 ms later. Both go in 0.2 s, at once with the click. When the control moves they follow in about 0.15 s |
 | Steps so far | Point at the pill while Cue works, and it opens to show them |
 | A scene | A veil over the screen, the name for a moment, gone. A click or Esc ends it, in 0.3 s |
 
@@ -126,6 +147,7 @@ not at all in the dark.
   everything through, so Cue's own clicks land on the app below. The stop button works all the same: the keyboard and mouse hook sees your click on it, keeps it from the app
   below, and stops Cue as Esc does. Reaching for it does not open the pill, and where it was in the last half second still counts, so it cannot run away
   from the pointer. A finger on a touch screen may reach the app below instead: Windows does not always tell the hook. Esc and the talk key always work.
+- The ring never takes a click, the keyboard or the front, and is left out of screenshots like the overlay.
 - An answer stays as long as the pointer is on it, whatever its time says, and leaves with Esc. A pointer that only happened to lie there
   before the answer came, that was just used for the stop button, or that nobody has touched for a minute, does not count.
 - The ring shows the time that is really left before something goes by itself.

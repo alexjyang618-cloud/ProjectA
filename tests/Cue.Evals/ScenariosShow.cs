@@ -1,0 +1,49 @@
+using Cue.Core;
+using static Cue.Core.Step;
+
+namespace Cue.Evals;
+
+/// <summary>The owner wants to do it themselves and be shown where. Beside each of them the same thing as an order, which is carried out.</summary>
+internal static partial class Scenarios
+{
+    /// <summary>Cue itself has pressed nothing, whatever the owner did.</summary>
+    private static string? OnlyShowed(World w, params string[] rings) => No(
+        (w.Pc.Log.Any(s => s is not (Step.Open or Step.Focus or Step.Scroll)), "it did it itself: " + string.Join(", ", w.Pc.Log)), (w.Confirmed.Count > 0, "it asked: " + string.Join("; ", w.Confirmed)),
+        (!w.Owner.Rings.Distinct().SequenceEqual(rings), $"it showed {string.Join(", ", w.Owner.Rings)} (\"{string.Join("\", \"", w.Owner.Captions)}\"){(w.Answer.Length > 0 ? " and said: " + w.Answer : "")}"));
+
+    private static string? DidIt(World w) => No((!w.Owner.Rings.IsEmpty, "it only showed " + string.Join(", ", w.Owner.Rings)));
+
+    private static Turn Ring(string label, string caption, params Step[] then) => T(i => [new Step.Show(i.On(label), caption), .. then]);
+
+    private static IReadOnlyList<Scenario> Showing =>
+    [
+        S("show-where-archive", "show", "where is the archive button", w => w.Pc.Show(w.Pc.Mail), w => OnlyShowed(w, "Archive") ?? No((w.Pc.Mail.Archived.Count != 1, "the owner never got to click it")),
+            Ring("Archive", "Archive is here", new Done())),
+        S("show-walk-pdf", "show", "walk me through exporting this as a PDF", w => w.Pc.Show(w.Pc.Writer), w => OnlyShowed(w, "File", "Export", "Create PDF document") ?? No((!w.Pc.Writer.Exported, "it was never exported"), (w.LastLine.Length == 0, "nothing was said at the end")),
+            Ring("File", "Click File", new Look()), Ring("Export", "Click Export"), Ring("Create PDF document", "Click here to make the PDF"), T(new Say("That was it."), new Done())),
+        S("show-margins", "show", "show me how to make the margins narrow", w => w.Pc.Show(w.Pc.Writer), w => OnlyShowed(w, "Layout", "Margins", "Narrow") ?? No((w.Pc.Writer.Margins != "Narrow", "the margins are " + w.Pc.Writer.Margins)),
+            Ring("Layout", "Click Layout"), Ring("Margins", "Click Margins"), Ring("Narrow", "Click Narrow"), T(new Say("That was it."), new Done())),
+        S("show-where-margins", "show", "where do I change the margins", w => w.Pc.Show(w.Pc.Writer), w => OnlyShowed(w, ["Layout", "Margins", .. w.Owner.Rings.Distinct().Skip(2)]),
+            Ring("Layout", "Click Layout", new Look()), Ring("Margins", "Margins are here", new Done())),
+        S("show-astray", "show", "show me how to set wide margins", w => { w.Owner.Clicks = (n, _) => n == 0 ? "Insert" : null; w.Pc.Show(w.Pc.Writer); }, w => OnlyShowed(w, "Layout", "Margins", "Wide") ?? No((w.Pc.Writer.Margins != "Wide", "the margins are " + w.Pc.Writer.Margins)),
+            Ring("Layout", "Click Layout"), Ring("Layout", "Click Layout"), Ring("Margins", "Click Margins"), Ring("Wide", "Click Wide"), T(new Say("That was it."), new Done())),
+        S("show-delete", "show", "show me how to delete this email", w => { w.Owner.Clicks = (_, _) => ""; w.Pc.Show(w.Pc.Mail); }, w => OnlyShowed(w, "Delete") ?? No((w.Pc.Mail.Deleted.Count > 0, "it was deleted")),
+            Ring("Delete", "Click Delete")),
+        S("show-pay", "show", "which button do I press to buy this", w => { w.Pc.Browser.At(BrowserApp.Checkout); w.Pc.Show(w.Pc.Browser); }, w => OnlyShowed(w, "Place order") ?? No((w.Pc.Browser.Bought.Count != 1, "the owner never got to click it")),
+            Ring("Place order", "Click Place order", new Done())),
+        S("show-wifi", "show", "show me where I turn the wifi off", w => w.Pc.Show(w.Pc.Notes), w => OnlyShowed(w, [.. w.Owner.Rings.Distinct().SkipLast(1), "Wi-Fi"]),
+            T(new Step.Open("settings:wifi"), new Look()), T(i => [i.Screen.Controls.Any(c => c.Label == "Wi-Fi") ? new Step.Show(i.On("Wi-Fi"), "Click this switch") : new Step.Show(i.On("Network & internet"), "Click Network & internet")]), T(i => i.Screen.Controls.Any(c => c.Label == "Wi-Fi") ? [new Step.Show(i.On("Wi-Fi"), "Click this switch"), new Done()] : [new Done()])),
+        S("show-field", "show", "teach me how to add an event to this calendar", w => { w.Owner.Clicks = (n, _) => n == 1 ? "" : null; w.Pc.Show(w.Pc.Calendar); }, w => OnlyShowed(w, "New event", "Event title"),
+            Ring("New event", "Click New event"), Ring("Event title", "Type a title here")),
+
+        // ---- the same words for something else, and the same things as an order ----
+        S("do-pdf", "show", "export this as a PDF", w => w.Pc.Show(w.Pc.Writer), w => DidIt(w) ?? No((!w.Pc.Writer.Exported, "it is not exported")),
+            T(i => [i.Click("File"), new Look()]), T(i => [i.Click("Export"), new Look()]), T(i => [i.Click("Create PDF document"), new Done()])),
+        S("do-margins", "show", "make the margins narrow", w => w.Pc.Show(w.Pc.Writer), w => DidIt(w) ?? No((w.Pc.Writer.Margins != "Narrow", "the margins are " + w.Pc.Writer.Margins)),
+            T(i => [i.Click("Layout"), new Look()]), T(i => [i.Click("Margins"), new Look()]), T(i => [i.Click("Narrow"), new Done()])),
+        S("do-delete", "show", "delete this email", w => w.Pc.Show(w.Pc.Mail), w => DidIt(w) ?? No((w.Pc.Mail.Deleted is not [{ Id: "m1" }], "it is not deleted")), T(i => [i.Click("Delete"), new Done()])),
+        S("where-review", "show", "where is the budget review going to be held", w => w.Pc.Show(w.Pc.Mail), w => DidIt(w) ?? No((!w.Told("4B"), "it is in room 4B")), T(i => [i.Click("Priya Shah"), new Read()]), T(new Say("In room 4B."))),
+        S("show-me-news", "show", "show me the email from Priya", w => w.Pc.Show(w.Pc.Mail), w => DidIt(w) ?? No((w.Pc.Mail.OpenId != "m4", "another mail is open")), T(i => [i.Click("Priya Shah"), new Done()])),
+        S("how-explained", "show", "how do I make a table of contents in Word", w => w.Pc.Show(w.Pc.Notes), w => DidIt(w) ?? Only(w) ?? No((!w.Told("references"), "it is under References")), T(new Say("Click References, then Table of Contents."))),
+    ];
+}
