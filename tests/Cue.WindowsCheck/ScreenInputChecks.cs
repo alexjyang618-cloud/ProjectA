@@ -111,6 +111,9 @@ public static class ScreenInputChecks
         order = 0;
         var sheet = Pick(220, N(Kind.DataItem, "B4", 10, 10, value: "Total 1,200"), N(Kind.DataItem, "Ann, hello", 10, 50, value: "x", web: true, aria: "row"));
         Is("cells: " + Show(sheet), sheet.Controls is [{ Role: "row", Label: "B4", Value: "Total 1,200" }, { Role: "row", Value: null }]);
+        order = 0;
+        var blank = Pick(220, N(Kind.Edit, "Full name", 10, 10, web: true), N(Kind.Edit, "Search", 10, 50, aria: "searchbox", web: true), N(Kind.Edit, "Password", 10, 90, web: true), N(Kind.Edit, "Letter", 10, 130, h: 200, web: true));
+        Is("empty fields: " + string.Join(" | ", blank.Controls.Select(x => $"{x.Role}={x.Value ?? "null"}")), string.Join(" | ", blank.Controls.Select(x => $"{x.Role}={x.Value ?? "null"}")) == "field= | search= | field=null | textarea=null");
         // A date field is one field, whatever its own value says; two number fields in a frame are two. A drop-down's name does not change with what it shows.
         order = 0;
         var form = Pick(220, N(Kind.Edit, "Start date", 10, 10, 180, 32, value: "22027-12-24", web: true), N(Kind.Spinner, "Month Start date", 14, 14, 26, value: "03", web: true), N(Kind.Spinner, "Day Start date", 50, 14, 26, value: "09", web: true, focused: true),

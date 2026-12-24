@@ -987,8 +987,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         {
             if (run.Said.Length > 0) return new(EndKind.Done, run.Said);
             if (run.Card.Length == 0 && run.Rounds is { Held: true, Count: >= Limits.Job }) return new(EndKind.Done, $"{(run.Rounds.Far is { Length: > 0 } far ? far + ". " : "")}The form still shows the last one, so check that it is saved.");
-            // The owner knows how many there were, and sees at once when one is missing.
-            if (run.Card.Length == 0 && run.Rounds.Sure is > 0 and var all) return new(EndKind.Done, $"Done. {all} entered.");
+            if (run.Card.Length == 0 && run.Rounds.End is { Length: > 0 } all) return new(EndKind.Done, all);
             if (run.Card.Length > 0) return new(EndKind.Done, "");
             if (run.Trail.Count > 0) return new(EndKind.Done, run.Trail[^1]);
             // Silence looks like a fault. Say that the words were heard and left alone.
