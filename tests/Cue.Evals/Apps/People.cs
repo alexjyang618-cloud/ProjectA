@@ -51,23 +51,26 @@ internal sealed class RosterApp : FakeWindow
 {
     private const int Shown = 14, PerNotch = 3;
     private readonly List<string[]> rows;
-    private int top;
+    /// <summary>How many columns the window has room for.</summary>
+    private readonly int wide;
+    private int top, left;
     private bool all;
     /// <summary>What was typed over cells.</summary>
     public List<string> Damage { get; } = [];
 
-    public RosterApp(FakeDesktop pc, IReadOnlyList<Person> people) : base(pc, "Excel", "excel.exe") => rows = [Roster.Columns, .. people.Select(p => p.Cells)];
+    public RosterApp(FakeDesktop pc, IReadOnlyList<Person> people, int wide = 7) : base(pc, "Excel", "excel.exe") => (rows, this.wide) = ([Roster.Columns, .. people.Select(p => p.Cells)], wide);
 
     public override string Title => "Team roster.xlsx - Excel";
     private static string Cell(int row, int column) => $"{(char)('A' + column)}{row + 1}";
     public override (int Above, int Below)? Hidden => (top, Math.Max(0, rows.Count - Shown - top));
+    public override (int Left, int Right)? Beside => (left, Roster.Columns.Length - wide - left);
     private IEnumerable<int> Visible => Enumerable.Range(top, Math.Min(Shown, rows.Count - top));
 
     public override IEnumerable<Item> Items()
     {
         foreach (var tab in (string[])["File", "Home", "Insert", "Formulas", "Data", "View"]) yield return Button(tab, () => { }, role: "tab");
         foreach (var r in Visible)
-            for (var c = 0; c < rows[r].Length; c++)
+            for (var c = left; c < left + wide; c++)
             {
                 if (rows[r][c].Length == 0) continue;
                 var key = Cell(r, c);
@@ -76,7 +79,7 @@ internal sealed class RosterApp : FakeWindow
         yield return new Item("sheet", "tab", "Starting 2027") { On = true, Click = () => { } };
     }
 
-    public override string Text => string.Join("\n", Visible.Select(r => string.Join("  ", rows[r])));
+    public override string Text => string.Join("\n", Visible.Select(r => string.Join("  ", rows[r].Skip(left).Take(wide))));
 
     public override bool Scrolled(int notches, bool toEnd)
     {
@@ -103,8 +106,15 @@ internal sealed class RosterApp : FakeWindow
             case "ctrl+a": all = true; return true;
             case "pagedown": return Scrolled(Shown / PerNotch, false);
             case "pageup": return Scrolled(-Shown / PerNotch, false);
-            case "ctrl+home": return Scrolled(-1, true);
-            case "ctrl+end": return Scrolled(1, true);
+            case "ctrl+home": left = 0; Scrolled(-1, true); return true;
+            case "ctrl+end": left = Roster.Columns.Length - wide; Scrolled(1, true); return true;
+            // The chosen cell moves, and takes the window along.
+            case "right" or "left" or "ctrl+right" or "ctrl+left":
+                var at = Focus is [var letter, .. var row] && char.IsAsciiLetterUpper(letter) ? (Column: letter - 'A', Row: row) : (Column: 0, Row: "1");
+                var to = chord switch { "right" => Math.Min(at.Column + 1, Roster.Columns.Length - 1), "left" => Math.Max(at.Column - 1, 0), "ctrl+right" => Roster.Columns.Length - 1, _ => 0 };
+                Focus = (char)('A' + to) + at.Row;
+                left = Math.Clamp(left, Math.Max(0, to - wide + 1), to);
+                return true;
             default: return false;
         }
     }

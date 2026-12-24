@@ -526,6 +526,8 @@ public class RunnerTests
         // Now it is known that there is more: that is news. That there is no more is none.
         Assert.False(Aim.Same(top with { MoreBelow = null }, top));
         Assert.True(Aim.Same(top with { MoreAbove = null }, top));
+        Assert.False(Aim.Same(top, top with { MoreRight = true }));
+        Assert.True(Aim.Same(top with { MoreRight = true }, top with { MoreRight = null }));
     }
 
     [Fact]

@@ -12,6 +12,9 @@ internal sealed record Part(Box Box, double At, double View, object? Element = n
 /// <param name="Sheet">The cells of a spreadsheet: its rows are counted, its scroll bar means nothing.</param>
 internal sealed record Edges(Box Box, bool Below, bool Above, double? At, object? Element = null, bool Sheet = false);
 
+/// <summary>Whether a table has columns beyond the right and the left edge. Null: not sure.</summary>
+internal sealed record Sides(bool? Right, bool? Left);
+
 /// <summary>
 /// Notices that a list or page goes on where the window ends. A list of thirty with fourteen of them on screen looks complete to
 /// Claude, and then the job is reported as done with half of it missing. The rules are plain and need no Windows; the questions to the
@@ -188,6 +191,52 @@ internal static partial class Extent
         Box first = cells[0].Node.Box, last = cells[^1].Node.Box;
         var grid = new Box(first.X, first.Y, Math.Max(1, last.Right - first.X), Math.Max(1, last.Bottom - first.Y));
         return new(grid, below, filled.Count > 0 && rows[^1] > 1, 100.0 * (rows[0] - rows.Count) / 1_048_576, Sheet: true);
+    }
+
+    // ---- to the side -----------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Columns that are out of sight. Only for sheets and tables: a page that is a little too wide, or a row of pictures that can be
+    /// pushed aside, is no list with something missing. Anything else is null, and then nothing is said.
+    /// </summary>
+    public static Sides? Across(Uia uia, IReadOnlyList<Node> nodes, Node? page, Box frame, double scale, Func<bool> stop)
+    {
+        if (page is null && Cells(nodes).Count >= 4) return Columns(nodes, frame, scale);
+        var rows = TableRows(nodes, frame);
+        return rows.Count == 0 || stop() || uia.SideOf(rows[rows.Count / 2]) is not { } part ? null : Across(part, rows, frame);
+    }
+
+    /// <summary>The rows of a table, or none when there are too few to be one.</summary>
+    public static IReadOnlyList<Node> TableRows(IReadOnlyList<Node> nodes, Box frame)
+    {
+        var rows = nodes.Where(n => n is { Type: Kind.DataItem, Popup: false } && !n.Box.Empty && n.Box.Hits(frame)).ToList();
+        return rows.Count < 4 ? [] : rows;
+    }
+
+    public static Sides? Across(Part part, IReadOnlyList<Node> rows, Box frame)
+    {
+        if (Choose.Overlap(part.Box, frame) <= Least * Choose.Area(frame) || rows.Count(n => n.Box.Hits(part.Box)) < 4) return null;
+        // Below is right here: the same percents, only in the other direction.
+        return Of(part) is { } ends ? new(ends.Below, ends.Above) : null;
+    }
+
+    /// <summary>
+    /// A sheet can always be scrolled further to the side too. Its table goes on when the last column on screen holds something: where the
+    /// table ends, there is an empty one beside it. One that ends exactly at the edge is copied once for nothing.
+    /// </summary>
+    public static Sides? Columns(IReadOnlyList<Node> nodes, Box frame, double scale)
+    {
+        static int Column(string name) => name.TakeWhile(char.IsAsciiLetterUpper).Aggregate(0, (n, c) => n * 26 + (c - 'A' + 1));
+        var cells = Cells(nodes).Select(c => (c.Node, Column: Column(c.Node.Name))).ToList();
+        var columns = cells.Select(c => c.Column).Distinct().Order().ToList();
+        if (cells.Count < 4 || columns.Count < 2) return null;
+        var last = cells.Where(c => c.Column == columns[^1] && c.Node.Value.Length > 0).ToList();
+        bool? right = last.Count == 0 ? false
+            // An app that leaves out empty cells always has a full one last. Then it only counts at the edge of the window, beside the scroll bar.
+            : cells.Any(c => c.Node.Value.Length == 0) || last.Max(c => c.Node.Box.Right) > frame.Right - 60 * scale ? true : null;
+        // With the first columns frozen, or some hidden, there is a gap, and it does not say which.
+        bool? left = columns[0] > 1 ? true : columns[1] == 2 ? false : null;
+        return new(right, left);
     }
 
     /// <summary>The first control with a name from this height on, in the part that scrolls.</summary>

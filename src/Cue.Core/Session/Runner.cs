@@ -267,7 +267,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             var show = picture is not null && !pictureOld && !ReferenceEquals(sawPicture, talk) ? picture : null;
             if (show is not null) sawPicture = talk;
             // A new conversation has not seen what the last one was given, such as the files that were found.
-            if (first) { results.InsertRange(0, given.Where(g => !g.Trusted).TakeLast(3)); results.RemoveAll(r => r.Trusted); given.Clear(); shown = null; }
+            if (first) { results.InsertRange(0, given.Where(g => !g.Trusted && !run.Keeps(g.Data)).TakeLast(3)); results.RemoveAll(r => r.Trusted); given.Clear(); shown = null; }
             // The list of controls and the text of a page are long. The same read is sent once; the hands still get the read itself.
             var screen = planned.Text is not null && ReferenceEquals(planned, shown) ? planned with { Text = null } : planned;
             var same = shown is not null && Aim.Same(shown, planned);
@@ -716,7 +716,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             var but = aimed is Step.Scene or Step.Curtain ? result.Fact.IndexOf(", but ", StringComparison.Ordinal) : -1;
             if (aimed is Step.Timer or Step.Remind or Step.Cancel or Step.Remember or Step.Forget or Step.Scene { Act: SceneAct.Save or SceneAct.Wrap } || but > 0) run.Did(Spoken.Upper(result.Fact));
             else if (aimed is not (Step.Stage or Step.Put)) run.Did(Words.Did(aimed, on));
-            if (result.Data is { } data) { results.Add((Words.Did(aimed, on), data, false)); t.Safety.Gave(data); run.Got(Words.Did(aimed, on), data); }
+            if (result.Data is { } data) { results.Add((Words.Did(aimed, on), data, false)); t.Safety.Gave(data); run.Got(Words.Did(aimed, on), data); if (aimed is Step.Clipboard && Copying && Language.Tables.Is(data) && run.Copied(on, data)) GotOn(); }
             Note(aimed, effect, before);
             Remember(aimed, target, hands);
             Advance(aimed, target, effect, on, aimed is Step.Pick or Step.Check && result.Fact.Contains(" is already ", StringComparison.Ordinal));
@@ -863,10 +863,21 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
 
         // ---- doing it ----------------------------------------------------------------------------------------------
 
+        /// <summary>The step before copied something, so the clipboard holds what Claude wanted and not what the owner copied last.</summary>
+        private bool Copying => lastDone is Step.Key { Keys: ["ctrl", "c"] };
+
+        /// <summary>A sheet needs a moment until what was copied is there. Read at once, it could be what the owner copied before.</summary>
+        private async Task<StepResult> CopiedAsync(Step step, ScreenState on)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(300), t.Time, Token).ConfigureAwait(false);
+            return await LimitedAsync(ct => t.Shell.DoAsync(step, on, ct), Longest(step)).ConfigureAwait(false);
+        }
+
         private Task<StepResult> DoAsync(Step step, ScreenState on)
         {
             switch (step)
             {
+                case Step.Clipboard when Copying: return CopiedAsync(step, on);
                 case Step.Click or Step.Type or Step.Pick or Step.Check or Step.Key or Step.Scroll or Step.Drag or Step.Point or Step.Write:
                     if (on.Blocked) return Task.FromResult(StepResult.Miss($"{Words.Cut(on.App, 40)} runs as administrator, so Windows does not let me control it"));
                     return LimitedAsync(ct => t.Hands.DoAsync(step, on, picture, ct), Longest(step));

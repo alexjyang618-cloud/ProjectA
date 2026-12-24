@@ -85,6 +85,7 @@ public sealed class Eyes : IEyes, IDisposable
         public volatile string? Selection, Text;
         public volatile PageText.Reach? Reach;
         public volatile Edges? Edges;
+        public volatile Sides? Sides;
         public volatile Node? Focus;
         public volatile IReadOnlyList<Box> Vaults = [];
         public readonly List<Node> Nodes = [];
@@ -171,6 +172,7 @@ public sealed class Eyes : IEyes, IDisposable
             Controls = controls, Windows = d.Windows, Text = words, Selection = secret ? null : d.Selection,
             // What did not fit on the list was not shown either.
             MoreBelow = rest is not null ? true : edges?.Below, MoreAbove = later is not null ? true : edges?.Above,
+            MoreRight = d.Sides?.Right, MoreLeft = d.Sides?.Left,
             // The rest of a screen stands a hair further down than its beginning, so that the two are told apart and put together.
             ScrolledTo = edges?.At + (later is { } l2 ? 0.01 * Math.Clamp((l2.Next - edges!.Box.Y) / Math.Max(1, edges.Box.H), 0.01, 1) : 0),
             TextWhole = words is not null && rest is null && Extent.Covers(d.Reach, edges),
@@ -183,7 +185,7 @@ public sealed class Eyes : IEyes, IDisposable
         newest = reading;
         // The pieces of text were elements too, about one for every 30 characters.
         Sweep(nodes.Count + (d.Text?.Length ?? 0) / 30);
-        Log.Info("eyes", $"read {front.Exe}: {controls.Count} of {nodes.Count}, {d.Way}, {state.ReadMs:0} ms{(state.Blocked ? ", blocked" : "")}{(d.Partial ? ", partial" : "")}{(edges is { Below: true } ? ", goes on below" : "")}{(state.Text is { } t ? $", {t.Length} characters" : "")}");
+        Log.Info("eyes", $"read {front.Exe}: {controls.Count} of {nodes.Count}, {d.Way}, {state.ReadMs:0} ms{(state.Blocked ? ", blocked" : "")}{(d.Partial ? ", partial" : "")}{(edges is { Below: true } ? ", goes on below" : "")}{(state.MoreRight == true ? ", goes on to the right" : "")}{(state.Text is { } t ? $", {t.Length} characters" : "")}");
         return state;
     }
 
@@ -279,7 +281,13 @@ public sealed class Eyes : IEyes, IDisposable
         var nodes = d.Copy();
         var page = MainPage(nodes, d.Frame);
         // Beside the rest, so that it mostly costs nothing. An app that was too slow to show all of its window is not asked for more.
-        var extent = whole ? helper.Run(() => Extent.Read(ui, nodes, page, d.Frame, d.Scale, Stop)) : null;
+        var extent = whole ? new TaskCompletionSource<Edges?>(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+        // First what goes on below, as ever. Only then to the side: it never keeps the first answer waiting, and may come to nothing.
+        var across = extent is null ? null : helper.Run(() =>
+        {
+            try { extent.TrySetResult(Extent.Read(ui, nodes, page, d.Frame, d.Scale, Stop)); } catch (Exception e) { extent.TrySetException(e); throw; }
+            return Extent.Across(ui, nodes, page, d.Frame, d.Scale, Stop);
+        });
         // The page can hold a selection while the keyboard is on one of its buttons, and a document keeps its selection while Cue has the keyboard.
         if (d.Selection is null && d.Focus is not { Editable: true } && !AppNames.IsSecret(front.Exe))
             d.Selection = PageText.Selection(page ?? nodes.Where(n => n is { Texts: true, Page: false, Type: Kind.Document or Kind.Edit }).MaxBy(n => Choose.Area(n.Box)));
@@ -297,7 +305,9 @@ public sealed class Eyes : IEyes, IDisposable
         ui.NameTheChosen(nodes, () => Late(Math.Min(limitMs - 150, 620)));
         // The nodes are shared with the state made at the time limit, and a name that comes too late does no harm.
         ui.NameTheNameless(nodes, () => Late(Math.Min(limitMs - 150, 620)));
-        if (extent is not null && Task.WhenAny(extent).Wait(Extent.WaitMs) && extent.IsCompletedSuccessfully) d.Edges = extent.Result;
+        var waited = Stopwatch.StartNew();
+        if (extent is not null && Task.WhenAny(extent.Task).Wait(Extent.WaitMs) && extent.Task.IsCompletedSuccessfully) d.Edges = extent.Task.Result;
+        if (across is not null && Task.WhenAny(across).Wait(Math.Max(0, Extent.WaitMs - (int)waited.ElapsedMilliseconds)) && across.IsCompletedSuccessfully) d.Sides = across.Result;
     }
 
     /// <summary>Fills in the controls. False when it could not see all of the window.</summary>
