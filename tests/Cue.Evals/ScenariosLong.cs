@@ -25,6 +25,9 @@ internal static partial class Scenarios
         Submitting("roster-submit-8", oneButton: true, questions: 2),
         // With two such buttons Claude likes to finish with the other one, and that one is asked about as well.
         Submitting("roster-submit-two-8", oneButton: false, questions: 3),
+        // Everybody starts on the same day, and the form keeps that day after each save.
+        new("roster-keeps-date-12", "long", [Everyone], w => w.Pc.Show(new PeopleSite(w.Pc) { KeepsDate = true }, new RosterApp(w.Pc, SameDay)), w => Records(w, SameDay))
+            { Minutes = 30, Solution = [[.. Opening, .. Entering(SameDay)]] },
         // The owner left the list scrolled to its end: the first of them is out of sight.
         new("roster-engineers-end", "long", ["add only the engineers from this list to the new hire form"], w => { Desk(w, 15); w.Pc.Front!.Scrolled(1, true); }, w => Records(w, Engineers))
             { Minutes = 30, Solution = [[.. Opening, .. Entering(Engineers)]] },
@@ -33,6 +36,7 @@ internal static partial class Scenarios
             { Minutes = 30, Between = w => Records(w, Roster.Of(5)), Solution = [[.. Opening, .. Entering(Roster.Of(5))], [.. Entering([.. Roster.Of(10).Skip(5)])]] },
     ];
 
+    private static IReadOnlyList<Person> SameDay => [.. Roster.Of(12).Select(p => p with { Start = new DateOnly(2027, 2, 1) })];
     private static IReadOnlyList<Person> Engineers => [.. Roster.Of(15).Where(p => p.Department == "Engineering")];
 
     private static Scenario Copying(string name, int count) => new(name, "long", [Everyone], w => Desk(w, count), w => Records(w, Roster.Of(count)))

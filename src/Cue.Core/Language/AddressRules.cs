@@ -64,7 +64,7 @@ internal static partial class AddressRules
         if (said)
         {
             // The owner chose the site, not what is hung onto its address.
-            var extra = values.Concat(path.Split('/')).Select(v => given.Taken(v, words, host) ?? given.Taken(v, words, host, line: true)).FirstOrDefault(v => v is not null);
+            var extra = values.Concat(path.Split('/')).Select(v => given.Taken(v, words, host) ?? given.Taken(v, words, host, line: true) ?? given.Taken(v, words, host, strict: true)).FirstOrDefault(v => v is not null);
             return extra is null || Known(host) ? Verdict.Allow : new(Ruling.Ask, $"Open {Clean.Cut(host, 60)}? The address hands it “{Clean.Line(extra, 60)}”.", Clean.Shown(url, 500));
         }
 
@@ -87,7 +87,9 @@ internal static partial class AddressRules
         if (values.Any(v => Opaque(v) && v.Length >= 24 || Mail().IsMatch(v)) || carried.Length > 160 || path.Split('/').Any(p => Opaque(p) && p.Length >= 24)
             || path.Split('/').Concat(values).Any(p => given.Taken(p, words, host) is not null) || given.Taken(host, words, host, whole: false) is not null) return new(Ruling.Refuse, Leak, Clean.Shown(url, 300));
         // The owner's words of an earlier request, or the line about it: "now to Rome" needs them. But it was another request.
-        if (path.Split('/').Concat(values).Any(p => given.Taken(p, words, host, line: true) is not null) || given.Taken(host, words, host, whole: false, line: true) is not null) return Ask(url, host);
+        // Also when a page holds those words in another order: then they may have come from there.
+        if (path.Split('/').Concat(values).Any(p => given.Taken(p, words, host, line: true) is not null || given.Taken(p, words, host, strict: true) is not null)
+            || given.Taken(host, words, host, whole: false, line: true) is not null || given.Taken(host, words, host, whole: false, strict: true) is not null) return Ask(url, host);
         // Digits that nobody said and no page shows may be a code that was turned around.
         if (LongNumber().IsMatch(host + path)) return Ask(url, host);
         if (values.Any(v => !v.All(char.IsAsciiDigit) && RiskyWords.Fold(v).Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(w => !words.Contains(w)))) return Ask(url, host);

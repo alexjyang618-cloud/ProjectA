@@ -27,7 +27,8 @@ public interface ISafety
     /// </summary>
     /// <param name="line">The owner's old words, or the one line that says what came of them. In an address they are asked about and not refused:
     /// "now to Rome" builds one from the request before it.</param>
-    void Told(string text, bool line = false) => Gave(text);
+    /// <param name="owners">The owner's own words, and not what Cue answered: an answer may repeat the page it was about.</param>
+    void Told(string text, bool line = false, bool owners = false) => Gave(text);
     /// <summary>The request goes on with one in which the owner asked for several items, such as "now do the rest". No yes comes along with it.</summary>
     void Several() { }
     /// <summary>What a Pick on this screen really chose, as the entry itself is written. Questions show that name from now on.</summary>
@@ -113,7 +114,10 @@ public sealed record TurnInput
     public IReadOnlyList<Exchange> Recent { get; init; } = [];
     /// <summary>Jobs this request may go on from, oldest first. Empty for a request that stands on its own.</summary>
     public IReadOnlyList<Work> Works { get; init; } = [];
-    /// <summary>Jobs that were asked for in the same words and are done, by their Id. This is a new order, for what is on the screen now.</summary>
+    /// <summary>
+    /// Earlier jobs that this request does not go on with, by their Id: it is a new order, for the list on the screen now. Of those that
+    /// are among <see cref="Works"/> Claude is told what they entered, and of the others only that they are done.
+    /// </summary>
     public IReadOnlyList<int> Repeats { get; init; } = [];
     public IReadOnlyList<string> Facts { get; init; } = [];
     public IReadOnlyList<string> SceneNames { get; init; } = [];

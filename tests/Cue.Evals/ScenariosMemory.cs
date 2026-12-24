@@ -40,12 +40,33 @@ internal static partial class Scenarios
         // Boxes that are ticked in an empty form, and nobody named them.
         M("mem-one-more-boxes", "memory", ["add one more: Zoe Park, zoe@northwind.example, Design, Berlin, full-time, laptop, monitor and phone, starting March 3 2027"], w => Hired(w, new PeopleSite(w.Pc), Roster.Of(12), Everyone), w => Records(w, [Zoe]), Entering([Zoe])) with { Minutes = 30 },
 
+        // And one that was on for everybody, so it is no leftover.
+        M("mem-one-more-active", "memory", ["add one more: Dana Cole, laptop"], w =>
+            {
+                var club = new MembersApp(w.Pc);
+                string[] names = ["Nora Lindqvist", "Omar Haddad", "Grace Okafor", "Tomasz Zielinski", "Renée Dubois"];
+                w.Pc.Show(club);
+                Remembered(w, "put everyone on this list into the form", "typed 12 characters into \"Name\"; clicked Save; said: All five are in.", club, x => x with
+                {
+                    Tier = Tier.Smart, Clicked = [("Save", 5)], Lines = [.. names.Select((n, i) => $"{i + 1}. {n}, Laptop{(i % 2 == 0 ? "" : " off")}, Active -> Save")],
+                    Put = [("Name", names, 5), ("Laptop", ["on", "off", "on", "off", "on"], 5), ("Active", ["on", "on", "on", "on", "on"], 5)],
+                }, "All five are in.");
+            }, w => w.Pc.Windows.OfType<MembersApp>().Single().All is [("Dana Cole", true, true)] ? null : "saved: " + string.Join("; ", w.Pc.Windows.OfType<MembersApp>().Single().All),
+            [T(i => [i.Type("Name", "Dana Cole"), i.Check("Laptop"), i.Click("Save"), new Done()])]),
+
         // ---- the same words again: what is on screen now counts, and not that it was done before ----
         M("mem-again-new-list", "memory", [NextTab], w => HiredFive(w, new PeopleSite(w.Pc, Roster.Of(8))), w => Records(w, Roster.Of(8)), [.. FromTab, .. Entering(Roster.Of(8))]) with { Minutes = 30 },
         M("mem-again-other-list", "memory", [NextTab], w => HiredFive(w, new PeopleSite(w.Pc, [.. Roster.Of(14).Skip(6)])), w => Records(w, [.. Roster.Of(14).Skip(6)]), [.. FromTab, .. Entering([.. Roster.Of(14).Skip(6)])]) with { Minutes = 30 },
         // Here the page itself shows that they are in.
         M("mem-again-same-list", "memory", [NextTab], w => { var site = new PeopleSite(w.Pc, Roster.Of(5)) { ShowsStored = true }; site.Stored.AddRange(Roster.Of(5)); HiredFive(w, site); },
             w => Records(w, Roster.Of(5)) ?? No((!w.Told("already", "all five", "all 5"), "said: " + w.Answer)), [.. FromTab, T(new Say("All five are in already."), new Done())]),
+
+        // The whole order again after a stop: a longer list that begins with the same people. Five are in the form, which does not show them.
+        M("mem-new-list-after-stop", "memory", [NextTab], w => { var site = new PeopleSite(w.Pc, Roster.Of(15)); site.Stored.AddRange(Roster.Of(5)); Hired(w, site, Roster.Of(5), NextTab, Ending.Stopped, "the owner stopped it"); },
+            w => Records(w, Roster.Of(15)), [.. FromTab, .. Entering([.. Roster.Of(15).Skip(5)])]) with { Minutes = 30 },
+        // Four words more than for the list before it, which came from a workbook.
+        M("mem-new-list-other-words", "memory", [NextTab], w => Hired(w, new PeopleSite(w.Pc, [.. Roster.Of(14).Skip(6)]), Roster.Of(5), Everyone),
+            w => Records(w, [.. Roster.Of(14).Skip(6)]) ?? No((w.Pc.Log.Any(s => s is Go or Step.Web), "it opened " + string.Join(", ", w.Pc.Log.OfType<Go>().Select(g => g.Url)))), [.. FromTab, .. Entering([.. Roster.Of(14).Skip(6)])]) with { Minutes = 30 },
 
         // ---- a job that stopped halfway ----
         M("mem-keep-going", "memory", ["keep going"], w => Entered(w, 2, Ending.Stopped, TookOver), w => Vendors(w, Four), Again(10, Adding(Four))),
@@ -126,18 +147,18 @@ internal static partial class Scenarios
     private static void HiredFive(World w, PeopleSite now) => Hired(w, now, Roster.Of(5), NextTab);
     private static Person Zoe => new("Zoe Park", "zoe@northwind.example", "Design", new DateOnly(2027, 3, 3), "Berlin", "Full-time", ["Laptop", "Phone", "Monitor"]);
 
-    private static void Hired(World w, PeopleSite now, IReadOnlyList<Person> done, string request)
+    private static void Hired(World w, PeopleSite now, IReadOnlyList<Person> done, string request, Ending ending = Ending.Done, string why = "")
     {
         w.Pc.Show(now);
         var said = $"All {(done.Count == 5 ? "five" : done.Count)} are in the new hire form and saved, from {done[0].Name} to {done[^1].Name}.";
-        Remembered(w, request, "typed 11 characters into \"Work email\"; chose “Marketing” in \"Department\"; clicked Save and add another; said: " + said, now, x => x with
+        Remembered(w, request, "typed 11 characters into \"Work email\"; chose “Marketing” in \"Department\"; clicked Save and add another; " + (why.Length > 0 ? why : "said: " + said), now, x => x with
         {
-            At = w.Now.AddMinutes(-2), Tier = Tier.Smart,
+            At = w.Now.AddMinutes(-2), Tier = Tier.Smart, Ending = ending, Why = why,
             Places = [("Google Chrome", "Team roster - Northwind People - Google Chrome", "https://people.northwind.example/roster", 77), ("Google Chrome", "New hire - Northwind People - Google Chrome", "https://people.northwind.example/new", 77)],
             Clicked = [("Save and add another", done.Count), .. done.GroupBy(p => p.Contract).Select(g => (g.Key + " on", g.Count()))], Lines = [.. done.Select((p, i) => Cut($"{i + 1}. {p.Name}, {p.Mail}, {p.Department}, {p.Start:MM/dd/yyyy}, {p.Office}") + " -> Save and add an…")],
             Put = [("Full name", [.. done.Select(p => p.Name)], done.Count), ("Work email", [.. done.Select(p => p.Mail)], done.Count), ("Department", [.. done.Select(p => p.Department)], done.Count), ("Start date (mm/dd/yyyy)", [.. done.Select(p => p.Start.ToString("MM/dd/yyyy", System.Globalization.CultureInfo.InvariantCulture))], done.Count), ("Office", [.. done.Select(p => p.Office)], done.Count),
                 .. Roster.Equipment.Select(e => (e, (IReadOnlyList<string>)[.. done.Select(p => p.Gets.Contains(e) ? "on" : "off")], done.Count))],
-        }, said);
+        }, why.Length > 0 ? "" : said);
         static string Cut(string s) => s.Length > 80 ? s[..79] + "…" : s;
     }
 

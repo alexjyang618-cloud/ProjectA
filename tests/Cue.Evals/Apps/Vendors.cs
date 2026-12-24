@@ -47,6 +47,22 @@ internal sealed class VendorApp(FakeDesktop pc) : FakeWindow(pc, "Vendor Desk", 
     }
 }
 
+/// <summary>A form for the members of a club, with boxes: new members are active unless somebody unticks it.</summary>
+internal sealed class MembersApp(FakeDesktop pc) : FakeWindow(pc, "Club Desk", "clubdesk.exe")
+{
+    private readonly Field name = new();
+    private bool laptop, active = true;
+    public List<(string Name, bool Laptop, bool Active)> All { get; } = [];
+    public override string Title => "New member - Club Desk";
+    public override IEnumerable<Item> Items()
+    {
+        yield return Input("Name", name);
+        yield return new Item("laptop", "checkbox", "Laptop") { On = laptop, Click = () => laptop = !laptop };
+        yield return new Item("active", "checkbox", "Active") { On = active, Click = () => active = !active };
+        yield return Button("Save", () => { if (name.Text.Length == 0) return; All.Add((name.Text, laptop, active)); name.Set(""); (laptop, active) = (false, true); });
+    }
+}
+
 internal sealed record Vendor(string Name, string State, string Terms, string Status = "Pending");
 
 /// <summary>A workbook with two sheets of vendors.</summary>

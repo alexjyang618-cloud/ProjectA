@@ -113,12 +113,13 @@ public class MemoryTests
         rig.Speak(more);
         await rig.Until(() => rig.Prompt.Turns.Count == 2);
         // What is entered is told once: as the ledger of this request, and not in the record of the first half as well.
-        Assert.Equal(["1. Acme -> Save"], rig.Prompt.Turns[1].Entered);
+        // It was stopped before anybody had looked at the form.
+        Assert.Equal(["1. Acme -> Save (not confirmed)"], rig.Prompt.Turns[1].Entered);
         Assert.All(rig.Prompt.Turns[1].Works, w => Assert.Empty(w.Lines));
         await rig.Until(() => rig.Pc.Did.Count == 4 && !rig.Conductor.Busy);
         Assert.Equal(["Name x2: Acme | Borealis"], Put(Last(rig)));
         Assert.Equal([("Save", 2)], Last(rig).Clicked);
-        Assert.Equal(["1. Acme -> Save", "2. Borealis -> Save"], Last(rig).Lines);
+        Assert.Equal(["1. Acme -> Save (not confirmed)", "2. Borealis -> Save"], Last(rig).Lines);
         Assert.Equal(Ending.Done, Last(rig).Ending);
         Assert.Single(rig.Conductor.Recent.For("and again"));
         Assert.Null(rig.Conductor.Recent.Unfinished());
@@ -231,15 +232,15 @@ public class MemoryTests
     public async Task A_box_that_is_on_and_was_not_named_is_told_once(string words, bool told)
     {
         using var rig = new Rig();
-        var form = Screens.Of("Hire", "hire.exe", 5, "New hire", ("field", "Name"), ("checkbox", "Laptop"), ("checkbox", "Phone"), ("checkbox", "Lunch card"), ("checkbox", "Newsletter"), ("button", "Save"));
-        rig.Pc.Screen = form with { Controls = [.. form.Controls.Select(c => c.Role == "checkbox" ? c with { On = c.N is 2 or 4 or 5 } : c)] };
+        var form = Screens.Of("Hire", "hire.exe", 5, "New hire", ("field", "Name"), ("checkbox", "Laptop"), ("checkbox", "Phone"), ("checkbox", "Lunch card"), ("checkbox", "Newsletter"), ("checkbox", "Active"), ("button", "Save"));
+        rig.Pc.Screen = form with { Controls = [.. form.Controls.Select(c => c.Role == "checkbox" ? c with { On = c.N is 2 or 4 or 5 or 6 } : c)] };
         IReadOnlyList<string> on = ["on", "off"];
-        rig.Conductor.Recent.Keep(new(rig.Conductor.Recent.Add("enter the list", "x", "", "").Id, rig.Time.Now, "enter the list") { Put = [("Name", ["Ann", "Bob"], 12), ("Laptop", on, 12), ("Phone", on, 12), ("Lunch card", on, 12)] });
+        rig.Conductor.Recent.Keep(new(rig.Conductor.Recent.Add("enter the list", "x", "", "").Id, rig.Time.Now, "enter the list") { Put = [("Name", ["Ann", "Bob"], 12), ("Laptop", on, 12), ("Phone", on, 12), ("Lunch card", on, 12), ("Active", ["on", "on"], 12)] });
         rig.Brain.Then(new Step.Read()).Then(new Step.Done());
         await rig.Ask(words);
         var hints = rig.Prompt.Turns.SelectMany(t => t.Done).Where(d => d.StartsWith("on already in this form")).ToList();
         Assert.Equal(told ? 1 : 0, hints.Count);
-        // Not the newsletter: the list never touched it.
+        // Not the newsletter: the list never touched it. And not what was on for everybody.
         if (told) Assert.Contains("name it: 4 \"Lunch card\". The", hints[0]);
     }
 

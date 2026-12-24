@@ -167,6 +167,23 @@ public class HalfwayTests
         Assert.DoesNotContain("already", rig.Stage.Now.Line);
     }
 
+    /// <summary>The extra turn brought nothing, so the first answer was the answer. And an answer that rests on no job gets no extra turn.</summary>
+    [Theory]
+    [InlineData("put these folks in there", "I already entered them, so I didn't add them again.", 2)]
+    [InlineData(Hire, "This list is empty.", 2)]
+    [InlineData("turn off the wifi", "The wifi is already off.", 1)]
+    [InlineData("write a haiku about winter", "Snow before the dawn.", 1)]
+    public async Task An_answer_is_not_lost_when_a_second_look_brings_nothing(string words, string said, int turns)
+    {
+        using var rig = new Rig();
+        Hired(rig);
+        rig.Brain.Then(new Step.Say(said), new Step.Done()).Then(new Step.Done());
+        await rig.Ask(words);
+        Assert.Equal(turns, rig.Prompt.Turns.Count);
+        Assert.Equal(said, rig.Stage.Now.Line);
+        Assert.Equal(said, rig.Conductor.Recent.All[^1].Answer);
+    }
+
     [Fact]
     public async Task It_is_asked_once_and_not_after_a_look()
     {
@@ -181,6 +198,33 @@ public class HalfwayTests
         Assert.Equal("They are all in already.", rig.Stage.Now.Line);
     }
 
+    /// <summary>
+    /// The live defects: after a stop the whole order was taken for "the one that is missing", and with four words more for a follow-up, with the
+    /// pages of the old job to go to. Both are orders for the list in front.
+    /// </summary>
+    [Theory]
+    [InlineData(Hire, Ending.Stopped)]
+    [InlineData(Hire, Ending.Paused)]
+    [InlineData(Hire, Ending.Failed)]
+    [InlineData(Hire + " in the next tab one by one if you can", Ending.Done)]
+    [InlineData(Hire + " in the next tab one by one if you can", Ending.Stopped)]
+    public async Task A_complete_order_for_a_list_is_told_who_is_in_and_nothing_to_go_on_with(string words, Ending ending)
+    {
+        using var rig = new Rig();
+        Hired(rig, ending);
+        var work = rig.Conductor.Recent.Last()!;
+        rig.Conductor.Recent.Clear();
+        var e = rig.Conductor.Recent.Add(work.Request, "x", "", "");
+        rig.Conductor.Recent.Keep(work with { Id = e.Id, Places = [("Edge", "Saved - People", "https://people.example/saved", 9)], Clicked = [("Save and add another", 2)], Said = "Nora and Omar are in." });
+        // Also when the ten minutes are over and nothing in the words points back.
+        rig.Time.Advance(TimeSpan.FromMinutes(20));
+        rig.Brain.Then(new Step.Type(2, "Patrick"), new Step.Click(1, "Save"), new Step.Done());
+        await rig.Ask(words);
+        var told = new Cue.Core.Language.Prompt().Turn(rig.Prompt.Turns[^1]);
+        Assert.Contains("entered then:\n<result of=\"that request\">\nNora; Omar\n</result>\n(this is a new order and not the rest of that job:", told);
+        foreach (var old in new[] { "people.example", "clicked: ", "Nora and Omar are in", "typed into" }) Assert.DoesNotContain(old, told);
+    }
+
     [Fact]
     public async Task Only_the_same_order_for_a_finished_job_is_marked()
     {
@@ -191,17 +235,13 @@ public class HalfwayTests
         await rig.Ask("also set them all to active");
         Assert.Empty(rig.Prompt.Turns[^1].Repeats);
         await rig.Ask(Hire);
-        Assert.Equal([id], rig.Prompt.Turns[^1].Repeats);
+        Assert.Contains(id, rig.Prompt.Turns[^1].Repeats);
         // The third list: neither of the first two is told with what it entered.
         rig.Brain.Always = _ => [new Step.Type(2, "x"), new Step.Click(1, "Save"), new Step.Done()];
         await rig.Ask("now " + Hire);
         Assert.Contains(id, rig.Prompt.Turns[^1].Repeats);
-        Assert.Equal(2, rig.Prompt.Turns[^1].Repeats.Count);
-        // What stopped halfway is no finished job, and a job that goes on has the same words by nature.
-        rig.Conductor.Recent.Clear();
-        Hired(rig, Ending.Stopped);
-        await rig.Ask(Hire);
-        Assert.Empty(rig.Prompt.Turns[^1].Repeats);
+        Assert.DoesNotContain("Nora", new Cue.Core.Language.Prompt().Turn(rig.Prompt.Turns[^1]));
+        // A job that goes on has the same words by nature.
         rig.Conductor.Recent.Clear();
         Hired(rig, Ending.Stopped);
         rig.Speak("keep going");
