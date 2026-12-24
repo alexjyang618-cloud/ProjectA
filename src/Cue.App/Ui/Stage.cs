@@ -74,6 +74,9 @@ public sealed class Stage : IStage, IAsker, IDisposable
     private Pointed onText, onMessage;
     private int listens;                    // since Cue started: the first few times it says how the key works
 
+    private int waited = 9;                 // frames since the window came up, until they come evenly
+    private long cameUp;
+    private (int Frames, double All, double Longest) drop;
     private bool frames;
     private TimeSpan lastFrame;
     private long lastTick;
@@ -310,6 +313,8 @@ public sealed class Stage : IStage, IAsker, IDisposable
         if (!Busy) { stops.Clear(); return Rect.Empty; }
         var now = Stopwatch.GetTimestamp();
         while (stops.Count > 0 && Stopwatch.GetElapsedTime(stops.Peek().At, now).TotalSeconds > 0.45) stops.Dequeue();
+        // On its way down nobody has aimed at it yet: only where it is now counts, not the way it came.
+        if (window.View.Moving) stops.Clear();
         var here = window.View.Stop;
         if (!here.IsEmpty) stops.Enqueue((now, here));
         var all = Rect.Empty;
@@ -329,7 +334,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
     private void Watch()
     {
         if (!Glassy) { frost.Rest(); window.View.Show(null, Rect.Empty); }
-        else if (window.Unseen && window.IsVisible) frost.Watch(window.OnScreen(window.View.Frosted), window.Where?.Scale ?? 1);
+        else if (window.Unseen && window.IsVisible) frost.Watch(window.OnScreen(window.View.Frosted), window.Where?.Scale ?? 1, !window.View.Moving);
         else Frosted();
     }
 
@@ -340,6 +345,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
     /// <summary>Makes sure the window is there. The monitor is chosen when the stage lights up and kept until it goes dark.</summary>
     private void Reveal(bool fresh)
     {
+        if (!window.IsVisible) (waited, cameUp) = (0, Stopwatch.GetTimestamp());
         window.Appear(!fresh && window.IsVisible && window.Where is { } here ? here : Area.OfFront());
         window.View.Opacity = 1;
         Watch();
@@ -670,8 +676,12 @@ public sealed class Stage : IStage, IAsker, IDisposable
         if (at == lastFrame) return;                        // WPF may ask twice for one frame
         var dt = lastFrame == TimeSpan.Zero ? 1 / 60.0 : (at - lastFrame).TotalSeconds;
         lastFrame = at;
+        // The first picture of a window takes longer: Windows makes room for it, and everything is drawn for the first time, still out of
+        // sight above the edge. The movement starts when frames come evenly, or its beginning would be missing.
+        if (waited < 2 || waited < 9 && dt > 0.026 && Stopwatch.GetElapsedTime(cameUp).TotalSeconds < 0.09) { waited++; dt = 0; } else waited = 9;
         var view = window.View;
         TakeLevel();
+        var (coming, step) = (view.Moving && view.Up, dt);
         var busy = title.Step(dt);
         if (window.IsVisible)
         {
@@ -680,8 +690,17 @@ public sealed class Stage : IStage, IAsker, IDisposable
             if (view.Dark) { window.Through = true; window.Hide(); frost.Rest(); view.Show(null, Rect.Empty); }
         }
         busy |= glow.Step(dt);
+        if (coming && step > 0) drop = (drop.Frames + 1, drop.All + step, Math.Max(drop.Longest, step));
+        if (drop.Frames > 0 && !(view.Moving && view.Up)) Note();
         if (!busy) Sleep();
     });
+
+    /// <summary>How evenly it came down. When a drop does not look smooth on some PC, the log says so in numbers.</summary>
+    private void Note()
+    {
+        Log.Info("stage", $"drop: {drop.Frames} frames in {drop.All * 1000:0} ms, the longest {drop.Longest * 1000:0} ms, scale {window.Where?.Scale ?? 1:0.00}, graphics {RenderCapability.Tier >> 16}");
+        drop = default;
+    }
 
     // ---- the rest ----
 

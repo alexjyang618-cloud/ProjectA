@@ -405,7 +405,7 @@ public static class UiChecks
         var wrong = new List<string>();
         var seen = new List<(double At, double Orb, double Text)>();
         var clock = Stopwatch.StartNew();
-        void Look(object? s, EventArgs e) => seen.Add((clock.Elapsed.TotalMilliseconds, Canvas.GetTop(stage.View.Orb), stage.View.Panel.Top));
+        void Look(object? s, EventArgs e) => seen.Add((clock.Elapsed.TotalMilliseconds, stage.View.OrbTop, stage.View.Panel.Top));
         async Task<List<(double At, double Orb, double Text)>> Watch(Action start, int ms) { seen.Clear(); clock.Restart(); start(); await Task.Delay(ms); return [.. seen]; }
         CompositionTarget.Rendering += Look;
         var down = await Watch(() => stage.Render(new() { Mode = Mode.Listening }), 1000);
@@ -424,7 +424,7 @@ public static class UiChecks
         CompositionTarget.Rendering -= Look;
         var jump = turns.Zip(turns.Skip(1), (a, b) => Math.Abs(b.Orb - a.Orb) / Math.Max(16, b.At - a.At)).DefaultIfEmpty(0).Max();
         if (jump > 2.5) wrong.Add($"the orb jumped: {jump:0.0} units in a ms");
-        if (Canvas.GetTop(stage.View.Orb) != 6 || stage.View.Panel.Top != 82) wrong.Add("after going back and forth they are not in their places");
+        if (stage.View.OrbTop != 6 || stage.View.Panel.Top != 82) wrong.Add("after going back and forth they are not in their places");
         stage.Render(new());
         for (var i = 0; i < 30 && !stage.Asleep; i++) await Task.Delay(50);
         if (!stage.Asleep) wrong.Add($"frames go on after they went (dark {stage.View.Dark}, {stage.Restless})");
@@ -752,6 +752,64 @@ public static class UiChecks
         CompositionTarget.Rendering -= Count;
         gaps.Sort();
         return $"{gaps.Count} frames in a second of movement, the slowest 5% took {(gaps.Count == 0 ? 0 : gaps[(int)(gaps.Count * 0.95)]):0} ms";
+    }
+
+    /// <summary>
+    /// Twelve drops as the owner sees them, frame by frame. How even the frames are is up to the machine too, and is told for
+    /// comparing. What must hold everywhere: on its way down nothing is drawn anew and the screen is not read, only moved.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> TheDropIsCheap(string outDir)
+    {
+        Stage.HideFromCapture = true;
+        try
+        {
+            using var stage = new Stage(Dispatcher.CurrentDispatcher, () => new Settings { Sounds = false });
+            await Task.Delay(1500);
+            using var talk = new Timer(_ => stage.Level(0.25 + 0.5 * Math.Abs(Math.Sin(Environment.TickCount64 / 130.0))), null, 0, 33);
+            using var me = Process.GetCurrentProcess();
+            List<double> gaps = [], longest = [], cost = [];
+            List<int> drawn = [], reads = [], frames = [];
+            TimeSpan last = default;
+            var clock = Stopwatch.StartNew();
+            void Count(object? s, EventArgs e)
+            {
+                var at = ((RenderingEventArgs)e).RenderingTime;
+                if (at == last) return;
+                if (last != default) gaps.Add((at - last).TotalMilliseconds);
+                last = at;
+            }
+            var all = new List<double>();
+            for (var i = 0; i < 12; i++)
+            {
+                gaps.Clear();
+                last = default;
+                me.Refresh();
+                var busy = me.TotalProcessorTime;
+                stage.Render(new() { Mode = Mode.Listening });
+                // The first tenth of a second is for putting it there; what the eye follows comes after.
+                await Task.Delay(100);
+                var (d, r) = (Glass.Drawn, Frost.Reads);
+                CompositionTarget.Rendering += Count;
+                await Task.Delay(350);
+                CompositionTarget.Rendering -= Count;
+                (d, r) = (Glass.Drawn - d, Frost.Reads - r);
+                me.Refresh();
+                cost.Add((me.TotalProcessorTime - busy).TotalMilliseconds);
+                drawn.Add(d); reads.Add(r); frames.Add(gaps.Count);
+                if (gaps.Count > 0) longest.Add(gaps.Max());
+                all.AddRange(gaps);
+                stage.Render(new());
+                await Task.Delay(550);
+            }
+            all.Sort();
+            double At(List<double> of, double part) => of.Count == 0 ? 0 : of.Order().ElementAt((int)((of.Count - 1) * part));
+            var usual = At(all, 0.5);
+            var late = all.Count(g => g > usual * 1.5);
+            var dpi = VisualTreeHelper.GetDpi(stage.View).DpiScaleX;
+            var cheap = drawn.Order().ElementAt(6) <= 6 && reads.Order().ElementAt(6) <= 2;
+            return (cheap, $"in 350 ms on the way: {frames.Average():0.0} frames, {usual:0.0} ms apart, {late} of {all.Count} late, the longest of a drop {At(longest, 0.5):0} ms (worst {longest.DefaultIfEmpty(0).Max():0}); glass drawn {drawn.Average():0.0} times, screen read {reads.Average():0.0} times; {cost.Average():0} ms of processor a drop; scale {dpi:0.00}, tier {RenderCapability.Tier >> 16}");
+        }
+        finally { Stage.HideFromCapture = false; }
     }
 
     /// <summary>Questions end the right way: the buttons, being stopped, a second question waiting, Hidden, and time of the typed one.</summary>
