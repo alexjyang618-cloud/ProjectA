@@ -12,5 +12,7 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/Cue.Core/Cue.Core.csproj" />
+    <!-- Only for the requests of its scenarios: about two hundred things an owner might say. -->
+    <ProjectReference Include="../Cue.Evals/Cue.Evals.csproj" />
   </ItemGroup>
 </Project>

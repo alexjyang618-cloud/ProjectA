@@ -223,3 +223,22 @@ page of a document has about 3,500 characters, some 1,300 tokens; the most is ab
 
 Not measured: how long recognition takes on the owner's laptop, how well it reads small letters, and how often an ordinary window counts as thin.
 The log has the numbers ("recognise").
+
+## Names: hotwords or repair (2026-12-24)
+
+Can the recogniser be told the owner's words? Yes: sherpa-onnx 2.0.4 honours hotwords for Parakeet TDT with `modified_beam_search`, a list
+of tokens made from `tokens.txt`, and `SherpaOnnxCreateOfflineStreamWithHotwords`, which its C# package leaves out. Measured with the
+Supertonic voice (ten speakers, noise 20 dB below it), 30 rare names in three sentences each and 87 ordinary requests. The hotwords were the
+30 names and 44 apps and scenes. A made voice is not the owner's voice: compare the rows, do not expect the numbers.
+
+| Decoding | Names right | and after `OwnWords` | Wrong words in 573 ordinary ones | Names invented | Processor time, same clip |
+|---|---|---|---|---|---|
+| greedy (in use) | 49 of 90 | 68 | 57 | 0 | 1 |
+| beam | 49 | 68 | 53 | 0 | 1.54 |
+| beam, hotwords 1.0 | 70 | 75 | 53 | 0 | 1.53 |
+| beam, hotwords 2.0 | 77 | 79 | 58 | 1 | 1.56 |
+| beam, hotwords 3.0 | 79 | 80 | 74 | 3 | 1.63 |
+
+So greedy stays. On the owner's laptop a greedy decode of 7 s of sound takes 0.4 to 0.6 s already. Slower decodes for the live words
+are out, and a beam decode only at the end would come on top after the key is up, where the budget is 0.3 s for everything.
+`OwnWords` costs 0.04 ms a sentence and changed none of the 87 ordinary requests.
