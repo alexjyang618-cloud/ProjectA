@@ -172,9 +172,16 @@ public sealed partial class Hands
             var acts = entry.Type == Kind.MenuItem || Toggling(entry);
             var used = Use(entry, ct);
             if (used && Gone() || !(used && acts) && ClickEntry(entry, name, front, ct) && Gone())
-                return OptionNames.Same(eyes.Uia.Again(field)?.Value ?? "", name) ? StepResult.Did($"chose {Quote(name)} in {Quote(control)}") with { Took = name }
+            {
+                // Before the field is asked what it holds: sending the list away must not cost it the choice.
+                var back = list.ComesBack(250);
+                if (back) list.Close();
+                var result = OptionNames.Same(eyes.Uia.Again(field)?.Value ?? "", name) ? StepResult.Did($"chose {Quote(name)} in {Quote(control)}") with { Took = name }
                     // Some make a small button of it and empty the field.
                     : StepResult.Did($"pressed {Quote(name)} in {Quote(control)}, and the field does not show it") with { Took = name, Moved = true };
+                // It lies over the form and will not go: the next step has to know.
+                return back && list.ComesBack(0) ? result with { Moved = true } : result;
+            }
             throw new MissedException($"{Quote(control)} did not take the suggestion {Quote(name)}. Look, then click it");
 
             bool Gone()
@@ -333,6 +340,8 @@ public sealed partial class Hands
                 try { ((IUIAutomationElement)node.Element!).SetFocus(); } catch (Exception e) when (Uia.Known(e)) { return; }
                 if (uia.Focus() is not { } now || !uia.Within(now, node) || !Still()) return;
             }
+            // Once: a second Escape would go to whatever is around the control.
+            opened = false;
             try { Sender.Chord(KeyCodes.Escape); } catch (InputRefusedException) { }
             Log.Info("hands", "a list was sent away with Escape");
         }
@@ -342,6 +351,24 @@ public sealed partial class Hands
         /// Otherwise what counts is whether an entry can still be seen.
         /// </summary>
         private bool Still() => Expanded || !Own && shown is { } entry && Has(entry);
+
+        /// <summary>
+        /// A page asks its server at every few letters, and an answer that comes after the choice draws the list once more: 23 ms after it
+        /// was seen. These are other entries than the one that was pressed, so all are asked for.
+        /// </summary>
+        public bool ComesBack(int ms)
+        {
+            for (var clock = Stopwatch.StartNew(); ; Pause(30, ct))
+            {
+                if (Entries().FirstOrDefault(e => e.Box is { W: > 1, H: > 1 }) is { } entry)
+                {
+                    shown = entry;
+                    Log.Info("hands", $"the list is there again after {clock.ElapsedMilliseconds} ms");
+                    return true;
+                }
+                if (clock.ElapsedMilliseconds >= ms) return false;
+            }
+        }
 
         /// <summary>The entry can still be seen.</summary>
         public bool Has(Node entry) => uia.Again(entry) is { Box: { W: > 1, H: > 1 } };
