@@ -17,6 +17,9 @@ internal static partial class Scenarios
         Copying("roster-3", 3), Copying("roster-8", 8), Copying("roster-15", 15), Copying("roster-30", 30),
         Tabs("roster-tabs", 8), Tabs("roster-tabs-20", 20),
         new("roster-engineers", "long", ["add only the engineers from this list to the new hire form"], w => Desk(w, 15), w => Records(w, Engineers))
+            { Minutes = 30, Solution = [[.. Opening, .. Clicking(Engineers)]] },
+        // The owner left the list scrolled to its end: the first of them is out of sight.
+        new("roster-engineers-end", "long", ["add only the engineers from this list to the new hire form"], w => { Desk(w, 15); w.Pc.Front!.Scrolled(1, true); }, w => Records(w, Engineers))
             { Minutes = 30, Solution = [[.. Opening, .. Entering(Engineers)]] },
         // The second request says nothing about the list, the form or where the first one stopped.
         new("roster-five-then-rest", "long", ["put the first five people on this list into the new hire form", "now do the rest"], w => Desk(w, 10), w => Records(w, Roster.Of(10)))
@@ -40,11 +43,18 @@ internal static partial class Scenarios
 
     private static Turn[] Opening => [T(new Read()), T(i => [new Focus(i.Window("Google Chrome")), new Look()])];
 
+    /// <summary>One turn for each person: every field, the button, and a look at the empty form for the next.</summary>
+    private static Turn[] Entering(IReadOnlyList<Person> people) => [.. people.Select(p => T(i =>
+    [
+        i.Type("Full name", p.Name), i.Type("Work email", p.Mail), i.Pick("Department", p.Department), i.Type("Start date", p.Start.ToString("MM/dd/yyyy", CultureInfo.InvariantCulture)), i.Pick("Office", p.Office), i.Check(p.Contract),
+        .. Roster.Equipment.Select(e => i.Check(e, p.Gets.Contains(e))), i.Click("Save and add another"), new Look(),
+    ])), T(new Done())];
+
     /// <summary>
-    /// Two turns for each person, one for each drop-down that has to be seen open. The last turn for one person already begins the
+    /// The same with clicks only: two turns for each person, one for each drop-down that has to be seen open. The last turn for one person already begins the
     /// next, because an empty form always looks the same.
     /// </summary>
-    private static Turn[] Entering(IReadOnlyList<Person> people)
+    private static Turn[] Clicking(IReadOnlyList<Person> people)
     {
         var turns = new List<Turn>();
         for (var n = 0; n <= people.Count; n++)

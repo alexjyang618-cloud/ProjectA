@@ -44,6 +44,14 @@ public sealed record ScreenState
     public bool Blocked { get; init; }
     /// <summary>The read hit its limit; there may be more controls.</summary>
     public bool Partial { get; init; }
+    /// <summary>What was read goes on below the edge of its window, or of the part that scrolls. Null: not known.</summary>
+    public bool? MoreBelow { get; init; }
+    /// <summary>The same above.</summary>
+    public bool? MoreAbove { get; init; }
+    /// <summary>How far that part is scrolled, from 0 to 100. Null: not known.</summary>
+    public double? ScrolledTo { get; init; }
+    /// <summary>Text holds all of the part that scrolls, also what is not on screen.</summary>
+    public bool TextWhole { get; init; }
     public double ReadMs { get; init; }
 
     public Control? Find(int n) => n >= 1 && n <= Controls.Count && Controls[n - 1].N == n ? Controls[n - 1] : Controls.FirstOrDefault(c => c.N == n);

@@ -80,6 +80,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         private bool wantText, wantLook, wantWhole, wantPicture;
         private int wantWait;
         private bool missed, stale, moved, waited, finished, looked;
+        /// <summary>Names that were not in a list, with the list, once Claude has been told what is in it.</summary>
+        private readonly HashSet<string> offered = [];
         /// <summary>This turn clicked, typed or opened something.</summary>
         private bool opened;
         private int strikes;
@@ -606,7 +608,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             var owns = run.Acting || (hands && !instantly && aimed is not (Step.Curtain or Step.Scene));
             acted |= owns;
             host.Acting(run, true, owns);
-            var target = aimed switch { Step.Click c => on.Find(c.N), Step.Type { N: { } n } => on.Find(n), _ => null };
+            var target = aimed switch { Step.Click c => on.Find(c.N), Step.Type { N: { } n } => on.Find(n), Step.Pick p => on.Find(p.N), Step.Check k => on.Find(k.N), _ => null };
             var before = now;
             run.Under = Words.Doing(aimed, on);
             var result = await DoAsync(aimed, on).ConfigureAwait(false);
@@ -618,6 +620,17 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             if (effect != Effect.None) fresh = false;
             // A command that ran and then failed has used up its yes as well.
             if (aimed is Step.Run) approved = null;
+            // The name was not in the list. What is there instead is news, as after a look, and no reason for a stronger model. The same name
+            // once more is a miss like any other.
+            if (aimed is Step.Pick pick && !result.Ok && result.Data is { } names && offered.Add($"{target?.Label}\n{Spoken.Compact(pick.Option)}"))
+            {
+                results.Add((Words.Doing(aimed, on), names, false));
+                // They stand on this very page: typing one of them there gives nothing away.
+                t.Safety.Showing(on with { Text = names });
+                lastMiss = $"That did not work: {Words.Cut(result.Fact, 160).TrimEnd('.')}.";
+                run.Know("not done: " + result.Fact);
+                return Flow.Again;
+            }
             // The error a command gave, or the files whose names come close: what a miss says is what the next try goes by.
             if (!result.Ok && result.Data is { } why) { results.Add((Words.Doing(aimed, on), why, false)); t.Safety.Gave(why); run.Got(Words.Doing(aimed, on), why); }
             if (!result.Ok) { changed |= effect == Effect.Large; return Miss(result.Fact); }
@@ -674,6 +687,18 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                     if (Aim.SomebodyElse(field, planned, run.OwnersWords) is { } person && warned.Add(field.Label)) return new(null, planned, $"that box writes to {Words.Cut(field.Label, 40)}. Click \"{Words.Cut(person, 40)}\" first, then look");
                     return await AgainAsync(field).ConfigureAwait(false) is { } still ? new(type with { N = still.N }, now) : Gone("type");
 
+                case Step.Pick p:
+                    var (list, lost) = Aim.Named(p.N, p.Label, planned);
+                    // Called by what it shows now: 7 "Choose..." for the popup Country = "Choose...".
+                    if (list is null && planned.Find(p.N) is { Value: { } shows } named && Spoken.Compact(shows) == Spoken.Compact(p.Label ?? "")) list = named;
+                    if (list is null) return new(null, planned, lost!);
+                    return await AgainAsync(list).ConfigureAwait(false) is { } popup ? new(p with { N = popup.N, Label = null }, now) : Gone("pick");
+
+                case Step.Check k:
+                    var (box, wrong) = Aim.Named(k.N, k.Label, planned);
+                    if (box is null) return new(null, planned, wrong!);
+                    return await AgainAsync(box).ConfigureAwait(false) is { } tick ? new(k with { N = tick.N }, now) : Gone(k.On ? "check" : "uncheck");
+
                 case Step.Drag d:
                     if (planned.Find(d.From) is not { } from || planned.Find(d.To) is not { } to) return new(null, planned, "one of these controls is not on the list");
                     return await AgainAsync(from).ConfigureAwait(false) is { } a && await AgainAsync(to).ConfigureAwait(false) is { } b ? new(new Step.Drag(a.N, b.N), now) : Gone("drag");
@@ -727,7 +752,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         /// </summary>
         private async Task<Aimed> AimAfterYesAsync(Step asked, Step aimed, ScreenState then)
         {
-            if (!(aimed is Step.Click or Step.Type or Step.Drag or Step.Key or Step.Scroll or Step.Write or Step.Point)) return new(aimed, then);
+            if (!(aimed is Step.Click or Step.Type or Step.Pick or Step.Check or Step.Drag or Step.Key or Step.Scroll or Step.Write or Step.Point)) return new(aimed, then);
             await Task.Delay(TimeSpan.FromMilliseconds(120), t.Time, Token).ConfigureAwait(false);
             now = await ReadAsync(() => t.Eyes.LookAsync(false, Token), TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             changed = false; fresh = true;
@@ -736,6 +761,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             {
                 case Step.Click c: return then.Find(c.N) is { } was && Aim.Again(was, then, now) is { } x ? new(c with { N = x.N }, now) : moved;
                 case Step.Type { N: { } n } type: return then.Find(n) is { } field && Aim.Again(field, then, now) is { } y ? new(type with { N = y.N }, now) : moved;
+                case Step.Pick p: return then.Find(p.N) is { } list && Aim.Again(list, then, now) is { } z ? new(p with { N = z.N }, now) : moved;
+                case Step.Check k: return then.Find(k.N) is { } box && Aim.Again(box, then, now) is { } v ? new(k with { N = v.N }, now) : moved;
                 case Step.Drag: return Aim.SamePage(then, now) ? await AimAsync(asked).ConfigureAwait(false) : moved;
                 default:
                     var focus = then.Controls.FirstOrDefault(c => c.Focused);
@@ -764,7 +791,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         {
             switch (step)
             {
-                case Step.Click or Step.Type or Step.Key or Step.Scroll or Step.Drag or Step.Point or Step.Write:
+                case Step.Click or Step.Type or Step.Pick or Step.Check or Step.Key or Step.Scroll or Step.Drag or Step.Point or Step.Write:
                     if (on.Blocked) return Task.FromResult(StepResult.Miss($"{Words.Cut(on.App, 40)} runs as administrator, so Windows does not let me control it"));
                     return LimitedAsync(ct => t.Hands.DoAsync(step, on, picture, ct), Longest(step));
                 case Step.Timer x: return Task.FromResult(SetTimer(x));
@@ -781,7 +808,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
 
         private static TimeSpan Longest(Step step) => TimeSpan.FromSeconds(step switch
         {
-            Step.Type x => 15 + x.Text.Length / 40.0, Step.Write x => 15 + x.Text.Length / 40.0,
+            Step.Type x => 15 + x.Text.Length / 40.0, Step.Write x => 15 + x.Text.Length / 40.0, Step.Pick => 20,
             Step.Run => 90, Step.Open => 30, Step.Find or Step.Weather => 20, Step.Search => 40, _ => 15,
         });
 

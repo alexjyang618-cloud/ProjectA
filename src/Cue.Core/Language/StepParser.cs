@@ -12,7 +12,7 @@ public static partial class StepParser
 {
     private static readonly HashSet<string> Verbs = new(StringComparer.Ordinal)
     {
-        "click", "double", "right", "type", "key", "scroll", "drag", "point", "look", "read", "see", "wait", "open", "focus", "close", "snap",
+        "click", "double", "right", "type", "pick", "check", "uncheck", "key", "scroll", "drag", "point", "look", "read", "see", "wait", "open", "focus", "close", "snap",
         "minimize", "maximize", "web", "go", "volume", "media", "brightness", "system", "find", "search", "calc", "run", "timer", "remind", "cancel", "copy", "clipboard",
         "weather", "scene", "stage", "put", "curtain", "say", "card", "write", "ask", "note", "remember", "forget", "hard", "done",
     };
@@ -21,7 +21,7 @@ public static partial class StepParser
     {
         ["press"] = "key", ["keys"] = "key", ["hotkey"] = "key", ["doubleclick"] = "double", ["double-click"] = "double", ["dblclick"] = "double",
         ["rightclick"] = "right", ["right-click"] = "right", ["launch"] = "open", ["goto"] = "go", ["minimise"] = "minimize", ["maximise"] = "maximize",
-        ["reminder"] = "remind", ["place"] = "put", ["calculate"] = "calc", ["websearch"] = "search",
+        ["choose"] = "pick", ["select"] = "pick", ["reminder"] = "remind", ["place"] = "put", ["calculate"] = "calc", ["websearch"] = "search",
     };
 
     /// <summary>Sites the browser can search directly. Another first word after "web" is part of the search words.</summary>
@@ -117,6 +117,10 @@ public static partial class StepParser
             case "right": return Click(rest, ClickKind.Right);
             case "point": return Point(rest);
             case "type": return Type(rest);
+            // "choose 2 of these" is no step, so only the word that the prompt teaches may go without quotes.
+            case "pick": return Pick(rest, bare: word == "pick");
+            case "check": return Check(rest, true);
+            case "uncheck": return Check(rest, false);
             case "key":
             {
                 var combo = rest.Trim('"', '“', '”');
@@ -206,6 +210,35 @@ public static partial class StepParser
             return Quoted.Last(m.Groups[2].Value, QuoteMode.Text, out var quoted) is { } into && (into.Length > 0 || quoted) ? new Step.Type(n, into) : null; // type 4 "" empties the field
         return Quoted.Last(rest) is { Length: > 0 } text ? new Step.Type(null, text) : null;
     }
+
+    /// <summary>pick 7 "Canada", or with the control's name first, as in a click: pick 7 "Country" "Canada".</summary>
+    private static Step? Pick(string rest, bool bare)
+    {
+        if (Numbered().Match(rest) is not { Success: true } m || Int(m.Groups[1].Value) is not { } n) return null;
+        var tail = m.Groups[2].Value.Trim();
+        string? label = null;
+        if (tail.Length > 0 && Quoted.IsDouble(tail[0]) && Quoted.First(tail, QuoteMode.Text, out var more) is { } first && more.Length > 0 && Quoted.IsDouble(more[0])) (label, tail) = (OneLine(first), more);
+        if (Quoted.Last(tail, QuoteMode.Text, out var quoted) is not { } said || !quoted && !bare) return null;
+        return OneLine(said) is { Length: > 0 } option ? new Step.Pick(n, option, label is { Length: > 0 } ? label : null) : null;
+    }
+
+    /// <summary>check 9 | check 9 "Events" | check 9 "Events" off. Without a number it is a sentence: "check the page".</summary>
+    private static Step? Check(string rest, bool on)
+    {
+        if (Numbered().Match(rest) is not { Success: true } m || Int(m.Groups[1].Value) is not { } n) return null;
+        var tail = m.Groups[2].Value.Trim();
+        if (OnOff().Match(tail) is { Success: true } state)
+        {
+            var to = state.Groups[2].Value.Equals("on", StringComparison.OrdinalIgnoreCase);
+            if (to && !on) return null; // uncheck 9 on: who knows
+            (tail, on) = (state.Groups[1].Value.Trim(), to);
+        }
+        if (tail.Length == 0) return new Step.Check(n, null, on);
+        if (Quoted.Last(tail, QuoteMode.Text, out var quoted) is not { } label || !quoted) return null;
+        return new Step.Check(n, OneLine(label) is { Length: > 0 } name ? name : null, on);
+    }
+
+    private static string OneLine(string s) => string.Join(' ', s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     private static Step? Scroll(string rest)
     {
@@ -455,6 +488,7 @@ public static partial class StepParser
     [GeneratedRegex(@"^(?:[-*•>:]\s+|\d{1,2}[.)]\s+)")] private static partial Regex Marker();
     [GeneratedRegex(@"^(volume|media|brightness)\s", RegexOptions.IgnoreCase)] private static partial Regex OwnVerb();
     [GeneratedRegex(@"^#?(\d+)(?![\d.]*\.\d)[,:.]?(?:\s+|(?=[""“])|$)(.*)$")] private static partial Regex Numbered();
+    [GeneratedRegex(@"^((?:[""“'].*[""”'])?)\s*\b(on|off)\.?$", RegexOptions.IgnoreCase)] private static partial Regex OnOff();
     [GeneratedRegex(@"^(?:(single|double|right)\s+)?(\d{1,5})\s*[,x ]\s*(\d{1,5})(?:\s+|(?=[""“]))(.+)$", RegexOptions.IgnoreCase)] private static partial Regex PointArgs();
     [GeneratedRegex(@"^([""“].*[""”])\s+(double|right)$", RegexOptions.IgnoreCase)] private static partial Regex PointKind();
     [GeneratedRegex(@"^#?(\d+)(?:\s+[""“][^""”]*[""”])?\s+(?:(?:to|onto|->)\s+)?#?(\d+)(?:\s+[""“][^""”]*[""”])?\.?$", RegexOptions.IgnoreCase)] private static partial Regex DragArgs();
