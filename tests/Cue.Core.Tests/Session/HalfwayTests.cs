@@ -203,26 +203,77 @@ public class HalfwayTests
     /// pages of the old job to go to. Both are orders for the list in front.
     /// </summary>
     [Theory]
-    [InlineData(Hire, Ending.Stopped)]
-    [InlineData(Hire, Ending.Paused)]
-    [InlineData(Hire, Ending.Failed)]
-    [InlineData(Hire + " in the next tab one by one if you can", Ending.Done)]
-    [InlineData(Hire + " in the next tab one by one if you can", Ending.Stopped)]
-    public async Task A_complete_order_for_a_list_is_told_who_is_in_and_nothing_to_go_on_with(string words, Ending ending)
+    [InlineData(Hire, Ending.Stopped, "list", true)]
+    [InlineData(Hire, Ending.Paused, "list", true)]
+    [InlineData(Hire, Ending.Failed, "list", true)]
+    [InlineData(Hire, Ending.Stopped, "form", true)]
+    [InlineData(Hire + " in the next tab one by one if you can", Ending.Stopped, "list", true)]
+    // Nobody can tell yet which form is meant. It is told when that form comes up.
+    [InlineData("put everyone on this list into the form", Ending.Stopped, "list", false)]
+    [InlineData("put everyone on this list into the form", Ending.Stopped, "filters", false)]
+    [InlineData("put everyone on this list into the form", Ending.Stopped, "form", true)]
+    // It has another name, or the form in front has other fields or another site.
+    [InlineData("put everyone on this list into the badge form", Ending.Stopped, "list", false)]
+    [InlineData("put everyone on this list into the form", Ending.Stopped, "other fields", false)]
+    [InlineData("put everyone on this list into the form", Ending.Stopped, "other site", false)]
+    // A finished job: whoever has a list in one form puts it into the next one.
+    [InlineData("put everyone on this list into the badge form", Ending.Done, "list", false)]
+    [InlineData("enter everyone on the list into the payroll system", Ending.Done, "list", false)]
+    [InlineData(Hire + " in the next tab one by one if you can", Ending.Done, "list", false)]
+    [InlineData(Hire + " in the next tab one by one if you can", Ending.Done, "form", false)]
+    public async Task A_complete_order_for_a_list_is_told_who_is_in_only_when_that_helps(string words, Ending ending, string front, bool names)
     {
         using var rig = new Rig();
         Hired(rig, ending);
         var work = rig.Conductor.Recent.Last()!;
         rig.Conductor.Recent.Clear();
-        var e = rig.Conductor.Recent.Add(work.Request, "x", "", "");
-        rig.Conductor.Recent.Keep(work with { Id = e.Id, Places = [("Edge", "Saved - People", "https://people.example/saved", 9)], Clicked = [("Save and add another", 2)], Said = "Nora and Omar are in." });
+        var e = rig.Conductor.Recent.Add(work.Request, "typed 4 characters; said: Nora and Omar are in.", "", "");
+        rig.Conductor.Recent.Keep(work with { Id = e.Id, Places = [("Edge", "Saved - People", "https://people.example/saved", 9)], Clicked = [("Save and add another", 2)], Said = "Nora and Omar are in.",
+            Put = [("Full name", ["Nora", "Omar"], 5), ("Work email", ["n@x", "o@x"], 5), ("Laptop", ["on", "off"], 5)] });
+        rig.Pc.Screen = front switch
+        {
+            "form" => Screens.Of("Edge", "msedge.exe", 9, "New hire", ("field", "Full name"), ("field", "Work email"), ("checkbox", "Laptop"), ("button", "Save")) with { Url = "https://people.example/new" },
+            "other fields" => Screens.Of("Edge", "msedge.exe", 9, "Badges", ("field", "Badge holder"), ("field", "Floor"), ("button", "Save")) with { Url = "https://people.example/badge" },
+            "filters" => Screens.Of("Edge", "msedge.exe", 9, "Roster", ("field", "Floor"), ("field", "Building"), ("button", "Search")) with { Url = "https://roster.example/" },
+            "other site" => Screens.Of("Edge", "msedge.exe", 9, "New", ("field", "Full name"), ("field", "Work email"), ("button", "Save")) with { Url = "https://payroll.example/new" },
+            _ => Screens.Of("Excel", "excel.exe", 3, "Roster", ("row", "A1"), ("row", "A2")),
+        };
         // Also when the ten minutes are over and nothing in the words points back.
         rig.Time.Advance(TimeSpan.FromMinutes(20));
-        rig.Brain.Then(new Step.Type(2, "Patrick"), new Step.Click(1, "Save"), new Step.Done());
+        rig.Brain.Then(new Step.Copy("x"), new Step.Done());
         await rig.Ask(words);
         var told = new Cue.Core.Language.Prompt().Turn(rig.Prompt.Turns[^1]);
-        Assert.Contains("entered then:\n<result of=\"that request\">\nNora; Omar\n</result>\n(this is a new order and not the rest of that job:", told);
-        foreach (var old in new[] { "people.example", "clicked: ", "Nora and Omar are in", "typed into" }) Assert.DoesNotContain(old, told);
+        if (names) Assert.Contains("entered then:\n<result of=\"that request\">\nNora; Omar\n</result>\n(this is a new order and not the rest of that job:", told);
+        else { Assert.DoesNotContain("Nora", told); Assert.DoesNotContain("listed above", told); Assert.Contains(ending == Ending.Done ? "-> done\n(asked again now, so it is a new order:" : ")\n(asked again now, so it is a new order:", told); }
+        foreach (var old in new[] { "people.example/saved", "clicked: ", "are in", "typed" }) Assert.DoesNotContain(old, told);
+    }
+
+    /// <summary>"Into the form", from a list on another tab: only the form itself says whether it is the one of the job that stopped.</summary>
+    [Theory]
+    [InlineData("same", true)]
+    [InlineData("other fields", false)]
+    [InlineData("other site", false)]
+    public async Task Who_is_in_is_told_when_the_form_comes_up(string form, bool told)
+    {
+        using var rig = new Rig();
+        Hired(rig, Ending.Stopped);
+        var work = rig.Conductor.Recent.Last()!;
+        rig.Conductor.Recent.Clear();
+        rig.Conductor.Recent.Keep(work with { Id = rig.Conductor.Recent.Add(work.Request, "x", "", "").Id, Places = [("Edge", "New hire", "https://people.example/new", 9)], Put = [("Full name", ["Nora", "Omar"], 5), ("Work email", ["n@x", "o@x"], 5), ("Laptop", ["on", "off"], 5)] });
+        rig.Pc.Screen = Screens.Of("Edge", "msedge.exe", 9, "Roster", ("tab", "Roster"), ("tab", "New hire")) with { Url = "https://people.example/roster" };
+        rig.Brain.Then(_ =>
+        {
+            rig.Pc.Screen = (form == "other fields" ? Screens.Of("Edge", "msedge.exe", 9, "Badges", ("field", "Holder"), ("field", "Floor"), ("button", "Save")) : Screens.Of("Edge", "msedge.exe", 9, "New hire", ("field", "Full name"), ("field", "Work email"), ("button", "Save")))
+                with { Url = form == "other site" ? "https://payroll.example/new" : "https://people.example/new" };
+            return [new Step.Key(["ctrl", "tab"]), new Step.Look()];
+        }).Then(new Step.Type(1, "Patrick"), new Step.Click(3, "Save"), new Step.Look()).Then(new Step.Done());
+        await rig.Ask("put everyone on this list into the form in the next tab");
+        var turns = rig.Prompt.Turns.Select(t => new Cue.Core.Language.Prompt().Turn(t)).ToList();
+        Assert.DoesNotContain("Nora", turns[0]);
+        Assert.Equal(told, turns[1].Contains("Nora; Omar"));
+        Assert.Equal(told, turns[1].Contains("this is the form of the job that had stopped"));
+        // Once.
+        Assert.DoesNotContain("Nora", turns[2]);
     }
 
     [Fact]

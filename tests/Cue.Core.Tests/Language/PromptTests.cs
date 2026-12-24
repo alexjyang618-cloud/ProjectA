@@ -297,7 +297,8 @@ public class PromptTests
             """;
         const string head = "earlier (4 min ago, in Vendor Desk): \"enter every vendor from my notes into vendor desk, name and state\" -> ";
         Assert.Equal((head + "not finished (the owner stopped it). entered then:\n" + rest).ReplaceLineEndings("\n"), Earlier(input));
-        Assert.Equal((head + "done. entered then:\n" + rest).ReplaceLineEndings("\n"), Earlier(input with { Works = [work] }));
+        // A finished job comes without its record, so nobody on it can be left out.
+        Assert.StartsWith(head + "done\n(asked again now", Earlier(input with { Works = [] }));
         // It had saved nothing.
         Assert.StartsWith(head + "not finished (the owner stopped it)\n(asked again now", Earlier(input with { Works = [work with { Lines = [], Ending = Ending.Stopped, Why = "the owner stopped it" }] }));
     }

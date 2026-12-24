@@ -192,6 +192,7 @@ public sealed partial class Prompt : IPrompt
     /// <summary>Only for a repeated order. On other requests a line like this does harm.</summary>
     internal const string AskedAgain = "(asked again now, so it is a new order: do all of it for what is on screen now. leave out only what the page itself shows as entered)";
 
+/// <summary>After a stop, when this is the same form: whoever is in is in.</summary>
     internal const string NewOrder = "(this is a new order and not the rest of that job: do all of it for what is on screen now. leave out only what is listed above as entered, or what the page itself shows as entered)";
 
     /// <summary>The items that an earlier job saved, by their first two values, and those of which nobody knows.</summary>

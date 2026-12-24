@@ -67,12 +67,17 @@ internal sealed partial class Runner
                 var before = t.Recent.Of([.. lines.Select(e => e.Id)]).UnionBy(run.Works, w => w.Id)
                     .Where(w => w.Put.Count + w.Clicked.Count > 0 && (list || Same(w) && (w.Ending == Ending.Done || w.Lines.Count > 0))).ToList();
                 repeated = [.. before.Select(w => w.Id)];
-                bare = [.. before.Where(w => w.Ending == Ending.Done && Same(w)).Select(w => w.Id)];
-                run.Works = [.. run.Works.UnionBy(before, w => w.Id).OrderBy(w => w.Id)];
+                // Whoever has a list into one form puts it into a second one next. So what a finished job entered is never told: Claude would leave
+                // them all out. After a stop it is, or the rest cannot be told from what is in, but not when this is plainly another form.
+                bare = [.. before.Where(w => w.Ending == Ending.Done).Select(w => w.Id)];
+                // The words may not say which form it is. Then it is told once the form is in front.
+                unclear = [.. before.Where(w => !bare.Contains(w.Id) && Prompt.Entered(w).Count > 0 && SameForm(w) is null && !FollowUp.SamePlace(run.Request, w.Request) && !FollowUp.OtherPlace(run.Request, w.Request))];
+                before = [.. before.Select(w => SameForm(w) ?? FollowUp.SamePlace(run.Request, w.Request) ? w : w with { Lines = [] })];
+                run.Works = [.. before.UnionBy(run.Works, w => w.Id).OrderBy(w => w.Id)];
                 foreach (var w in before.Where(w => !bare.Contains(w.Id)))
                 {
                     Tell([w.Request], line: true, owners: true);
-                    Tell(Prompt.Entered(w).Append(w.Why));
+                    Tell([.. Prompt.Entered(w), w.Why]);
                 }
             }
             foreach (var w in run.Works) if (w.Id != run.From?.Id && !repeated.Contains(w.Id)) Carry(w);
@@ -83,6 +88,45 @@ internal sealed partial class Runner
             Tell(told.Select(e => e.Request), line: true, owners: true);
             Tell(told.Select(e => e.Outcome), line: true);
             if (run.Works.Count > 0) Log.Info("run", $"memory: {run.Works.Count} earlier jobs");
+        }
+
+        /// <summary>Jobs that stopped, and nobody knows yet whether this order goes into the same form.</summary>
+        private List<Work> unclear = [];
+
+        /// <summary>
+        /// The form has come up. When it is the one that the stopped job had begun, Claude hears who is in: before the first of them is entered,
+        /// because it has just seen the form. When it is another one, it never does.
+        /// </summary>
+        private void WhichForm(bool first)
+        {
+            foreach (var job in unclear.ToList())
+            {
+                if (SameForm(job) is not { } same) continue;
+                unclear.Remove(job);
+                if (!same) continue;
+                // For every conversation from now on.
+                run.Works = [.. (run.Works ?? []).Select(w => w.Id == job.Id ? job : w)];
+                var names = string.Join("; ", Prompt.Entered(job));
+                Tell([names]);
+                if (first) continue;
+                results.Add(("the job that had stopped, entered into this same form", names, false));
+                run.Hint("this is the form of the job that had stopped, and those named in the result are in it already: leave them out, and enter everyone else");
+            }
+        }
+
+        /// <summary>The form in front is the one of that job. Null: no form is in front, or it does not say.</summary>
+        private bool? SameForm(Work job)
+        {
+            // Most often the list is in front, and it may have fields to search and filter it. Only an empty form says anything.
+            if (Surface.Sheet(planned) || planned.Controls.Count(c => c.Role is "row" or "listitem" or "treeitem") > 3 || !planned.Controls.Any(c => c.Role == "button" && Saves().IsMatch(c.Label))) return null;
+            var fields = planned.Controls.Where(c => (c.IsField && string.IsNullOrEmpty(c.Value) || c.Role == "popup") && c.Role != "search" && c.Label.Length > 0 && !Surface.Bar(c)).Select(c => c.Label).ToHashSet();
+            // Boxes are not among the fields above, so nobody misses them.
+            var had = job.Put.Where(p => p.Into.Length > 0 && !p.Into.StartsWith("column ", StringComparison.Ordinal) && !p.Values.All(v => v is "on" or "off")).Select(p => p.Into).ToList();
+            if (fields.Count < 2 || had.Count == 0) return null;
+            var site = Words.Host(planned.Url ?? "");
+            if (site.Length > 0 && job.Places.Any(p => p.Url.Length > 0) && job.Places.All(p => Words.Host(p.Url) != site)) return false;
+            var there = had.Count(fields.Contains);
+            return there == had.Count ? true : there * 2 < had.Count ? false : null;
         }
 
         /// <summary>
@@ -212,6 +256,7 @@ internal sealed partial class Runner
             return true;
         }
 
+        [GeneratedRegex(@"^(?:save|submit|add|create|register|enter|send|next|continue|finish|print)\b", RegexOptions.IgnoreCase)] private static partial Regex Saves();
         [GeneratedRegex(@"\b(?:the (?:rest|others|other ones|remaining)|all the rest|the next \w+|rest of them)\b", RegexOptions.IgnoreCase)] private static partial Regex Rest();
     }
 }
