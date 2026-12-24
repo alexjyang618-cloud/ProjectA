@@ -46,6 +46,8 @@ public sealed partial class Safety : ISafety
     private Risk asking;
     /// <summary>Unknown pages that the owner has agreed to give text to, for this request.</summary>
     private readonly HashSet<string> handed = [];
+    /// <summary>Windows that this request has typed, chosen or ticked something in. Searching is not meant.</summary>
+    private readonly HashSet<long> filled = [];
 
     /// <summary>In a request that goes on with an older one: what the owner said since then.</summary>
     private Func<string>? sinceThen;
@@ -55,7 +57,7 @@ public sealed partial class Safety : ISafety
 
     private void Reset()
     {
-        typed.Clear(); chosen.Clear(); given.Clear(); handed.Clear(); picked.Clear();
+        typed.Clear(); chosen.Clear(); given.Clear(); handed.Clear(); picked.Clear(); filled.Clear();
         request = bar = copiedAt = ""; last = null; asked = null; board = null; tabbed = copied = pasted = sent = muddled = false;
     }
 
@@ -188,7 +190,7 @@ public sealed partial class Safety : ISafety
         // One click in Explorer only selects. Everywhere else a program's name is a link or a finished download.
         if ((kind == ClickKind.Double || !Surface.Explorer(seen)) && c.Role is not ("tab" or "textarea" or "field" or "search") && Program(c, seen) is { } program) return program;
         if (Upload(c, kind, seen) is { } upload) return upload;
-        if (c.Role == "window button" && CloseName().IsMatch(RiskyWords.Fold(c.Label)) && Unsaved(seen.Title)) return CloseUnsaved(seen.Title);
+        if (Closes(c)) return Close(seen);
         if (seen.Title.StartsWith("Format ", StringComparison.OrdinalIgnoreCase) && Surface.Explorer(seen) && c.Role == "button" && RiskyWords.Fold(c.Label) == "start") return Ask("Format this drive? Everything on it is gone for good.", Title(seen));
         var by = RiskyWords.Of(c.Label, c.Role, c.On);
         // Claude named it too. When the two differ, the more careful reading counts.
@@ -290,6 +292,7 @@ public sealed partial class Safety : ISafety
         if (by.Risk == Risk.None) by = RiskyWords.Of(p.Name, "button");
         if (OpenRules.Program(p.Name)) return Ask($"Open “{Shown(p.Name)}”? It is a program.");
         if (under is not null && (p.Kind == ClickKind.Double || !Surface.Explorer(seen)) && !under.IsField && Program(under, seen) is { } program) return program;
+        if (under is not null && Closes(under)) return Close(seen);
         if (under is not null && Upload(under, p.Kind, seen) is { } upload) return upload;
         return Press(by, under, by.Risk != Risk.None && under is not null && RiskyWords.Of(under.Label, under.Role).Risk != Risk.None ? under.Label : p.Name, seen);
     }
@@ -443,6 +446,8 @@ public sealed partial class Safety : ISafety
             case "ctrl+alt+delete": return Refuse("Windows only takes Ctrl+Alt+Delete from you.");
             case "alt+f4" when Surface.Explorer(seen) && seen.Title.Length == 0: return Ask("Open the shut down window?");
             case "alt+f4" or "ctrl+w" or "ctrl+f4" or "ctrl+q" or "ctrl+shift+w" when Unsaved(seen.Title): return CloseUnsaved(seen.Title);
+            // Most of the time it is a tab or a window that was only looked at. What this request has written there is another matter.
+            case "alt+f4" or "ctrl+w" or "ctrl+f4" or "ctrl+q" or "ctrl+shift+w" when filled.Contains(seen.Handle): return Close(seen);
         }
 
         var target = Focused(seen);
@@ -699,6 +704,7 @@ public sealed partial class Safety : ISafety
                     break;
                 }
                 Unknown();
+                filled.Add(seen.Handle);
                 chosen.RemoveAll(x => x.N == p.N && Same(x.Seen, seen));
                 chosen.Add((p.N, p.Option, seen));
                 if (chosen.Count > 60) chosen.RemoveAt(0);
@@ -706,6 +712,7 @@ public sealed partial class Safety : ISafety
             case Step.Check k when seen.Find(k.N) is { } box:
                 if (asking is Risk.Send or Risk.Post) sent = true;
                 Unknown();
+                filled.Add(seen.Handle);
                 if (box.Role is not ("row" or "listitem" or "treeitem" or "checkbox")) break;
                 // Nothing else is let go: an entry joins those that are chosen, or leaves them.
                 if (picked.Count == 0 && box.Role != "checkbox") picked.AddRange(seen.Controls.Where(c => c is { On: true, Role: "listitem" or "row" or "treeitem" }));
@@ -743,6 +750,7 @@ public sealed partial class Safety : ISafety
             if (Stranger(place, seen) && given.From(text, Surface.Host(seen), AddressRules.Words(request)) is not null) handed.Add(Surface.Host(seen));
             if (sent) { typed.Clear(); sent = false; }
             var field = moved is null ? Focused(seen) : null;
+            if (field is not { Role: "search" } && text.Trim().Length > 0) filled.Add(seen.Handle);
             typed.Add((field?.N, text, seen, replacing, field?.Label ?? "")); replacing = false;
         }
     }
@@ -795,6 +803,27 @@ public sealed partial class Safety : ISafety
     private string Fields(ScreenState seen) => string.Join('\n', seen.Controls.Where(c => (c.IsField && c.Role != "search" && !Surface.Bar(c) || c.Role == "popup") && !Surface.Sensitive(c) && !Surface.Password(c))
         .Select(c => (c.Label, Value: Value(c, seen))).Where(c => c.Value.Length > 0).Take(8).Select(c => $"{Clean.Line(c.Label, 40)}: {Clean.Line(c.Value, 80)}"));
 
+    private static bool Closes(Control c) => c.Role == "window button" && CloseName().IsMatch(RiskyWords.Fold(c.Label));
+
+    /// <summary>
+    /// The X of the window. It stands at the top of every list and is called "Close", so the quick model once took it for the button of a
+    /// form, and the whole browser went. Only an owner who speaks of closing is not asked.
+    /// </summary>
+    private Verdict Close(ScreenState seen)
+    {
+        if (Unsaved(seen.Title)) return CloseUnsaved(seen.Title);
+        if (AsksToClose(request)) return Verdict.Allow;
+        var tabs = Surface.Browser(seen) ? seen.Controls.Count(c => c.Role == "tab") : 0;
+        return Ask($"Close “{Shown(seen.Title.Length > 0 ? seen.Title : Name(seen))}”?", Join(tabs > 1 ? $"All {tabs} tabs in it close too." : "", Fields(seen) is { Length: > 0 } fields ? "This stands in it now:\n" + fields : ""));
+    }
+
+    /// <summary>"Close this", "get rid of this window". Not "don't close anything", and not the closed deals or the closest shop.</summary>
+    internal static bool AsksToClose(string request)
+    {
+        var said = NotClosing().Replace(request, " ");
+        return MeansClose(said) || GoAway().IsMatch(said);
+    }
+
     private static Verdict CloseUnsaved(string title) => Ask($"Close “{Shown(title)}”? It looks like it is not saved.");
 
     /// <summary>The marks apps put in a title for changes that are not saved, and names of files that never were.</summary>
@@ -833,6 +862,8 @@ public sealed partial class Safety : ISafety
     [GeneratedRegex(@"\b(?:remind\w*|reminder|alarm|wake|timer|don'?t let me forget|don'?t forget|in \w+ (?:minutes?|hours?)|erinner\w*|weck\w*|rappel\w*|recuérd\w*|recordatorio|ricorda\w*|herinner\w*)\b", RegexOptions.IgnoreCase)] private static partial Regex RemindWords();
     [GeneratedRegex(@"^\s*[*●•⚫]|\*\s*(?:[-–—|]|$)|^\*?(?:untitled|unbenannt|ohne titel|sans titre|sin titulo|sin título|senza nome|senza titolo|sem titulo|sem título|naamloos|namnlös|ikke navngivet|bez tytułu)\b|^(?:document|dokument|documento|book|mappe|classeur|libro|cartel|presentation|präsentation|présentation|presentación|presentazione|drawing)\d+\s*(?:[-–—]|$)|\((?:modified|unsaved|not saved|geändert|nicht gespeichert|modifié|modificado|modificato)\)|\[(?:modified|\+|unsaved)\]|\bunsaved\b|[-–—] edited\b", RegexOptions.IgnoreCase)] private static partial Regex UnsavedTitle();
     [GeneratedRegex(@"^(?:close|schliessen|fermer|cerrar|fechar|chiudi|sluiten|stang|luk|lukk|sulje|zamknij|zavrit)\b")] private static partial Regex CloseName();
+    [GeneratedRegex(@"\b(?:do ?n['’]?t|do not|never|not|without|nicht|ohne|ne|sin|non|niet)\s+(?:\w+\s+){0,2}(?:clos|quit|exit|shut|kill|schlie(?:ß|ss)|ferme|cierr|cerr|chiud|sluit)\w*|\b(?:close(?:st|r|ly|t|ts|d)|close (?:to|by|date|dates|friends?)|closing (?:dates?|times?|prices?|balances?)|exit (?:codes?|rows?|surveys?|interviews?)|quite)\b", RegexOptions.IgnoreCase)] private static partial Regex NotClosing();
+    [GeneratedRegex(@"\b(?:get rid of|got rid of|go away|dismiss|x out|done with (?:this|that) (?:window|page|tab|app|program)|(?:don['’]?t|do not) need (?:this|that|the) (?:window|page|tab|app|program))\b", RegexOptions.IgnoreCase)] private static partial Regex GoAway();
     /// <summary>The owner wants windows closed, not only out of the way. A wrap then asks first.</summary>
     internal static bool MeansClose(string request) => CloseWords().IsMatch(request);
     [GeneratedRegex(@"\b(?:close|quit|exit|shut|kill|schlie(?:ß|ss)|ferme|cierra|chiud|fecha|sluit|stäng|luk)", RegexOptions.IgnoreCase)] private static partial Regex CloseWords();
