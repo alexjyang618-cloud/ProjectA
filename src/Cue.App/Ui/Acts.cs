@@ -65,6 +65,9 @@ internal abstract class Act : DockPanel
     /// <summary>A question, or the head of a card.</summary>
     protected static TextBlock Head(string text) => text.Length > 160 ? Words(text, 15, 21, FontWeights.Medium) : Words(text, 16, 22, FontWeights.SemiBold);
 
+    /// <summary>Under an answer while the microphone is open after it. Not announced: the microphone would hear the screen reader say it.</summary>
+    protected const string StillOpen = "Still listening";
+
     /// <summary>What is less important.</summary>
     protected static TextBlock Small(string text) => Words(text, 13, 18, FontWeights.Normal, Now.Soft);
 
@@ -175,6 +178,7 @@ internal sealed class AnswerAct : Act
     public const int LongLine = 420;
     private readonly Show show;
     private readonly StackPanel tools;
+    private readonly TextBlock open = Small(StillOpen);
     private readonly bool card;
 
     public override double Most => card ? 480 : 400;
@@ -197,11 +201,14 @@ internal sealed class AnswerAct : Act
         shut.Margin = new(8, 0, 0, 0);
         tools = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Children = { copier, shut } };
 
+        open.Margin = new(0, card ? 12 : 6, 0, 0);
+        open.Visibility = show.Open ? Visibility.Visible : Visibility.Collapsed;
         if (!card)
         {
             var say = Words(line, 15, 23, FontWeights.Normal);
             Loaded += (_, _) => Announce(say);
             Down(new Even { Child = say });
+            Down(open);
             // They open when the pointer comes. Without one there is Esc, and "copy that".
             tools.Margin = new(0, 12, 0, 0);
             tools.Visibility = Visibility.Collapsed;
@@ -219,6 +226,8 @@ internal sealed class AnswerAct : Act
         top.Children.Add(new Even { Child = head });
         Down(top);
 
+        SetDock(open, Dock.Bottom);
+        Children.Add(open);
         LastChildFill = true;
         // The scroll bar stands in the margin of the card, so text and tables end where the buttons do.
         const double bar = 14;
@@ -243,6 +252,13 @@ internal sealed class AnswerAct : Act
     public static bool Fits(Show show) => show.Card.Trim().Length == 0 && PillAct.Fits(show.Line.Trim());
 
     public override bool Takes(Show s) => s.Mode is Mode.Answer && s.Line == show.Line && s.Card == show.Card && !Fits(s);
+
+    /// <summary>The line about the microphone comes and goes. Its room stays: what somebody is reading must not move twice.</summary>
+    public override void Update(Show show)
+    {
+        if (show.Open == (open.Visibility == Visibility.Visible)) return;
+        open.Visibility = show.Open ? Visibility.Visible : Visibility.Hidden;
+    }
 
     public override void Near(bool near)
     {

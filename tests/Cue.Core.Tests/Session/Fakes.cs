@@ -36,7 +36,7 @@ internal sealed class FakeRing : IRing
     public void See(bool on) { Now = on ? Marks.Last().Place : null; Sight?.Invoke(on); }
 }
 
-internal sealed class FakeEars : IEars
+internal sealed class FakeEars : IEars, IOpenEars
 {
     public bool Ready { get; set; } = true;
     public string? Problem { get; set; }
@@ -47,6 +47,11 @@ internal sealed class FakeEars : IEars
     public void Start(bool handsFree) { Calls.Enqueue(handsFree ? "start hands-free" : "start"); if (StartFails is { } e) throw e; }
     public Task<string> StopAsync() { Calls.Enqueue("stop"); return Slow?.Task ?? Task.FromResult(Words); }
     public void Cancel() => Calls.Enqueue("cancel");
+    /// <summary>What an open microphone says when it is asked to start.</summary>
+    public bool Opens = true;
+    public bool Open() { Calls.Enqueue("open"); if (StartFails is { } e) throw e; return Opens; }
+    public event Action? Voiced;
+    public void Voice() => Voiced?.Invoke();
     public event Action<string>? Partial; public event Action<double>? Level; public event Action<string>? Finished;
     public void Hear(string words) => Partial?.Invoke(words);
     public void Loud(double level) => Level?.Invoke(level);

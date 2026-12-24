@@ -65,6 +65,9 @@ public sealed class TakeTape(bool handsFree, int silenceMs, string micMode, floa
 
     public void Showed(string words) { lock (gate) shown = words; }
 
+    /// <summary>No sound came: a microphone that failed, or a window after an answer in which nobody spoke.</summary>
+    public bool Empty { get { lock (gate) return count == 0; } }
+
     /// <summary>
     /// The take is over and the microphone has stopped. Null the second time, and for a press of the talk key that turned
     /// out to be a shortcut such as Ctrl+C: nobody spoke to Cue then, and twenty of those would push every real take out.

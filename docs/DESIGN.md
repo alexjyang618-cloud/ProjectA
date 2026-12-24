@@ -23,6 +23,7 @@ words. Both are gone when the work is done. The drawings that this was built fro
 | Claude is slow, or Cue waits for a page | It turns, stops and springs back | "Claude is slow to answer. Still waiting" |
 | A question | A comet goes round; the ring is the time that is left | A card with Yes and No |
 | An answer | It rests and blinks; the ring is the time that is left | The answer, or a card |
+| The microphone is open after an answer | A slow, small swell goes over the dots, as if somebody breathed; the ring is the time until it closes | The answer stays, with "Still listening" under it |
 | Trouble | The orb is red | What to do about it |
 
 **It is always the same 240 dots.** When the state changes, the white ones travel to where white is needed next: the cluster
@@ -151,6 +152,11 @@ not at all in the dark.
 - An answer stays as long as the pointer is on it, whatever its time says, and leaves with Esc. A pointer that only happened to lie there
   before the answer came, that was just used for the stop button, or that nobody has touched for a minute, does not count.
 - The ring shows the time that is really left before something goes by itself.
+- The open microphone after an answer (off unless the owner wants it) is listening, only calmer. The answer keeps its place. The swell is the one of
+  listening at about a third of its size and a quarter of its pace, so it flows into the real one when the owner starts to talk; the orb does not blink meanwhile,
+  which is how it differs from rest. "Still listening" stands under the answer in Soft, 13 / 18. There is no sound, neither when it opens nor when words come.
+  When nobody speaks, a short answer leaves with it, as any answer does. A longer one or a card stays for the time it still has, and the room of
+  the small line stays with it, so that nothing moves under the eyes of whoever reads.
 - The talk key answers a question. The orb follows the voice, the words show beside the buttons, and the question's time waits.
 - It is left out of screenshots and recordings (`Stage.HideFromCapture`), so Claude never reads Cue's own words back.
 - Yes is never a slip: Enter counts only when the question has been up for 0.6 s and nothing else was typed just before. No, Esc and

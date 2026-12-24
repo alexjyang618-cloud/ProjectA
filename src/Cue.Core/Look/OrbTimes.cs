@@ -70,6 +70,9 @@ internal static class OrbTimes
         return u < 120 ? 1.2 * (1 - Ease(u / 120)) : u < 180 ? 0 : u < 430 ? 1.2 * Ease((u - 180) / 250) : 1.2;
     }
 
+    /// <summary>Open: how loud the orb takes the quiet to be. It comes and goes like a breath, and is never quite still.</summary>
+    public static double Breath(double t) => 0.3 - 0.14 * Math.Cos(t / 2800 * Tau);
+
     /// <summary>Typing: how far dot k stands in its line, 0 to 1. The lines stand, let go of their dots, and are typed again a letter at a time.</summary>
     public static double Typed(int k, double t)
     {

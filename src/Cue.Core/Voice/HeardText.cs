@@ -27,6 +27,9 @@ public static partial class HeardText
     /// <param name="voicedMs">How long a voice was heard. Less than 200 ms is no sentence, but a quick "no" to a question of Cue is that short.</param>
     public static string Clean(string raw, double voicedMs) => Clean(raw, voicedMs >= 200 || voicedMs >= 90 && Quick().IsMatch(raw.Trim()));
 
+    /// <summary>A lone "Yeah." or "Okay.": what the recogniser makes of a cough, and what people say to each other all day.</summary>
+    public static bool SaysNothing(string words) => !words.Any(char.IsLetterOrDigit) || Empty().IsMatch(words.Trim());
+
     /// <summary>Puts the parts of a long take together. A full stop that only marks the cut goes away when the sentence goes on.</summary>
     public static string Join(string a, string b)
     {

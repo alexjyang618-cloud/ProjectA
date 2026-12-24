@@ -137,7 +137,7 @@ of the line above. When no later copy brought those rows and they were not enter
 
 - The conductor decides what the stage shows. Scenes tell it how far they are and do not draw themselves, so nothing covers the owner's words or a question. The stage keeps its own clock only for answers that are finished (not `Show.More`).
 - A request holds still (`Gate`) while the owner talks or has the typing box open: a click would take the focus away.
-- Cue opens the microphone by itself only after an open question to an owner who tapped, once its own voice was heard and is silent. A typed answer closes it again, and a tap at that moment means "listen", not "cancel".
+- Cue opens the microphone by itself only after an open question to an owner who tapped, once its own voice was heard and is silent, and, when the owner has switched that on, after an answer (next section). A typed answer closes it again, and a tap at that moment means "listen", not "cancel".
 - "Volume 20" or "great" leaves a question before something risky open. A plain command beside a request has `Safety` rules of its own, because the rules start over at other words.
 - Cue lets go of Ctrl, Shift, Alt and Win before each input of its own. `KeyWatch.Lifted` keeps that from looking like the owner letting go of the talk key.
 - The lock screen and sleep end what runs.
@@ -169,6 +169,21 @@ Sound lives in memory for the length of a request. Only with `Settings.KeepTakes
 - `--whole` also decodes all of the sound at once. Right there and wrong in the take: the listener cut badly. Wrong in both: the model does not know better.
 - The words can differ a little from one replay to the next, as they would live: which decode the last words come from depends on how fast the decodes were, and a short clip is sensitive to where it ends. So compare over all takes, and play them twice, with nothing else running.
 - The tape hears 1.2 s more after Cue has its words (`Ears.Linger`), unless the next take or a failure took the microphone first; `stoppedAt` in the .json is where Cue stopped listening. So a last word that was cut off is in the file, and a listener that waits longer than the one that recorded it hears what was really said. The microphone is on for that time, and only while takes are kept. Where the recording still ends first, such a listener gets silence from there on, marked "+" for hands-free takes.
+
+## The open microphone after an answer
+
+`Settings.OpenMic`, off at first. For six seconds after an answer a follow-up needs no key ("and send it to Mia too", "make it shorter"). It is the same hands-free take as after a question of Cue's, only strict and quiet. The words become the next request like any others, so `RecentTalk` and `FollowUp` give them their context.
+
+- **When** (`Conductor.Open.cs`): after a spoken request that was answered, or that Claude worked on, and that is done; and again after each follow-up. A window in which nobody spoke is the last one.
+- **When not**: after a typed request; after one that the owner stopped or said no to, that failed or that paused; after a plain command such as "volume 30", which is over when it is done and often said while music plays; while Cue waits for the answer to a question, which has its own rule; when the answer is not on the stage any more, because then nothing would show that Cue listens.
+- **Cue does not hear itself**: it opens 0.4 s after the end of its voice, or 0.9 s after an answer that is only shown, because of the sound that goes with it. When the voice was never heard, it does not open. A voice in the first 0.3 s of a window does not count: it is an echo, or somebody was talking already. A timer that rings closes the window before it speaks.
+- **Whose voice counts** (`OpenMic`, before the `Listener`): nobody pressed a key, so the sound waits there and is not recognised, shown or kept. It goes on to the listener, from a little before the first word, when a voice begins in the window, is about as loud as the owner was in the last request, and is 8 dB above what sounded before it. The bar never gets lower through a window, or somebody further off could get in after a few. Without the voice model, or when the owner's loudness is not known (the request before gave no words, another microphone was chosen), there is no window.
+- **What that does not do**: it knows loudness, not voices. Somebody who talks as near to the laptop as the owner is taken for the owner, and so is a video as loud as that which starts in a silent window. `Safety` still asks before anything risky, and its question needs an answer that began after it. `docs/MEASUREMENTS.md` has the numbers.
+- A lone "yeah", "okay" or "thanks" is nothing, unless Cue's answer had just asked something.
+- Other programs are turned down only once the owner talks, so music does not dip after every answer.
+- The talk key means "I am talking to you": the window becomes an ordinary take, and what was said already stays. Esc closes the window and the answer. The typing box closes it too.
+- Whatever goes wrong with the microphone in a window is no message: nobody had asked for it.
+- The next request counts as one after a tap (`HandsFree`), because no key was held: "Speak answers: after a tap" speaks its answer, and an open question of Cue's opens the microphone.
 
 ## Latency budget
 
