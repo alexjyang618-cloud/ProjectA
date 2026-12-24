@@ -43,7 +43,7 @@ public class MemoryTests
         await rig.Ask(Long);
         // What did not work was not entered, and a click into a field is no button.
         Assert.Equal(["Name x2: Acme | Borealis", "Search x2: Texas | Ohio", " x1: and a line"], Put(Last(rig)));
-        Assert.Equal([("Save", 2), ("Cancel", 1)], Last(rig).Clicked);
+        Assert.Equal([("Enter key", 1), ("Save", 2), ("Cancel", 1)], Last(rig).Clicked);
         Assert.True(Last(rig).Big);
     }
 
@@ -120,7 +120,7 @@ public class MemoryTests
         Assert.Equal([("Save", 2)], Last(rig).Clicked);
         Assert.Equal(["1. Acme -> Save", "2. Borealis -> Save"], Last(rig).Lines);
         Assert.Equal(Ending.Done, Last(rig).Ending);
-        Assert.Single(rig.Conductor.Recent.For("and again", ScreenState.None));
+        Assert.Single(rig.Conductor.Recent.For("and again"));
         Assert.Null(rig.Conductor.Recent.Unfinished());
     }
 
@@ -180,14 +180,69 @@ public class MemoryTests
         Assert.EndsWith("so that may be half done", Last(rig).Facts[^1]);
     }
 
+    /// <summary>The key or the number goes, wherever it stands, and the words around it stay.</summary>
     [Fact]
-    public async Task Keys_and_passwords_that_a_step_found_are_not_kept()
+    public async Task Keys_and_passwords_are_kept_nowhere()
     {
         using var rig = new Rig();
-        rig.Pc.OnStep = (_, _) => StepResult.Did("read the clipboard", "password: hunter2");
-        rig.Brain.Then(new Step.Clipboard()).Then(new Step.Say("A password."), new Step.Done());
-        await rig.Ask("what did i copy just now");
-        Assert.Null(Last(rig).Data);
+        rig.Pc.OnStep = (s, _) => s is Step.Clipboard ? StepResult.Did("read the clipboard", "user alex, password: hunter2") : s is Step.Click { N: 3 } ? StepResult.Miss("no button for 4111 1111 1111 1111") : StepResult.Did("ok");
+        rig.Brain.Then(new Step.Note("the card is 4111 1111 1111 1111, from Dana"), new Step.Ask("Is it 4111 1111 1111 1111?")).Then(new Step.Clipboard()).Then(new Step.Click(3, "Cancel"))
+            .Then(new Step.Say("It says password: hunter2"), new Step.Done());
+        rig.Speak("log me in at the shop, my password is swordfish");
+        await rig.Until(() => rig.Stage.Questions.Count == 1);
+        rig.Speak("no, 4111 1111 1111 1111");
+        await rig.Until(() => !rig.Conductor.Busy);
+        var w = Last(rig);
+        Assert.Equal("log me in at the shop, my password is (filled in)", w.Request);
+        Assert.Equal(["note: the card is (filled in), from Dana"], w.Notes);
+        Assert.Equal([("Is it (filled in)?", "no, (filled in)")], w.Answers);
+        Assert.Equal("user alex, password: (filled in)", w.Data?.Text);
+        Assert.Equal("It says password: (filled in)", w.Said);
+        var all = string.Join('\n', [w.Request, w.Why, w.Said, w.Data!.Value.Text, .. w.Notes, .. w.Missed, .. w.Facts, .. w.Other, .. w.Answers.Select(a => a.Question + a.Answer), .. rig.Conductor.Recent.All.Select(e => e.Request + e.Outcome)]);
+        foreach (var secret in new[] { "4111", "hunter2", "swordfish" }) Assert.DoesNotContain(secret, all);
+    }
+
+    /// <summary>The first turn of a request that has nothing to do with the small job before it is the text of a request without any.</summary>
+    [Fact]
+    public async Task After_a_long_answer_another_question_in_the_same_window_costs_nothing_more()
+    {
+        using var rig = Real();
+        rig.Pc.OnStep = (s, _) => s is Step.Find ? StepResult.Did("found files", string.Concat(Enumerable.Repeat("C:\\docs\\some file.txt\n", 80))) : StepResult.Did("ok");
+        rig.Brain.Then(new Step.Find("x")).Then(new Step.Card(string.Concat(Enumerable.Repeat("The French Revolution began in 1789. ", 60))), new Step.Done());
+        await rig.Ask("tell me about the french revolution");
+        foreach (var words in new[] { "what is the capital of peru", "now play some jazz", "also what's the weather", "what time do they close" })
+        {
+            rig.Brain.Then(new Step.Done());
+            await rig.Ask(words);
+            var turn = rig.Prompt.Turns[^1];
+            Assert.Empty(turn.Works);
+            Assert.Equal(new Cue.Core.Language.Prompt().Turn(turn with { Works = [], Answers = [] }), new Cue.Core.Language.Prompt().Turn(turn));
+        }
+    }
+
+    private static Rig Real() { var rig = new Rig(); rig.Safety.Real = new Cue.Core.Language.Safety(); return rig; }
+
+    /// <summary>"Also set them all to active" and "keep going": without the list before it nobody knows who "them" is.</summary>
+    [Fact]
+    public async Task A_follow_up_that_goes_on_keeps_what_it_followed()
+    {
+        using var rig = new Rig();
+        var e = rig.Conductor.Recent.Add("enter the vendors", "x", "", "");
+        rig.Conductor.Recent.Keep(new(e.Id, rig.Time.Now, "enter the vendors") { Put = [("Name", ["Acme"], 9)] });
+        for (var i = 0; i < 2; i++)
+        {
+            rig.Brain.Then(new Step.Click(1, "Save"), new TaskCompletionSource().Task);
+            var did = rig.Pc.Did.Count;
+            rig.Speak(i == 0 ? "also set them all to active" : "keep going");
+            await rig.Until(() => rig.Pc.Did.Count == did + 1);
+            rig.Keys.Esc();
+            await rig.Until(() => !rig.Conductor.Busy);
+        }
+        rig.Brain.Then(new Step.Click(1, "Save"), new Step.Done());
+        rig.Speak("keep going");
+        await rig.Until(() => rig.Prompt.Turns.Count == 3 && !rig.Conductor.Busy);
+        Assert.All(rig.Prompt.Turns, t => Assert.Equal("enter the vendors", t.Works[0].Request));
+        Assert.Equal(["enter the vendors", "also set them all to active"], rig.Prompt.Turns[2].Works.Select(w => w.Request));
     }
 
     [Theory]
@@ -250,6 +305,13 @@ public class MemoryTests
         rig.Time.Advance(TimeSpan.FromMinutes(31));
         await rig.Conductor.SettledAsync();
         Assert.Equal([Long + " again"], rig.Conductor.Recent.All.Select(e => e.Request));
+        // Asleep for a night: the timer has not moved, the clock on the wall has.
+        rig.Time.Now = rig.Time.Now.AddHours(9);
+        rig.Conductor.Woke();
+        await rig.Conductor.SettledAsync();
+        Assert.Empty(rig.Conductor.Recent.All);
+        rig.Brain.Then(new Step.Click(1, "Save"), new Step.Done());
+        await rig.Ask(Long);
         rig.Conductor.Dispose();
         await rig.Conductor.SettledAsync();
         Assert.Empty(rig.Conductor.Recent.All);

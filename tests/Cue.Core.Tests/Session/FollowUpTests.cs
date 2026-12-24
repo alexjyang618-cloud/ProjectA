@@ -4,6 +4,7 @@ namespace Cue.Core.Tests.Session;
 
 /// <summary>
 /// The two lists are the balance: words that go on from an earlier job, and requests that stand on their own and must not pay for one.
+/// Right after much work any words get the job (<see cref="RecentTalk.For"/>), so "change it to active" need not be in the first.
 /// A new word in <see cref="FollowUp"/> needs a row in the first, and must leave the second as it is.
 /// </summary>
 public class FollowUpTests
@@ -27,7 +28,6 @@ public class FollowUpTests
     [InlineData("keep going but skip Texas")]
     [InlineData("okay, now do the rest")]
     [InlineData("great, then put them into the calendar")]
-    [InlineData("perfect. now close it")]
     [InlineData("undo that")]
     [InlineData("send Priya that list too")]
     [InlineData("put that in the notes")]
@@ -36,11 +36,17 @@ public class FollowUpTests
     [InlineData("what have you done so far")]
     [InlineData("try again")]
     [InlineData("resume where you stopped")]
-    [InlineData("and eggs")]
     [InlineData("oh no, I meant the other Sam")]
-    [InlineData("actually make it Friday")]
     [InlineData("sort those by state")]
     [InlineData("open both")]
+    [InlineData("you forgot Texas")]
+    [InlineData("Eastgate is missing")]
+    [InlineData("you left out the phone numbers")]
+    [InlineData("how many were there")]
+    [InlineData("why did it stop")]
+    [InlineData("why did you stop there")]
+    [InlineData("keep going with the vendors")]
+    [InlineData("send it again")]
     public void These_go_on_from_a_job(string words) => Assert.True(FollowUp.Matches(words));
 
     // Every request of the evals that is not a follow-up, and some that hold one of its words with another meaning.
@@ -74,11 +80,14 @@ public class FollowUpTests
         "wish everyone in general happy holidays", "write a one sentence summary of this into my notes", "write an email to anna at example dot com that the report will be late, but don't send it yet",
         "write an outline for an essay about the french revolution", "write my sister an email that I got home safe", "yeah so I told him we'd see about that",
         "put Chrome on the left", "how much time is left on my timer", "how much battery is left", "find my resume", "open my resume and make it shorter", "any missed calls today", "why did the update fail",
+        "now play some jazz", "play some jazz now", "also what's the weather", "actually what's the weather", "sorry, what time is it", "how do I undo a commit", "what's another word for happy", "what time do they close", "who are they",
+        "wake me up again at seven", "find the mail I sent earlier", "what did they decide earlier", "finish my essay", "any more mails from Sam", "but first open spotify", "then open mail", "next slide", "did you know who won the match",
+        "I forgot my password", "how many people live in Peru", "and eggs", "actually make it Friday", "add Eastgate, Utah", "change it to active", "fix the last entry", "the third one should be Ohio", "send it to Mia", "mark her as paid",
         "email Sam that I'm late", "what's the weather tomorrow", "volume 30", "resume the music", "start a new list", "delete the last paragraph", "who won yesterday", "remind me at five to call the bank",
     ];
 
     /// <summary>These are taken for one and are none. That costs about 200 tokens, and only when there was a job in the last hour.</summary>
-    private static readonly string[] Taken = ["and that's a wrap", "what do they want from me", "yeah so I told him we'd see about that"];
+    private static readonly string[] Taken = ["yeah so I told him we'd see about that"];
 
     [Fact]
     public void These_stand_on_their_own() => Assert.Equal(Taken, Alone.Where(FollowUp.Matches));
@@ -99,6 +108,9 @@ public class FollowUpTests
     [InlineData("now do the rest", "")]
     [InlineData("pick up where you left off", "")]
     [InlineData("resume where you stopped", "")]
+    [InlineData("keep on going", "")]
+    [InlineData("can you keep going", "")]
+    [InlineData("keep going with the vendors", "with the vendors")]
     [InlineData("keep going but skip Texas", "but skip texas")]
     [InlineData("keep going, but only the ones from Ohio", "but only the ones from ohio")]
     [InlineData("do the rest without the phone numbers", "without the phone numbers")]

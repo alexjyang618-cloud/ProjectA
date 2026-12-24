@@ -9,7 +9,7 @@ public sealed class RecentTalk(IClock clock)
     public const int Most = 8, MostWorks = 3;
     /// <summary>After this long nobody means the last request by "that one", and it would only cost tokens.</summary>
     internal static readonly TimeSpan Fresh = TimeSpan.FromMinutes(60);
-    /// <summary>This long, words in the window of a job are likely to be about it.</summary>
+    /// <summary>This long after much work, or after work that stopped, whatever is said may be about it: "Eastgate is missing", "why did it stop".</summary>
     private static readonly TimeSpan Near = TimeSpan.FromMinutes(10);
 
     private readonly object gate = new();
@@ -26,8 +26,8 @@ public sealed class RecentTalk(IClock clock)
         return [.. All.Where(e => now - e.At < Fresh)];
     }
 
-    /// <summary>Cue's last answer was a question, so the next words may be the answer to it.</summary>
-    public bool JustAsked => All.LastOrDefault() is { } last && clock.Now - last.At < TimeSpan.FromMinutes(3) && last.Answer.Contains('?', StringComparison.Ordinal);
+    /// <summary>Cue's last answer ended with a question, so the next words may be the answer to it.</summary>
+    public bool JustAsked => All.LastOrDefault() is { } last && clock.Now - last.At < TimeSpan.FromMinutes(3) && last.Answer.TrimEnd(' ', '\n', '\r', '*', '_', '"', '”', ')').EndsWith('?');
 
     /// <param name="answer">What was said or written, whole: for "copy that". Only the newest is kept.</param>
     public Exchange Add(string request, string outcome, string app, string title, string answer = "")
@@ -47,8 +47,19 @@ public sealed class RecentTalk(IClock clock)
     /// <param name="instead">The job it went on from, which it holds whole.</param>
     public void Keep(Work work, int? instead = null)
     {
-        lock (gate) { Fade(); works = [.. works.Where(w => w.Id != instead).TakeLast(MostWorks - 1), work]; }
+        lock (gate)
+        {
+            Fade();
+            // Whoever went on from the first half goes on from the whole job now.
+            List<Work> left = [.. works.Where(w => w.Id != instead).Select(w => instead is { } old && w.After.Contains(old) ? w with { After = [.. w.After.Select(i => i == old ? work.Id : i)] } : w)];
+            // Three small questions must not push out a list that is half done.
+            while (left.Count >= MostWorks) left.Remove(left.FirstOrDefault(w => !w.Unfinished && !w.Big) ?? left[0]);
+            works = [.. left, work];
+        }
     }
+
+    /// <summary>Those of these jobs that are still known, oldest first.</summary>
+    public IReadOnlyList<Work> Of(IReadOnlyList<int> ids) => [.. Jobs().Where(w => ids.Contains(w.Id))];
 
     /// <summary>What "keep going" goes on with.</summary>
     public Work? Unfinished() => Jobs().LastOrDefault(w => w.Unfinished);
@@ -57,22 +68,20 @@ public sealed class RecentTalk(IClock clock)
     public Work? Last() => Jobs().LastOrDefault();
 
     /// <summary>
-    /// The jobs these words may go on from: none for most requests, and those then cost what they always did. Otherwise the newest one, and the
-    /// newest with much in it when that is another, because a question about the weather may have come between.
+    /// The jobs these words may go on from, oldest first. Words that sound like it get the newest one, and the newest with much in it when that is
+    /// another, because a question about the weather may have come between. For ten minutes after much work, or after work that
+    /// stopped, any words get that job. Everything else gets none, and costs what it always did.
     /// </summary>
-    public IReadOnlyList<Work> For(string words, ScreenState screen)
+    public IReadOnlyList<Work> For(string words)
     {
         var jobs = Jobs();
-        if (jobs is not [.., var newest]) return [];
-        var here = clock.Now - newest.At < Near && newest.Places.Any(p => At(p, screen));
-        if (!here && !JustAsked && !FollowUp.Matches(words)) return [];
-        var big = jobs.LastOrDefault(w => w.Big);
-        return big is null || big.Id == newest.Id ? [newest] : [big, newest];
+        if (jobs.Length == 0) return [];
+        var meant = JustAsked || FollowUp.Matches(words);
+        var heavy = jobs.LastOrDefault(w => w.Big || w.Unfinished);
+        var soon = heavy is not null && clock.Now - heavy.At < Near;
+        var big = meant || soon ? jobs.LastOrDefault(w => w.Big) : null;
+        return [.. jobs.Where(w => w.Id == big?.Id || soon && w.Id == heavy!.Id || meant && w.Id == jobs[^1].Id)];
     }
-
-    /// <summary>A browser is one window for everything, so there the site has to be the same as well.</summary>
-    private static bool At((string App, string Title, string Url, long Handle) place, ScreenState screen) =>
-        place.Handle != 0 && place.Handle == screen.Handle && Words.Host(place.Url) == Words.Host(screen.Url ?? "");
 
     private Work[] Jobs() { var now = clock.Now; return [.. Volatile.Read(ref works).Where(w => now - w.At < Fresh)]; }
 

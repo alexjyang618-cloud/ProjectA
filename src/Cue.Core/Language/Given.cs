@@ -12,8 +12,10 @@ internal sealed partial class Given
     /// <summary>Screens, results and facts have room of their own, so that none of them pushes out another kind. The prompt shows 40 facts.</summary>
     private const int MostScreens = 24, MostResults = 24, MostFacts = 40;
 
-    private sealed class Piece(object read, bool text, bool pinned, string place, string app, string exe, Lazy<string> own, Lazy<string> all, Func<string, bool> has, bool facts = false)
+    private sealed class Piece(object read, bool text, bool pinned, string place, string app, string exe, Lazy<string> own, Lazy<string> all, Func<string, bool> has, bool facts = false, bool shown = true)
     {
+        /// <summary>Not written by Claude itself, so an address in it is one that a page or a result shows.</summary>
+        public bool Shown { get; } = shown;
         /// <summary>What it was made of: the same read is kept once.</summary>
         public object Read { get; } = read;
         /// <summary>It has the words of the page and not only the names of its controls.</summary>
@@ -56,13 +58,14 @@ internal sealed partial class Given
     private static bool Private(Control c) => c.IsField && c.Role != "search" && !Surface.Bar(c);
 
     /// <summary>A result: files, command output, the clipboard. Or what the owner asked Cue to remember.</summary>
-    public void Add(string text, bool facts = false)
+    /// <param name="shown">Off for what Claude may have written: an address in it was not shown by anybody.</param>
+    public void Add(string text, bool facts = false, bool shown = true)
     {
         // The same facts come again with every new conversation.
         if (text.Length == 0 || pieces.Any(p => p.Pinned && p.Facts == facts && text.Equals(p.Read))) return;
         var mine = pieces.Where(p => p.Pinned && p.Facts == facts).ToList();
         if (mine.Count == (facts ? MostFacts : MostResults)) Drop(mine[0]);
-        pieces.Add(new(text, true, true, "", "", "", new(() => Fold([text])), new(() => ""), raw => Has(text, raw), facts));
+        pieces.Add(new(text, true, true, "", "", "", new(() => Fold([text])), new(() => ""), raw => Has(text, raw), facts, shown));
     }
 
     /// <summary>
@@ -89,7 +92,7 @@ internal sealed partial class Given
     public string Page(string exe) => pieces.LastOrDefault(p => p.Exe == exe && p.Place.Length > 0)?.Place ?? "";
 
     /// <summary>A page or a result shows these very characters, and Cue did not write them there.</summary>
-    public bool Shows(string raw) => raw.Length >= 5 && !Has(wrote, raw) && pieces.Any(p => p.Has(raw));
+    public bool Shows(string raw) => raw.Length >= 5 && !Has(wrote, raw) && pieces.Any(p => p.Shown && p.Has(raw));
 
     /// <summary>
     /// The part of an address that was taken from what Claude was given and that the owner did not say, or null. One ordinary
