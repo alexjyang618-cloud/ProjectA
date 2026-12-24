@@ -44,7 +44,11 @@ public class StepParserTests
         { "type 4 \"caf\\u00e9\"", new Step.Type(4, "café") },
         { "pick 7 \"Canada\"", new Step.Pick(7, "Canada") },
         { "pick 7 “Canada”.", new Step.Pick(7, "Canada") },
-        { "pick 7 Canada", new Step.Pick(7, "Canada") },
+        { "pick 7 'Canada'", new Step.Pick(7, "Canada") },
+        { "pick 7 \"Canada\" in \"Country\"", new Step.Pick(7, "Canada", "Country") },
+        { "pick 7 “Canada” from “Country”.", new Step.Pick(7, "Canada", "Country") },
+        { "pick 7 \"15\" laptop\"", new Step.Pick(7, "15\" laptop") },
+        { "pick 7 \"Canada\"  # her country", new Step.Pick(7, "Canada") },
         { "pick 7 \"Country\" \"Canada\"", new Step.Pick(7, "Canada", "Country") },
         { "pick 7 “Country” “Canada”", new Step.Pick(7, "Canada", "Country") },
         { "pick 7 \"Screen\" \"15\\\" wide\"", new Step.Pick(7, "15\" wide", "Screen") },
@@ -169,7 +173,7 @@ public class StepParserTests
     [Theory]
     [InlineData("")] [InlineData("   ")] [InlineData("Sure! I'll do that.")] [InlineData("click")] [InlineData("click Save")] [InlineData("click \"Save\"")] [InlineData("click four \"Save\"")] [InlineData("click -4 \"Save\"")] [InlineData("click 4.5 \"Save\"")]
     [InlineData("click 0 \"Save\"")] [InlineData("click 999999 \"Save\"")] [InlineData("click ４ \"Save\"")] [InlineData("click 4 7")] [InlineData("click 4 \"Save\" and then 5 \"Open\" too")] [InlineData("type")] [InlineData("type 4")]
-    [InlineData("pick 7")] [InlineData("pick 7 \"\"")] [InlineData("pick \"Canada\"")] [InlineData("pick Canada")] [InlineData("choose 2 of these")] [InlineData("Choose 2 of these.")] [InlineData("select 7")] [InlineData("select \"Canada\"")] [InlineData("pick one of them")]
+    [InlineData("pick 7")] [InlineData("pick 7 Canada")] [InlineData("pick 2 or 3 songs you like")] [InlineData("pick 3 of them")] [InlineData("Pick 2 that you like.")] [InlineData("pick 7 \"Canada\" and \"Chile\"")] [InlineData("pick 7 \"Canada\" please")] [InlineData("pick 7 \"\"")] [InlineData("pick \"Canada\"")] [InlineData("pick Canada")] [InlineData("choose 2 of these")] [InlineData("Choose 2 of these.")] [InlineData("select 7")] [InlineData("select \"Canada\"")] [InlineData("pick one of them")]
     [InlineData("check")] [InlineData("Check the page.")] [InlineData("check the page")] [InlineData("check \"Events\"")] [InlineData("check 9 boxes")] [InlineData("Check 9 of them.")] [InlineData("uncheck")] [InlineData("uncheck 9 on")] [InlineData("check 0 \"Events\"")]
     [InlineData("key")] [InlineData("key foo")] [InlineData("key ctrl+")] [InlineData("scroll")] [InlineData("scroll left")] [InlineData("scroll 9")] [InlineData("scroll down nine")] [InlineData("scroll down 0")] [InlineData("drag 3")] [InlineData("drag 3 3")] [InlineData("point 640 \"x\"")] [InlineData("point 640 210")] [InlineData("point -5 210 \"x\"")]
     [InlineData("look at the list")] [InlineData("read the book")] [InlineData("see you later")] [InlineData("wait for it")] [InlineData("open")] [InlineData("open \"\"")] [InlineData("Open the file and click Save.")] [InlineData("Type your name in the box.")]

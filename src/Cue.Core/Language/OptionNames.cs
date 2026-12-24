@@ -1,57 +1,49 @@
+using System.Globalization;
+using System.Text;
+
 namespace Cue.Core.Language;
 
 /// <summary>
-/// Which entry of a list is meant by a name. A wrong entry in a form is worse than one more turn, so a name that is not there as it
-/// stands only counts when a single entry can be meant by it. No Windows in here: the hands and the pretend desktop choose alike.
+/// Which entry of a list is meant by a name: the one that is called just that. Nothing is guessed. "MO" is no beginning of Montana and
+/// "1-5" is not "1.5", and a name that is not there brings the names that are, which costs one turn and no wrong form. It also means
+/// that the name the rules have judged is the name that is taken. No Windows in here: the hands and the pretend desktop choose alike.
 /// </summary>
 public static class OptionNames
 {
     public const int Most = 40;
+    /// <summary>So much of a name is shown to Claude. It has to write all of it.</summary>
+    private const int Longest = 300;
 
-    /// <summary>At: the place in the list, or -1. Exact: it is called just that. Several: more than one entry fits.</summary>
-    public readonly record struct Fit(int At, bool Exact = false, bool Several = false);
+    /// <summary>At: the place in the list, or -1. Several: entries with different names are written alike, such as "Resume" and "Résumé".</summary>
+    public readonly record struct Fit(int At, bool Several = false);
 
-    private static readonly HashSet<string> Against = ["not", "no", "non", "never", "without", "except", "nicht", "kein", "keine", "ohne", "sans", "pas", "sin", "senza", "niet", "geen"];
+    /// <summary>The same name. Capitals, accents, runs of spaces and the kind of quote make no difference; every other sign does.</summary>
+    public static bool Same(string a, string b) => Key(a) == Key(b);
 
-    /// <summary>The same words, whatever the capitals, accents, spaces and marks.</summary>
-    public static bool Same(string a, string b) => Plain(a).Equals(Plain(b), StringComparison.OrdinalIgnoreCase) || RiskyWords.Fold(a) is { Length: > 0 } x && x == RiskyWords.Fold(b) && Marks(a) == Marks(b);
+    /// <summary>A control whose name goes on with what it shows: "Department Finance".</summary>
+    public static bool EndsWith(string whole, string part) => Key(whole) is var w && Key(part) is { Length: > 0 } p && (w == p || w.EndsWith(" " + p, StringComparison.Ordinal));
 
-    /// <summary>The words of one inside the other: a closed list may show "Canada (CA)" for Canada.</summary>
-    public static bool Within(string whole, string part) => RiskyWords.Fold(part) is { Length: > 0 } p && $" {RiskyWords.Fold(whole)} ".Contains($" {p} ", StringComparison.Ordinal);
-
+    /// <summary>Two entries with one name are the same to everybody, so the first is taken: many lists of countries repeat the usual ones at the top.</summary>
     public static Fit Find(IReadOnlyList<string> names, string wanted)
     {
-        var plain = Plain(wanted);
-        var folded = RiskyWords.Fold(wanted);
-        if (One(n => Plain(n) == plain) is { } same) return same;
-        if (One(n => Plain(n).Equals(plain, StringComparison.OrdinalIgnoreCase)) is { } alike) return alike;
-        // "C++" and "C#" have the same letters.
-        if (One(n => Same(n, wanted)) is { } spelt) return spelt;
-        if (folded.Length < 2) return new(-1);
-
+        var (plain, key) = (Plain(wanted), Key(wanted));
+        if (key.Length == 0) return new(-1);
+        var at = -1;
         var several = false;
-        foreach (var fits in (Func<string, bool>[])[n => n.StartsWith(folded, StringComparison.Ordinal) && !(char.IsDigit(folded[^1]) && n.Length > folded.Length && char.IsDigit(n[folded.Length])), n => $" {n} ".Contains($" {folded} ", StringComparison.Ordinal)])
+        for (var i = 0; i < names.Count; i++)
         {
-            var found = Enumerable.Range(0, names.Count).Where(i => fits(RiskyWords.Fold(names[i]))).ToList();
-            several |= found.Count > 1;
-            // "Married" is not meant by "Not married", and what the longer name would do was not judged.
-            if (found.Count == 1 && Means(names[found[0]])) return new(found[0]);
+            if (Plain(names[i]) == plain) return new(i);
+            if (Key(names[i]) != key) continue;
+            if (at < 0) at = i;
+            else several |= Plain(names[i]) != Plain(names[at]);
         }
-        return new(-1, false, several);
-
-        Fit? One(Func<string, bool> is_)
-        {
-            var found = Enumerable.Range(0, names.Count).Where(i => is_(names[i])).Take(2).ToList();
-            return found.Count == 0 ? null : found.Count == 1 ? new Fit(found[0], true) : new Fit(-1, false, true);
-        }
-
-        bool Means(string name) => !RiskyWords.Fold(name).Split(' ').Except(folded.Split(' ')).Any(Against.Contains) && !Safety.MoreThan(wanted, name);
+        return several ? new(-1, true) : new(at);
     }
 
     /// <summary>The names for Claude, one on a line. Of a long list those that look like the wanted one.</summary>
     public static string List(IReadOnlyList<string> names, string wanted)
     {
-        var all = names.Select(n => Clean.Line(n, 80)).Where(n => n.Length > 0).Distinct().ToList();
+        var all = names.Select(n => Clean.Line(n, Longest)).Where(n => n.Length > 0).Distinct().ToList();
         if (all.Count <= Most) return string.Join('\n', all);
         var words = RiskyWords.Fold(wanted).Split(' ', StringSplitOptions.RemoveEmptyEntries);
         bool Near(string n) => RiskyWords.Fold(n) is { Length: > 0 } f && words.Length > 0 && (f[0] == words[0][0] || f.Split(' ').Intersect(words).Any());
@@ -59,6 +51,16 @@ public static class OptionNames
         return string.Join('\n', all.Where(near.Contains)) + $"\n(and {all.Count - Most} more)";
     }
 
-    private static string Plain(string s) => string.Join(' ', Clean.Line(s, 400).Normalize().Split(' ', StringSplitOptions.RemoveEmptyEntries));
-    private static string Marks(string s) => string.Concat(s.Where(c => c is '+' or '#' or '<' or '>' or '=' or '%' or '$' or '€' or '£' || c is '-' or '−' && s.TrimStart().StartsWith(c)).Distinct());
+    private static string Plain(string s) => Clean.Line(s, 4_000).Normalize();
+
+    private static string Key(string s)
+    {
+        var sb = new StringBuilder(s.Length);
+        foreach (var c in Clean.Line(s, 4_000).Normalize(NormalizationForm.FormD))
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.NonSpacingMark) continue;
+            sb.Append(c switch { '’' or '‘' or '‛' or '`' or '´' or 'ʼ' => '\'', '“' or '”' or '„' or '‟' or '«' or '»' => '"', _ => char.ToLowerInvariant(c) });
+        }
+        return sb.ToString().Normalize();
+    }
 }

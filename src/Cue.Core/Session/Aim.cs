@@ -161,9 +161,10 @@ internal static class Effects
     {
         Step.Type t => t.Text.Contains('\n') ? Effect.Large : Effect.Small,
         Step.Write => Effect.Small,
-        // The list is closed again afterwards. A suggestion taken in a search box starts the search.
-        Step.Pick => target?.Role == "search" ? Effect.Large : Effect.Small,
-        Step.Check => Effect.Small,
+        // The list of a form is closed again afterwards. The entries of a menu do something, and so does a suggestion in a search box. When a
+        // page or a question comes up all the same, the hands say so.
+        Step.Pick => target?.Role is "popup" or "field" ? Effect.Small : Effect.Large,
+        Step.Check => target?.Role is "checkbox" or "switch" or "radio" or "listitem" or "row" or "treeitem" ? Effect.Small : Effect.Large,
         Step.Click { Kind: ClickKind.Single } when target is not null && (target.IsField || target.Role is "checkbox" or "radio" or "switch") => Effect.Small,
         Step.Key k when Harmless(k.Keys) => Effect.Small,
         Step.Volume or Step.Media or Step.Brightness or Step.Copy or Step.Clipboard or Step.Find or Step.Search or Step.Calc or Step.Weather or Step.Timer or Step.Remind or Step.Cancel

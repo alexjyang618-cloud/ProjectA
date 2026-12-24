@@ -206,12 +206,30 @@ public class RunnerTests
         Assert.Contains("\"Phone\" is already on", rig.FactsOf(1));
     }
 
+    /// <summary>With the real rules: a yes that was followed by a miss still holds, but for that very entry.</summary>
+    [Theory]
+    [InlineData("Everything", 1, 2)] [InlineData("Old drafts", 2, 2)] [InlineData("Old drafts", 1, 1)]
+    public async Task A_yes_to_a_choice_is_for_the_same_entry_of_the_same_list_only(string next, int list, int questions)
+    {
+        using var rig = new Rig(r => r.Safety.Real = new());
+        rig.Pc.Screen = Screens.Of("Google Chrome", "chrome.exe", 100, "Admin", ("popup", "Delete"), ("popup", "Delete for good"), ("button", "Help")) with { Url = "https://admin.example/users" };
+        var missed = false;
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Pick && !missed) { missed = true; return new(false, "\"Old drafts\" is not in \"Delete\"", "Drafts\nEverything"); } return StepResult.Did("ok"); };
+        rig.Brain.Then(new Step.Pick(1, "Old drafts")).Then(new Step.Pick(list, next), new Step.Done());
+        rig.Stage.Yes.TrySetResult(true);
+        await rig.Ask("clean up my old drafts");
+        Assert.Equal(questions, rig.Stage.Questions.Count);
+        Assert.Equal("Choose “Old drafts” in “Delete”?", rig.Stage.Questions.First());
+        Assert.Contains($"“{next}”", rig.Stage.Questions.Last());
+        Assert.Equal(2, rig.Pc.Did.Count);
+    }
+
     [Fact]
-    public async Task A_yes_to_a_choice_is_for_the_same_list_only()
+    public async Task After_a_yes_the_list_is_found_under_its_new_number()
     {
         using var rig = new Rig();
         rig.Pc.Screen = NewHire();
-        rig.Safety.Rule = (s, _, _) => s is Step.Pick or Step.Check ? new(Ruling.Ask, "Really?") : Verdict.Allow;
+        rig.Safety.Rule = (s, _, _) => s is Step.Pick ? new(Ruling.Ask, "Really?") : Verdict.Allow;
         rig.Brain.Then(new Step.Pick(3, "Canada"), new Step.Done());
         rig.Speak(Long);
         await rig.Until(() => rig.Stage.Questions.Count == 1);
@@ -220,6 +238,51 @@ public class RunnerTests
         rig.Stage.Yes.SetResult(true);
         await rig.Until(() => !rig.Conductor.Busy && rig.Pc.Did.Count == 1);
         Assert.Equal(new Step.Pick(4, "Canada"), rig.Pc.Steps[0]);
+    }
+
+    private static ScreenState Asking(string label = "Delete everything") => Screens.Of("Google Chrome", "chrome.exe", 100, label + "?", ("button", label), ("button", "Cancel")) is var s
+        ? s with { Url = "https://admin.example/users", Text = "This will delete all projects. This cannot be undone.", Controls = [s.Controls[0] with { Focused = true }, s.Controls[1]] } : s;
+
+    /// <summary>The entry of a menu, a drop-down or a box that brings a question up, and then Enter in the same answer: the question is judged and not the old screen.</summary>
+    [Theory]
+    [InlineData("button", false, false)] [InlineData("menu", false, false)] [InlineData("popup", true, false)] [InlineData("popup", false, false)] [InlineData("checkbox", true, true)] [InlineData("checkbox", false, true)]
+    public async Task Enter_after_a_choice_is_judged_on_what_came_up(string role, bool told, bool box)
+    {
+        using var rig = new Rig(r => r.Safety.Real = new());
+        rig.Pc.Screen = Screens.Of("Google Chrome", "chrome.exe", 100, "Admin", (role, "Project"), ("button", "Help")) with { Url = "https://admin.example/users" };
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Pick or Step.Check) rig.Pc.Screen = Asking(); return StepResult.Did("ok") with { Moved = told }; };
+        rig.Brain.Then(box ? new Step.Check(1, "Project") : new Step.Pick(1, "Archive"), new Step.Key(["enter"]), new Step.Done());
+        rig.Stage.Yes.TrySetResult(false);
+        await rig.Ask("archive the project");
+        Assert.Contains("Delete everything", Assert.Single(rig.Stage.Questions));
+        Assert.DoesNotContain(rig.Pc.Steps, s => s is Step.Key);
+    }
+
+    [Fact]
+    public async Task A_control_of_the_old_page_is_not_clicked_after_a_choice_that_brought_a_new_one()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = NewHire();
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Pick) rig.Pc.Screen = Asking() with { Handle = 9 }; return StepResult.Did("ok") with { Moved = true }; };
+        rig.Brain.Then(new Step.Pick(3, "Canada"), new Step.Click(9, "Save")).Then(new Step.Done());
+        await rig.Ask(Long);
+        Assert.Single(rig.Pc.Did);
+        Assert.Contains(rig.FactsOf(1), f => f.StartsWith("not done: the screen changed"));
+    }
+
+    [Fact]
+    public async Task What_was_chosen_is_called_as_the_entry_is_written()
+    {
+        using var rig = new Rig(r => r.Safety.Real = new());
+        rig.Pc.Screen = Screens.Of("Google Chrome", "chrome.exe", 9, "Join", ("popup", "Country"), ("button", "Submit")) with { Url = "https://club.example/join" };
+        rig.Pc.OnStep = (s, _) => s is Step.Pick ? StepResult.Did("chose \"Côte d’Ivoire\" in \"Country\"") with { Took = "Côte d’Ivoire" } : StepResult.Did("ok");
+        string? detail = null;
+        rig.Brain.Then(new Step.Pick(1, "cote d'ivoire"), new Step.Click(2, "Submit"), new Step.Done());
+        rig.Stage.Yes.TrySetResult(true);
+        await rig.Ask("sign me up");
+        detail = rig.Stage.Details.LastOrDefault();
+        Assert.Contains("Country: Côte d’Ivoire", detail);
+        Assert.Contains("Chose “Côte d’Ivoire” in “Country”", rig.Stage.Shows.Last().Trail);
     }
 
     [Fact]

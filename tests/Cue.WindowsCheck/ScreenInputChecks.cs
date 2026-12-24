@@ -712,17 +712,20 @@ public static class ScreenInputChecks
             var state = await LookAwake(hwnd);
             var before = TitleOf(hwnd);
             var lists = Eyes.Front()?.Popups().Count ?? 0;
+            // A list that a page draws itself is no window: its entries stand among the controls.
+            static int Entries(ScreenState s) => s.Controls.Count(c => c.Role is "listitem" or "menuitem");
             var clock = Stopwatch.StartNew();
             // What the parts say about themselves, for a step that went wrong or took long.
             var (result, log) = await Logged(() => Hands.DoAsync(plan(state), state, null, default));
             var ms = clock.ElapsedMilliseconds;
             var told = $", log: {log}";
             // A step that works has a few hundred milliseconds, a wrong name may cost as long as a page can take to bring its list.
-            var quick = ms < 2500;
+            var quick = ms < (works ? 2500 : 3200);
             if (want is null) await Task.Delay(300);
             var title = want is null ? TitleOf(hwnd) : await TitleUntil(hwnd, want);
             // The list of a browser needs a moment to fade.
             var closed = await Rig.UntilAsync(() => (Eyes.Front()?.Popups().Count ?? 0) <= lists, 3);
+            for (var n = 0; n < 5; n++) if (Entries(await LookAwake(hwnd)) <= Entries(state)) break; else if (n == 4) closed = false; else await Task.Delay(200);
             Say(result.Ok == works && closed && quick && (want is null ? title == before : title.Contains(want, StringComparison.Ordinal)) && also?.Invoke(result) != false,
                 $"{result.Fact} ({ms} ms){(closed ? "" : ", A LIST IS STILL OPEN")}{(quick ? "" : ", TOO SLOW")}{(ms > 900 ? told : "")}", $"title \"{title}\", wanted {(want is null ? "no change" : $"\"{want}\"")}{(result.Data is { } data ? $", names \"{Line(data)}\"" : "")}{(ms > 900 ? "" : told)}");
             return result;
@@ -766,10 +769,12 @@ public static class ScreenInputChecks
         await t.Do("state=Quebec.", Pick("State", "quebec"));
         await t.Do(null, Pick("Country", "canada"), also: r => r.Fact == "\"Country\" is already \"Canada\"");
         await t.Do(null, Pick("Country", "USA"), works: false, also: r => r.Data == "Choose...\nCanada\nChile\nCôte d’Ivoire\nUnited Kingdom\nUnited States");
-        await t.Do(null, Pick("Country", "United"), works: false, also: r => r.Fact.Contains("more than one", StringComparison.Ordinal));
+        await t.Do(null, Pick("Country", "United"), works: false, also: r => r.Fact.Contains("is not in", StringComparison.Ordinal) && r.Data?.Contains("United States", StringComparison.Ordinal) == true);
         await t.Do(null, Pick("Country", "Atlantis"), works: false, also: r => r.Fact.Contains("greyed out", StringComparison.Ordinal));
         await t.Do("country=United States.", Pick("Country", "United States"));
         await t.Do("country=Côte d’Ivoire.", Pick("Country", "Cote d'Ivoire"));
+        // A page that puts its old choice back: something changed, and it is not what was asked for.
+        await t.Do(null, Pick("Plan", "Premium"), works: false);
         await t.Do("town=Town 203.", Pick("Town", "Town 203"));
         await t.Do("town=Town 4.", Pick("Town", "Town 4"));
         await t.Do(null, Pick("Town", "Paris"), works: false, also: r => r.Data?.Contains("more)", StringComparison.Ordinal) == true);
@@ -792,12 +797,21 @@ public static class ScreenInputChecks
         // Its name ends with what it shows, so it has another name now.
         await t.Do("department=Legal.", Pick("Department", "Legal"));
         await t.Do("office=Berlin.", Pick("Office", "Berlin"));
-        await t.Do("team=Blue team.", Pick("Team", "Blue"));
-        await t.Do("floor=Third.", Pick("Floor", "Third"));
+        await t.Do(null, Pick("Team", "Blue"), works: false, also: r => r.Data == "Blue team\nRed team");
+        await t.Do("team=Blue team.", Pick("Team", "Blue team"));
+        // A button does not show what was chosen at it, and then the hands do not claim it.
+        await t.Do("floor=Third.", Pick("Floor", "Third"), also: r => r.Fact.StartsWith("pressed", StringComparison.Ordinal) && r.Moved);
+        // The entry of a menu does something, and the menu takes its time to go: one press, not two.
+        await t.Do("copies=1.", Pick("Project", "Duplicate"), also: r => r.Moved);
+        await Task.Delay(900);
+        t.Say(TitleOf(hwnd).Contains("copies=1.", StringComparison.Ordinal), "one copy", TitleOf(hwnd));
         await t.Do(null, Pick("Department", "Magic"), works: false, also: r => r.Data == "Engineering\nFinance\nLegal");
+        await t.Do("city=Ber.", Pick("City", "Ber"), works: false, also: r => r.Data == "Berlin\nBergen\nBern");
         await t.Do("city=Berlin.", Pick("City", "Berlin"), also: r => r.Fact.StartsWith("chose", StringComparison.Ordinal));
         await t.Do("city=Zzz.", Pick("City", "Zzz"), also: r => r.Fact.Contains("no suggestions", StringComparison.Ordinal));
         await t.Do(null, Pick("Do nothing", "Finance"), works: false);
+        // Last, because the question stays.
+        await t.Do("asks.", Pick("Project", "Archive"), also: r => r.Moved);
         await Picture(outDir, "drawn-lists.jpg", false);
         return (t.Ok, t.Notes);
     }, PickPage, "Country");
@@ -818,6 +832,10 @@ public static class ScreenInputChecks
         await t.Do("languages=French+Spanish.", Tick("Spanish"));
         await t.Do("languages=Spanish.", Tick("French", false));
         await t.Do(null, Tick("Done here"), works: false);
+        // A switch that waits for its server: pressed once, and not reported as done before it is.
+        await t.Do("sync=true 1.", Tick("Sync"), works: false, also: r => r.Fact.Contains("not changed yet", StringComparison.Ordinal));
+        await Task.Delay(600);
+        await t.Do(null, Tick("Sync"), also: r => r.Fact.Contains("already on", StringComparison.Ordinal));
         // The list Claude saw is old: somebody ticked it since. It must not be undone.
         var old = await Eyes.LookAsync(false, default);
         await Hands.DoAsync(new Step.Click(Nr(old, "Monitor"), "Monitor"), old, null, default);
@@ -825,6 +843,8 @@ public static class ScreenInputChecks
         var stale = await Hands.DoAsync(new Step.Check(Nr(old, "Monitor"), "Monitor"), old, null, default);
         await Task.Delay(200);
         t.Say(stale.Ok && TitleOf(hwnd).Contains("boxes=Laptop+Phone+Monitor.", StringComparison.Ordinal), stale.Fact, TitleOf(hwnd));
+        // Last, because the question stays.
+        await t.Do("asks.", Tick("Everything"), also: r => r.Moved);
         return (t.Ok, t.Notes);
     }, BoxPage, "Laptop");
 
@@ -842,6 +862,8 @@ public static class ScreenInputChecks
         await t.Do("start=2026-12-24.", Into("Start date", "12/24/2026"));
         await t.Do("time=14:45.", Into("Start time", "14:45"));
         await t.Do("time=00:05.", Into("Start time", "12:05 am"));
+        await t.Do("exact=14:30:45.", Into("Exact time", "14:30:45"));
+        await t.Do(null, Into("Start time", "14:30:45"), works: false, also: r => r.Fact.Contains("no seconds", StringComparison.Ordinal));
         await t.Do("when=2027-03-09T14:45.", Into("Meeting", "2027-03-09 14:45"));
         var full = await Eyes.LookAsync(false, default);
         string Of(string label) => full.Controls.FirstOrDefault(c => c.Label == label)?.Value ?? "nothing";
@@ -866,7 +888,9 @@ public static class ScreenInputChecks
         1..200 | ForEach-Object { [void]$fruit.Items.Add("Item $_") }
         $fruit.SelectedIndex = 0
         $fruit.Add_SelectionChanged({ $w.Title = "Cue wpf window: fruit=$($fruit.SelectedItem)." })
-        $colour.Add_SelectionChanged({ if ($colour.SelectedItem) { $w.Title = "Cue wpf window: colour=$($colour.SelectedItem.Content)." } })
+        $says = { $w.Title = "Cue wpf window: colour=$($colour.SelectedItem.Content). text=$($colour.Text)." }
+        $colour.Add_SelectionChanged($says)
+        $colour.AddHandler([System.Windows.Controls.Primitives.TextBoxBase]::TextChangedEvent, [System.Windows.Controls.TextChangedEventHandler]$says)
         $tell = { $w.Title = "Cue wpf window: later=$($later.IsChecked)." }
         $later.Add_Checked($tell); $later.Add_Unchecked($tell); $later.Add_Indeterminate($tell)
         $days.Add_SelectionChanged({ $w.Title = "Cue wpf window: days=$(@($days.SelectedItems | ForEach-Object { $_.Content }) -join '+')." })
@@ -880,6 +904,9 @@ public static class ScreenInputChecks
         await t.Do("fruit=Item 77.", Pick("Fruit", "item 77"));
         await t.Do(null, Pick("Fruit", "Pear"), works: false, also: r => r.Data?.Contains("Item 12", StringComparison.Ordinal) == true);
         await t.Do("colour=Green.", Pick("Colour", "Green"));
+        // It takes any text, so it is a field, and what is typed there is no choice from its list.
+        await t.Shows("Colour", "Green", "field");
+        await t.Do("text=Purple.", Into("Colour", "Purple"));
         await t.Do("later=True.", Tick("Later"));
         // On, then neither, then off.
         await t.Do("later=False.", Tick("Later", false));
@@ -900,7 +927,8 @@ public static class ScreenInputChecks
         $colour = New-Object System.Windows.Forms.ComboBox; $colour.AccessibleName = 'Colour'; $colour.Left = 30; $colour.Top = 90; $colour.Width = 220; [void]$colour.Items.AddRange(@('Red', 'Green', 'Blue'))
         $news = New-Object System.Windows.Forms.CheckBox; $news.Text = 'News'; $news.Left = 30; $news.Top = 150; $news.Checked = $true
         $fruit.Add_SelectedIndexChanged({ $f.Text = "Cue forms window: fruit=$($fruit.SelectedItem)." })
-        $colour.Add_SelectedIndexChanged({ $f.Text = "Cue forms window: colour=$($colour.SelectedItem)." })
+        $says = { $f.Text = "Cue forms window: colour=$($colour.SelectedItem). text=$($colour.Text)." }
+        $colour.Add_SelectedIndexChanged($says); $colour.Add_TextChanged($says)
         $news.Add_CheckedChanged({ $f.Text = "Cue forms window: news=$($news.Checked)." })
         $f.Controls.AddRange(@($fruit, $colour, $news)); [System.Windows.Forms.Application]::Run($f)
         """, async hwnd =>
@@ -911,7 +939,9 @@ public static class ScreenInputChecks
         await t.Do("fruit=Item 55.", Pick("Fruit", "Item 55"));
         await t.Do(null, Pick("Fruit", "Pear"), works: false, also: r => r.Data?.Contains("Item 12", StringComparison.Ordinal) == true);
         await t.Shows("Fruit", "Item 55");
-        await t.Do("colour=Green.", Pick("Colour", "green"));
+        await t.Do("colour=Green.", Pick("Colour", "green"), also: r => r.Took == "Green");
+        await t.Shows("Colour", "Green", "field");
+        await t.Do("text=Purple.", Into("Colour", "Purple"));
         await t.Do(null, Pick("Fruit", "item 55"), also: r => r.Fact.Contains("already", StringComparison.Ordinal));
         await t.Do(null, Tick("News"));
         await t.Do("news=False.", Tick("News", false));
@@ -1126,13 +1156,21 @@ public static class ScreenInputChecks
     private const string PickPage = """
         <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cue test page</title><style>body{font:16px "Segoe UI",sans-serif;margin:12px} p{margin:10px 0} label{margin-right:18px} .d{display:inline-block;border:1px solid #888;padding:4px 10px;min-width:120px;cursor:pointer}
         [role=listbox]{position:absolute;background:#fff;border:1px solid #888;width:200px;z-index:9} [role=option]{padding:4px}</style></head><body>
-        <p><label>Country <select id="country"><option>Choose...</option><option>Canada</option><option>Chile</option><option disabled>Atlantis</option><option>Côte d’Ivoire</option><option>United Kingdom</option><option>United States</option></select></label>
+        <p><label>Country <select id="country"><option>Choose...</option><option>Canada</option><option>Chile</option><option disabled>Atlantis</option><option>Côte d’Ivoire</option><option>United Kingdom</option><option>United States</option><option>Canada</option></select></label>
         <label>State <select id="state"><option>Choose...</option></select></label></p>
-        <p><label>Town <select id="town"></select></label> <button>Do nothing</button></p>
+        <p><label>Town <select id="town"></select></label> <label>Plan <select id="plan"><option>Loading</option><option>Basic</option><option>Premium</option></select></label> <button>Do nothing</button>
+        <button id="project" aria-haspopup="menu" aria-expanded="false">Project</button></p>
         <p id="drops"></p>
         <p><label>City <input id="city" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="cities" autocomplete="off"></label></p><div id="cities"></div>
         <script>let n=0;const log=s=>document.title='Cue: '+s+' #'+(++n);
         for(let g=0;g<5;g++){const o=document.createElement('optgroup');o.label='Group '+(g+1);for(let i=1;i<=50;i++){const e=document.createElement('option');e.textContent='Town '+(g*50+i);if(g*50+i===77)e.disabled=true;o.append(e)}town.append(o)}
+        plan.onchange=()=>{plan.selectedIndex=1};let copies=0;
+        project.onclick=()=>{if(project.menu)return;const m=project.menu=document.createElement('div');m.setAttribute('role','menu');m.style.cssText='position:absolute;background:#fff;border:1px solid #888;z-index:9';const r=project.getBoundingClientRect();m.style.left=r.left+'px';m.style.top=r.bottom+'px';
+          const close=()=>{m.remove();project.menu=null;project.setAttribute('aria-expanded','false')};
+          for(const [t,f] of [['Duplicate',()=>{log('copies='+(++copies)+'.');setTimeout(close,700)}],['Archive',()=>{close();ask()}]]){const o=document.createElement('div');o.setAttribute('role','menuitem');o.tabIndex=-1;o.textContent=t;o.style.padding='4px';o.onclick=f;m.append(o)}
+          document.body.append(m);project.setAttribute('aria-expanded','true')};
+        project.onkeydown=e=>{if(e.key==='Escape'&&project.menu){project.menu.remove();project.menu=null;project.setAttribute('aria-expanded','false')}};
+        function ask(){const d=document.createElement('div');d.setAttribute('role','dialog');d.setAttribute('aria-modal','true');d.setAttribute('aria-label','Delete everything?');d.style.cssText='position:fixed;left:200px;top:200px;padding:30px;background:#fff;border:1px solid #888;z-index:20';d.innerHTML='<p>This cannot be undone.</p><button>Delete everything</button> <button>Cancel</button>';document.body.append(d);d.querySelector('button').focus();log('asks.')}
         for(const s of [state,town])s.onchange=()=>log(s.id+'='+s.value+'.');
         country.onchange=()=>{log('country='+country.value+'.');state.innerHTML='<option>Choose...</option>';if(country.value==='Canada')setTimeout(()=>{for(const p of ['Alberta','Ontario','Quebec'])state.append(new Option(p))},500)};
         function drop(name,options,opens,takes,late,button){
@@ -1144,6 +1182,7 @@ public static class ScreenInputChecks
           box.addEventListener(opens,e=>{if(list){close();return}list=document.createElement('div');list.setAttribute('role','listbox');const r=box.getBoundingClientRect();list.style.left=r.left+'px';list.style.top=(r.bottom+scrollY+2)+'px';document.body.append(list);box.setAttribute('aria-expanded','true');late?setTimeout(fill,late):fill()});
           box.addEventListener('keydown',e=>{if(e.key==='Escape')close()})}
         drop('Department',['Engineering','Finance','Legal'],'mousedown','mousedown');drop('Office',['Austin','Berlin','Boston'],'click','pointerup');drop('Team',['Blue team','Red team'],'click','click',600);drop('Floor',['First','Second','Third'],'click','click',0,true);
+        city.addEventListener('keydown',e=>{if(e.key==='Escape')cities.innerHTML=''});
         city.addEventListener('input',()=>{log('city='+city.value+'.');setTimeout(()=>{cities.innerHTML=city.value.startsWith('Ber')?'<div role="listbox">'+['Berlin','Bergen','Bern'].filter(c=>c.startsWith(city.value)).map(c=>`<div role="option" aria-selected="false">${c}</div>`).join('')+'</div>':'';
         for(const o of cities.querySelectorAll('[role=option]'))o.onmousedown=e=>{e.preventDefault();city.value=o.textContent;log('city='+city.value+'.');cities.innerHTML=''}},200)});</script></body></html>
         """;
@@ -1151,17 +1190,19 @@ public static class ScreenInputChecks
     private const string BoxPage = """
         <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cue test page</title><style>body{font:16px "Segoe UI",sans-serif;margin:12px} p{margin:10px 0} label{margin-right:18px}</style></head><body>
         <p id="boxes"><label><input type="checkbox" checked> Laptop</label><label><input type="checkbox"> Phone</label><label><input type="checkbox"> Monitor</label><label><input type="checkbox" checked> Lunch</label></p>
-        <p><button id="alerts" role="switch" aria-checked="false">Alerts</button> <button>Done here</button></p>
+        <p><button id="alerts" role="switch" aria-checked="false">Alerts</button> <button id="sync" role="switch" aria-checked="false">Sync</button> <label id="all"><input type="checkbox"> Everything</label> <button>Done here</button></p>
         <p id="contract"><label><input type="radio" name="c" value="Full-time" checked> Full-time</label><label><input type="radio" name="c" value="Part-time"> Part-time</label></p>
         <p><select id="languages" multiple size="4" aria-label="Languages"><option>Dutch</option><option>French</option><option>German</option><option>Spanish</option></select></p>
-        <p><label>Start date <input id="start" type="date"></label><label>Start time <input id="time" type="time"></label></p><p><label>Meeting <input id="when" type="datetime-local"></label></p>
+        <p><label>Start date <input id="start" type="date"></label><label>Start time <input id="time" type="time"></label><label>Exact time <input id="exact" type="time" step="1"></label></p><p><label>Meeting <input id="when" type="datetime-local"></label></p>
         <p><label>Seats <input id="seats" type="number"></label><label>Name <input id="name" oninput="log('name='+this.value+'.')"></label></p>
         <script>let n=0;const log=s=>document.title='Cue: '+s+' #'+(++n);const $=i=>document.getElementById(i);
         $('boxes').onchange=()=>log('boxes='+[...$('boxes').querySelectorAll('label')].filter(l=>l.firstChild.checked).map(l=>l.textContent.trim()).join('+')+'.');
         $('contract').onchange=e=>log('contract='+e.target.value+'.');
         $('alerts').onclick=()=>{const on=$('alerts').getAttribute('aria-checked')!=='true';$('alerts').setAttribute('aria-checked',on);log('alerts='+on+'.')};
+        let presses=0;$('sync').onclick=()=>{const on=$('sync').getAttribute('aria-checked')!=='true',mine=++presses;setTimeout(()=>{$('sync').setAttribute('aria-checked',on);log('sync='+on+' '+mine+'.')},1400)};
+        $('all').onchange=()=>{const d=document.createElement('div');d.setAttribute('role','dialog');d.setAttribute('aria-label','Delete everything?');d.style.cssText='position:fixed;left:200px;top:200px;padding:30px;background:#fff;border:1px solid #888';d.innerHTML='<button>Delete everything</button> <button>Cancel</button>';document.body.append(d);d.querySelector('button').focus();log('asks.')};
         $('languages').onchange=()=>log('languages='+[...$('languages').selectedOptions].map(o=>o.value).join('+')+'.');
-        for(const i of ['start','time','when','seats'])$(i).oninput=()=>log(i+'='+$(i).value+'.');</script></body></html>
+        for(const i of ['start','time','exact','when','seats'])$(i).oninput=()=>log(i+'='+$(i).value+'.');</script></body></html>
         """;
 
     private const string DrawnPageHtml = """

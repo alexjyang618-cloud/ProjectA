@@ -17,6 +17,15 @@ public sealed partial class Hands
     /// <summary>How long a list may take to show its entries, and a control to show what was chosen.</summary>
     private const int ListMs = 1200, TakenMs = 400;
 
+    /// <summary>What stands around the control: a choice that brings another page or a question makes the next step one for a new screen.</summary>
+    private sealed record Around(nint Front, string Title, List<nint> Popups, object? Dialog);
+    private Around Look(AppWindow front) => new(GetForegroundWindow(), Title(front.Hwnd), front.Popups(), eyes.Uia.DialogAround());
+    private bool Moved(Around was, AppWindow front)
+    {
+        if (GetForegroundWindow() != was.Front || Title(front.Hwnd) != was.Title || front.Popups().Except(was.Popups).Any()) return true;
+        return eyes.Uia.DialogAround() is { } dialog && !eyes.Uia.Same(dialog, was.Dialog);
+    }
+
     private StepResult Pick(Step.Pick step, ScreenState seen, CancellationToken ct)
     {
         var control = Named(seen, step.N, step.Label);
@@ -24,25 +33,35 @@ public sealed partial class Hands
         var front = InFront(seen, ct);
         var node = Live(seen, control, front, ct, patient: true);
         if (node.Password) throw new MissedException("that is a password field. Only the owner types passwords");
-        if (eyes.Uia.Classic(node) is not 0 and var combo && new ComboWindow(combo) is { Names: { } names } classic) return Classic(classic, names, step.Option, control, node, ct);
+        var was = Look(front);
+        try
+        {
+            var result = Pick(step.Option, node, control, front, ct);
+            return result with { Moved = result.Moved || Moved(was, front) };
+        }
+        catch (MissedException e) { e.Moved = Moved(was, front); throw; }
+    }
+
+    private StepResult Pick(string wanted, Node node, Control control, AppWindow front, CancellationToken ct)
+    {
+        if (eyes.Uia.Classic(node) is not 0 and var combo && new ComboWindow(combo) is { Names: { } names } classic) return Classic(classic, names, wanted, control, node, ct);
         if (control.Role == "textarea") throw new MissedException($"{Quote(control)} takes text and has no list. Use type");
         // The field of a page asks for text and then offers something. One of a Windows program has its list behind an arrow.
-        if (control.IsField && !(node.Type == Kind.ComboBox && !node.Web)) return Suggested(step.Option, node, control, front, ct);
+        if (control.IsField && !(node.Type == Kind.ComboBox && !node.Web)) return Suggested(wanted, node, control, front, ct);
         if (node.Type != Kind.ComboBox && !node.Expands) throw new MissedException($"{Quote(control)} is no drop-down. Click it, then look");
 
-        if (Shows(node) is var shown && OptionNames.Same(shown, step.Option)) return StepResult.Did($"{Quote(control)} is already {Quote(shown)}");
+        if (Shows(node) is var shown && OptionNames.Same(shown, wanted)) return StepResult.Did($"{Quote(control)} is already {Quote(shown)}") with { Took = shown };
         var list = new OpenList(this, eyes.Uia, node, front, ct);
         try
         {
             list.Remember();
             eyes.BeforeActing();
             list.Open();
-            var found = list.Search(step.Option, ListMs, unopened: 400);
-            if (found.All.Count == 0 && !list.Expanded && ClickOn(node, front, ct)) found = list.Search(step.Option, ListMs);
-            if (found.Hit is null && found.All.Count > 0) found = list.Stored(step.Option, found);
+            var found = list.Search(wanted, ListMs, unopened: 400);
+            if (found.All.Count == 0 && !list.Expanded && ClickOn(node, front, ct)) found = list.Search(wanted, ListMs);
+            if (found.Hit is null && found.All.Count > 0) found = list.Stored(wanted, found);
             if (found.All.Count == 0) throw new MissedException(list.Busy ? $"{front.App} is too busy to show the list of {Quote(control)}. Try once more" : $"no list came up at {Quote(control)}. Click it, then look");
-            var entry = Meant(found, step.Option, control, "");
-            return Take(list, entry, step.Option, node, control, front, ct);
+            return Take(list, Meant(found, wanted, control, ""), node, control, front, ct);
         }
         finally { list.Close(); }
     }
@@ -50,25 +69,35 @@ public sealed partial class Hands
     /// <summary>The entry that was found, or a miss that tells the names that are there.</summary>
     private static Node Meant(Found found, string wanted, Control control, string but)
     {
+        if (found.Hit is { Enabled: true } entry) return entry;
         var names = OptionNames.List([.. found.All.Where(e => e.Enabled).Select(OpenList.Name)], wanted);
-        if (found.Hit is not { } entry) throw new MissedException((found.Several ? $"more than one entry of {Quote(control)} fits {Quote(wanted)}" : $"{Quote(wanted)} is not in {Quote(control)}") + but, names);
-        return entry.Enabled ? entry : throw new MissedException($"{Quote(wanted)} is greyed out in {Quote(control)}" + but, names);
+        if (found.All.Count >= Uia.MostEntries) but += $". The list goes on after the {Uia.MostEntries} entries that were read";
+        throw new MissedException((found.Hit is not null ? $"{Quote(wanted)} is greyed out in {Quote(control)}" : found.Several ? $"more than one entry of {Quote(control)} is called {Quote(wanted)}, written differently" : $"{Quote(wanted)} is not in {Quote(control)}") + but, names);
     }
 
-    private StepResult Take(OpenList list, Node entry, string wanted, Node node, Control control, AppWindow front, CancellationToken ct)
+    /// <summary>
+    /// Chooses the entry and proves it: the control has to show that very name, or the entry has to say that it is chosen. That
+    /// something changed is no proof, because lists load and pages move for reasons of their own.
+    /// </summary>
+    private StepResult Take(OpenList list, Node entry, Node node, Control control, AppWindow front, CancellationToken ct)
     {
         var name = OpenList.Name(entry);
-        var before = (Value: Shows(node), node.Name);
+        // An entry of a menu does something, and one that goes on and off is off again after a second press. Both get one press only.
+        var acts = entry.Type == Kind.MenuItem || Toggling(entry);
         // The quick way fires the page's own events and needs no pointer. Some lists listen to the mouse only and stay as they are.
-        if (Use(entry, ct) && Taken()) return Chose();
+        var used = Use(entry, ct);
+        if (used && Took() is { } done) return done;
+        if (used && acts) return entry.Type == Kind.MenuItem ? Pressed() : throw new MissedException($"{Quote(name)} in {Quote(control)} was pressed once and does not say that it is chosen. Look");
         if (!list.Has(entry))
         {
             list.Open();
-            entry = list.Search(wanted, ListMs).Hit ?? entry;
+            // The list may be another one by now, so everything about the entry is asked again.
+            if (list.Search(name, ListMs).Hit is not { Enabled: true } again || !OptionNames.Same(OpenList.Name(again), name)) throw new MissedException(NotTaken());
+            entry = again;
         }
-        if (ClickEntry(entry, front, ct) && Taken()) return Chose();
+        if (ClickEntry(entry, name, front, ct) && Took() is { } clicked) return clicked;
         // A closed list of the browser itself goes to the entry whose name is typed. "Ch" was seen to choose "Choose...", so what it shows has to be the name.
-        if (node is { Web: true, Type: Kind.ComboBox } && list.Own)
+        if (node is { Web: true, Type: Kind.ComboBox } && list.Own && !acts)
         {
             list.Close();
             try { ((IUIAutomationElement)node.Element!).SetFocus(); } catch (Exception e) when (Uia.Known(e)) { }
@@ -76,34 +105,43 @@ public sealed partial class Hands
             if (StillThere(front) && eyes.Uia.Focus() is { } focus && eyes.Uia.Same(focus.Element, node.Element))
             {
                 Sender.Characters(name);
-                for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < TakenMs; Pause(30, ct)) if (OptionNames.Same(Shows(eyes.Uia.Again(node) ?? node), name)) return Chose();
+                for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < TakenMs; Pause(30, ct)) if (eyes.Uia.Again(node) is { } now && OptionNames.Same(Shows(now), name)) return Chose();
             }
         }
-        var left = Shows(eyes.Uia.Again(node) ?? node);
-        throw new MissedException($"{Quote(control)} did not take {Quote(name)}{(left.Length > 0 ? $" and shows {Quote(left)}" : "")}");
+        throw new MissedException(NotTaken());
 
-        bool Taken()
+        // Null: not yet, and not in the time it may take.
+        StepResult? Took()
         {
             for (var clock = Stopwatch.StartNew(); ; Pause(25, ct))
             {
-                // Gone: the choice brought another page or view.
-                if (eyes.Uia.Again(node) is not { } now) return true;
-                var shows = Shows(now);
-                if (shows.Length > 0 && (OptionNames.Same(shows, name) || shows != before.Value)) return true;
-                if (now.Name != before.Name && OptionNames.Within(now.Name, name)) return true;
-                // A menu, or a control that tells nothing: that the list went away has to do.
-                if (shows.Length == 0 && !list.Expanded && !list.Has(entry)) return true;
-                if (clock.ElapsedMilliseconds > TakenMs) return false;
+                var now = eyes.Uia.Again(node, out var gone);
+                // The control went with the page it was on. What came is for the next look.
+                if (gone) return Pressed();
+                if (now is not null)
+                {
+                    var shows = Shows(now);
+                    if (OptionNames.Same(shows, name) || !OptionNames.EndsWith(node.Name, name) && OptionNames.EndsWith(now.Name, name)) return Chose();
+                    if (list.Chosen(entry)) return Chose();
+                    // It says nothing about what is chosen, here or anywhere. That its list went away is all there is to see.
+                    if (shows.Length == 0 && list.Gone(entry)) return Pressed();
+                }
+                if (clock.ElapsedMilliseconds > TakenMs) return null;
             }
         }
 
-        StepResult Chose()
+        StepResult Chose() => StepResult.Did($"chose {Quote(name)} in {Quote(control)}") with { Took = name };
+        StepResult Pressed() => StepResult.Did($"pressed {Quote(name)} in {Quote(control)}, which does not say what is chosen") with { Took = name, Moved = true };
+        string NotTaken()
         {
-            var shows = Shows(eyes.Uia.Again(node) ?? node);
-            var other = shows.Length > 0 && !OptionNames.Same(shows, name) && !OptionNames.Within(shows, name) ? $", and it shows {Quote(shows)}" : "";
-            return StepResult.Did($"chose {Quote(name)} in {Quote(control)}{other}");
+            var left = eyes.Uia.Again(node) is { } now ? Shows(now) : "";
+            return $"{Quote(control)} did not take {Quote(name)}{(left.Length > 0 ? $" and shows {Quote(left)}" : "")}";
         }
     }
+
+    /// <summary>One of several that can be chosen together: a press on it changes its state, whatever that is.</summary>
+    private bool Toggling(Node entry) => eyes.Uia.Again(entry) is { } now && (now.Toggles
+        || now.Selects && Uia.Pattern<IUIAutomationSelectionItemPattern>(now.Element, UIA_PatternIds.UIA_SelectionItemPatternId) is { } item && Several(item));
 
     /// <summary>
     /// A text that the page wants chosen from its suggestions: many sites do not take it otherwise. Without suggestions the text stays,
@@ -117,19 +155,26 @@ public sealed partial class Hands
         try
         {
             var field = eyes.Uia.Focus() is { } f && eyes.Uia.Same(f.Element, node.Element) ? node : IntoField(node, control, front, ct);
+            list.Opened();
             if (field.Value.Length > 0 || field.Type != Kind.Edit && node.Value.Length > 0) { Sender.Chord(KeyCodes.Ctrl, 'A'); Pause(25, ct); }
             eyes.BeforeActing();
             Enter(wanted, field, front, PasteFrom, ct);
-            var found = list.Search(wanted, ListMs);
-            if (found.All.Count == 0) return StepResult.Did($"typed {Quote(wanted)} into {Quote(control)}; no suggestions came up");
+            // The first list is often one of earlier searches, so a name that is not in it gets the whole time.
+            var found = list.Search(wanted, ListMs, patient: true);
+            if (found.All.Count == 0) return StepResult.Did($"typed {Quote(wanted)} into {Quote(control)}; no suggestions came up") with { Took = wanted };
             var entry = Meant(found, wanted, control, ". The text is typed, but nothing is chosen");
             var name = OpenList.Name(entry);
-            if (Use(entry, ct) && Taken() || list.Has(entry) && ClickEntry(entry, front, ct) && Taken() || OptionNames.Same((eyes.Uia.Again(field) ?? field).Value, name)) return StepResult.Did($"chose {Quote(name)} in {Quote(control)}");
+            var acts = entry.Type == Kind.MenuItem || Toggling(entry);
+            var used = Use(entry, ct);
+            if (used && Gone() || !(used && acts) && ClickEntry(entry, name, front, ct) && Gone())
+                return OptionNames.Same(eyes.Uia.Again(field)?.Value ?? "", name) ? StepResult.Did($"chose {Quote(name)} in {Quote(control)}") with { Took = name }
+                    // Some make a small button of it and empty the field.
+                    : StepResult.Did($"pressed {Quote(name)} in {Quote(control)}, and the field does not show it") with { Took = name, Moved = true };
             throw new MissedException($"{Quote(control)} did not take the suggestion {Quote(name)}. Look, then click it");
 
-            bool Taken()
+            bool Gone()
             {
-                for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < TakenMs; Pause(25, ct)) if (!list.Has(entry)) return true;
+                for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < TakenMs; Pause(25, ct)) if (list.Gone(entry) || list.Chosen(entry)) return true;
                 return false;
             }
         }
@@ -139,13 +184,15 @@ public sealed partial class Hands
     /// <summary>What a drop-down shows now. A button that opens a list says it in its name, if at all.</summary>
     private string Shows(Node node) => node.Type != Kind.ComboBox ? "" : node.Value.Length > 0 ? node.Value : eyes.Uia.Chosen(node);
 
-    /// <summary>A real click on an entry, scrolled into view first.</summary>
-    private bool ClickEntry(Node entry, AppWindow front, CancellationToken ct)
+    /// <summary>A real click on an entry, scrolled into view first. Lists use their rows again, so what it is called there is looked at right before the click.</summary>
+    private bool ClickEntry(Node entry, string name, AppWindow front, CancellationToken ct)
     {
         var now = IntoView(entry, ct) ?? eyes.Uia.Again(entry);
         if (now is null) return false;
-        if (OnOpenList(now, front) is { } at) { ClickAt(at.X, at.Y, ClickKind.Single, front, ct); return true; }
-        return ClickOn(now, front, ct);
+        var at = OnOpenList(now, front) ?? (Clickable(now, front, ct, out _) is { } place ? (place.X, place.Y) : null);
+        if (at is not { } spot || eyes.Uia.Again(now) is not { } last || last.Box != now.Box || !OptionNames.Same(OpenList.Name(last), name)) return false;
+        ClickAt(spot.X, spot.Y, ClickKind.Single, front, ct);
+        return true;
     }
 
     private bool ClickOn(Node node, AppWindow front, CancellationToken ct)
@@ -165,15 +212,15 @@ public sealed partial class Hands
     {
         var fit = OptionNames.Find(names, wanted);
         Log.Info("hands", $"a drop-down of Windows with {names.Count} entries, {(fit.At >= 0 ? "found" : fit.Several ? "several" : "none")}");
-        if (fit.At < 0) throw new MissedException(fit.Several ? $"more than one entry of {Quote(control)} fits {Quote(wanted)}" : $"{Quote(wanted)} is not in {Quote(control)}", OptionNames.List(names, wanted));
+        if (fit.At < 0) throw new MissedException(fit.Several ? $"more than one entry of {Quote(control)} is called {Quote(wanted)}, written differently" : $"{Quote(wanted)} is not in {Quote(control)}", OptionNames.List(names, wanted));
         var name = names[fit.At];
-        if (combo.Current == fit.At) return StepResult.Did($"{Quote(control)} is already {Quote(name)}");
+        if (combo.Current == fit.At) return StepResult.Did($"{Quote(control)} is already {Quote(name)}") with { Took = name };
         ct.ThrowIfCancellationRequested();
         eyes.BeforeActing();
         // Programs check a control when the keyboard leaves it.
         try { ((IUIAutomationElement)node.Element!).SetFocus(); } catch (Exception e) when (Uia.Known(e)) { }
         try { combo.Choose(fit.At); } finally { combo.Close(); }
-        for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < TakenMs; Pause(20, ct)) if (combo.Current == fit.At) return StepResult.Did($"chose {Quote(name)} in {Quote(control)}");
+        for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < TakenMs; Pause(20, ct)) if (combo.Current == fit.At) return StepResult.Did($"chose {Quote(name)} in {Quote(control)}") with { Took = name };
         throw new MissedException($"{Quote(control)} did not take {Quote(name)}{(combo.Current is >= 0 and var at && at < names.Count ? $" and shows {Quote(names[at])}" : "")}");
     }
 
@@ -236,7 +283,8 @@ public sealed partial class Hands
         /// <summary>The entries hang below the control itself.</summary>
         public bool Own { get; private set; }
 
-        public static string Name(Node entry) => Choose.Label(entry, "listitem");
+        /// <summary>All of it: a name that was cut could stand for two entries.</summary>
+        public static string Name(Node entry) => Choose.Label(entry, "listitem", 4_000);
 
         private IUIAutomationExpandCollapsePattern? Pattern => Uia.Pattern<IUIAutomationExpandCollapsePattern>(node.Element, UIA_PatternIds.UIA_ExpandCollapsePatternId);
         public bool Expanded { get { try { return Pattern?.CurrentExpandCollapseState == ExpandCollapseState.ExpandCollapseState_Expanded; } catch (Exception e) when (Uia.Known(e)) { return false; } } }
@@ -249,9 +297,16 @@ public sealed partial class Hands
             popups = front.Popups();
         }
 
+        /// <summary>The hands have done something that brings the list up, so they send it away again, whatever the control says about itself.</summary>
+        public void Opened() => opened = true;
+        private bool opened;
+        /// <summary>An entry that was seen last. While it can be seen the list is open.</summary>
+        private Node? shown;
+
         public void Open()
         {
             if (Expanded) return;
+            opened = true;
             // It fires real mouse events on a page, also for lists that listen to only one of them.
             try { if (Pattern is { } p) { p.Expand(); return; } } catch (Exception e) when (Uia.Known(e)) { if (Uia.TimedOut(e)) return; }
             hands.ClickOn(node, front, ct);
@@ -260,17 +315,37 @@ public sealed partial class Hands
         /// <summary>Whatever happens, also when the owner said stop: this waits for nothing long.</summary>
         public void Close()
         {
-            if (!Expanded) return;
+            if (!opened && !Expanded) return;
             // A list that is just closing by itself says no.
-            try { Pattern?.Collapse(); } catch (Exception e) when (Uia.Known(e)) { }
+            if (Expanded) try { Pattern?.Collapse(); } catch (Exception e) when (Uia.Known(e)) { }
             if (uia.Classic(node) is not 0 and var combo) SendMessageTimeoutW(combo, InputNative.CB_SHOWDROPDOWN, 0, 0, SMTO_ABORTIFHUNG, 300, out _);
-            for (var n = 0; n < 6; n++) { if (!Expanded) return; Thread.Sleep(15); }
-            if (ct.IsCancellationRequested || !StillThere(front)) return;
-            if (uia.Focus() is { } focus && uia.Within(focus, node)) try { Sender.Chord(KeyCodes.Escape); } catch (InputRefusedException) { }
+            for (var n = 0; n < 6; n++) { if (!Still()) return; Thread.Sleep(15); }
+            // Escape empties a search box, and there the next look shows the list anyway.
+            if (ct.IsCancellationRequested || !StillThere(front) || node.Aria == "searchbox") return;
+            // It goes to the control and nowhere else: a dialog around it would close.
+            if (uia.Focus() is not { } focus || !uia.Within(focus, node))
+            {
+                try { ((IUIAutomationElement)node.Element!).SetFocus(); } catch (Exception e) when (Uia.Known(e)) { return; }
+                if (uia.Focus() is not { } now || !uia.Within(now, node) || !Still()) return;
+            }
+            try { Sender.Chord(KeyCodes.Escape); } catch (InputRefusedException) { }
+            Log.Info("hands", "a list was sent away with Escape");
         }
+
+        /// <summary>
+        /// The list is open. A control that says so is believed, and one that keeps its entries itself has them whether it is open or not.
+        /// Otherwise what counts is whether an entry can still be seen.
+        /// </summary>
+        private bool Still() => Expanded || !Own && shown is { } entry && Has(entry);
 
         /// <summary>The entry can still be seen.</summary>
         public bool Has(Node entry) => uia.Again(entry) is { Box: { W: > 1, H: > 1 } };
+
+        /// <summary>The entry cannot be seen any more. An app that does not answer in time has not said so.</summary>
+        public bool Gone(Node entry) => uia.Again(entry, out var gone) is { } now ? now.Box is { W: <= 1 } or { H: <= 1 } || Own && !Expanded : gone;
+
+        /// <summary>The entry says of itself that it is the chosen one.</summary>
+        public bool Chosen(Node entry) => uia.Again(entry) is { Selects: true, Selected: true };
 
         /// <summary>The program did not answer the last time it was asked for its entries. That is no empty list.</summary>
         public bool Busy { get; private set; }
@@ -292,12 +367,10 @@ public sealed partial class Hands
             return [.. all.DistinctBy(e => e.Id).Select(e => e.Node).Where(e => Name(e).Length > 0 && (node.Type != Kind.ComboBox || e.Type != Kind.MenuItem))];
         }
 
-        /// <summary>
-        /// Looks until the entry is there. An exact name counts at once. Any other only when the list has stopped changing: "Canada East"
-        /// may come before "Canada".
-        /// </summary>
+        /// <summary>Looks until an entry of just this name is there.</summary>
         /// <param name="unopened">Shorter, for as long as the control does not even say that it is open.</param>
-        public Found Search(string wanted, int most, int unopened = int.MaxValue)
+        /// <param name="patient">The list may be a first one that others follow: it gets the whole time.</param>
+        public Found Search(string wanted, int most, int unopened = int.MaxValue, bool patient = false)
         {
             var clock = Stopwatch.StartNew();
             var (last, since, rounds) = ("", 0L, 0);
@@ -306,27 +379,28 @@ public sealed partial class Hands
                 ct.ThrowIfCancellationRequested();
                 rounds++;
                 var all = Entries(wanted);
-                var fit = OptionNames.Find([.. all.Select(Name)], wanted);
                 // One that is greyed out needs the others, to be named instead.
-                if (fit is { Exact: true, At: >= 0 } && all[fit.At].Enabled) return Said(new(all[fit.At], all, false));
+                if (OptionNames.Find([.. all.Select(Name)], wanted) is { At: >= 0 and var quick } && all[quick].Enabled) return Said(new(all[quick], all, false));
                 all = Entries();
+                shown = all.FirstOrDefault(e => e.Box is { W: > 1, H: > 1 }) ?? shown;
                 var names = all.Select(Name).ToList();
-                fit = OptionNames.Find(names, wanted);
+                var fit = OptionNames.Find(names, wanted);
                 var found = new Found(fit.At < 0 ? null : all[fit.At], all, fit.Several);
-                if (fit is { Exact: true, At: >= 0 }) return Said(found);
+                if (found.Hit is not null) return Said(found);
                 var now = string.Join('\n', names);
                 if (now != last) (last, since) = (now, clock.ElapsedMilliseconds);
                 var still = all.Count > 0 ? clock.ElapsedMilliseconds - since : 0;
                 // The browser and Windows programs have the whole list at once. A page may still be fetching it, and a list with next to nothing
                 // in it ("Choose...", "Loading") waits for what was chosen before.
-                if (found.Hit is not null && still > 200 || Own && all.Count > 2 && still > (node.Web ? 300 : 120)) return Said(found);
+                if (!patient && Own && all.Count > 2 && still > (node.Web ? 300 : 120)) return Said(found);
                 // Opening its first long list can keep a browser busy for longer than one question waits.
-                if (clock.ElapsedMilliseconds > (Busy ? most + 1500 : most) || all.Count == 0 && !Busy && clock.ElapsedMilliseconds > unopened && !Expanded) return Said(found);
+                if (clock.ElapsedMilliseconds > (Busy ? most + 1500 : most) || !patient && all.Count == 0 && !Busy && clock.ElapsedMilliseconds > unopened && !Expanded) return Said(found);
                 Pause(20, ct);
             }
 
             Found Said(Found found)
             {
+                shown = found.Hit ?? shown;
                 Log.Info("hands", $"list: {(Expanded ? "open" : "not open")}, {found.All.Count} entries{(Own ? " of its own" : "")}, {(found.Hit is not null ? "found" : "not found")}{(Busy ? ", busy" : "")}, {rounds} looks, {clock.ElapsedMilliseconds} ms");
                 return found;
             }
@@ -365,22 +439,34 @@ public sealed partial class Hands
         if (node.Type == Kind.Radio && !node.Toggles && !step.On) throw new MissedException($"{Quote(control)} goes off when another one of its group is chosen. Check that one");
         eyes.BeforeActing();
         ct.ThrowIfCancellationRequested();
+        var around = Look(front);
+        try
+        {
+            var result = Set(step, control, node, front, ct);
+            return result with { Moved = result.Moved || Moved(around, front) };
+        }
+        catch (MissedException e) { e.Moved = Moved(around, front); throw; }
+    }
 
+    private StepResult Set(Step.Check step, Control control, Node node, AppWindow front, CancellationToken ct)
+    {
         if (node.Toggles)
         {
+            var pressed = false;
             // A box can have three states, so the first change may not be the one that is wanted.
             for (var n = 0; n < 2; n++)
             {
                 var was = node.Toggle;
-                try { Uia.Pattern<IUIAutomationTogglePattern>(node.Element, UIA_PatternIds.UIA_TogglePatternId)?.Toggle(); }
+                try { if (Uia.Pattern<IUIAutomationTogglePattern>(node.Element, UIA_PatternIds.UIA_TogglePatternId) is { } toggle) { toggle.Toggle(); pressed = true; } }
                 // It asks something, and answers nobody until that is settled.
-                catch (Exception e) when (Uia.Known(e)) { if (Uia.TimedOut(e)) return StepResult.Did($"pressed {Quote(control)}, and something came up. Look"); }
-                if (Becomes(900, was)) return Set();
+                catch (Exception e) when (Uia.Known(e)) { if (Uia.TimedOut(e)) return StepResult.Did($"pressed {Quote(control)}, and something came up. Look") with { Moved = true }; }
+                if (!pressed) break;
+                if (Becomes(900, was)) return Done();
                 Log.Info("hands", $"a box went from {was} to {node.Toggle}");
-                if (node.Toggle == was) break;
+                // One that waits for its server would be off again after a second press, and nobody would know.
+                if (node.Toggle == was) throw new MissedException($"{Quote(control)} was pressed and has not changed yet. Look, and do not press it again before you have seen it");
             }
-            // It did not move at all. Some pages listen to the mouse only.
-            if (ClickOn(node, front, ct) && Becomes(900)) return Set();
+            if (!pressed && ClickOn(node, front, ct) && Becomes(900)) return Done();
         }
         else
         {
@@ -393,12 +479,12 @@ public sealed partial class Hands
                     else item.Select();
                 }
                 catch (Exception e) when (Uia.Known(e)) { }
-            if (Becomes(TakenMs)) return Set();
-            if (node.Type == Kind.Radio && ClickOn(node, front, ct) && Becomes(TakenMs)) return Set();
+            if (Becomes(TakenMs)) return Done();
+            if (node.Type == Kind.Radio && ClickOn(node, front, ct) && Becomes(TakenMs)) return Done();
         }
         throw new MissedException($"{Quote(control)} is still {(step.On ? "off" : "on")}");
 
-        StepResult Set() => StepResult.Did($"{(step.On ? "ticked" : "cleared")} {Quote(control)}");
+        StepResult Done() => StepResult.Did($"{(step.On ? "ticked" : "cleared")} {Quote(control)}");
 
         bool Becomes(int ms, int was = 2)
         {

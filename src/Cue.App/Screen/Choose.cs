@@ -123,15 +123,15 @@ internal static partial class Choose
     /// <summary>What Chrome and Edge add to the name of a tab: "Inbox - Memory usage - 212 MB". It changes all the time, and a name that changes is not found again.</summary>
     [GeneratedRegex(@" [-–] [^-–]{3,40} [-–] [\d.,\s]+[KMGT]?[Bo]$")] private static partial Regex TabMemory();
 
-    public static string Label(Node n, string role)
+    public static string Label(Node n, string role, int most = LabelMax)
     {
-        var name = Clean(role == "tab" ? TabMemory().Replace(n.Name, "") : role == "popup" ? WithoutValue(n) : n.Name, LabelMax);
+        var name = Clean(role == "tab" ? TabMemory().Replace(n.Name, "") : role == "popup" ? WithoutValue(n) : n.Name, most);
         // Some apps name a row after the program class behind it ("Shop.Models.Order"); the text inside is what shows.
         if (name.Length > 0 && !(n.Inside.Length > 0 && !name.Contains(' ') && name.Count(c => c == '.') >= 2 && role is "listitem" or "row" or "treeitem" && LooksLikeType(name))) return name;
-        if (n.Help.Length > 0 && Clean(n.Help, LabelMax) is { Length: > 0 } help) return help;
+        if (n.Help.Length > 0 && Clean(n.Help, most) is { Length: > 0 } help) return help;
         // Never what is written in a field.
         if (role is "field" or "textarea" or "search" or "password") return FromId(n);
-        if (Clean(n.Inside, LabelMax) is { Length: > 0 } inside) return inside;
+        if (Clean(n.Inside, most) is { Length: > 0 } inside) return inside;
         return name.Length > 0 ? name : FromId(n);
     }
 

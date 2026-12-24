@@ -237,11 +237,11 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
         if (list is null) return StepResult.Miss("that list is gone");
         if (list is { Options: { } names, Choose: { } choose })
         {
-            if (OptionNames.Same(list.Value ?? "", wanted)) return StepResult.Did($"\"{list.Label}\" is already \"{wanted}\"");
+            if (OptionNames.Same(list.Value ?? "", wanted)) return StepResult.Did($"\"{list.Label}\" is already \"{list.Value}\"") with { Took = list.Value };
             var fit = OptionNames.Find(names, wanted);
             if (fit.At < 0) return new(false, fit.Several ? $"more than one entry of \"{list.Label}\" fits \"{wanted}\"" : $"\"{wanted}\" is not in \"{list.Label}\"", OptionNames.List(names, wanted));
             choose(names[fit.At]);
-            return StepResult.Did($"chose \"{names[fit.At]}\" in \"{list.Label}\"");
+            return StepResult.Did($"chose \"{names[fit.At]}\" in \"{list.Label}\"") with { Took = names[fit.At] };
         }
         if (list.Field is not { Many: false } field) return StepResult.Miss($"\"{list.Label}\" is no drop-down. Click it, then look");
         f.Focus = list.Key;

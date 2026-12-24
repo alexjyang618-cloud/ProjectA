@@ -20,11 +20,14 @@ internal sealed class Uia
 {
     /// <summary>One call waits at most this long for the other app. Reads have their own, shorter limit around all their calls.</summary>
     public const int CallMs = 750, ConnectMs = 300;
+    /// <summary>No list is read further than this.</summary>
+    public const int MostEntries = 2000;
 
     private readonly IUIAutomation2 uia;
     private readonly IUIAutomationCacheRequest full, alone, brief, piece, extent, entry, entryAlone, mark;
     private readonly IUIAutomationCondition visible, shown, controls, webControls, texts, anything, scrolls, entries, spinners;
-    private readonly IUIAutomationTreeWalker walker, scrollers;
+    private readonly IUIAutomationTreeWalker walker, scrollers, dialogs;
+    private readonly IUIAutomationCacheRequest inDialog;
 
     public Uia(int callMs = CallMs)
     {
@@ -55,6 +58,8 @@ internal sealed class Uia
         piece = Request(TreeScope.TreeScope_Element, UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_BoundingRectanglePropertyId,
             UIA_AutomationIdPropertyId, UIA_ValueValuePropertyId, UIA_IsPasswordPropertyId);
         extent = Request(TreeScope.TreeScope_Element, UIA_BoundingRectanglePropertyId, UIA_ScrollVerticallyScrollablePropertyId, UIA_ScrollVerticalScrollPercentPropertyId, UIA_ScrollVerticalViewSizePropertyId);
+        inDialog = Request(TreeScope.TreeScope_Element, UIA_IsDialogPropertyId);
+        dialogs = uia.CreateTreeWalker(uia.CreatePropertyCondition(UIA_IsDialogPropertyId, true));
         scrollers = uia.CreateTreeWalker(uia.CreatePropertyCondition(UIA_ScrollVerticallyScrollablePropertyId, true));
 
         visible = uia.CreatePropertyCondition(UIA_IsOffscreenPropertyId, false);
@@ -157,6 +162,14 @@ internal sealed class Uia
         return el is null ? null : ToNode(el, node.Popup);
     }
 
+    /// <param name="gone">It is not there any more. False together with null: the app did not answer in time, which says nothing about it.</param>
+    public Node? Again(Node node, out bool gone)
+    {
+        gone = false;
+        try { return ToNode(((IUIAutomationElement)node.Element!).BuildUpdatedCache(full), node.Popup); }
+        catch (Exception e) when (Known(e)) { gone = !TimedOut(e); return null; }
+    }
+
     public static int Pid(Node node) { try { return ((IUIAutomationElement)node.Element!).CurrentProcessId; } catch (Exception e) when (Known(e)) { return 0; } }
 
     public bool Same(object? a, object? b)
@@ -254,8 +267,11 @@ internal sealed class Uia
             bool toggles = Flag(el, UIA_IsTogglePatternAvailablePropertyId), selects = Flag(el, UIA_IsSelectionItemPatternAvailablePropertyId);
             bool values = Flag(el, UIA_IsValuePatternAvailablePropertyId), ranges = type == Kind.Slider && Flag(el, UIA_IsRangeValuePatternAvailablePropertyId);
             var name = el.CachedName ?? "";
+            var classic = type == Kind.ComboBox && (el.CachedFrameworkId ?? "") is not ("Chrome" or "Gecko" or "WPF") && Classic(el) is not 0 and var combo ? ScreenNative.Style(combo) & 3 : 0;
             var node = new Node
             {
+                // The three kinds of the old control: with a field and an open list, with a field, and only a list.
+                Open = classic is 1 or 2, Fixed = classic == 3,
                 Element = el, Popup = popup, Type = type, Name = name, Help = el.CachedHelpText ?? "", Aria = el.CachedAriaRole ?? "",
                 AriaProps = type is Kind.Edit ? el.CachedAriaProperties ?? "" : "", Framework = el.CachedFrameworkId ?? "",
                 Id = el.CachedAutomationId ?? "", Class = el.CachedClassName ?? "", Box = new Box(r.left, r.top, r.right - r.left, r.bottom - r.top),
@@ -449,7 +465,7 @@ internal sealed class Uia
             var which = name is null ? entries : uia.CreateAndCondition(entries, uia.CreatePropertyConditionEx(UIA_NamePropertyId, name, PropertyConditionFlags.PropertyConditionFlags_IgnoreCase));
             var found = ((IUIAutomationElement)root).FindAllBuildCache(TreeScope.TreeScope_Descendants, which, web ? entryAlone : entry);
             var output = new List<(Node, string)>();
-            for (int i = 0, n = Math.Min(found?.Length ?? 0, 2000); i < n; i++)
+            for (int i = 0, n = Math.Min(found?.Length ?? 0, MostEntries); i < n; i++)
                 if (Try(() => found!.GetElement(i)) is { } el && ToEntry(el, popup) is { } node) output.Add((node, Id(el)));
             if (clock.ElapsedMilliseconds > 200) Log.Info("uia", $"{output.Count} entries in {clock.ElapsedMilliseconds} ms");
             return output;
@@ -560,14 +576,26 @@ internal sealed class Uia
         var el = node.Element as IUIAutomationElement;
         for (var n = 0; n < 2 && el is not null; n++)
         {
-            nint hwnd = 0;
             var from = el;
-            try { hwnd = from.CurrentNativeWindowHandle; } catch (Exception e) when (Known(e)) { }
-            if (hwnd != 0 && ScreenNative.ClassName(hwnd) is var name && name.Contains("COMBOBOX", StringComparison.OrdinalIgnoreCase) && !name.Contains("COMBOBOXEX", StringComparison.OrdinalIgnoreCase)) return hwnd;
+            if (Classic(from) is not 0 and var hwnd) return hwnd;
             if (node.Type != Kind.Edit) return 0;
             el = Try(() => walker.GetParentElement(from));
         }
         return 0;
+    }
+
+    private static nint Classic(IUIAutomationElement el)
+    {
+        nint hwnd = 0;
+        try { hwnd = el.CurrentNativeWindowHandle; } catch (Exception e) when (Known(e)) { }
+        return hwnd != 0 && ScreenNative.ClassName(hwnd) is var name && name.Contains("COMBOBOX", StringComparison.OrdinalIgnoreCase) && !name.Contains("COMBOBOXEX", StringComparison.OrdinalIgnoreCase) ? hwnd : 0;
+    }
+
+    /// <summary>The dialog the keyboard is in, drawn in a page or a window of its own. Null: none, or it is not known.</summary>
+    public object? DialogAround()
+    {
+        if (Try(() => uia.GetFocusedElement()) is not { } focus || Try(() => dialogs.NormalizeElementBuildCache(focus, inDialog)) is not { } around) return null;
+        return Flag(around, UIA_IsDialogPropertyId) ? around : null;
     }
 
     /// <summary>What drop-downs show that have no value of their own, as those of WPF.</summary>

@@ -60,6 +60,9 @@ internal static partial class Quoted
         return s[..end];
     }
 
+    /// <summary>One pair of quotes, and behind it nothing that says anything.</summary>
+    public static bool Ends(string s) => TailAfterQuote().Replace(s.Trim(), m => m.Groups[1].Value) is { Length: > 1 } body && IsDouble(body[^1]) && Close(body, 1) == body.Length - 1;
+
     private static int Close(string s, int from)
     {
         for (var i = from; i < s.Length; i++) if (IsDouble(s[i]) && !Escaped(s, i)) return i;

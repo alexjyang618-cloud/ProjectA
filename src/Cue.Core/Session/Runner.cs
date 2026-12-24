@@ -645,13 +645,21 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             var effect = Effects.Of(aimed, target);
             // In a text it takes away a letter. Anywhere else it may delete a file or a message, and bring up a question.
             if (aimed is Step.Key { Keys: [.., "delete"] } && on.Controls.FirstOrDefault(c => c.Focused) is not { IsField: true }) effect = Effect.Large;
+            if (result.Moved && effect != Effect.None) effect = Effect.Large;
             if (effect != Effect.None) fresh = false;
+            // From here on it is called what the entry is called.
+            if (aimed is Step.Pick wanted && result is { Ok: true, Took: { Length: > 0 } took })
+            {
+                aimed = wanted with { Option = took };
+                t.Safety.Took(wanted.N, took, on);
+            }
             // A command that ran and then failed has used up its yes as well.
             if (aimed is Step.Run) approved = null;
             // The name was not in the list. What is there instead is news, as after a look, and no reason for a stronger model. The same name
             // once more is a miss like any other.
             if (aimed is Step.Pick pick && !result.Ok && result.Data is { } names && offered.Add($"{target?.Label}\n{Spoken.Compact(pick.Option)}"))
             {
+                changed |= effect == Effect.Large;
                 results.Add((Words.Doing(aimed, on), names, false));
                 // They stand on this very page: typing one of them there gives nothing away.
                 t.Safety.Showing(on with { Text = names });
@@ -748,7 +756,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
 
                 // At the cursor: no number, but the right window has to be in front.
                 case Step.Type or Step.Key or Step.Scroll or Step.Write:
-                    if (!changed) return Crowded(step) ?? new(step, now);
+                    // Where the keyboard is after a choice or a tick is up to the program, and a question may have it.
+                    if (!changed && (step is Step.Scroll || fresh || lastDone is not (Step.Pick or Step.Check))) return Crowded(step) ?? new(step, now);
                     var (by, before) = arrival ?? (step, now);
                     await SettleAsync(false).ConfigureAwait(false);
                     if (Aim.Arrived(by, planned, before, now)) return Crowded(step) ?? new(step, now);

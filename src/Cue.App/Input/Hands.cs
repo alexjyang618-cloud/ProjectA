@@ -24,7 +24,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
 
     /// <summary>The step did not work, for a reason the owner and Claude should hear.</summary>
     /// <param name="there">What was found instead, such as the names in a list. It comes from the app, so it is untrusted.</param>
-    private sealed class MissedException(string why, string? there = null) : Exception(why) { public string? There { get; } = there; }
+    private sealed class MissedException(string why, string? there = null) : Exception(why) { public string? There { get; } = there; public bool Moved { get; set; } }
 
     private readonly SemaphoreSlim one = new(1, 1);
     /// <summary>Until then a new window in front is Cue's own doing (it pressed the Windows key), and typing may go there.</summary>
@@ -47,7 +47,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
             try { stop.Cancel(); } catch (ObjectDisposedException) { }
             result = StepResult.Miss($"{seen.App} did not react, so I stopped waiting for it");
         }
-        catch (MissedException e) { result = new StepResult(false, e.Message, e.There); }
+        catch (MissedException e) { result = new StepResult(false, e.Message, e.There, e.Moved); }
         catch (InputRefusedException) { result = StepResult.Miss("Windows did not accept the input. Another program may be blocking the keyboard and mouse"); }
         catch (Exception e) { Log.Error("hands", e); result = StepResult.Miss($"something in {seen.App} went wrong with that"); }
         Log.Info("hands", $"{step.GetType().Name} {(result.Ok ? "done" : "missed")} in {clock.ElapsedMilliseconds} ms");

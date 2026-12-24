@@ -48,7 +48,9 @@ the text that was read holds the rest anyway.
 
 - `pick` and `check` say which state is wanted, not where to click, so all fields of a form fit in one answer: nothing opens that Claude would have to see first, and a box that is right already stays right.
 - The entries of a drop-down do not exist until it is open, so the list of controls never holds them. A `pick` that finds no such name brings the names that are there, as untrusted data; that is news and no miss.
-- An entry is judged by the name Claude gave it, before the list is open. So the hands take an entry with a longer name only when it is the only one that fits and does no more than that (`OptionNames`, `Safety.MoreThan`).
+- An entry is judged by the name Claude gave it, before the list is open, as an entry of a list and of a menu, whichever is stricter. So the hands take only an entry of just that name (`OptionNames`): capitals, accents, spaces and the kind of quote make no difference, everything else does. A guess would put wrong data into a form and let a question speak of something else.
+- A choice counts when the control shows that very name or the entry says that it is chosen, never because something changed. A menu entry, or a box that has not changed yet, is not pressed a second time.
+- `StepResult.Moved`: the hands saw a page, window or question come up, so the next step is aimed and judged on a new read. A key right after a choice or a tick always is.
 - Measured in Chromium: a value set on a `<select>` or on a date field is ignored without an error, and the value of a date field can be an old one. Its parts take digits and tell the truth.
 
 ## A job with many items

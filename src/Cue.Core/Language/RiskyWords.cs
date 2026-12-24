@@ -102,6 +102,13 @@ internal static class RiskyWords
     /// <summary>Allowed without a question when the owner's words name it.</summary>
     public static bool Soft(Risk risk) => risk is Risk.Grant or Risk.Share or Risk.Call;
 
+    /// <summary>What a setting of this name is for: true when it protects this PC, false when it lets others in, null when neither.</summary>
+    public static bool? Guards(string label)
+    {
+        var all = $" {Fold(label)} ";
+        return Protection.Any(p => all.Contains($" {p} ", StringComparison.Ordinal)) ? true : Doors.Any(p => all.Contains($" {p} ", StringComparison.Ordinal)) ? false : null;
+    }
+
     /// <summary>What a click on a control of this role and name would do. The phrase is what matched.</summary>
     /// <param name="on">What a switch shows now.</param>
     public static (Risk Risk, string Phrase) Of(string label, string role, bool? on = null)

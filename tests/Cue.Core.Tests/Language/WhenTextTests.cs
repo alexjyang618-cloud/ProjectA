@@ -22,6 +22,19 @@ public class WhenTextTests
     public void Unclear(string text) => Assert.Null(Read(text));
 
     [Fact]
+    public void SecondsAreNotLost()
+    {
+        Assert.Equal(new TimeOnly(14, 30, 45), Read("14:30:45")?.Time);
+        Assert.Equal((new DateOnly(2026, 12, 24), new TimeOnly(14, 30, 45)), Read("2026-12-24T14:30:45"));
+        Assert.Equal(new TimeOnly(14, 30, 45), Read("2:30:45 pm")?.Time);
+        Assert.Equal(new TimeOnly(14, 30), Read("14:30:00.000")?.Time);
+        Assert.Null(Read("14:30:45.5"));
+        Assert.Null(Read("14:30:75"));
+        Assert.Equal("45", Keys(Part.Second, default, new(14, 30, 45), false));
+        Assert.Equal("14:30:45", Shown([("Hours", "14"), ("Minutes", "30"), ("Seconds", "45")]));
+    }
+
+    [Fact]
     public void TheOrderOfTheFieldDecides()
     {
         Assert.Equal(new DateOnly(2027, 3, 4), Read("03/04/2027", MonthFirst([Part.Month, Part.Day, Part.Year]))?.Date);

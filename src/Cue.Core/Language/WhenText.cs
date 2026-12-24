@@ -19,13 +19,16 @@ public static partial class WhenText
     {
         var s = Spaces().Replace(text.Trim().TrimEnd('.').Replace(',', ' '), " ").Trim();
         TimeOnly? time = null;
-        if (Clock().Match(s) is { Success: true } m && (m.Groups[2].Success || m.Groups[3].Success))
+        if (Clock().Match(s) is { Success: true } m && (m.Groups[2].Success || m.Groups["h"].Success))
         {
             var hour = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
             var minute = m.Groups[2].Success ? int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) : 0;
-            var half = m.Groups[3].Success ? char.ToLowerInvariant(m.Groups[3].Value[0]) : ' ';
-            if (minute > 59 || hour > (half == ' ' ? 23 : 12) || half != ' ' && hour == 0) return null;
-            time = new TimeOnly(half switch { 'p' => hour % 12 + 12, 'a' => hour % 12, _ => hour }, minute);
+            var half = m.Groups["h"].Success ? char.ToLowerInvariant(m.Groups["h"].Value[0]) : ' ';
+            var second = m.Groups["s"].Success ? int.Parse(m.Groups["s"].Value, CultureInfo.InvariantCulture) : 0;
+            // No field takes parts of a second, and leaving them out would not be what was asked for.
+            if (m.Groups["f"].Success && m.Groups["f"].Value.Any(c => c is >= '1' and <= '9')) return null;
+            if (minute > 59 || second > 59 || hour > (half == ' ' ? 23 : 12) || half != ' ' && hour == 0) return null;
+            time = new TimeOnly(half switch { 'p' => hour % 12 + 12, 'a' => hour % 12, _ => hour }, minute, second);
             s = s[..m.Index].Trim();
             if (s.Length == 0) return (null, time);
         }
@@ -96,7 +99,7 @@ public static partial class WhenText
     {
         Part.Year => date.Year.ToString("0000", CultureInfo.InvariantCulture), Part.Month => date.Month.ToString("00", CultureInfo.InvariantCulture), Part.Day => date.Day.ToString("00", CultureInfo.InvariantCulture),
         Part.Hour => (halves ? (time.Hour + 11) % 12 + 1 : time.Hour).ToString("00", CultureInfo.InvariantCulture), Part.Minute => time.Minute.ToString("00", CultureInfo.InvariantCulture),
-        Part.Second => "00", Part.HalfDay => time.Hour < 12 ? "a" : "p", _ => "",
+        Part.Second => time.Second.ToString("00", CultureInfo.InvariantCulture), Part.HalfDay => time.Hour < 12 ? "a" : "p", _ => "",
     };
 
     /// <summary>A part that nobody has filled in says "0"; one that holds a zero says "00".</summary>
@@ -122,14 +125,14 @@ public static partial class WhenText
         {
             if (!int.TryParse(hours, NumberStyles.None, CultureInfo.InvariantCulture, out var hour)) return looks;
             if (Of(Part.HalfDay) is { } half) hour = hour % 12 + (half.StartsWith("p", StringComparison.OrdinalIgnoreCase) ? 12 : 0);
-            clock = $"{hour:00}:{Of(Part.Minute)!.PadLeft(2, '0')}";
+            clock = $"{hour:00}:{Of(Part.Minute)!.PadLeft(2, '0')}{(Of(Part.Second) is { } second ? ":" + second.PadLeft(2, '0') : "")}";
         }
         return $"{date} {clock}".Trim();
     }
 
     [GeneratedRegex(@"\s+")] private static partial Regex Spaces();
     /// <summary>14:30, 14:30:00, 2:30 pm, 2 p.m., also behind a date.</summary>
-    [GeneratedRegex(@"(?:^|(?<=\d)T|\s(?:at\s)?)(\d{1,2})(?::(\d{2})(?::\d{2}(?:\.\d+)?)?)?(?:\s?([ap])\.?\s?m\.?)?$", RegexOptions.IgnoreCase)] private static partial Regex Clock();
+    [GeneratedRegex(@"(?:^|(?<=\d)T|\s(?:at\s)?)(\d{1,2})(?::(\d{2})(?::(?<s>\d{2})(?:\.(?<f>\d+))?)?)?(?:\s?(?<h>[ap])\.?\s?m\.?)?$", RegexOptions.IgnoreCase)] private static partial Regex Clock();
     [GeneratedRegex(@"^(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?\.?\s+(?=\S)", RegexOptions.IgnoreCase)] private static partial Regex WeekDay();
     [GeneratedRegex(@"\b(\d{1,2})(?:st|nd|rd|th)\b", RegexOptions.IgnoreCase)] private static partial Regex Ordinal();
     [GeneratedRegex(@"\bSept\b", RegexOptions.IgnoreCase)] private static partial Regex Sept();
