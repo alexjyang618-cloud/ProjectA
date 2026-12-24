@@ -282,3 +282,44 @@ The real voice gate and recogniser on a Linux machine, with pretend sound: four 
 - Who is let in is decided 0.24 to 2.1 s after the first sound, mostly after 0.3 s. The words are the same as after a tap, also where they are wrong: 17 of 40 short synthetic sentences right both ways.
 - 1 dB more room for the owner gets speech that is 3 dB softer through no more often, but lets in 13% of the voices that are 10 dB below. 2.5 dB more: 94% and 34%.
 - Without the rule that a voice must stand out from what sounded before it, songs would get in; with a weaker one (5 dB instead of 8) they do in up to 20% of the tries. Its price is the last row: over music from the same room, the key is the sure way.
+- Run again after the voice gate changed (the next section): no row differs by more than one try, except the owner over a song that is 20 dB below, who now gets in 96% of the time.
+
+## Where a take begins and ends (2026-12-24)
+
+**The owner's own takes first.** Twenty kept takes from the owner's laptop, all with the key held, played again through the listener as it was:
+
+- The first word was wrong in 4 of 20. Decoded whole with a second of silence on both sides, 2 of those 4 came out right: the word was in the sound, and the clip that the listener cut began too close to it.
+- The microphone took 36 to 306 ms to open, over 130 ms in 8 of 20, although the check at start had said 41 ms. In one take the first sound is not in the recording at all.
+- The end was not the trouble: in 14 of 20 the words were ready the moment the key came up.
+- Played again with the same code, 3 of 20 gave other words: which clip the last decode got depended on how far the decoding was.
+
+**Then the rules, on made sound.** The real recogniser, voice gate and `Listener` on a Linux machine: 58 sentences (260 words) and 30 that begin with a command word (118 words), in the synthetic Supertonic voice. **A synthetic voice is not the owner's**; differences of one to three words are noise. Cells are wrong words in three rooms: noise 25 dB below the voice / 12 dB below / a quiet microphone.
+
+| The first sound comes | 58 sentences, before | after | Command first, before | after |
+|---|---|---|---|---|
+| 300 ms before the microphone is open | 101 / 103 / 97 | 76 / 81 / 78 | 32 / 32 / 33 | 31 / 35 / 30 |
+| 200 ms before | 73 / 78 / 87 | 43 / 52 / 41 | 26 / 27 / 26 | 13 / 22 / 19 |
+| 100 ms before | 44 / 53 / 55 | 8 / 18 / 9 | 21 / 26 / 21 | 3 / 9 / 5 |
+| 50 ms before | 35 / 41 / 35 | 3 / 11 / 8 | 8 / 15 / 8 | 4 / 5 / 4 |
+| together with it | 10 / 20 / 10 | 3 / 11 / 4 | 4 / 7 / 4 | 2 / 2 / 5 |
+| 100 ms after | 6 / 12 / 5 | 4 / 10 / 3 | 3 / 6 / 4 | 2 / 4 / 4 |
+| 300 ms after | 8 / 14 / 7 | 5 / 11 / 4 | 4 / 6 / 4 | 2 / 2 / 4 |
+
+- **Silence in front of every clip.** Command sentences, sound cut 0 / 60 / 120 ms late: 4 / 7 / 19 wrong words without it, 2 / 4 / 8 with 240 ms, 2 / 4 / 6 with 500 ms, 2 / 2 / 6 with a second. So 500 ms. Soft noise instead of silence was no better.
+- **What silence cannot give back** is sound that came before the microphone was open: at 200 to 300 ms the first word is not there. That is why a device that opened slowly once now stays prepared (`MicPace`).
+- **The key, against the end of the last word** (from 250 ms early to 150 ms late): 6 to 9 / 13 to 19 / 5 to 8 wrong words before, 5 to 7 / 11 to 17 / 4 to 6 after. The end was a small part of it, as in the owner's takes.
+- **One recording, one clip.** With decodes of 10, 60 and 120 ms per second of sound the last clip was the same in 58 of 58 takes of one, three and six sentences. Before: 35, 20 and 9 of 58.
+- **The price.** The 0.82 s of silence makes every decode about 50 ms longer at the laptop's speed, and when the key comes up with the last sound the words are there up to 70 ms later (2.1 s take, 60 ms per second: 134 ms at the median before, 204 after). With the key up 300 ms after the voice it is 0 both times.
+
+**After a tap**, with the owner softer than the last time:
+
+| The last request was | Wrong words before | after |
+|---|---|---|
+| as loud | 9 / 14 / 6 | 7 / 12 / 6 |
+| 3 times louder | 14 / 17 / 10 | 10 / 12 / 6 |
+| 6 times louder | 39 / 49 / 46 | 19 / 25 / 16 |
+| 10 times louder | 79 / 87 / 84 | nearly all lost |
+
+- Ten times softer gives nothing the first time, and the next take expects no loudness at all.
+- **A television still gets through after a tap**, less often: of 58 takes with only a film in the room, 57 gave words before at 15 and 18 dB below the owner, and 37 and 20 after; at 22 and 25 dB below, 54 and 39 before, 3 and 2 after. An owner six times softer is as loud as a film 15 dB below, so loudness alone cannot tell them apart.
+- **Not done: a cut at 5 s instead of 10.** It brings a 5.8 s take from 139 ms to 0 after the key, and made 20 wrong words in 1,076 against 15. To be tried on the owner's own takes.
