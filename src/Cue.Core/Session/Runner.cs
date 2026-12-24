@@ -569,7 +569,9 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             run.Said = run.Line = spoke ? run.Said + " " + text : text;
             run.Mode = Mode.Answer;
             host.Changed(run);
-            host.Speak(run, spoke ? run.Said : text);
+            // The same words in the next answer are shown and not said again.
+            if (run.Said != lastSaid) host.Speak(run, run.Said);
+            lastSaid = run.Said;
             spoke = true; saidTurn = turns;
         }
 
@@ -683,8 +685,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             // A command that ran and then failed has used up its yes as well.
             if (aimed is Step.Run) approved = null;
             // The name was not in the list. What is there instead is news, as after a look, and no reason for a stronger model. The same name
-            // once more is a miss like any other.
-            if (aimed is Step.Pick pick && !result.Ok && result.Data is { } names && offered.Add($"{target?.Label}\n{Spoken.Compact(pick.Option)}"))
+            // once more is a miss like any other, and so is a third guess.
+            if (aimed is Step.Pick pick && !result.Ok && result.Data is { } names && offered.Add($"{target?.Label}\n{Spoken.Compact(pick.Option)}") && offered.Count(o => o.StartsWith(target?.Label + "\n", StringComparison.Ordinal)) <= 2)
             {
                 changed |= effect == Effect.Large;
                 results.Add((Words.Doing(aimed, on), names, false));

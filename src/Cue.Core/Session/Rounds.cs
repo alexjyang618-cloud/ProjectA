@@ -88,6 +88,11 @@ internal sealed partial class Rounds
         public State State; public Entry? Line; public bool? Repeats;
         /// <summary>Cue itself went to another window or page since, so that the form is gone says nothing.</summary>
         public bool Away;
+        /// <summary>
+        /// Something else was clicked, typed or opened since. What the form shows from then on may come from that: a saved item that is
+        /// opened again to check it fills the form, and "New" empties it.
+        /// </summary>
+        public bool Later;
         /// <summary>It is confirmed because the form was gone. That may come back with an error.</summary>
         public bool Gone;
     }
@@ -180,6 +185,7 @@ internal sealed partial class Rounds
                 if (Largest is { } most && most.Sure + most.Unsure is >= Limits.Job and var all)
                 {
                     if (most.Unsure == 0) return (most.Typed * 2 > all ? $"I entered {all}" : $"I got {all} done") + (repeats > 0 ? " (some more than once)" : "");
+                    if (most.Ends.Contains("")) return $"I filled in {all}";
                     if (most.Ends is ["Enter"]) return values > 1 ? $"I entered {values} values" : "";
                     return most.Ends is [var one] && one != "Ctrl+S" ? $"I clicked “{Words.Cut(one, 30)}” {all} times" : $"I saved {all} times";
                 }
@@ -228,6 +234,7 @@ internal sealed partial class Rounds
     {
         if (line.Raw) return line.Text;
         var end = line.State == State.Idle ? " (not saved yet)" : $" -> {Words.Cut(line.End.ReplaceLineEndings(" "), 16)}{(line.State == State.Held ? " (not confirmed)" : "")}";
+        if (line.End.Length == 0 && line.State == State.Held) end = " (not confirmed)";
         return Words.Cut($"{line.No}. {line.Text}", MostLine - end.Length) + end;
     }
 
@@ -242,31 +249,39 @@ internal sealed partial class Rounds
         lock (gate)
         {
             sheet = Surface.Sheet(on);
-            switch (step)
-            {
-                case Step.Type t:
-                    var into = target ?? on.Controls.FirstOrDefault(c => c.Focused);
-                    var got = Enter(into, t.Text, on);
-                    // Typing ends with Enter then. In a chat that sends the message, in a document it is only a new line.
-                    if (effect == Effect.Large && t.Text.EndsWith('\n') && (into?.Role != "textarea" || Surface.Chat(on))) CountClick("Enter key");
-                    // In a text area the line break at the end is a part of the text.
-                    if (effect == Effect.Large && t.Text.EndsWith('\n') && into?.Role != "textarea") Commit("Enter", true, false, on);
-                    return got;
-                case Step.Pick p: popup = ""; return Add(Kind.Pick, target, target?.Label ?? p.Label ?? "", p.Option, p.Option, on, already);
-                case Step.Check c: popup = ""; return Box(target, target?.Label ?? c.Label ?? "", c.On, on, already);
-                case Step.Write w: return Enter(on.Controls.FirstOrDefault(c => c.Focused), w.Text, on);
-                // In an open drop-down it picks what is marked there, and in a text it may only start a new line.
-                case Step.Key { Keys: [.., "enter"] } when popup.Length > 0: popup = ""; return Progress.None;
-                case Step.Key { Keys: ["enter"] or ["ctrl", "enter"] }:
-                    // It may be what sent a message: without it "typed into Message Sam" sounds as if that was never sent.
-                    CountClick("Enter key");
-                    Commit("Enter", true, false, on);
-                    return Progress.None;
-                case Step.Key { Keys: ["ctrl", "s"] }: CountClick("Ctrl+S key"); Commit("Ctrl+S", true, false, on); return Progress.None;
-                case Step.Click { Kind: not ClickKind.Right } when target is not null: return Click(target, effect, on);
-                case Step.Focus or Step.Go or Step.Web or Step.Open or Step.Close or Step.Minimize or Step.Scene or Step.System or Step.Key { Keys.Count: > 1 }: Leave(); return Progress.None;
-                default: return Progress.None;
-            }
+            var was = item;
+            var got = Take(step, target, effect, on, already);
+            if (was is { State: not State.Waiting } && ReferenceEquals(was, item) && step is not (Step.Focus or Step.Scroll) && effect != Effect.None) was.Later = true;
+            return got;
+        }
+    }
+
+    private Progress Take(Step step, Control? target, Effect effect, ScreenState on, bool already)
+    {
+        switch (step)
+        {
+            case Step.Type t:
+                var into = target ?? on.Controls.FirstOrDefault(c => c.Focused);
+                var got = Enter(into, t.Text, on);
+                // Typing ends with Enter then. In a chat that sends the message, in a document it is only a new line.
+                if (effect == Effect.Large && t.Text.EndsWith('\n') && (into?.Role != "textarea" || Surface.Chat(on))) CountClick("Enter key");
+                // In a text area the line break at the end is a part of the text.
+                if (effect == Effect.Large && t.Text.EndsWith('\n') && into?.Role != "textarea") Commit("Enter", true, false, on);
+                return got;
+            case Step.Pick p: popup = ""; return Add(Kind.Pick, target, target?.Label ?? p.Label ?? "", p.Option, p.Option, on, already);
+            case Step.Check c: popup = ""; return Box(target, target?.Label ?? c.Label ?? "", c.On, on, already);
+            case Step.Write w: return Enter(on.Controls.FirstOrDefault(c => c.Focused), w.Text, on);
+            // In an open drop-down it picks what is marked there, and in a text it may only start a new line.
+            case Step.Key { Keys: [.., "enter"] } when popup.Length > 0: popup = ""; return Progress.None;
+            case Step.Key { Keys: ["enter"] or ["ctrl", "enter"] }:
+                // It may be what sent a message: without it "typed into Message Sam" sounds as if that was never sent.
+                CountClick("Enter key");
+                Commit("Enter", true, false, on);
+                return Progress.None;
+            case Step.Key { Keys: ["ctrl", "s"] }: CountClick("Ctrl+S key"); Commit("Ctrl+S", true, false, on); return Progress.None;
+            case Step.Click { Kind: not ClickKind.Right } when target is not null: return Click(target, effect, on);
+            case Step.Focus or Step.Go or Step.Web or Step.Open or Step.Close or Step.Minimize or Step.Scene or Step.System or Step.Key { Keys.Count: > 1 }: Leave(); return Progress.None;
+            default: return Progress.None;
         }
     }
 
@@ -301,7 +316,9 @@ internal sealed partial class Rounds
     /// <summary>Cancel: what is in the form is not saved, and neither is what it did not take before.</summary>
     private void Throw()
     {
-        if (held?.Line is { } line) lines.Remove(line);
+        // Only when it is the same form. "Cancel" on another one that was opened since says nothing about this item.
+        if (item is null or { Later: true }) GiveUp();
+        else if (held?.Line is { } line) lines.Remove(line);
         (pending, item, held, cells) = ([], null, null, 0);
     }
 
@@ -323,7 +340,7 @@ internal sealed partial class Rounds
         // The name of a box says more in the ledger than "on", and less beside its own name.
         if (field.Length > 0 || kind == Kind.Text) Fill(field, kind == Kind.Box ? value : shown);
         // On another page this is another item.
-        if (pending.Count > 0 && !Same(page, on)) { got = Most(got, GiveUp()); pending = []; cells = 0; }
+        if (pending.Count > 0 && !Same(page, on)) { got = Most(got, held is null ? Left(on) : GiveUp()); pending = []; cells = 0; }
         (page, item) = (on, null);
 
         var name = Fold(field);
@@ -340,6 +357,20 @@ internal sealed partial class Rounds
         if (Alone >= SameField && pending.Count == 1 && name == alone) return got;
         // Before the first item an ordinary request may just as well be typing. A long form is not that.
         return isNew && (saved + batches > 0 || pending.Count >= Batch) ? Most(got, Progress.Input) : got;
+    }
+
+    /// <summary>
+    /// A form that saves by itself: it was filled in, and then the same window went on to the next page. Nobody saw a Save, so the item
+    /// counts, but not as confirmed.
+    /// </summary>
+    private Progress Left(ScreenState on)
+    {
+        if (page.Handle != on.Handle || page.Url is not { Length: > 0 } || !pending.Any(p => p.Kind != Kind.Row && !p.Already)) return Progress.None;
+        var it = new Item([.. pending], "", false, page) { State = State.Unsure };
+        Write(it);
+        it.Line!.State = State.Held;
+        Tally(it, 1);
+        return Round(it, null);
     }
 
     /// <summary>One more cell. It counts when the sheet shows that something has come in since the last one, and every eighth like an item.</summary>
@@ -380,7 +411,7 @@ internal sealed partial class Rounds
         lock (gate) return item is null || now.Partial && now.Controls.Count == 0 ? Progress.None : Judge(now);
     }
 
-    private enum Form { Unknown, Holds, Empty, Gone, Asks }
+    private enum Form { Unknown, Holds, Empty, Part, Gone, Asks }
 
     private Progress Judge(ScreenState? now)
     {
@@ -391,17 +422,24 @@ internal sealed partial class Rounds
         {
             Form.Holds => it.Saves ? State.Held : State.Idle,
             Form.Empty => State.Confirmed,
+            Form.Part => State.Idle,
             Form.Gone when it.Away || !it.Saves => it.Link && !it.Saves ? State.Idle : State.Unsure,
             Form.Gone => State.Confirmed,
             _ => it.Saves ? State.Unsure : State.Idle,
         };
         var got = Progress.None;
+        if (it is { Later: true })
+        {
+            // It is not there any more, but not because it was saved: nobody will know.
+            if (it.State == State.Held && form is Form.Empty or Form.Gone) { got = GiveUp(); (item, pending) = (null, []); }
+            return got;
+        }
         if (it.State != State.Waiting)
         {
             // The next read only corrects the first one: a slow page empties its form late, or comes back with an error.
             if (it.State == State.Held && form == Form.Gone && next == State.Unsure) { got = GiveUp(); (item, pending) = (null, []); return got; }
             if (!(next == State.Confirmed && it.State != State.Confirmed || next == State.Held && (it.State == State.Unsure || it is { State: State.Confirmed, Gone: true }))) return got;
-            if (it.State is State.Unsure or State.Confirmed) { Tally(it, -1); sets.Remove(Set(it.Puts, it.On)); }
+            if (it.State is State.Unsure or State.Confirmed) Tally(it, -1);
         }
         (it.State, it.Gone) = (next, form == Form.Gone);
         if (next == State.Idle) { pending = [.. it.Puts, .. pending]; return got; }
@@ -437,7 +475,8 @@ internal sealed partial class Rounds
     private Progress Write(Item it)
     {
         var got = Progress.None;
-        it.Repeats ??= sets.Contains(Set(it.Puts, it.On));
+        // The item that the form did not take is the same one still, also when it had seemed to be in.
+        it.Repeats ??= sets.Contains(Set(it.Puts, it.On)) && !(held is { Repeats: not true } h && Set(h.Puts, h.On) == Set(it.Puts, it.On));
         if (it.Line is null)
         {
             var texts = it.Puts.Where(p => p.Kind == Kind.Text).ToList();
@@ -469,7 +508,7 @@ internal sealed partial class Rounds
         Clean = it.Saves;
         var isNew = it.Repeats != true && sets.Add(Set(it.Puts, it.On));
         var one = it.Puts.Where(p => !p.Already).Select(p => p.Field).Distinct().ToList();
-        var looks = now is null ? 0 : Frame(now);
+        var looks = now is null ? HashCode.Combine(it.On.Handle, Address(it.On)) : Frame(now);
         // "ref 1", Save, "ref 2", Save, and nothing on the screen ever changes.
         Alone = it.State != State.Confirmed && one.Count == 1 && one[0] == alone && looks == aloneLooks ? Alone + 1 : 0;
         (alone, aloneLooks) = (one.Count == 1 ? one[0] : "", looks);
@@ -504,17 +543,25 @@ internal sealed partial class Rounds
         List<Put> puts = [.. it.Puts.Where(p => p is { Kind: Kind.Text, Role: not "textarea", Label.Length: > 0, Value.Length: > 0 } && !Cell().IsMatch(p.Label))];
         if (puts.Count == 0) puts = [.. it.Puts.Where(p => p is { Kind: Kind.Pick, Role.Length: > 0, Already: false })];
         if (puts.Count == 0) return it.Puts.Where(p => p.Kind == Kind.Row).ToList() is { Count: > 0 } rows && rows.All(r => !now.Controls.Any(c => c.Role == r.Role && c.Label.Trim() == r.Value)) ? Form.Empty : Form.Unknown;
-        var (holds, empty, gone) = (0, 0, 0);
+        // Fields that were scrolled away before the click are not gone because of it.
+        puts.RemoveAll(p => !Has(it.On, p) && !Has(now, p));
+        if (puts.Count == 0) return Form.Unknown;
+        var (holds, empty, gone, first) = (0, 0, 0, false);
         foreach (var p in puts)
         {
             if (now.Controls.FirstOrDefault(c => c.Role == p.Role && c.Label == p.Label) is not { } c) { gone++; continue; }
             if (c.Value is not { } value) continue;
             if (Shows(value, p.Value)) holds++;
-            else if (value.Trim().Length == 0 || value == p.Before) empty++;
+            else if (value.Trim().Length == 0 || value == p.Before) { empty++; first |= p == puts[0]; }
         }
-        // Some forms keep a day or a department for the next item, so one empty field is enough.
-        return empty > 0 ? Form.Empty : holds > 0 ? Form.Holds : gone == puts.Count ? Form.Gone : Form.Unknown;
+        // A name or a tag that Enter turns into a small box of its own. The form around it is still being filled in.
+        if (empty > 0 && holds == 0 && it.End == "Enter" && puts.Count == 1 && now.Controls.Any(c => c.IsField && c.Role != "search" && !Surface.Bar(c) && !(c.Role == puts[0].Role && c.Label == puts[0].Label))) return Form.Part;
+        // Some forms keep a day or a department for the next item, and others empty only what is wrong. So with something left in it, the
+        // form is empty only when the first field is, the one that names the item.
+        return empty > 0 && (holds == 0 || first) ? Form.Empty : holds > 0 ? Form.Holds : gone == puts.Count ? Form.Gone : Form.Unknown;
     }
+
+    private static bool Has(ScreenState s, Put p) => s.Controls.Any(c => c.Role == p.Role && c.Label == p.Label);
 
     /// <summary>"(555) 01" for 55501, and the beginning of a long text.</summary>
     private static bool Shows(string value, string typed)
@@ -524,8 +571,8 @@ internal sealed partial class Rounds
     }
 
     /// <summary>
-    /// The form still shows the last item, and this step would write the next one over it. Once this button has saved an item before, no
-    /// other field is touched either until it is clear what became of this one.
+    /// The form still shows the last item, and this step would write the next one over it. A field that the item did not fill, such as the
+    /// search box of the page, is free.
     /// </summary>
     public bool Overwrites(Step step, ScreenState on)
     {
@@ -536,10 +583,11 @@ internal sealed partial class Rounds
             var n = step switch { Step.Type t => t.N, Step.Pick p => p.N, Step.Check c => c.N, _ => null };
             var at = n is { } number ? on.Find(number) : on.Controls.FirstOrDefault(c => c.Focused);
             if (at?.Role == "textarea") return false;
-            if (it.State == State.Held && Ended(it.End)) return true;
-            var to = step switch { Step.Type t => t.Text, Step.Pick p => p.Option, Step.Write w => w.Text, _ => "" };
-            return at is not null && to.Length > 0 && it.Puts.Any(p => p.Role == at.Role && p.Label == at.Label && p.Value.Length > 0 && Fold(p.Value) != Fold(to)
-                && at.Value is { } still && Shows(still, p.Value));
+            // Text at a cursor that nobody can see may go anywhere.
+            if (at is null) return it.State == State.Held && Ended(it.End);
+            var to = step switch { Step.Type t => t.Text, Step.Pick p => p.Option, Step.Check c => c.On ? "on" : "off", Step.Write w => w.Text, _ => "" };
+            return to.Length > 0 && it.Puts.Any(p => p.Role == at.Role && p.Label == at.Label && p.Value.Length > 0 && Fold(p.Value) != Fold(to)
+                && (p.Kind == Kind.Box ? at.On == (p.Value == "on") : at.Value is { } still && Shows(still, p.Value)));
         }
     }
 

@@ -269,6 +269,25 @@ public class RotationTests
         Assert.Contains("Put text from Excel into the page crm.unknown-app.io", Assert.Single(rig.Stage.Questions));
     }
 
+    /// <summary>A stronger model takes over while the list is still being read. On the screen is only its last part.</summary>
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public async Task A_list_that_is_in_front_is_handed_over_whole(bool formInFront)
+    {
+        using var rig = new Rig();
+        string[] who = ["anna karlsson", "bruno keller", "carla moreno", "dirk jansen", "emma laine", "felix graf"];
+        ScreenState Part(int k) => new() { App = "Excel", Exe = "excel.exe", Title = "people.xlsx", Handle = 1, ScrolledTo = k * 25, MoreAbove = k > 0, MoreBelow = k < 4, Text = who[k] + "\n" + who[k + 1], Controls = [new(1, "button", "b", default)] };
+        rig.Pc.Screen = Part(0);
+        var n = 0;
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Scroll) rig.Pc.Screen = Part(++n); if (s is Step.Open) rig.Pc.Screen = Screens.Editor(); return StepResult.Did("ok"); };
+        rig.Brain.Then(new Step.Read());
+        for (var i = 0; i < 4; i++) rig.Brain.Then(new Step.Scroll(1, Page: true), new Step.Read());
+        if (formInFront) rig.Brain.Then(new Step.Open("Form"), Look);
+        rig.Brain.Then(new Step.Hard()).Then(new Step.Done());
+        await rig.Ask("put these people into the page");
+        Assert.Equal(string.Join('\n', who), Assert.Single(rig.Prompt.Turns.Last(t => t.First).Pages).Data);
+    }
+
     // ---- which model goes on ----
 
     [Fact]

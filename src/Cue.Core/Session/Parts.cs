@@ -9,6 +9,9 @@ internal static class Parts
     /// <summary>Between two parts that do not touch. Claude goes by it, so it must not look like a line of the list.</summary>
     internal const string Gap = "[... lines in between may be missing here ...]";
 
+    /// <summary>These lines stand in the page as they are, one after the other.</summary>
+    public static bool Holds(string known, string part) => At(Lines(known), Lines(part)) >= 0;
+
     /// <param name="top">The new part is the beginning of the page.</param>
     /// <param name="up">It stands further up than the part that was read last.</param>
     public static string Join(string known, string part, bool top = false, bool up = false)

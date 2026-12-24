@@ -444,6 +444,206 @@ public class LongJobTests
         Assert.Equal("I entered 4. The form still shows the last one, so check that it is saved.", rig.Stage.Now.Line);
     }
 
+    // What a second look at all this found: see also RoundsTests.
+
+    private static ScreenState Page(string url, params (string Role, string Label, string? Value)[] all) => new()
+    {
+        App = "Google Chrome", Exe = "chrome.exe", Title = "Form", Url = url, Handle = 2, Bounds = new Box(0, 0, 1000, 800), Text = "x",
+        Controls = [.. all.Select((x, i) => new Control(i + 1, x.Role, x.Label, new Box(10, 20 * i, 80, 18), null, x.Value))],
+    };
+    private static IReadOnlyList<string> Lines(Rig rig) => rig.Conductor.Recent.Last()!.Lines;
+
+    /// <summary>The list and the form are one address, as with forms that pop up. Claude opens the last one to see whether it is right.</summary>
+    [Fact]
+    public async Task An_item_that_is_opened_again_and_closed_is_still_entered()
+    {
+        using var rig = new Rig();
+        var (name, list) = ("", false);
+        List<string> saved = [];
+        void Draw() => rig.Pc.Screen = list ? Page("https://a.example/people", [("button", "Add person", null), .. saved.Select(s => ("link", "Edit " + s, (string?)null))]) : Page("https://a.example/people", ("field", "Name", name), ("button", "Save", null), ("button", "Cancel", null));
+        Draw();
+        rig.Pc.OnStep = (s, _) =>
+        {
+            if (s is Step.Type t) name = t.Text;
+            if (s is Step.Click c) switch (c.Label)
+            {
+                case "Save": saved.Add(name); (name, list) = ("", true); break;
+                case "Add person": (name, list) = ("", false); break;
+                case "Cancel": list = true; break;
+                default: (name, list) = (c.Label![5..], false); break;
+            }
+            Draw();
+            return StepResult.Did("ok");
+        };
+        foreach (var p in new[] { "Ann", "Bob", "Cid" }) { if (p != "Ann") rig.Brain.Then(new Step.Click(1, "Add person"), Look); rig.Brain.Then(new Step.Type(1, p), new Step.Click(2, "Save"), Look); }
+        rig.Brain.Then(new Step.Click(4, "Edit Cid"), Look).Then(new Step.Click(3, "Cancel"), Look).Then(new Step.Hard()).Then(new Step.Done());
+        await rig.Ask("enter everyone from the list into the form");
+        Assert.Equal(["1. Ann -> Save", "2. Bob -> Save", "3. Cid -> Save"], rig.Prompt.Turns.Last(t => t.First).Entered);
+        Assert.Equal("Done. 3 entered.", rig.Stage.Now.Line);
+    }
+
+    [Theory]
+    [InlineData("Edit", "Back")] [InlineData("Edit", "Cancel")] [InlineData("Ann", "Close")]
+    public async Task Opening_and_closing_one_item_for_ever_is_a_circle(string open, string shut)
+    {
+        using var rig = new Rig();
+        var (name, list, k) = ("", false, 0);
+        void Draw() => rig.Pc.Screen = list ? Page("https://a.example/people", ("link", open, null), ("button", "Help", null)) : Page("https://a.example/people", ("field", "Name", name), ("button", "Save", null), ("button", shut, null));
+        Draw();
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Type t) name = t.Text; if (s is Step.Click) list = !list; Draw(); return StepResult.Did("ok"); };
+        rig.Brain.Then(new Step.Type(1, "Ann"), new Step.Click(2, "Save"), Look);
+        rig.Brain.Always = _ => k++ % 2 == 0 ? [new Step.Click(1, open), Look] : [new Step.Click(3, shut), Look];
+        await rig.Ask("enter ann and check it");
+        Assert.InRange(rig.Prompt.Turns.Count, 3, 10);
+        Assert.Equal(["1. Ann -> Save"], Lines(rig));
+    }
+
+    /// <summary>The page empties only the field that is wrong, or a field that shows nothing by itself was empty all the time.</summary>
+    [Theory]
+    [InlineData(true)] [InlineData(false)]
+    public async Task One_empty_field_beside_a_full_one_is_no_save(bool clears)
+    {
+        using var rig = new Rig();
+        var values = new string[3];
+        void Draw() => rig.Pc.Screen = Page("https://a.example/new", ("field", "Name", values[1] ?? ""), ("field", "Phone", clears ? values[2] ?? "" : ""), ("button", "Save", null));
+        Draw();
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Type { N: { } n } t) values[n] = t.Text; if (s is Step.Click) values[2] = ""; Draw(); return StepResult.Did("ok"); };
+        for (var i = 0; i < 4; i++) rig.Brain.Then(new Step.Type(1, "P" + i), new Step.Type(2, "bad" + i), new Step.Click(3, "Save"), Look);
+        await rig.Ask("enter everyone from the list into the form", 50);
+        Assert.DoesNotContain("entered", rig.Stage.Now.Line);
+        Assert.Contains(rig.Prompt.Turns, t => t.Done.Any(f => f.StartsWith("the form still shows the last item")));
+        Assert.All(Lines(rig), l => Assert.EndsWith("(not confirmed)", l));
+    }
+
+    /// <summary>"design" and Enter make a small box of it and empty the field. Nothing is saved by that.</summary>
+    [Theory]
+    [InlineData(true)] [InlineData(false)]
+    public async Task A_field_for_tags_ends_no_item(bool nameFirst)
+    {
+        using var rig = new Rig();
+        var values = new string[4];
+        List<string> saved = [];
+        void Draw() => rig.Pc.Screen = Page("https://a.example/new", ("field", "Name", values[1] ?? ""), ("field", "Tags", ""), ("field", "City", values[3] ?? ""), ("button", "Save", null));
+        Draw();
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Type { N: { } n } t && n != 2) values[n] = t.Text; if (s is Step.Click) { saved.Add(values[1]); values = new string[4]; } Draw(); return StepResult.Did("ok"); };
+        Step tag = new Step.Type(2, "design\n");
+        for (var i = 0; i < 4; i++)
+        {
+            Step name = new Step.Type(1, "P" + i);
+            rig.Brain.Then(nameFirst ? [name, tag, Look] : [tag, Look]).Then([.. nameFirst ? Array.Empty<Step>() : [name], new Step.Type(3, "C" + i), new Step.Click(4, "Save"), Look]);
+        }
+        rig.Brain.Then(new Step.Done());
+        await rig.Ask("enter everyone from the list into the form", 50);
+        Assert.Equal(["P0", "P1", "P2", "P3"], saved);
+        Assert.Equal(4, Lines(rig).Count);
+        Assert.All(Lines(rig), l => Assert.EndsWith(" -> Save", l));
+        Assert.Equal("Done. 4 entered.", rig.Stage.Now.Line);
+    }
+
+    [Fact]
+    public async Task Save_at_the_end_of_a_long_form_proves_nothing_when_the_fields_were_scrolled_away()
+    {
+        using var rig = new Rig();
+        var (values, bottom) = (new string[3], false);
+        void Draw() => rig.Pc.Screen = bottom ? Page("https://a.example/new", ("button", "Save", null), ("button", "Help", null)) : Page("https://a.example/new", ("field", "Name", values[1] ?? ""), ("field", "Phone", values[2] ?? ""), ("button", "More", null));
+        Draw();
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Type { N: { } n } t) values[n] = t.Text; if (s is Step.Scroll to) bottom = to.Notches > 0; Draw(); return StepResult.Did("ok"); };
+        for (var i = 0; i < 4; i++) rig.Brain.Then(new Step.Scroll(-9, true), Look).Then(new Step.Type(1, "P" + i), new Step.Type(2, "bad" + i), new Step.Scroll(9, true), Look).Then(new Step.Click(1, "Save"), Look);
+        rig.Brain.Then(new Step.Done());
+        await rig.Ask("enter everyone from the list into the form", 50);
+        Assert.DoesNotContain("entered", rig.Stage.Now.Line);
+    }
+
+    /// <summary>No Save anywhere: what is typed is saved at once, and then comes the next page.</summary>
+    [Theory]
+    [InlineData(true)] [InlineData(false)]
+    public async Task Forms_that_save_by_themselves_are_a_job_too(bool link)
+    {
+        using var rig = new Rig();
+        var (record, value, entered, i) = (1, "", 0, 0);
+        void Draw() => rig.Pc.Screen = Page("https://app.example/r/" + record, ("field", "Phone", value), ("field", "City", ""), ("link", "Open the one after this", null));
+        Draw();
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Type { N: 1 } t) { value = t.Text; entered++; } if (s is Step.Click or Step.Go) { record++; value = ""; } Draw(); return StepResult.Did("ok"); };
+        rig.Brain.Always = _ => i == 60 ? [new Step.Done()] : [new Step.Type(1, "555-" + ++i), new Step.Type(2, "C" + i), link ? new Step.Click(3, "Open the one after this") : new Step.Go("https://app.example/r/" + (i + 1)), Look];
+        await rig.Ask("change the phone of everyone on the list", 20);
+        Assert.Equal(60, entered);
+        Assert.NotEqual(Mode.Error, rig.Stage.Now.Mode);
+        Assert.InRange(Lines(rig).Count, 59, 60);
+        Assert.DoesNotContain("entered", rig.Stage.Now.Line);
+    }
+
+    [Fact]
+    public async Task On_an_app_that_hangs_the_wait_for_the_form_is_two_seconds_all_the_same()
+    {
+        using var rig = new Rig();
+        var form = new FormPc(rig, 4);
+        form.Refuses = v => v.GetValueOrDefault(1, "") == form.Names[2];
+        var i = 0;
+        var late = DateTime.MaxValue;
+        rig.Brain.Always = _ => { if (i == 2) late = rig.Time.Now; if (i == 3) { rig.Pc.EyesHang = false; return [new Step.Done()]; } return form.Enter(i++); };
+        var hung = 0;
+        rig.Pc.OnRead += () => { if (i == 3 && ++hung > 1) rig.Pc.EyesHang = true; };
+        await rig.Ask(FormPc.Ask, 50);
+        Assert.InRange((rig.Time.Now - late).TotalSeconds, 2, 14);
+    }
+
+    [Fact]
+    public async Task Another_field_of_the_page_is_free_while_the_form_still_shows_the_item()
+    {
+        using var rig = new Rig();
+        var (values, saves) = (new string[4], 0);
+        void Draw() => rig.Pc.Screen = Page("https://a.example/x", ("field", "Title", values[1] ?? ""), ("button", "Save", null), ("search", "Search", values[3] ?? ""));
+        Draw();
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Type { N: { } n } t) values[n] = t.Text; if (s is Step.Click && ++saves < 3) values[1] = ""; Draw(); return StepResult.Did("ok"); };
+        rig.Brain.Then(new Step.Type(1, "a"), new Step.Click(2, "Save"), Look).Then(new Step.Type(1, "b"), new Step.Click(2, "Save"), Look).Then(new Step.Type(1, "c"), new Step.Click(2, "Save"), new Step.Type(3, "zebra"), new Step.Done());
+        await rig.Ask("save three notes and then search for zebra", 50);
+        Assert.Equal("zebra", values[3]);
+        Assert.DoesNotContain(rig.Prompt.Turns.SelectMany(t => t.Done), f => f.StartsWith("not done: the form still shows"));
+    }
+
+    [Fact]
+    public async Task An_answer_after_two_messages_is_asked_about_once_and_spoken_once()
+    {
+        using var rig = new Rig();
+        rig.Settings = new Settings { Speak = "always" };
+        var value = "";
+        void Draw() => rig.Pc.Screen = Page("https://chat.example/x", ("field", "Message Mia", value), ("button", "Send", null));
+        Draw();
+        rig.Pc.OnStep = (s, _) => { value = s is Step.Type t ? t.Text : ""; Draw(); return StepResult.Did("ok"); };
+        rig.Brain.Then(new Step.Type(1, "hi"), new Step.Click(2, "Send"), Look).Then(new Step.Type(1, "ho"), new Step.Click(2, "Send"), Look);
+        rig.Brain.Always = _ => [new Step.Say("Both are sent.")];
+        await rig.Ask("tell mia hi and then ho");
+        Assert.Equal(4, rig.Prompt.Turns.Count);
+        Assert.Equal(["Both are sent."], rig.Stage.Said);
+        Assert.Equal("Both are sent.", rig.Stage.Now.Line);
+    }
+
+    [Fact]
+    public async Task Guessing_the_names_in_a_list_ends_soon()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = Page("https://a.example/u", ("popup", "State", "Choose"));
+        rig.Pc.OnStep = (_, _) => new(false, "that is not in the list", "Ohio\nTexas");
+        var n = 0;
+        rig.Brain.Always = _ => [new Step.Pick(1, "guess " + ++n)];
+        await rig.Ask("pick the state");
+        Assert.InRange(rig.Prompt.Turns.Count, 4, 9);
+        Assert.Contains(Tier.Smart, rig.Brain.Begun);
+        Assert.Equal(Mode.Error, rig.Stage.Now.Mode);
+    }
+
+    [Theory]
+    [InlineData("scroll down two lines", false)] [InlineData("scroll down three times", false)]
+    [InlineData("scroll through all of this list and put everyone on it into the form", true)] [InlineData("put everyone on this list into the form", true)]
+    public async Task What_the_owner_says_about_scrolling_is_done_as_said(string words, bool page)
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = Page("https://a.example/u", ("link", "a", null)) with { MoreBelow = true };
+        rig.Brain.Then(new Step.Scroll(3), new Step.Done());
+        await rig.Ask(words);
+        Assert.Equal(page, Assert.IsType<Step.Scroll>(rig.Pc.Steps[0]).Page);
+    }
+
     // ---- ordinary requests ----
 
     [Theory]
