@@ -235,11 +235,13 @@ public class PromptTests
     [Fact]
     public void AListThatGoesOnSaysSo()
     {
-        const string below = "(not all of it is shown: it goes on below. scroll down 9, then look, shows more)\n";
+        const string below = "(not all of it is shown: it goes on below. scroll down page, then look, shows more)\n";
         var list = Screen(C(1, "row", "A1")) with { MoreBelow = true, MoreAbove = false, Windows = [new(1, 1, "Notepad", "Notes", default, false, true)] };
         Assert.Contains("1 row A1\n" + below + "windows:\n", Turn(list));
-        Assert.Contains("goes on above and below. scroll down 9, then look", Turn(list with { MoreAbove = true }));
+        Assert.Contains("goes on above and below. scroll down page, then look", Turn(list with { MoreAbove = true }));
         Assert.Contains("(not all of it is shown: this is the end, and it begins further up. scroll top, then look, shows that)\n", Turn(list with { MoreBelow = false, MoreAbove = true }));
+        // What the line says has to be a step.
+        Assert.IsType<Step.Scroll>(StepParser.Parse("scroll down page"));
         // Nothing there, or nothing known: not a word.
         foreach (var s in new[] { list with { MoreBelow = false }, list with { MoreBelow = null, MoreAbove = null }, list with { Blocked = true } }) Assert.DoesNotContain("not all of it", Turn(s));
         // Said once, and where it matters: behind the text that ends too early.

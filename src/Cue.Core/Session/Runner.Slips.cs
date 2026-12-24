@@ -100,6 +100,8 @@ internal sealed partial class Runner
                 // "Close everything but the browser", and minimize for the third of three windows.
                 case Step.Minimize { Window: { } n } when Spoken.Tokens(run.Request) is var words && words.Any(w => w is "close" or "quit" or "exit") && !words.Any(w => w is "hide" or "away" || w.StartsWith("minimi", StringComparison.Ordinal)):
                     return new Step.Close(n);
+                // Nine notches are more than what a small window shows, and what lies between is never seen. Where the owner says "scroll down", that is fine.
+                case Step.Scroll { ToEnd: false, Page: false } s when !instantly && (s.Notches < 0 ? planned.MoreAbove : planned.MoreBelow) == true: return new Step.Scroll(Math.Sign(s.Notches), Page: true);
                 case Step.Focus when TabMeant(step) is { } tab: return tab;
                 // "Put my notes on the left" is about a window that is open, not about a new scene.
                 case Step.Put { Kind: PutKind.App } put when !staging && AppMatch.Window(put.What, planned.Windows, true) is { } window: return new Step.Snap(window.N, put.Slot);

@@ -117,7 +117,7 @@ internal static class Words
         Step.Pick p => $"Chose {Q(p.Option)} in {Label(p.N, seen, Name(p.Label, "the list"))}",
         Step.Check c => $"{(c.On ? "Ticked" : "Cleared")} {Label(c.N, seen, Name(c.Label, "a box"))}",
         Step.Key k => $"Pressed {Keys(k.Keys)}",
-        Step.Scroll s => s.ToEnd ? (s.Notches < 0 ? "Went to the top" : "Went to the bottom") : s.Notches < 0 ? "Scrolled up" : "Scrolled down",
+        Step.Scroll s => s.ToEnd ? (s.Notches < 0 ? "Went to the top" : "Went to the bottom") : (s.Notches < 0 ? "Scrolled up" : "Scrolled down") + (s.Page ? " a page" : ""),
         Step.Drag => "Dragged it over",
         Step.Point p => $"Clicked {Name(p.Name, "a spot")}",
         Step.Open o => $"Opened {Thing(o.What)}",

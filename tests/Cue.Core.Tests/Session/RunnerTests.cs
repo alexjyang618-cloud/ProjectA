@@ -350,6 +350,83 @@ public class RunnerTests
     }
 
     [Fact]
+    public void Not_knowing_where_a_page_is_scrolled_to_is_no_change_but_scrolling_is()
+    {
+        static ScreenState At(double? to, long window = 100, string url = "https://a.example/story") => Screens.Of("Google Chrome", "chrome.exe", window, "A story", ("link", "Home")) with { ScrolledTo = to, Url = url };
+        Dictionary<(long, string), double> places = [];
+        int Looks(ScreenState s) => Aim.Looks(s, places);
+        var twelve = Looks(At(12));
+        Assert.Equal(twelve, Looks(At(null)));
+        Assert.Equal(twelve, Looks(At(12)));
+        // Nothing but the place tells the parts of a page of text from each other.
+        var forty = Looks(At(40));
+        Assert.NotEqual(twelve, forty);
+        Assert.Equal(forty, Looks(At(null)));
+        // Another page, and another window, know nothing of it, and do not make it forget.
+        Assert.Equal(Looks(At(null, url: "https://a.example/other")), Aim.Looks(At(null, url: "https://a.example/other")));
+        Assert.Equal(Looks(At(null, window: 5)), Aim.Looks(At(null, window: 5)));
+        Assert.Equal(forty, Looks(At(null)));
+    }
+
+    [Fact]
+    public async Task A_circle_is_noticed_as_soon_when_the_page_does_not_always_say_where_it_is()
+    {
+        static async Task<int> Turns(bool silent)
+        {
+            using var rig = new Rig();
+            var n = 0;
+            rig.Pc.Screen = Screens.Editor() with { ScrolledTo = 12 };
+            rig.Brain.Always = _ => { rig.Pc.Screen = Screens.Editor() with { ScrolledTo = silent && ++n % 2 == 1 ? null : 12 }; return [new Step.Key(["ctrl", "f"]), new Step.Look()]; };
+            await rig.Ask(Long);
+            return rig.Prompt.Turns.Count;
+        }
+        Assert.Equal(await Turns(false), await Turns(true));
+    }
+
+    private static ScreenState Rows(int from, int to, int of = 60) => Screens.Of("Excel", "excel.exe", 100, "roster.xlsx", [.. Enumerable.Range(from, to - from + 1).Select(n => ("row", "A" + n))]) with { ScrolledTo = from, MoreAbove = from > 1, MoreBelow = to < of };
+
+    [Theory]
+    [InlineData(9, 1, 14, true)]
+    [InlineData(-9, 20, 33, true)]
+    // Nothing is hidden there, or nobody knows.
+    [InlineData(-9, 1, 14, false)]
+    [InlineData(9, 47, 60, false)]
+    public async Task Notches_never_go_further_than_a_page_where_a_list_goes_on(int notches, int from, int to, bool page)
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = Rows(from, to);
+        rig.Brain.Then(new Step.Scroll(notches), new Step.Look()).Then(new Step.Done());
+        await rig.Ask(Long);
+        Assert.Equal(page ? new Step.Scroll(Math.Sign(notches), Page: true) : new Step.Scroll(notches), rig.Pc.Steps.Single());
+    }
+
+    [Fact]
+    public async Task The_owners_own_scroll_down_goes_as_far_as_ever()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = Rows(1, 14);
+        rig.Speak("scroll down");
+        await rig.Until(() => rig.Pc.Steps.Count == 1);
+        Assert.Equal(new Step.Scroll(9), rig.Pc.Steps.Single());
+    }
+
+    [Fact]
+    public async Task Two_pages_in_one_answer_are_one_page_and_a_look()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = Rows(1, 14) with { Text = "the rows" };
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Scroll) rig.Pc.Screen = Rows(14, 27) with { Text = "more rows" }; return StepResult.Did("scrolled down one page"); };
+        var page = new Step.Scroll(1, Page: true);
+        rig.Brain.Then(new Step.Read()).Then(page, page, new Step.Focus(2)).Then(new Step.Done());
+        await rig.Ask(Long);
+        // What would have come after the second one was planned for another screen.
+        Assert.Equal(page, rig.Pc.Steps.Single());
+        Assert.Contains(rig.FactsOf(2), f => f.StartsWith("not done: only one scroll at a time"));
+        Assert.Equal(("more rows", 14), (rig.Prompt.Turns[2].Screen.Text, rig.Prompt.Turns[2].Screen.ScrolledTo));
+        Assert.Equal(3, rig.Prompt.Turns.Count);
+    }
+
+    [Fact]
     public void Scrolling_changes_how_a_screen_looks_but_not_knowing_does_not_change_the_list()
     {
         var top = Screens.Editor() with { ScrolledTo = 0, MoreBelow = true, MoreAbove = false };

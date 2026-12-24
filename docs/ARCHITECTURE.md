@@ -62,6 +62,12 @@ the text that was read holds the rest anyway.
 - After about 60,000 tokens a new conversation goes on after the next round. It gets the pages that were read, the notes, and one line for each item that was entered, so that nothing is entered twice. The policy is asked again which model may go on.
 - These lines and `Run.Entered` hold typed text. They stay in memory and never reach the log; passwords, card numbers and keys are not kept at all.
 
+The same line teaches `scroll down page`, which is in no rule. It goes on by what Claude was shown, less an eighth, so that no row lies
+between two looks: in a small window nine notches of the wheel are more than one page. `Extent` reckons how far, `Hands.Page` goes there
+and looks whether that is true. In a sheet the numbers of the rows are compared, because its scroll bar means nothing. When the list of
+controls ended early, the page ends there too. Where a list is known to go on, notches that Claude asks for become a page, and after one
+scroll Claude looks before the next. The owner's own "scroll down" goes as far as ever.
+
 ## When several things happen at once
 
 - The conductor decides what the stage shows. Scenes tell it how far they are and do not draw themselves, so nothing covers the owner's words or a question. The stage keeps its own clock only for answers that are finished (not `Show.More`).

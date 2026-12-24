@@ -64,6 +64,9 @@ internal abstract class FakeWindow(FakeDesktop pc, string app, string exe)
     /// <summary>Positive notches go down. False: nothing moved.</summary>
     public virtual bool Scrolled(int notches, bool toEnd) => false;
 
+    /// <summary>On by what is on screen, less one line. False: nothing moved.</summary>
+    public virtual bool Paged(bool down) => false;
+
     /// <summary>Lines above what is on screen, and lines below it. Null: nothing here scrolls.</summary>
     public virtual (int Above, int Below)? Hidden => null;
     /// <summary>Text also holds the hidden lines, as it does for a web page.</summary>
@@ -225,6 +228,7 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
                 case Step.Type t: return Done(f.TypeHere(t.Text));
                 case Step.Write w: return Done(f.TypeHere(w.Text));
                 case Step.Key k: return Done(f.Press(string.Join('+', k.Keys)));
+                case Step.Scroll { Page: true } s: return Done(StepResult.Did(f.Paged(s.Notches > 0) ? $"scrolled {(s.Notches > 0 ? "down" : "up")} one page" : $"nothing was scrolled: this is the {(s.Notches > 0 ? "end" : "beginning")}"));
                 case Step.Scroll s: f.Scrolled(s.Notches, s.ToEnd); return Done(StepResult.Did(s.Notches > 0 ? "scrolled down" : "scrolled up"));
                 default: return Done(StepResult.Miss("that does not work here"));
             }

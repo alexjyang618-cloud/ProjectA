@@ -25,8 +25,9 @@ public abstract record Step
         public override int GetHashCode() => Keys.Aggregate(17, (h, k) => HashCode.Combine(h, k));
         public override string ToString() => "Key " + string.Join('+', Keys);
     }
-    /// <summary>scroll down 9 | scroll up 3 | scroll top | scroll bottom. Notches, positive is down; ToEnd ignores Notches' size.</summary>
-    public sealed record Scroll(int Notches, bool ToEnd = false) : Step;
+    /// <summary>scroll down 9 | scroll up 3 | scroll top | scroll bottom. Notches, positive is down; ToEnd ignores Notches' size.
+    /// scroll down page | scroll up page: on by what is on screen, less a little, so that nothing between two looks is passed over. Page ignores Notches' size too.</summary>
+    public sealed record Scroll(int Notches, bool ToEnd = false, bool Page = false) : Step;
     /// <summary>drag 3 7: press on control 3, let go on control 7.</summary>
     public sealed record Drag(int From, int To) : Step;
     /// <summary>point 640 210 "red play button": clicks a place in the newest picture, in picture pixels.</summary>
