@@ -139,6 +139,32 @@ public class OrbFieldTests
         foreach (var bad in new[] { double.NaN, double.PositiveInfinity, -3, 7 }) { orb.Level = bad; Assert.InRange(orb.Level, 0, 1); orb.Step(16); Sound(orb.Dots); }
     }
 
+    /// <summary>The open microphone looks like listening from further away: the same swell, there without a voice, slower and smaller.</summary>
+    [Fact]
+    public void Open_is_a_calm_kind_of_listening()
+    {
+        static (double Swell, double Pace) Of(OrbLook look, double level)
+        {
+            var orb = new OrbField(look) { Level = level };
+            Run(orb, 600);
+            double most = 0, pace = 0, before = 0;
+            for (var i = 0; i < 400; i++)
+            {
+                orb.Step(16);
+                double size = 0;
+                foreach (var d in orb.Dots) size += d.R;
+                size /= 240;
+                if (i > 0) pace = Math.Max(pace, Math.Abs(size - before));
+                most = Math.Max(most, orb.Dots.ToArray().Max(d => Math.Sqrt(d.X * d.X + d.Y * d.Y)));
+                before = size;
+            }
+            return (most, pace);
+        }
+        var (silent, open, voice) = (Of(OrbLook.Listening, 0), Of(OrbLook.Open, 0), Of(OrbLook.Listening, 0.8));
+        Assert.True(open.Swell > silent.Swell + 0.02 && open.Swell < voice.Swell - 0.02, $"{silent.Swell} {open.Swell} {voice.Swell}");
+        Assert.True(open.Pace > silent.Pace && open.Pace < voice.Pace / 4, $"{silent.Pace} {open.Pace} {voice.Pace}");
+    }
+
     [Theory]
     [MemberData(nameof(Looks))]
     public void Bad_times_do_no_harm(OrbLook look)

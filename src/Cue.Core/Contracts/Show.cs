@@ -33,6 +33,8 @@ public sealed record Show
     public bool More { get; init; }
     /// <summary>When the end of something will be hidden, counted from now, or zero. So the ring around the orb shows the time that is really left.</summary>
     public TimeSpan Stay { get; init; }
+    /// <summary>Cue opened the microphone by itself after this answer, or these are the words that came in that way: shown quietly, without a sound.</summary>
+    public bool Open { get; init; }
 }
 
 /// <summary>The scene title card, over the whole screen for a moment while windows glide into place.</summary>

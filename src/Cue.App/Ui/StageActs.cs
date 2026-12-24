@@ -19,6 +19,7 @@ internal static class StageActs
     public static OrbLook Look(Show show) => show.Mode switch
     {
         Mode.Listening => OrbLook.Listening,
+        Mode.Answer when show.Open => OrbLook.Open,
         Mode.Asking => OrbLook.Waiting,
         Mode.Thinking or Mode.Acting => show.Doing switch
         {

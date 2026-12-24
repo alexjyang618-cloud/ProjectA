@@ -232,15 +232,15 @@ public sealed class Stage : IStage, IAsker, IDisposable
         kept = false;
         if (show.Mode is Mode.Hidden) { Clear(); return; }
         Rehearsed();
-        if (show.Mode is Mode.Listening && was is not Mode.Listening) listens++;
+        if (show.Mode is Mode.Listening && was is not Mode.Listening && !show.Open) listens++;
         var view = window.View;
         view.Calm = Calm;
-        var hint = listens <= 3 ? FirstTimes : "";
+        var hint = listens <= 3 && !show.Open ? FirstTimes : "";
         var same = view.Up && view.Act?.Takes(show) == true;
         // A new answer gets its whole time. The same one again (only the trail changed) does not start over.
         var read = same && was == show.Mode && before.Line == show.Line && before.Card == show.Card;
         // An error that comes again is news: the owner has just tried again.
-        if (!read || before.More != show.More || total <= 0 || show.Mode is Mode.Error)
+        if (!read || before.More != show.More || before.Open != show.Open || total <= 0 || show.Mode is Mode.Error)
         {
             (left, total) = Time(show) is > 0 and var t ? (t, t) : (0, 0);
             early = show.Stay > TimeSpan.Zero ? Math.Max(0, total - show.Stay.TotalSeconds) : 0;
@@ -260,9 +260,11 @@ public sealed class Stage : IStage, IAsker, IDisposable
         Reveal(was is Mode.Hidden && !view.NoteUp);
         if (was != show.Mode && settings().Sounds)
         {
-            if (show.Mode is Mode.Listening) Sounds.Play("listen");
+            // Nobody pressed a key, so nothing has to be confirmed. And the owner is talking already.
+            if (show.Mode is Mode.Listening) { if (!show.Open) Sounds.Play("listen"); }
             // A spoken answer is its own sign that Cue is done.
-            else if (show.Mode is Mode.Answer && settings().Speak != "always") Sounds.Play("done");
+            // And an answer that comes back after an "okay" into the open microphone is not a new one.
+            else if (show.Mode is Mode.Answer && !before.Open && settings().Speak != "always") Sounds.Play("done");
         }
     }
 
@@ -376,6 +378,8 @@ public sealed class Stage : IStage, IAsker, IDisposable
         return show.Mode switch
         {
             _ when show.More => 0,
+            // An answer stays as long as the microphone after it is open. The conductor ends that.
+            Mode.Answer when show.Open => show.Stay.TotalSeconds + 4,
             Mode.Answer when show.Card.Trim().Length > 0 => Math.Clamp(7 + Words(show.Line) * 0.25 + Words(show.Card) * 0.3, 12, 75),
             Mode.Answer => Math.Clamp(2.8 + Words(show.Line) * 0.33, 4, 20),
             Mode.Error => Math.Clamp(5 + Words(show.Line) * 0.4, 8, 20),

@@ -41,6 +41,7 @@ internal sealed class OrbScene
             case OrbLook.Searching: lens = Lens(time); break;
             case OrbLook.Clicking: tap = Tap(time + 1500 * 0.62); break;
             case OrbLook.Rest: lids = Lids(time + 700); break;
+            case OrbLook.Open: loud = Breath(time); break;
             case OrbLook.Command:
                 var swing = time / 5000 * Tau;
                 twist = 0.5 * Math.Sin(time / 2600 * Tau);
@@ -163,9 +164,9 @@ internal sealed class OrbScene
                 break;
             }
 
-            case OrbLook.Listening:
+            case OrbLook.Listening or OrbLook.Open:                  // open: the same swell, slow and small, without a voice
             {
-                double w = Math.Sin(Math.Sqrt(vx * vx + vy * vy) * 5.6 - clock / 95) * 0.5 + 0.5, k = 1 + loud * 0.17 * w;
+                double w = Math.Sin(Math.Sqrt(vx * vx + vy * vy) * 5.6 - clock / (look == OrbLook.Open ? 420 : 95)) * 0.5 + 0.5, k = 1 + loud * 0.17 * w;
                 vx *= k; vy *= k; r *= 1 - loud * 0.2 + loud * 0.75 * w;
                 a = Math.Min(1, a * (1 - loud * 0.25) + loud * 0.4 * w * (a > 0 ? 1 : 0));
                 break;
