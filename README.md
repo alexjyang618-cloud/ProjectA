@@ -92,4 +92,6 @@ dotnet publish src/Cue.App -c Release -r win-x64 --self-contained true -p:Publis
 
 On Windows, `setup/build.ps1 -Version 0.2.0 -Files out/Cue -Out out/setup` makes the installer from that, and `setup/check.ps1` tries it.
 
+On GitHub, every push that touches code is built and runs the core tests on Linux ([code.yml](.github/workflows/code.yml), a few cheap minutes). The checks on two real Windows desktops, the installer and the release ([windows.yml](.github/workflows/windows.yml)) run when code reaches `main`. To try a branch there before it is merged, open Actions, Windows, **Run workflow** and choose the branch, or run `gh workflow run windows.yml --ref BRANCH`. That does everything except the release.
+
 `tests/Cue.WindowsCheck` drives the real parts on a real desktop, and `tests/Cue.Evals` asks real Claude to use a pretend one. [How it is built](docs/ARCHITECTURE.md), [what was measured](docs/MEASUREMENTS.md), [how it looks and why](docs/DESIGN.md), [credits](NOTICES.md).

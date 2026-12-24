@@ -1,10 +1,11 @@
 name: Windows
-# Private repositories pay Windows minutes double, so this runs only when code changes, and a newer push stops the older run.
-# On main, a run that passes ends in a new version on the releases page.
+# Private repositories pay Windows minutes double, and a free account has few: in December 2026 some 60 runs used up the month. So
+# this runs only when code reaches main, and a newer push stops the older run. Other pushes get code.yml, on Linux.
+# To try a branch on a desktop before it is merged: Actions, Windows, "Run workflow", and choose the branch. Or: gh workflow run windows.yml --ref BRANCH
+# On main, a run that passes ends in a new version on the releases page. Do not rename this file: its runs would be counted from 1 again.
 on:
   push:
-    # Not for the tags that releases bring with them.
-    branches: ["**"]
+    branches: [main]
     paths: [".github/workflows/windows.yml", "src/**", "tests/**", "setup/**", "*.props", "global.json"]
   workflow_dispatch:
 concurrency:
@@ -45,6 +46,7 @@ jobs:
       - name: Build
         run: dotnet build Cue.slnx -c Release
       - name: Core tests
+        # Again, although code.yml ran them: a release never rests on Linux alone.
         if: matrix.part == 'apps'
         run: dotnet test tests/Cue.Core.Tests -c Release --no-build
       - name: Publish Cue
