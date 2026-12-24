@@ -25,7 +25,8 @@ internal static class Parts
             string[] start = after ?? [.. left, Gap, .. b];
             return Text(Follow(start, right) ?? [.. start, Gap, .. right]);
         }
-        if (Follow(a, b) is { } on) return Text(on);
+        // One row that is the same can be enough, so the wrong end must not be tried when the direction is known.
+        if (!up && Follow(a, b) is { } on) return Text(on);
         if (Follow(b, a) is { } above) return Text(above);
         // Somewhere between what was read before and what was read last.
         if (up && !top && Array.LastIndexOf(a, Gap) is >= 0 and var last) return Text([.. a[..last], Gap, .. b, Gap, .. a[(last + 1)..]]);
