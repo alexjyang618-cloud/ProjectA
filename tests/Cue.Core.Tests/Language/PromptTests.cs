@@ -447,7 +447,7 @@ public class PromptTests
     public void ATableWiderThanItsWindowSaysSo()
     {
         var list = Screen(C(1, "row", "A1")) with { MoreRight = true, MoreLeft = false, MoreBelow = false, MoreAbove = false };
-        const string copy = ". key ctrl+a, key ctrl+c, then clipboard gives all of it)\n";
+        const string copy = ". key ctrl+a, key ctrl+c, then clipboard gives every row and column of the block of cells around the chosen one, up to an empty row)\n";
         Assert.Contains("1 row A1\n(not all of it is shown: it goes on to the right" + copy, Turn(list));
         // One line for all that is hidden: copying brings the rows too, so nothing is said about scrolling.
         var both = Turn(list with { MoreBelow = true });
@@ -458,6 +458,13 @@ public class PromptTests
         Assert.Contains("goes on to the left" + copy, Turn(list with { MoreLeft = true, MoreRight = false }));
         // The text of a page has the rows as they stand on screen, also when it has all of them.
         Assert.Contains("</text>\n(not all of it is shown: it goes on to the right" + copy, Turn(list with { Text = "rows", TextWhole = true }));
+        // On a web page it is the whole page.
+        Assert.Contains("then clipboard gives all of it)", Turn(list with { Url = "https://a.example/list" }));
+        // A sheet that was copied: what is missing in the copy, or not a word. With the same screen once more it is said too.
+        Assert.Equal(Turn(list with { MoreRight = null, MoreLeft = null, MoreBelow = null, MoreAbove = null }), Turn(list, with: i => i with { Copy = "" }));
+        Assert.Contains("1 row A1\n(rows 5 to 9)\n", Turn(list, with: i => i with { Copy = "(rows 5 to 9)" }));
+        Assert.Contains("same numbers\n(rows 5 to 9)\n", Turn(list, with: i => i with { Copy = "(rows 5 to 9)", SameScreen = true }));
+        Assert.Equal(2, Turn(list with { Text = "rows" }, with: i => i with { Copy = "(rows 5 to 9)", SameScreen = true }).Split("rows 5 to 9").Length);
         foreach (var step in new[] { "key ctrl+a", "key ctrl+c", "clipboard" }) Assert.NotNull(StepParser.Parse(step));
         // A sheet that fits its window, and one that nobody is sure about, read as they always did.
         var plain = Screen(C(1, "row", "A1"));

@@ -82,6 +82,11 @@ way. Then the line does not teach scrolling but copying (`ctrl+a`, `ctrl+c`, `cl
 table is kept like a page that was read, beside what its window shows, and is only ever cut after a row, with a line that says so. What the
 owner had copied before is gone then.
 
+Ctrl+A takes the block around the chosen cell, and an empty row ends it: half a list looks like a whole one. So `Sheets` remembers the rows that
+were on screen, by their numbers, and compares them with what was copied. The window ends right below the block, where an empty row can be the
+end or a gap, so the runner scrolls one page further by itself. What is missing, or that the headings are, is said beside the copy in the place
+of the line above. When no later copy brought those rows and they were not entered either, the last line for the owner says so.
+
 ## When several things happen at once
 
 - The conductor decides what the stage shows. Scenes tell it how far they are and do not draw themselves, so nothing covers the owner's words or a question. The stage keeps its own clock only for answers that are finished (not `Show.More`).

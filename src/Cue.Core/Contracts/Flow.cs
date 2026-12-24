@@ -101,6 +101,11 @@ public sealed record TurnInput
     public required ScreenState Screen { get; init; }
     /// <summary>The controls and windows are those of the turn before, so they need not be told again.</summary>
     public bool SameScreen { get; init; }
+    /// <summary>
+    /// The screen is a sheet that was copied. This takes the place of the line that says how it goes on: what is missing in the copy, or
+    /// nothing when it has all that was seen. Null: nothing was copied there.
+    /// </summary>
+    public string? Copy { get; init; }
     /// <summary>Steps already done for this request, in plain words, with notes.</summary>
     public IReadOnlyList<string> Done { get; init; } = [];
     /// <summary>Pages that were read earlier in a long job, most often the list it copies: only for a conversation that starts in the middle. Untrusted.</summary>

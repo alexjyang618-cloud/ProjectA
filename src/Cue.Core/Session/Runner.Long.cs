@@ -123,6 +123,37 @@ internal sealed partial class Runner
             return told;
         }
 
+        /// <summary>
+        /// A sheet was copied. The window most often ends right below what Ctrl+A chose, so an empty row there can be the end of the list or a gap
+        /// in it. Cue looks one page further by itself, before Claude goes by the copy: that takes a second, and the chosen cells stay chosen.
+        /// </summary>
+        private async Task CompareAsync(ScreenState from, string table)
+        {
+            if (run.Copied(from, table)) GotOn();
+            // Another window came up: that sheet is not in front to be looked at.
+            if (changed) await SettleAsync(false).ConfigureAwait(false);
+            if (now.Handle != from.Handle || t.Safety.Showing(now) is not null) return;
+            run.Sheets.Saw(now);
+            if (!run.Sheets.Copied(now, table)) return;
+            for (var looks = 0; looks < 2 && run.Sheets.Unsure(now) is not 0 and var way; looks++)
+            {
+                await run.Gate.WhenOpen(Token).ConfigureAwait(false);
+                Halt();
+                var page = new Step.Scroll(way, Page: true);
+                if (t.Safety.Check(page, now, picture, run.OwnersWords, t.Settings()).Ruling != Ruling.Allow) return;
+                host.Acting(run, true, true);
+                var went = await DoAsync(page, now).ConfigureAwait(false);
+                host.Acting(run, false, true);
+                if (!went.Ok) break;
+                (changed, scrolled, pictureOld) = (true, true, true);
+                arrival = (page, now);
+                await SettleAsync(false).ConfigureAwait(false);
+                if (now.Handle != from.Handle) return;
+                run.Sheets.Saw(now);
+            }
+            run.Hint(run.Sheets.Unsure(now) != 0 ? "Cue could not see whether the sheet goes on beyond what was copied: look at the rows after its last one" : run.Sheets.Note(now) is "" ? "Cue compared the copy with the sheet: nothing is missing" : "Cue compared the copy with the sheet");
+        }
+
         /// <summary>A slow page empties its form a moment later. True: it did, or it is another page now.</summary>
         private async Task<bool> ResetAsync(TimeSpan? limit = null)
         {
