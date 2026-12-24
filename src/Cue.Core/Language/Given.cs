@@ -42,7 +42,7 @@ internal sealed partial class Given
     /// <summary>What Cue typed itself. An address that only stands on the screen because Cue wrote it there is not the page's own.</summary>
     private string wrote = "";
 
-    /// <summary>All words of those lines.</summary>
+    /// <summary>The owner's own words among those lines. Not those of Cue's answers: the last one may sum up the very page that asks for an address.</summary>
     private readonly HashSet<string> lines = [];
 
     public void Clear() { lines.Clear(); pieces.Clear(); known.Clear(); wrote = ""; }
@@ -69,9 +69,9 @@ internal sealed partial class Given
     /// From an earlier request, and perhaps written by Claude: an address in it was not shown by anybody. Like in the text of a page,
     /// one ordinary word of it says nothing.
     /// </summary>
-    public void Told(string text, bool line)
+    public void Told(string text, bool line, bool owners)
     {
-        if (line) lines.UnionWith(RiskyWords.Fold(text).Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        if (owners) lines.UnionWith(RiskyWords.Fold(text).Split(' ', StringSplitOptions.RemoveEmptyEntries));
         Add(text, false, false, line);
     }
 
@@ -116,11 +116,12 @@ internal sealed partial class Given
     /// </summary>
     /// <param name="host">Where it goes. What stands on a page of that very site is no news to it.</param>
     /// <param name="whole">Off for the name of a site: that one is often a word on the page.</param>
-    /// <param name="line">Look only at the lines about earlier requests. Otherwise at all else, and then their words are no news.</param>
-    public string? Taken(string value, HashSet<string> words, string host, bool whole = true, bool line = false)
+    /// <param name="line">Look only at the lines about earlier requests. Otherwise at all else, and then the owner's words in them are no news.</param>
+    /// <param name="strict">At all else, and only the words of now are no news.</param>
+    public string? Taken(string value, HashSet<string> words, string host, bool whole = true, bool line = false, bool strict = false)
     {
         var v = RiskyWords.Fold(value);
-        if (!line && lines.Count > 0) words = [.. words, .. lines];
+        if (!line && !strict && lines.Count > 0) words = [.. words, .. lines];
         if (v.Length < 5 || v.Split(' ').All(words.Contains)) return null;
         bool Elsewhere(Piece p) => p.Line == line && (p.Place.Length == 0 || p.Place != host);
         if (!whole) return Run(v, words, Elsewhere);

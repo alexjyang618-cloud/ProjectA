@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Cue.Core.Language;
 
@@ -7,7 +8,7 @@ namespace Cue.Core.Language;
 /// What Claude is told. System is the whole step language with its rules and examples, small enough for the quickest model.
 /// Turn is what is on screen and what the owner said. Every token here is paid for on every request, so each one has to earn it.
 /// </summary>
-public sealed class Prompt : IPrompt
+public sealed partial class Prompt : IPrompt
 {
     /// <summary>More app names than this only make every turn slower.</summary>
     public const int MostApps = 120;
@@ -155,7 +156,7 @@ public sealed class Prompt : IPrompt
         var jobs = input.Works.Where(w => Adds(w, lines.FirstOrDefault(e => e.Id == w.Id))).ToList();
         foreach (var w in jobs.Where(w => lines.All(e => e.Id != w.Id))) Earlier(sb, input.Now - w.At, w.Places is [.., var last] ? last.App : "", w.Request, "", w, input.Repeats.Contains(w.Id));
         foreach (var e in lines) Earlier(sb, input.Now - e.At, e.App, e.Request, e.Outcome, jobs.FirstOrDefault(w => w.Id == e.Id), input.Repeats.Contains(e.Id));
-        if (input.Repeats.Count > 0) sb.Append(AskedAgain).Append('\n');
+        if (input.Repeats.Count > 0) sb.Append(jobs.Any(w => input.Repeats.Contains(w.Id) && Entered(w).Count > 0) ? NewOrder : AskedAgain).Append('\n');
     }
 
     private const int MostRequest = 1_500, MostJob = 3_000;
@@ -165,7 +166,15 @@ public sealed class Prompt : IPrompt
         sb.Append("earlier (").Append(Ago(ago)).Append(app.Length > 0 ? ", in " + Clean.Line(app, 30) : "").Append("): \"")
           .Append(Clean.Line(job?.Request ?? request, job is null ? 160 : MostRequest).Replace('"', '\'')).Append("\" -> ");
         // The next list, in the same words. With the names of the last one before it, Claude leaves out who was on both, or does nothing at all.
-        if (repeated) { sb.Append("done\n"); return; }
+        if (repeated && job is null) { sb.Append("done\n"); return; }
+        if (repeated)
+        {
+            // Who is in already, as a fact, and nothing to go on with: no pages, no buttons, no half-filled form.
+            var entered = Entered(job!);
+            sb.Append(job!.Ending == Ending.Done ? "done" : $"not finished ({Clean.Line(job.Why, 160)})").Append(entered.Count > 0 ? ". entered then:\n" : "\n");
+            if (entered.Count > 0) sb.Append("<result of=\"that request\">\n").Append(Clean.Block(string.Join("; ", entered), MostJob, 1_500)).Append("\n</result>\n");
+            return;
+        }
         if (job is null) { sb.Append(Clean.Line(outcome, 200)).Append('\n'); return; }
         var done = Done(job);
         sb.Append((job.Ending, done.Length) switch
@@ -180,6 +189,15 @@ public sealed class Prompt : IPrompt
 
     /// <summary>Only for a repeated order. On other requests a line like this does harm.</summary>
     internal const string AskedAgain = "(asked again now, so it is a new order: do all of it for what is on screen now. leave out only what the page itself shows as entered)";
+
+    internal const string NewOrder = "(this is a new order and not the rest of that job: do all of it for what is on screen now. leave out only what is listed above as entered, or what the page itself shows as entered)";
+
+    /// <summary>The items that an earlier job saved, by their first two values, and those of which nobody knows.</summary>
+    internal static IReadOnlyList<string> Entered(Work w) =>
+        [.. w.Lines.Select(l => Item().Match(l)).Where(m => m.Success).Select(m => Clean.Line(string.Join(", ", m.Groups[1].Value.Split(", ").Take(2)), 90) + (m.Groups[2].Success ? " (perhaps not saved)" : ""))];
+
+    // "12. Ann Lee, ann@x.org, Germany -> Save". What was begun or not saved yet is not in.
+    [GeneratedRegex(@"^\d+\. (?:same as before: )?(.+?)(?: -> .*?)?( \(not confirmed\))?$(?<! \(not saved yet\))", RegexOptions.Singleline)] private static partial Regex Item();
 
     private static void Asked(StringBuilder sb, string question, string answer, int most) =>
         sb.Append("asked \"").Append(Clean.Line(question, 120).Replace('"', '\'')).Append("\", the owner answered: ").Append(Clean.Line(answer, most)).Append('\n');

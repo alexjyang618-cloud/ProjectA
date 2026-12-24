@@ -293,7 +293,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             var input = new TurnInput
             {
                 Request = run.Request, First = first, Screen = screen, SameScreen = same, Done = done, Pages = first ? PagesRead() : [], Results = [.. results], Entered = first ? run.Rounds.Ledger : [], Answers = first ? run.Answers : [],
-                Recent = first ? t.Recent.Now() : [], Works = first ? run.Works ?? [] : [], Repeats = first ? repeated : [], Facts = first ? Known() : [], SceneNames = first ? t.Scenes?.Names ?? [] : [], CurrentScene = t.Scenes?.Current,
+                Recent = first ? t.Recent.Now() : [], Works = first ? [.. (run.Works ?? []).Where(w => !bare.Contains(w.Id))] : [], Repeats = first ? repeated : [], Facts = first ? Known() : [], SceneNames = first ? t.Scenes?.Names ?? [] : [], CurrentScene = t.Scenes?.Current,
                 Picture = show, Now = t.Clock.Now, FromUtc = TimeZoneInfo.Local.GetUtcOffset(t.Clock.Now),
             };
             told = facts.Count;
@@ -1000,6 +1000,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
 
         private RunEnd Finished()
         {
+            Restore();
             if (run.Said.Length > 0) return new(EndKind.Done, run.Said);
             if (run.Card.Length == 0 && run.Rounds is { Held: true, Count: >= Limits.Job }) return new(EndKind.Done, $"{(run.Rounds.Far is { Length: > 0 } far ? far + ". " : "")}The form still shows the last one, so check that it is saved.");
             if (run.Card.Length == 0 && run.Rounds.End is { Length: > 0 } all) return new(EndKind.Done, all);

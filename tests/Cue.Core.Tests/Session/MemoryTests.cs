@@ -231,15 +231,15 @@ public class MemoryTests
     public async Task A_box_that_is_on_and_was_not_named_is_told_once(string words, bool told)
     {
         using var rig = new Rig();
-        var form = Screens.Of("Hire", "hire.exe", 5, "New hire", ("field", "Name"), ("checkbox", "Laptop"), ("checkbox", "Phone"), ("checkbox", "Lunch card"), ("checkbox", "Newsletter"), ("button", "Save"));
-        rig.Pc.Screen = form with { Controls = [.. form.Controls.Select(c => c.Role == "checkbox" ? c with { On = c.N is 2 or 4 or 5 } : c)] };
+        var form = Screens.Of("Hire", "hire.exe", 5, "New hire", ("field", "Name"), ("checkbox", "Laptop"), ("checkbox", "Phone"), ("checkbox", "Lunch card"), ("checkbox", "Newsletter"), ("checkbox", "Active"), ("button", "Save"));
+        rig.Pc.Screen = form with { Controls = [.. form.Controls.Select(c => c.Role == "checkbox" ? c with { On = c.N is 2 or 4 or 5 or 6 } : c)] };
         IReadOnlyList<string> on = ["on", "off"];
-        rig.Conductor.Recent.Keep(new(rig.Conductor.Recent.Add("enter the list", "x", "", "").Id, rig.Time.Now, "enter the list") { Put = [("Name", ["Ann", "Bob"], 12), ("Laptop", on, 12), ("Phone", on, 12), ("Lunch card", on, 12)] });
+        rig.Conductor.Recent.Keep(new(rig.Conductor.Recent.Add("enter the list", "x", "", "").Id, rig.Time.Now, "enter the list") { Put = [("Name", ["Ann", "Bob"], 12), ("Laptop", on, 12), ("Phone", on, 12), ("Lunch card", on, 12), ("Active", ["on", "on"], 12)] });
         rig.Brain.Then(new Step.Read()).Then(new Step.Done());
         await rig.Ask(words);
         var hints = rig.Prompt.Turns.SelectMany(t => t.Done).Where(d => d.StartsWith("on already in this form")).ToList();
         Assert.Equal(told ? 1 : 0, hints.Count);
-        // Not the newsletter: the list never touched it.
+        // Not the newsletter: the list never touched it. And not what was on for everybody.
         if (told) Assert.Contains("name it: 4 \"Lunch card\". The", hints[0]);
     }
 
