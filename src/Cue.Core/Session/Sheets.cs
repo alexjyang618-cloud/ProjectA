@@ -20,6 +20,8 @@ internal sealed partial class Sheets
         /// <summary>The filled cells that were on screen, by row and column.</summary>
         public readonly SortedDictionary<int, SortedDictionary<int, string>> Rows = [];
         public readonly List<Table> Copies = [];
+        /// <summary>What Cue itself typed into this sheet. Such a row is new, and not one that was left out.</summary>
+        public readonly HashSet<string> Typed = [];
         /// <summary>The most rows on one screen, and the first and the last row that a screen reached, empty ones too.</summary>
         public int Tall, Top = int.MaxValue, Bottom;
         /// <summary>A screen that showed the end: the last two rows on it were empty, so far below the last filled one.</summary>
@@ -83,6 +85,13 @@ internal sealed partial class Sheets
         return rows;
     }
 
+    /// <summary>Cue typed this while that window was in front.</summary>
+    public void Typed(ScreenState on, string text)
+    {
+        if (!sheets.TryGetValue(Key(on), out var seen) || seen.Typed.Count > 20_000) return;
+        foreach (var cell in text.Split('\t', '\n', '\r').Where(Wordy)) seen.Typed.Add(Short(Fold(cell)));
+    }
+
     /// <summary>This was copied while that window was in front. False: it is no spreadsheet, or none whose cells are known.</summary>
     public bool Copied(ScreenState from, string table)
     {
@@ -111,7 +120,7 @@ internal sealed partial class Sheets
         if (Place(seen) is var (first, _) && missing.Contains(first - 1))
         {
             var others = missing.Count > 1;
-            var names = string.Join(" | ", seen.Rows[first - 1].Values.Select(v => Words.Cut(v.ReplaceLineEndings(" "), 40)).Take(20));
+            var names = string.Join(" | ", seen.Rows[first - 1].Values.Select(v => Language.Clean.Line(v, 40)).Where(v => v.Length > 0).Take(20));
             return $"(the copy has no header row: the columns are, as far as the screen shows, {names}. key ctrl+a once more takes the headers too{(others ? $", and once again the whole sheet, because it also shows rows that are not in the copy, such as row {missing.First(r => r != first - 1)}" : "")}{then}";
         }
         return $"(the sheet shows rows that are not in what was copied, such as row {missing[0]}: an empty row ends the block. key ctrl+a once more takes the whole sheet{then}";
@@ -130,7 +139,7 @@ internal sealed partial class Sheets
             if (place is var (first, _)) missing.Remove(first - 1);
             if (missing.Count == 0) continue;
             if (all.Length == 0) all = " " + string.Join(' ', entered.Select(Fold)) + " ";
-            missing.RemoveAll(r => Telling(seen.Rows[r].Values) is [var name, ..] && all.Contains(name, StringComparison.Ordinal));
+            missing.RemoveAll(r => Telling(seen.Rows[r], null) is [var name, ..] && all.Contains(name, StringComparison.Ordinal));
             if (missing.Count == 0) continue;
             var side = place is var (from, to) ? missing[0] > to + 1 ? " below a blank row" : missing[^1] < from - 1 ? " above a blank row" : "" : "";
             return $"The sheet showed more rows{side} that I did not copy.";
@@ -142,21 +151,42 @@ internal sealed partial class Sheets
     private static List<int> Missing(Seen seen)
     {
         var place = Place(seen);
-        return [.. seen.Rows.Where(r => r.Value.Count > 1 && !(place is var (first, last) && r.Key >= first && r.Key <= last) && Telling(r.Value.Values) is { Count: > 0 } words && seen.Copies.All(c => c.Like(words).Count == 0)).Select(r => r.Key)];
+        var copies = seen.Copies.Select(c => (Table: c, Columns: Columns(seen, c))).ToList();
+        return [.. seen.Rows.Where(r => r.Value.Count > 1 && !(place is var (first, last) && r.Key >= first && r.Key <= last) && Out(r.Value)).Select(r => r.Key)];
+
+        bool Out(SortedDictionary<int, string> row)
+        {
+            var all = Telling(row, null);
+            if (all.Count == 0 || 2 * all.Count(w => seen.Typed.Contains(Short(w))) >= all.Count) return false;
+            // Without a word in the columns that were copied nobody can say whether it is in there.
+            return copies.All(c => Telling(row, c.Columns) is { Count: > 0 } words && c.Table.Like(words).Count == 0);
+        }
+    }
+
+    /// <summary>
+    /// The columns that are in a copy: two of their cells are, or all. When only the names were copied, a row is not missing because its mail
+    /// address is. Null: none of them, so it was something else that was copied, and every column counts.
+    /// </summary>
+    private static HashSet<int>? Columns(Seen seen, Table copy)
+    {
+        HashSet<int> found = [.. seen.Rows.Values.SelectMany(r => r).Where(c => Wordy(c.Value)).GroupBy(c => c.Key, c => Fold(c.Value)).Where(g => g.Distinct().ToList() is var words && words.Count(copy.Has) >= Math.Min(2, words.Count)).Select(g => g.Key)];
+        return found.Count > 0 ? found : null;
     }
 
     /// <summary>The rows of the sheet that the last copy came from, by the rows that stand in both. Null: none is known for certain.</summary>
     private static (int First, int Last)? Place(Seen seen)
     {
         if (seen.Copies.LastOrDefault() is not { } copy) return null;
+        var columns = Columns(seen, copy);
         List<int> starts = [];
-        foreach (var (row, cells) in seen.Rows) if (Telling(cells.Values) is { Count: > 1 } words && copy.Like(words) is [var one]) starts.Add(row - one);
+        foreach (var (row, cells) in seen.Rows) if (Telling(cells, columns) is { Count: > 0 } words && copy.Like(words) is [var one]) starts.Add(row - one);
         // Two rows that agree. With a filter on, or with rows that look alike, they do not.
         return starts.GroupBy(s => s).MaxBy(g => g.Count()) is { } most && most.Count() >= Math.Min(2, copy.Rows) && most.Count() * 2 > starts.Count && most.Key > 0 ? (most.Key, most.Key + copy.Rows - 1) : null;
     }
 
     /// <summary>Numbers and dates say nothing, because a cell can show them in another way than it gives them away.</summary>
-    private static List<string> Telling(IEnumerable<string> cells) => [.. cells.Where(Wordy).Select(Fold).Distinct()];
+    private static List<string> Telling(SortedDictionary<int, string> row, HashSet<int>? columns) =>
+        [.. row.Where(c => columns?.Contains(c.Key) != false && Wordy(c.Value)).Select(c => Fold(c.Value)).Distinct()];
 
     /// <summary>One table that was copied: how many rows it has, and in which of them each cell stands.</summary>
     private sealed class Table
@@ -177,12 +207,15 @@ internal sealed partial class Sheets
                     foreach (var key in cell.Length > Long ? [cell, cell[..Long]] : new[] { cell }) (at.TryGetValue(key, out var all) ? all : at[key] = []).Add(i);
         }
 
+        public bool Has(string word) => at.ContainsKey(Short(word));
+
         /// <summary>The rows in which at least half of these words stand together.</summary>
         public List<int> Like(List<string> words) =>
-            [.. words.SelectMany(w => at.GetValueOrDefault(w.Length > Long ? w[..Long] : w) ?? []).GroupBy(r => r).Where(g => 2 * g.Count() >= words.Count).Select(g => g.Key)];
+            [.. words.SelectMany(w => at.GetValueOrDefault(Short(w)) ?? []).GroupBy(r => r).Where(g => 2 * g.Count() >= words.Count).Select(g => g.Key)];
     }
 
     private const int Long = 60;
+    private static string Short(string cell) => cell.Length > Long ? cell[..Long] : cell;
 
     private static bool Wordy(string cell) => cell.Length > 2 && cell[0] != '=' && cell.Count(char.IsLetter) >= 3;
     private static string Fold(string s) => string.Join(' ', s.ToLowerInvariant().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).TrimEnd('…').TrimEnd();
