@@ -104,8 +104,14 @@ public sealed class UsageAndTierTests : IDisposable
         Assert.Null(policy.Escalate(Tier.Smart));
         ledger.NotePlan([new("five_hour", 0.95, later)]);
         Assert.Equal(Tier.Quick, policy.Start(hard, ScreenState.None));
-        // A job that is already running asks again when its conversation starts over.
-        Assert.Equal(Tier.Quick, policy.GoOn(Tier.Smart));
+        // A list that goes into a form keeps the stronger model all the same: a wrong box saved in silence costs more than the plan.
+        const string list = "put everyone on this list into the new hire form";
+        Assert.Equal(Tier.Smart, policy.Start(list, ScreenState.None));
+        // And so does such a job that is already running, when its conversation starts over.
+        Assert.Equal((Tier.Smart, Tier.Quick), (policy.GoOn(Tier.Smart), policy.GoOn(Tier.Quick)));
+        // Saver is the owner's own word, and it holds for lists too.
+        settings = settings with { Power = "saver" };
+        Assert.Equal((Tier.Quick, Tier.Quick), (policy.Start(list, ScreenState.None), policy.GoOn(Tier.Smart)));
         settings = settings with { Power = "best" };
         Assert.Equal((Tier.Smart, Tier.Smart), (policy.GoOn(Tier.Smart), policy.GoOn(Tier.Deep)));
         settings = settings with { Power = "auto" };

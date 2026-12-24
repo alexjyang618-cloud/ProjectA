@@ -306,7 +306,7 @@ public class RotationTests
     }
 
     [Fact]
-    public async Task When_the_plan_is_nearly_used_the_job_goes_on_with_the_quick_model()
+    public async Task When_the_policy_says_so_the_job_goes_on_with_the_quick_model()
     {
         using var rig = new Rig();
         rig.Policy.First = _ => Tier.Smart;
