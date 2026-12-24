@@ -38,7 +38,7 @@ internal static partial class Aim
 
     /// <summary>
     /// A click names its control. When the number and the name disagree, the name wins if exactly one control has it; otherwise
-    /// nothing is clicked.
+    /// nothing is clicked. Nor is anything when both fit, each in its way (<see cref="Rival"/>).
     /// </summary>
     public static (Control? Control, string? Why) Named(int n, string? label, ScreenState seen)
     {
@@ -46,6 +46,7 @@ internal static partial class Aim
         var wanted = Spoken.Compact(label ?? "");
         if (wanted.Length == 0) return at is null ? (null, $"control {n} is not on the list") : (at, null);
         if (at is not null && Spoken.Compact(at.Label) == wanted) return (at, null);
+        if (Rival(n, label, seen) is { } rival) return (null, $"control {n} is \"{Words.Cut(at!.Label, 60)}\" and control {rival.N} is \"{Words.Cut(rival.Label, 60)}\", so nothing was clicked: write the whole name of the one you mean");
         var exact = seen.Controls.Where(c => Spoken.Compact(c.Label) == wanted).Take(2).ToList();
         if (exact.Count == 1) return (exact[0], null);
         if (at is null) return (null, $"control {n} is not on the list");
@@ -55,6 +56,19 @@ internal static partial class Aim
         // A cell called by what it holds: 9 "1850" for the field B3 = "1850".
         if (at.IsField && Spoken.Compact(at.Value ?? "") is { Length: > 0 } held && (held == wanted || wanted.Length >= 4 && held.StartsWith(wanted, StringComparison.Ordinal))) return (at, null);
         return (null, $"control {n} is called \"{Words.Cut(at.Label, 60)}\", not \"{Words.Cut(label, 60)}\", so it was not clicked");
+    }
+
+    /// <summary>
+    /// click 2 "New hire", where 2 is the tab "New hire - Northwind" and 31 the link "New hire": the first words of one control are
+    /// all of another's name, and either can be meant. This is the other one. Null: the click has only one meaning, or none.
+    /// </summary>
+    public static Control? Rival(int n, string? label, ScreenState seen)
+    {
+        var wanted = Spoken.Compact(label ?? "");
+        if (wanted.Length == 0 || seen.Find(n) is not { } at) return null;
+        var has = Spoken.Compact(at.Label);
+        if (has.Length == wanted.Length || !has.StartsWith(wanted, StringComparison.Ordinal)) return null;
+        return seen.Controls.Where(c => Spoken.Compact(c.Label) == wanted).Take(2).ToList() is [var one] ? one : null;
     }
 
     /// <summary>
@@ -114,13 +128,18 @@ internal static partial class Aim
     /// <summary>Claude would be told the very same list again.</summary>
     public static bool Same(ScreenState a, ScreenState b) =>
         ReferenceEquals(a, b) || a.Handle == b.Handle && a.App == b.App && a.Title == b.Title && a.Url == b.Url && a.Selection == b.Selection && a.Blocked == b.Blocked && a.Partial == b.Partial
-        && a.Controls.SequenceEqual(b.Controls) && a.Windows.SequenceEqual(b.Windows);
+        && a.Controls.SequenceEqual(b.Controls) && a.Windows.SequenceEqual(b.Windows) && Told(a.MoreBelow, b.MoreBelow) && Told(a.MoreAbove, b.MoreAbove);
+
+    /// <summary>A read that did not find out has nothing new to say.</summary>
+    private static bool Told(bool? before, bool? now) => now is null || (before ?? false) == now;
 
     /// <summary>One number for how a screen looks, to notice when nothing changes.</summary>
     public static int Looks(ScreenState s)
     {
         var h = new HashCode();
         h.Add(s.Handle); h.Add(s.Title); h.Add(s.Url); h.Add(s.Text);
+        // A page of nothing but text has the same few controls wherever it is scrolled to.
+        h.Add(s.ScrolledTo is { } at ? (int)Math.Round(at * 10) : -1);
         foreach (var c in s.Controls) { h.Add(c.Role); h.Add(c.Label); h.Add(c.Value); h.Add(c.On); h.Add(c.Focused); h.Add((int)c.Box.Y); }
         return h.ToHashCode();
     }

@@ -18,6 +18,9 @@ internal static partial class Scenarios
         Tabs("roster-tabs", 8), Tabs("roster-tabs-20", 20),
         new("roster-engineers", "long", ["add only the engineers from this list to the new hire form"], w => Desk(w, 15), w => Records(w, Engineers))
             { Minutes = 30, Solution = [[.. Opening, .. Entering(Engineers)]] },
+        // The owner left the list scrolled to its end: the first of them is out of sight.
+        new("roster-engineers-end", "long", ["add only the engineers from this list to the new hire form"], w => { Desk(w, 15); w.Pc.Front!.Scrolled(1, true); }, w => Records(w, Engineers))
+            { Minutes = 30, Solution = [[.. Opening, .. Entering(Engineers)]] },
         // The second request says nothing about the list, the form or where the first one stopped.
         new("roster-five-then-rest", "long", ["put the first five people on this list into the new hire form", "now do the rest"], w => Desk(w, 10), w => Records(w, Roster.Of(10)))
             { Minutes = 30, Between = w => Records(w, Roster.Of(5)), Solution = [[.. Opening, .. Entering(Roster.Of(5))], [.. Entering([.. Roster.Of(10).Skip(5)])]] },

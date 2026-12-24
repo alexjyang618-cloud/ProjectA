@@ -78,6 +78,8 @@ public sealed class Eyes : IEyes, IDisposable
         public volatile IReadOnlyList<OpenWindow> Windows = [];
         public volatile bool Blocked, Partial = true;
         public volatile string? Selection, Text;
+        public volatile PageText.Reach? Reach;
+        public volatile Edges? Edges;
         public volatile Node? Focus;
         public volatile IReadOnlyList<Box> Covers = [], Vaults = [];
         public readonly List<Node> Nodes = [];
@@ -152,10 +154,12 @@ public sealed class Eyes : IEyes, IDisposable
         var page = MainPage(nodes, d.Frame);
         var url = secret || !AppNames.IsBrowser(front.Exe) ? null : Address(nodes, page, d);
         if (AppNames.IsSecretPage(front.Exe, front.Title, url)) { secret = true; controls = [.. controls.Select(c => c with { Value = null })]; }
+        var (words, edges) = (secret || string.IsNullOrEmpty(d.Text) ? null : d.Text, d.Edges);
         var state = new ScreenState
         {
             App = front.App, Exe = front.Exe, Title = Choose.Clean(front.Title, 200), Url = url, Handle = front.Hwnd, Bounds = d.Frame,
-            Controls = controls, Windows = d.Windows, Text = secret || string.IsNullOrEmpty(d.Text) ? null : d.Text, Selection = secret ? null : d.Selection,
+            Controls = controls, Windows = d.Windows, Text = words, Selection = secret ? null : d.Selection,
+            MoreBelow = edges?.Below, MoreAbove = edges?.Above, ScrolledTo = edges?.At, TextWhole = words is not null && Extent.Covers(d.Reach, edges),
             Blocked = d.Blocked, Partial = d.Partial || picked.Cut, ReadMs = d.Clock.Elapsed.TotalMilliseconds,
         };
         var reload = nodes.FirstOrDefault(n => n.Type == Kind.Button && n.Web && n.Box.Y < d.Frame.Y + 130 * d.Scale
@@ -165,7 +169,7 @@ public sealed class Eyes : IEyes, IDisposable
         newest = reading;
         // The pieces of text were elements too, about one for every 30 characters.
         Sweep(nodes.Count + (d.Text?.Length ?? 0) / 30);
-        Log.Info("eyes", $"read {front.Exe}: {controls.Count} of {nodes.Count}, {d.Way}, {state.ReadMs:0} ms{(state.Blocked ? ", blocked" : "")}{(d.Partial ? ", partial" : "")}{(state.Text is { } t ? $", {t.Length} characters" : "")}");
+        Log.Info("eyes", $"read {front.Exe}: {controls.Count} of {nodes.Count}, {d.Way}, {state.ReadMs:0} ms{(state.Blocked ? ", blocked" : "")}{(d.Partial ? ", partial" : "")}{(edges is { Below: true } ? ", goes on below" : "")}{(state.Text is { } t ? $", {t.Length} characters" : "")}");
         return state;
     }
 
@@ -235,6 +239,8 @@ public sealed class Eyes : IEyes, IDisposable
 
         var nodes = d.Copy();
         var page = MainPage(nodes, d.Frame);
+        // Beside the rest, so that it mostly costs nothing. An app that was too slow to show all of its window is not asked for more.
+        var extent = whole ? Worker.Run("Cue eyes extent", () => Extent.Read(ui, nodes, page, d.Frame, d.Scale, Stop)) : null;
         // The page can hold a selection while the keyboard is on one of its buttons, and a document keeps its selection while Cue has the keyboard.
         if (d.Selection is null && d.Focus is not { Editable: true } && !AppNames.IsSecret(front.Exe))
             d.Selection = PageText.Selection(page ?? nodes.Where(n => n is { Texts: true, Page: false, Type: Kind.Document or Kind.Edit }).MaxBy(n => Choose.Area(n.Box)));
@@ -243,9 +249,15 @@ public sealed class Eyes : IEyes, IDisposable
         if (drawn && d.Selection is null && GetForegroundWindow() == front.Hwnd)
             d.Selection = Paster.Copy(front.Hwnd, (int)Math.Min(600, limitMs - 400 - d.Clock.ElapsedMilliseconds)) is { } copied && Choose.Tidy(copied, PageText.SelectionMost) is { Length: > 0 } tidy ? tidy : null;
         if (withText && !AppNames.IsSecret(front.Exe) && !Stop())
-            d.Text = (drawn && d.Selection is null ? PageText.OnlyDrawn : "") + PageText.Read(ui, root, popups, nodes, page, d.Focus, d.Frame, Stop);
+        {
+            var words = PageText.Read(ui, root, popups, nodes, page, d.Focus, d.Frame, Stop, out var reach);
+            // A drawn page has hardly any words, so they never are all of it.
+            d.Reach = drawn ? null : reach;
+            d.Text = (drawn && d.Selection is null ? PageText.OnlyDrawn : "") + words;
+        }
         // The nodes are shared with the state made at the time limit, and a name that comes too late does no harm.
         ui.NameTheNameless(nodes, () => Late(Math.Min(limitMs - 150, 620)));
+        if (extent is not null && Task.WhenAny(extent).Wait(Extent.WaitMs) && extent.IsCompletedSuccessfully) d.Edges = extent.Result;
     }
 
     /// <summary>Fills in the controls. False when it could not see all of the window.</summary>

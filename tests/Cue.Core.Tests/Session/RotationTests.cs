@@ -68,6 +68,23 @@ public class RotationTests
     }
 
     [Fact]
+    public void The_parts_of_a_list_that_was_scrolled_are_put_together()
+    {
+        static ScreenState Part(int from, int to) => new()
+        {
+            App = "Excel", Handle = 1, ScrolledTo = from, MoreAbove = from > 1, MoreBelow = to < 30,
+            Controls = [.. Enumerable.Range(from, to - from + 1).Select((n, i) => new Control(i + 1, "row", "A" + n, default, null, "Person " + n))],
+        };
+        var run = new Run(1, "x", false);
+        run.Read(Part(1, 14)); run.Read(Part(10, 23));
+        Assert.True(Assert.Single(run.Pages).MoreBelow);
+        run.Read(Part(17, 30)); run.Read(Part(17, 30));
+        var page = Assert.Single(run.Pages);
+        Assert.Equal((false, false), (page.MoreAbove, page.MoreBelow));
+        Assert.Equal(Enumerable.Range(1, 30).Select(n => $"A{n}: Person {n}"), Run.TextOf(page).Split('\n'));
+    }
+
+    [Fact]
     public void The_list_stays_when_the_form_has_an_address_for_every_item()
     {
         static ScreenState Tab(string path, string text) => new() { App = "Google Chrome", Handle = 2, Url = "https://people.example/" + path, Text = text };

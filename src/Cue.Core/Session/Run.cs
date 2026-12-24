@@ -76,7 +76,16 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     /// </summary>
     public void Read(ScreenState page)
     {
-        if (page.Text is not { Length: > 0 } && (Rows(page).Length == 0 || pages.Any(p => Same(p, page) && p.Text is { Length: > 0 }))) return;
+        var before = pages.FirstOrDefault(p => Same(p, page));
+        // The next part of a list. Without its first part a new conversation would have to go back for it.
+        if (before is not null && before.ScrolledTo is { } was && page.ScrolledTo is { } at && was != at && TextOf(page) is { Length: > 0 } more)
+            page = page with
+            {
+                Text = Words.Cut(string.Join('\n', (TextOf(before) + "\n" + more).ReplaceLineEndings("\n").Split('\n').Distinct()), MostPage),
+                MoreAbove = before.MoreAbove != false && page.MoreAbove != false && (before.MoreAbove ?? page.MoreAbove) == true,
+                MoreBelow = before.MoreBelow != false && page.MoreBelow != false && (before.MoreBelow ?? page.MoreBelow) == true,
+            };
+        else if (page.Text is not { Length: > 0 } && (Rows(page).Length == 0 || before?.Text is { Length: > 0 })) return;
         List<ScreenState> others = [.. pages.Where(p => !Same(p, page))];
         // A form may have a new address for every item, and must not push out the list it is filled in from.
         if (others.Count > 2) others.Remove(TextOf(others[0]).Length < TextOf(others[1]).Length ? others[0] : others[1]);
@@ -85,6 +94,8 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
 
     /// <summary>The tabs of a browser are one window. What comes after the question mark is most often about one item.</summary>
     private static bool Same(ScreenState a, ScreenState b) => a.Handle == b.Handle && a.Url?.Split('?', '#')[0] == b.Url?.Split('?', '#')[0];
+
+    private const int MostPage = 20_000;
 
     /// <summary>The words of a page that was kept.</summary>
     public static string TextOf(ScreenState page) => page.Text is { Length: > 0 } text ? text : Rows(page);

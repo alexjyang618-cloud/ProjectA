@@ -33,10 +33,16 @@ It answers in half a second because it hardly thinks, so now and then it stops h
 - No `done` after something was clicked, typed or opened: one more turn. The same for `done` after a click that only selected a row, after a search when something should play, and when a message is typed but still stands beside its Send button.
 - A step with one possible meaning is carried out as meant: a tab "closed" by its number, `place` for a window that is open, the whole text of a field written again.
 - A text never goes into another person's chat, and a long text is read in full before it is replaced.
+- A click whose words are the beginning of the numbered control and all of another one's name clicks neither. The miss names both.
 - What it says about its plans is not read to the owner; an answer that sends them to the page to look for themselves is not either.
 - After two misses or a circle the stronger model takes over. `docs/MEASUREMENTS.md` has the numbers.
 
 Words said while a request runs: a plain command ("volume 20") is done beside it, "okay" changes nothing, "wait" and "no" stop it, and anything else is joined with it, so that both get done and "no, tell Mia instead" is understood.
+
+A list that goes on below the window looks complete, and then half of a job is reported as all of it. So a read also finds out whether
+the main part of the window goes on (`Extent`: a few questions beside the read, given up after 40 ms), and the screen text says so in
+one line. In a sheet the last rows decide, because a sheet can always be scrolled further. No line when nothing is known, and none when
+the text that was read holds the rest anyway.
 
 ## A job with many items
 
