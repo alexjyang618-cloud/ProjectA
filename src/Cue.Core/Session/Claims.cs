@@ -72,6 +72,6 @@ internal static partial class Claims
     /// <summary>"I have entered all 13 people from the list into the form."</summary>
     [GeneratedRegex($@"^(?:done )?i(?:ve| have)? {Did}(?: and {Did})? (?:all )?(?:the )?N(?: (?!and\b)[a-z]+)*$")] private static partial Regex Active();
     /// <summary>It speaks of a part, or the number belongs to something that is no item.</summary>
-    [GeneratedRegex(@"\b(?:first|last|other|others|remaining|rest|more|another|before|earlier|previous(?:ly)?|never|still|only|of|each|every|per|if|would|should|will|can|could|about|around|almost|nearly|least|than|total|who|which|that|where|for|by|minutes?|seconds?|hours?|days?|weeks?|months?|years?|times?|steps?|pages?|columns?|fields?|rows?|lines?|cells?|boxes|tabs?|dollars?|euros?|percent|version|values?)\b")] private static partial Regex Part();
+    [GeneratedRegex(@"\b(?:first|last|other|others|remaining|rest|more|another|before|earlier|previous(?:ly)?|never|still|only|of|each|every|per|if|would|should|will|can|could|about|around|almost|nearly|least|than|total|who|which|that|where|for|by|with|out|so|minutes?|seconds?|hours?|days?|weeks?|months?|years?|times?|steps?|pages?|columns?|fields?|rows?|lines?|cells?|boxes|tabs?|dollars?|euros?|percent|version|values?)\b")] private static partial Regex Part();
     [GeneratedRegex(@"n['’]t\b|\b(?:not|no|without|fail\w*|error\w*|wrong\w*|incorrect\w*|duplicat\w*|twice|left out|missing|skip\w*|already|except|unsure|problem\w*|refus\w*|reject\w*)\b", RegexOptions.IgnoreCase)] private static partial Regex Trouble();
 }
