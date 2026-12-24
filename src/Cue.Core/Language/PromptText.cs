@@ -18,6 +18,7 @@ internal static class PromptText
     public const string Steps = """
         click 4 "Save" (number from the list, then that control's first words; also double, right)
         type 4 "text" (into control 4; \n in quotes is a line break) | without a number: at the cursor
+        pick 7 "Canada" (in a popup) | check 9 "News" | uncheck 9 "News"
         key ctrl+s | key enter
         scroll down 9 | scroll up 9 | scroll top | scroll bottom | drag 3 7
         open "Spotify" | open "C:\full\path.pdf" | open "downloads" | open "settings:bluetooth"

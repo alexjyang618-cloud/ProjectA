@@ -27,6 +27,8 @@ public sealed partial class Safety : ISafety
     private Place? moved;
     /// <summary>Over: it replaced what the field held. Into: the name of that field.</summary>
     private readonly List<(int? N, string Text, ScreenState Seen, bool Over, string Into)> typed = [];
+    /// <summary>What was chosen in drop-downs. Apart from what was typed, because it is no part of a message or a command.</summary>
+    private readonly List<(int N, string Option, ScreenState Seen)> chosen = [];
     private readonly Given given = new();
     /// <summary>What is in the browser's address bar after the steps so far, whether it came by way of the clipboard, and where Ctrl+C was pressed.</summary>
     private string bar = "", copiedAt = "";
@@ -49,7 +51,7 @@ public sealed partial class Safety : ISafety
 
     private void Reset()
     {
-        typed.Clear(); given.Clear(); handed.Clear(); picked.Clear();
+        typed.Clear(); chosen.Clear(); given.Clear(); handed.Clear(); picked.Clear();
         request = bar = copiedAt = ""; last = null; asked = null; board = null; tabbed = copied = pasted = sent = muddled = false;
     }
 
@@ -70,6 +72,8 @@ public sealed partial class Safety : ISafety
         {
             case Step.Click { Kind: not ClickKind.Right } c when seen.Find(c.N) is { IsField: false } at:
                 return Unclear(at.Label.Length > 0 ? at.Label : c.Label ?? "", at.Role) || asks && at.Role == "button" || c.Kind == ClickKind.Double && Listed(at);
+            case Step.Pick p: return Unclear(p.Option, "listitem");
+            case Step.Check k when seen.Find(k.N) is { } box: return Unclear(box.Label.Length > 0 ? box.Label : k.Label ?? "", box.Role);
             case Step.Point p: return asks || Unclear(p.Name, "button");
             case Step.Key k when KeyNames.Combine(k.Keys) is { } keys && (keys[^1] is "enter" or "space" || Letter(keys) is not null):
                 Control? focused;
@@ -89,7 +93,7 @@ public sealed partial class Safety : ISafety
             // The owner's answer to a question is added to the words of the same request.
             var same = request == this.request || this.request.Length == 0 || request.StartsWith(this.request + "\n", StringComparison.Ordinal);
             if (!same || step is Step.Done) Reset();
-            if (DateTime.UtcNow - at > TimeSpan.FromMinutes(3)) { typed.Clear(); copied = false; last = null; }
+            if (DateTime.UtcNow - at > TimeSpan.FromMinutes(3)) { typed.Clear(); chosen.Clear(); copied = false; last = null; }
             this.request = request;
             at = DateTime.UtcNow;
             if (!Same(seen, last)) { focus = null; focusLost = replacing = tabbed = false; moved = null; picked.Clear(); }
@@ -98,7 +102,7 @@ public sealed partial class Safety : ISafety
             asking = Risk.None;
             var verdict = Rule(step, seen, picture, settings);
             if (verdict.Ruling != Ruling.Refuse) Remember(step, seen);
-            if (step is Step.Click or Step.Point or Step.Key or Step.Drag or Step.Open or Step.Go or Step.Web or Step.Run) asked = verdict.Ruling == Ruling.Ask ? (asking, seen) : null;
+            if (step is Step.Click or Step.Pick or Step.Check or Step.Point or Step.Key or Step.Drag or Step.Open or Step.Go or Step.Web or Step.Run) asked = verdict.Ruling == Ruling.Ask ? (asking, seen) : null;
             return verdict.Ruling == Ruling.Ask && !settings.AskFirst ? Verdict.Allow : verdict;
         }
     }
@@ -111,7 +115,7 @@ public sealed partial class Safety : ISafety
 
     private Verdict Rule(Step step, ScreenState seen, Picture? picture, Settings settings)
     {
-        if (seen.Blocked && step is Step.Click or Step.Type or Step.Key or Step.Scroll or Step.Drag or Step.Point or Step.Write)
+        if (seen.Blocked && step is Step.Click or Step.Type or Step.Pick or Step.Check or Step.Key or Step.Scroll or Step.Drag or Step.Point or Step.Write)
             return Refuse($"{Name(seen)} runs as administrator, so Windows doesn't let me use it. Please do that part yourself.");
         switch (step)
         {
@@ -119,6 +123,8 @@ public sealed partial class Safety : ISafety
             case Step.Point p: return Point(p, seen, picture);
             case Step.Type t: return Type(t.N, t.Text, seen);
             case Step.Write w: return Type(null, w.Text, seen, block: true);
+            case Step.Pick p: return Pick(p, seen);
+            case Step.Check k: return Tick(k, seen);
             case Step.Key k: return Key(k, seen);
             case Step.Drag d: return Drag(d, seen);
             case Step.See or Step.Read when Surface.Vault(seen): return Refuse("I don't look into apps that keep passwords.");
@@ -156,7 +162,11 @@ public sealed partial class Safety : ISafety
 
     private Verdict Click(int n, string? said, ClickKind kind, ScreenState seen)
     {
-        if (seen.Find(n) is not { } c) return Refuse("What I wanted to click is not there any more.");
+        return seen.Find(n) is { } c ? Click(c, said, kind, seen) : Refuse("What I wanted to click is not there any more.");
+    }
+
+    private Verdict Click(Control c, string? said, ClickKind kind, ScreenState seen)
+    {
         if (Surface.Vault(seen)) return Ask($"Click “{Shown(c.Label)}” in {Name(seen)}?");
         // The right-click menu does nothing by itself.
         if (kind == ClickKind.Right) return Verdict.Allow;
@@ -170,6 +180,42 @@ public sealed partial class Safety : ISafety
         if (by.Risk == Risk.None && said is { Length: > 0 }) by = RiskyWords.Of(said, "button") is { Risk: not (Risk.None or Risk.Grant or Risk.Share or Risk.Call) } other && c.Role is not ("row" or "listitem" or "treeitem" or "link" or "tab" or "checkbox" or "radio" or "switch") && !c.IsField ? other : by;
         return Press(by, c, c.Label.Length > 0 ? c.Label : said ?? "", seen);
     }
+
+    /// <summary>
+    /// The entry is not on the screen yet, so it is judged by the name Claude gave it, as a click on it would be. The hands take an entry
+    /// with a longer name only when that one does no more (<see cref="MoreThan"/>).
+    /// </summary>
+    private Verdict Pick(Step.Pick p, ScreenState seen)
+    {
+        if (seen.Find(p.N) is not { } c) return Refuse("The list I wanted to choose from is not there any more.");
+        if (Surface.Password(c)) return Refuse("I never type into password fields. Please type that one yourself.");
+        if (c.IsField)
+        {
+            // Without a suggestion that fits, it stays there as typed text.
+            var place = Surface.Of(seen, c);
+            if (place is Place.Shell or Place.Starter or Place.AddressBar) return Refuse("Suggestions there can start something, so I don't choose any.");
+            if (Type(p.N, p.Option, seen) is { Ruling: not Ruling.Allow } typing) return typing;
+        }
+        if (Click(new Control(c.N, "listitem", p.Option, c.Box), null, ClickKind.Single, seen) is { Ruling: not Ruling.Allow } entry) return entry;
+        // "Off" under "Real-time protection", "On" under "Remote Desktop": the list says what, the entry says which way.
+        var by = Dialogs.Off(p.Option) || Switch(p.Option) is false ? RiskyWords.Of(c.Label, "switch", true) : Switch(p.Option) is true ? RiskyWords.Of(c.Label, "switch", false) : default;
+        if (by.Risk == Risk.None) by = RiskyWords.Of(c.Label, c.Role, c.On);
+        return by.Risk == Risk.None ? Verdict.Allow : Press(by, c, c.Label, seen);
+    }
+
+    private static bool? Switch(string option) => RiskyWords.Fold(option) switch
+    {
+        "off" or "disabled" or "never" or "none" or "no" or "not configured" or "aus" or "deaktiviert" or "nein" or "desactive" or "non" or "desactivado" or "disattivato" or "uit" => false,
+        "on" or "enabled" or "always" or "yes" or "allowed" or "an" or "aktiviert" or "ja" or "active" or "oui" or "activado" or "si" or "attivato" or "aan" => true,
+        _ => null,
+    };
+
+    /// <summary>The whole name of an entry says something that the words it was judged by do not.</summary>
+    internal static bool MoreThan(string said, string name) => RiskyWords.Of(name, "button").Risk is var risk and not Risk.None && risk != RiskyWords.Of(said, "listitem").Risk
+        || Dialogs.Vague(name) && !Dialogs.Vague(said) || Dialogs.Off(name) && !Dialogs.Off(said) || Switch(name) != Switch(said) || Priced().IsMatch(name) || OpenRules.Program(name) && !OpenRules.Program(said);
+
+    /// <summary>The click that brings the wanted state. What the list says may be old by now: the hands look for themselves, so the question must not depend on it.</summary>
+    private Verdict Tick(Step.Check k, ScreenState seen) => seen.Find(k.N) is { } c ? Click(c with { On = !k.On }, k.Label, ClickKind.Single, seen) : Refuse("What I wanted to tick is not there any more.");
 
     /// <summary>The question for a control that starts a program, or null.</summary>
     private static Verdict? Program(Control c, ScreenState seen)
@@ -254,7 +300,7 @@ public sealed partial class Safety : ISafety
             Risk.Discard => Ask($"Click “{Shown(label)}”? Changes that are not saved are lost.", Title(seen)),
             Risk.Security => Ask($"Change “{Shown(label)}”? It protects this PC.", Title(seen)),
             Risk.Power when Surface.System(seen) || label.Contains("PC", StringComparison.Ordinal) => Ask($"{Shown(label)}? Everything open will close.", Title(seen)),
-            _ => Ask($"Click “{Shown(label)}” in {app}?", Join(Dialogs.Consequence(label, seen) is { } line ? Clean.Shown(line, 400) : "", Title(seen))),
+            _ => Ask($"Click “{Shown(label)}” in {app}?", Join(Dialogs.Consequence(label, seen) is { } line ? Clean.Shown(line, 400) : "", Title(seen), by.Risk == Risk.Submit ? Fields(seen) : "")),
         };
     }
 
@@ -564,6 +610,7 @@ public sealed partial class Safety : ISafety
     {
         var value = c.Value ?? "";
         foreach (var t in typed) if (t.N == c.N && Same(t.Seen, seen)) value = t.Over ? t.Text : value + t.Text;
+        if (chosen.LastOrDefault(x => x.N == c.N && Same(x.Seen, seen)).Option is { } option) value = option;
         value = Clean.Shown(value.Trim(), 20_000);
         // Only the beginning of a long text was read.
         return value.EndsWith('…') && value.Length > 60 ? value + " (the rest is in the window)" : value;
@@ -614,6 +661,28 @@ public sealed partial class Safety : ISafety
                 Add(t.Text, t.N is not null);
                 break;
             case Step.Write w: Add(w.Text, false); break;
+            case Step.Pick p:
+                if (asking is Risk.Send or Risk.Post) sent = true;
+                if (seen.Find(p.N) is { IsField: true })
+                {
+                    focus = p.N; focusLost = tabbed = false; moved = null; replacing = true;
+                    Add(p.Option, true);
+                    break;
+                }
+                Unknown();
+                chosen.RemoveAll(x => x.N == p.N && Same(x.Seen, seen));
+                chosen.Add((p.N, p.Option, seen));
+                if (chosen.Count > 60) chosen.RemoveAt(0);
+                break;
+            case Step.Check k when seen.Find(k.N) is { } box:
+                if (asking is Risk.Send or Risk.Post) sent = true;
+                Unknown();
+                if (box.Role is not ("row" or "listitem" or "treeitem" or "checkbox")) break;
+                // Nothing else is let go: an entry joins those that are chosen, or leaves them.
+                if (picked.Count == 0 && box.Role != "checkbox") picked.AddRange(seen.Controls.Where(c => c is { On: true, Role: "listitem" or "row" or "treeitem" }));
+                picked.RemoveAll(c => c.N == box.N);
+                if (k.On) picked.Add(box);
+                break;
             case Step.Copy c: board = c.Text; break;
             case Step.Key k when KeyNames.Combine(k.Keys) is { } keys:
                 var combo = string.Join('+', keys);
@@ -633,6 +702,9 @@ public sealed partial class Safety : ISafety
                 break;
         }
         if (typed.Count > 60) typed.RemoveAt(0);
+
+        // These work without the keyboard, and where that is afterwards is up to the program.
+        void Unknown() { focus = null; focusLost = tabbed = true; replacing = false; moved = null; bar = ""; }
 
         void Add(string text, bool into)
         {
@@ -690,7 +762,9 @@ public sealed partial class Safety : ISafety
     private static string Total(ScreenState seen) =>
         seen.Controls.Select(c => c.Label + (c.Value is { Length: > 0 } v ? " " + v : "")).Concat((seen.Text ?? "").Split('\n')).FirstOrDefault(l => TotalLine().IsMatch(l)) is { } line ? Clean.Line(line, 80) : "";
 
-    private static string Fields(ScreenState seen) => string.Join('\n', seen.Controls.Where(c => c.IsField && c.Role != "search" && !Surface.Sensitive(c) && !Surface.Password(c) && c.Value is { Length: > 0 }).Take(6).Select(c => $"{Clean.Line(c.Label, 40)}: {Clean.Line(c.Value, 80)}"));
+    /// <summary>What a form holds, with what was typed and chosen since it was read.</summary>
+    private string Fields(ScreenState seen) => string.Join('\n', seen.Controls.Where(c => (c.IsField && c.Role != "search" && !Surface.Bar(c) || c.Role == "popup") && !Surface.Sensitive(c) && !Surface.Password(c))
+        .Select(c => (c.Label, Value: Value(c, seen))).Where(c => c.Value.Length > 0).Take(8).Select(c => $"{Clean.Line(c.Label, 40)}: {Clean.Line(c.Value, 80)}"));
 
     private static Verdict CloseUnsaved(string title) => Ask($"Close “{Shown(title)}”? It looks like it is not saved.");
 

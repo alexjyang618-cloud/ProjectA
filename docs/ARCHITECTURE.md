@@ -31,7 +31,7 @@ Lines from Claude run while Claude is still writing. A turn that ends with a ste
 It answers in half a second because it hardly thinks, so now and then it stops halfway or writes something that is almost a step. `Runner` catches what it can in code, because that is free, and asks once more where it cannot:
 
 - No `done` after something was clicked, typed or opened: one more turn. The same for `done` after a click that only selected a row, after a search when something should play, and when a message is typed but still stands beside its Send button.
-- A step with one possible meaning is carried out as meant: a tab "closed" by its number, `place` for a window that is open, the whole text of a field written again.
+- A step with one possible meaning is carried out as meant: a tab "closed" by its number, `place` for a window that is open, a text typed into a drop-down, the whole text of a field written again.
 - A text never goes into another person's chat, and a long text is read in full before it is replaced.
 - A click whose words are the beginning of the numbered control and all of another one's name clicks neither. The miss names both.
 - What it says about its plans is not read to the owner; an answer that sends them to the page to look for themselves is not either.
@@ -43,6 +43,13 @@ A list that goes on below the window looks complete, and then half of a job is r
 the main part of the window goes on (`Extent`: a few questions beside the read, given up after 40 ms), and the screen text says so in
 one line. In a sheet the last rows decide, because a sheet can always be scrolled further. No line when nothing is known, and none when
 the text that was read holds the rest anyway.
+
+## Forms
+
+- `pick` and `check` say which state is wanted, not where to click, so all fields of a form fit in one answer: nothing opens that Claude would have to see first, and a box that is right already stays right.
+- The entries of a drop-down do not exist until it is open, so the list of controls never holds them. A `pick` that finds no such name brings the names that are there, as untrusted data; that is news and no miss.
+- An entry is judged by the name Claude gave it, before the list is open. So the hands take an entry with a longer name only when it is the only one that fits and does no more than that (`OptionNames`, `Safety.MoreThan`).
+- Measured in Chromium: a value set on a `<select>` or on a date field is ignored without an error, and the value of a date field can be an old one. Its parts take digits and tell the truth.
 
 ## When several things happen at once
 

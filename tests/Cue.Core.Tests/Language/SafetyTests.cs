@@ -471,4 +471,49 @@ public class SafetyTests
                 foreach (var s in new[] { Page(C(1, "button", t, t, true)), On(t, t, t, C(1, "field", t, t)), Terminal, ScreenState.None })
                     Check(step, s, texts[random.Next(texts.Length)], picture: new([], 10, 10, new(0, 0, 10, 10), true));
     }
+
+    // ---- choosing and ticking ----
+
+    [Fact]
+    public void TheQuestionBeforeSubmitShowsWhatWasTypedAndChosen()
+    {
+        var form = Page(C(1, "field", "Full name", ""), C(2, "popup", "Country", "Choose..."), C(3, "popup", "Size", "M"), C(4, "field", "City", ""), C(5, "field", "Card number", "4111"), C(6, "button", "Submit"));
+        var safety = new Safety();
+        foreach (var step in (Step[])[new Step.Type(1, "Ann Lee"), new Step.Pick(2, "Chile"), new Step.Pick(2, "Canada"), new Step.Pick(4, "Boston")]) Assert.Equal(Ruling.Allow, safety.Check(step, form, null, "sign up ann from boston", Default).Ruling);
+        var v = safety.Check(new Step.Click(6, "Submit"), form, null, "sign up ann from boston", Default);
+        Assert.Equal(Ruling.Ask, v.Ruling);
+        Assert.Contains("Full name: Ann Lee\nCountry: Canada\nSize: M\nCity: Boston", v.Detail);
+        Assert.DoesNotContain("4111", v.Detail);
+    }
+
+    [Fact]
+    public void WhatWasChosenIsNoPartOfAMessage()
+    {
+        var chat = On("slack.exe", "Leo", null, C(1, "textarea", "Message Leo Park", "", true), C(2, "popup", "Priority", "Low"), C(3, "button", "Send now"));
+        var safety = new Safety();
+        safety.Check(new Step.Type(1, "On my way"), chat, null, "tell leo", Default);
+        safety.Check(new Step.Pick(2, "High"), chat, null, "tell leo", Default);
+        Assert.Equal("On my way", safety.Check(new Step.Click(3, "Send now"), chat, null, "tell leo", Default).Detail);
+    }
+
+    [Fact]
+    public void AFieldWithSuggestionsIsATextFieldToo()
+    {
+        Assert.Equal(Ruling.Refuse, Check(new Step.Pick(1, "swordfish"), Page(C(1, "password", "Password"))).Ruling);
+        Assert.Equal(Ruling.Refuse, Check(new Step.Pick(1, "Canada"), Page(C(1, "field", "Password"))).Ruling);
+        Assert.Equal(Ruling.Ask, Check(new Step.Pick(1, "4111 1111 1111 1111"), Page(C(1, "field", "Card number"))).Ruling);
+        Assert.Equal(Ruling.Refuse, Check(new Step.Pick(9, "Canada"), Page(C(1, "popup", "Country"))).Ruling);
+        Assert.Equal(Ruling.Refuse, Check(new Step.Pick(1, "Canada"), Page(C(1, "popup", "Country")) with { Blocked = true }).Ruling);
+        Assert.Equal(Ruling.Refuse, Check(new Step.Check(1), Page(C(1, "checkbox", "Events", on: false)) with { Blocked = true }).Ruling);
+    }
+
+    [Fact]
+    public void EntriesTickedOneByOneAreWhatDeleteMeans()
+    {
+        var list = On("explorer.exe", "Photos", null, C(1, "listitem", "a.jpg", on: true), C(2, "listitem", "b.jpg"), C(3, "listitem", "c.jpg", on: true), C(4, "listitem", "d.jpg"));
+        var safety = new Safety();
+        safety.Check(new Step.Check(2, "b.jpg"), list, null, "delete these", Default);
+        safety.Check(new Step.Check(3, "c.jpg", false), list, null, "delete these", Default);
+        Assert.Equal("a.jpg\nb.jpg", safety.Check(Key("delete"), list, null, "delete these", Default).Detail);
+    }
 }
