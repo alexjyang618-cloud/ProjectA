@@ -87,6 +87,8 @@ public sealed record TurnInput
     public bool SameScreen { get; init; }
     /// <summary>Steps already done for this request, in plain words, with notes.</summary>
     public IReadOnlyList<string> Done { get; init; } = [];
+    /// <summary>Pages that were read earlier in a long job, most often the list it copies: only for a conversation that starts in the middle. Untrusted.</summary>
+    public IReadOnlyList<(string What, string Data)> Pages { get; init; } = [];
     /// <summary>What was entered so far, one line for each item: only for a conversation that starts in the middle of a job. Untrusted.</summary>
     public IReadOnlyList<string> Entered { get; init; } = [];
     /// <summary>Results the last steps asked for: files found, command output, clipboard, forecast, the owner's answer. Untrusted except the owner's answer.</summary>

@@ -94,6 +94,6 @@ internal sealed partial class Runner
         }
 
         /// <summary>What the ledger adds to the words that were entered.</summary>
-        [GeneratedRegex(@"^\d+\. | -> [^>]*$|^begun, not saved yet: ")] private static partial Regex Frame();
+        [GeneratedRegex(@"^(?:\d+\. )?(?:same as before: )?| -> [^>]*$| \(not saved yet\)$|^begun, not saved yet: ")] private static partial Regex Frame();
     }
 }
