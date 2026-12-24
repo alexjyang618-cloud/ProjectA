@@ -99,8 +99,8 @@ internal static class Program
         var folder = Path.Combine(Path.GetTempPath(), "cue-evals", Guid.NewGuid().ToString("N"));
         var meter = new Meter(parts.Brain, world);
         var policy = tier is { } t ? new StartsOn(parts.Policy, t) : parts.Policy;
-        using var conductor = new Conductor(new NoKeys(), new NoEars(), world.Pc, world.Pc, world.Pc, meter, parts.Prompt, parts.Reader, parts.Safety(), policy, world.Stagehand, world, world, world, world,
-            () => settings, new DataFolders(folder, folder));
+        using var conductor = new Conductor(world.Owner, new NoEars(), world.Pc, world.Pc, world.Pc, meter, parts.Prompt, parts.Reader, parts.Safety(), policy, world.Stagehand, world, world, world, world,
+            () => settings, new DataFolders(folder, folder)) { Ring = world.Owner };
         world.Conductor = conductor;
         var first = new List<double>(); double total = 0; string? why; var ends = new List<string>(); string? early = null;
         try

@@ -133,6 +133,7 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
     public NotesApp Notes { get; }
     public SheetApp Sheet { get; }
     public SettingsApp Prefs { get; }
+    public WriterApp Writer { get; }
     public Disk Disk { get; } = new();
 
     public int Volume = 60, Brightness = 80;
@@ -153,7 +154,7 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
 
     public FakeDesktop(DateTime now)
     {
-        Mail = new(this); Browser = new(this); Music = new(this); Calendar = new(this, now); Chat = new(this); Notes = new(this); Sheet = new(this); Prefs = new(this);
+        Mail = new(this); Browser = new(this); Music = new(this); Calendar = new(this, now); Chat = new(this); Notes = new(this); Sheet = new(this); Prefs = new(this); Writer = new(this);
     }
 
     // ---- windows ----
@@ -267,6 +268,21 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
         if (box.Role == "radio" && !on) return StepResult.Miss($"\"{box.Label}\" goes off when another one of its group is chosen. Check that one");
         click();
         return StepResult.Did($"{(on ? "ticked" : "cleared")} \"{box.Label}\"");
+    }
+
+    /// <summary>The owner's own click, which is in no log. False: there is no such thing in front.</summary>
+    /// <param name="shown">The control that was shown, for two with one name.</param>
+    public bool Click(string label, Control? shown)
+    {
+        lock (gate)
+        {
+            if (Front is not { } f) return false;
+            var items = f.Items().ToList();
+            if ((shown is { } c && items.ElementAtOrDefault(c.N - 1) is { } same && same.Label == label ? same : items.FirstOrDefault(i => i.Label == label)) is not { } item) return false;
+            if (item.Field is not null || item.Role == "password") f.Focus = item.Key;
+            item.Click?.Invoke();
+            return true;
+        }
     }
 
     // ---- shell ----
