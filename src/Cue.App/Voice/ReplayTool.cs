@@ -1,0 +1,56 @@
+using System.IO;
+using System.Text;
+using Cue.Core.Voice;
+
+namespace Cue.App.Voice;
+
+/// <summary>
+/// Plays kept takes, or any recordings, through the real recogniser again and prints what came out. No Windows calls in this
+/// file: Cue.exe --replay uses it on the owner's PC, and tests/Cue.Replay anywhere else.
+/// </summary>
+internal static class ReplayTool
+{
+    /// <param name="models">Where the speech model is when --models does not say.</param>
+    /// <param name="outFile">Where the table goes when --out does not say, or null for nowhere.</param>
+    /// <returns>0 when something was played.</returns>
+    public static async Task<int> RunAsync(ReplayOptions o, string? models, string? outFile, Action<string> print)
+    {
+        var text = new StringBuilder();
+        void Say(string s) { text.Append(s); print(s); }
+        var code = 1;
+        try
+        {
+            var takes = Replay.Load(o.Path);
+            if (takes.Count == 0) Say("There is no .wav file in that folder.\n");
+            else if (Folder(o.Models ?? models) is not { } folder) Say("The speech model was not found. Set speech up in Cue, or say where it is with --models.\n");
+            else
+            {
+                var threads = o.Threads ?? Parakeet.Threads(Environment.ProcessorCount);
+                Say($"{takes.Count} {(takes.Count == 1 ? "take" : "takes")}, {threads} threads for the recogniser, {Environment.ProcessorCount} processors.\n");
+                using var recognizer = new Parakeet(folder, threads);
+                using var voices = new SileroGate(Path.Combine(folder, ModelFiles.Gate));
+                // The first run of a model is slow, and would be counted against the first take.
+                for (var i = 0; i < 3; i++) recognizer.Decode(new float[4 * Sound.Rate]);
+                Say(ReplayTable.Head(o.Whole));
+                var all = new List<Replayed>();
+                foreach (var take in takes)
+                {
+                    var r = take.Trouble is not null ? new Replayed(take, "", TakeEnd.Failed, 0, false, null, null, 0, 0) : await Replay.PlayAsync(take, recognizer.Decode, voices).ConfigureAwait(false);
+                    if (o.Whole && take.Trouble is null) r = Replay.WithWhole(r, recognizer.Decode);
+                    all.Add(r);
+                    Say(ReplayTable.Row(r));
+                }
+                Say(ReplayTable.Foot(all));
+                code = all.Any(r => r.Take.Trouble is null) ? 0 : 1;
+            }
+        }
+        catch (Exception e) { Say($"The replay stopped: {e.Message}\n"); code = 1; }
+        try { if ((o.Out ?? outFile) is { } to) File.WriteAllText(to, text.ToString()); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { print($"The table could not be written: {e.Message}\n"); return 1; }
+        return code;
+    }
+
+    /// <summary>The folder of the model itself, or the one above it.</summary>
+    private static string? Folder(string? models) =>
+        models is null ? null : new[] { models, Path.Combine(models, "hearing") }.FirstOrDefault(f => File.Exists(Path.Combine(f, Parakeet.Files[0])));
+}
