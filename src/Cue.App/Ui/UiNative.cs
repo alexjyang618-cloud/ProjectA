@@ -110,6 +110,12 @@ internal static class UiNative
         SetWindowDisplayAffinity(hwnd, hide ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE) && hide && GetWindowDisplayAffinity(hwnd, out var now) && now == WDA_EXCLUDEFROMCAPTURE;
 
     public static bool Down(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
+    /// <summary>Whether a key is down, and whether it went down since the last time somebody asked: it may be up again by now.</summary>
+    public static (bool Down, bool Since) Tapped(int vk)
+    {
+        var state = GetAsyncKeyState(vk);
+        return ((state & 0x8000) != 0, (state & 1) != 0);
+    }
 
     public static string ClassName(nint hwnd)
     {

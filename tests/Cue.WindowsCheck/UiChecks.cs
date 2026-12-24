@@ -308,6 +308,14 @@ public static class UiChecks
                 Esc(2);
                 await Task.Delay(450);
                 Gone("after Esc");
+                // Shorter than a frame: opening a scene's windows can hold one up for longer than a tap takes.
+                Open("Thesis", "", calm);
+                await Task.Delay(300);
+                Esc(0);
+                Thread.Sleep(20);
+                Esc(2);
+                await Task.Delay(450);
+                Gone("after a tap of Esc between two frames");
             }
         }
         finally { CompositionTarget.Rendering -= Frame; other.Close(); }

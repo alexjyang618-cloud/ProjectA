@@ -126,7 +126,7 @@ internal sealed class TitleShow : IDisposable
     public void Open(TitleCard card, Area where, bool still)
     {
         from = Playing ? shown : 0;             // one card after another: the veil stays, only the words change
-        (calm, time, wasDown) = (still, 0, Pressed());
+        (calm, time, wasDown) = (still, 0, Pressed().Down);
         var words = card.LeftOff.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
         hold = 1.1 + Math.Clamp((words - 4) * 0.07, 0, 0.9);      // a longer reminder gets a moment more to be read
         var (colour, share) = VeilOf(Theme.Now);
@@ -156,16 +156,21 @@ internal sealed class TitleShow : IDisposable
     {
         if (time < 0) return false;
         time += dt;
-        // A click or Esc means: enough, let me at it.
-        var down = Pressed();
-        if (down && !wasDown) hold = Math.Min(hold, time);
+        // A click or Esc means: enough, let me at it. While windows open a frame can take longer than a tap, so one between two looks counts too.
+        var (down, since) = Pressed();
+        if ((down || since) && !wasDown) hold = Math.Min(hold, time);
         wasDown = down;
         if (time >= hold + (calm ? 0 : Out)) { Close(); return false; }
         Draw();
         return true;
     }
 
-    private static bool Pressed() => Down(0x01) || Down(0x02) || Down(0x1B);
+    private static (bool Down, bool Since) Pressed()
+    {
+        // All three every time: asking is also what makes Windows forget the taps before.
+        var (left, right, esc) = (Tapped(0x01), Tapped(0x02), Tapped(0x1B));
+        return (left.Down || right.Down || esc.Down, left.Since || right.Since || esc.Since);
+    }
 
     private void Draw()
     {
