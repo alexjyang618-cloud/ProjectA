@@ -40,7 +40,7 @@ internal static class Program
             ? new DataFolders(Path.Combine(Path.GetFullPath(args[i + 1]), "roaming"), Path.Combine(Path.GetFullPath(args[i + 1]), "local")) : DataFolders.Default;
         using var log = new LogFile(folders.Logs);
         // up: the app loop was reached, so a failure from here on is no failed start. leaving: Cue was asked to go.
-        bool up = false, leaving = false;
+        bool up = false, leaving = false, held = true;
         AppDomain.CurrentDomain.UnhandledException += (_, e) => { if (e.ExceptionObject is Exception x) Log.Error("crash", x); log.Dispose(); };
         TaskScheduler.UnobservedTaskException += (_, e) => { Log.Error("task", e.Exception.InnerException ?? e.Exception); e.SetObserved(); };
         try
@@ -60,7 +60,8 @@ internal static class Program
                 ThreadPool.RegisterWaitForSingleObject(knock, (_, _) => app.Dispatcher.BeginInvoke(cue.Knocked), null, -1, false),
                 ThreadPool.RegisterWaitForSingleObject(leave, (_, _) => app.Dispatcher.BeginInvoke(Go), null, -1, false),
             };
-            app.SessionEnding += (_, _) => { Volatile.Write(ref leaving, true); cue.Flush(); };
+            // Not "leaving": the owner can still call a shutdown of Windows off, and Cue then goes on as before.
+            app.SessionEnding += (_, _) => cue.Flush();
             up = true;
             app.Run();
             Volatile.Write(ref leaving, true);
@@ -78,6 +79,9 @@ internal static class Program
         catch (Exception e) when (up)
         {
             Log.Error("crash", e);
+            // Before the message, which waits for a click: "start it again" would otherwise only knock at this Cue, which no longer
+            // answers, and an update would find a Cue that seems to run. Let go of the name, not only of the turn.
+            one.ReleaseMutex(); one.Dispose(); held = false;
             MessageBox.Show($"Cue stopped because something went wrong: {e.Message}\n\nStart it again from the Start menu. The log is in {log.Folder}.", "Cue", MessageBoxButton.OK, MessageBoxImage.Error);
             return 1;
         }
@@ -87,7 +91,7 @@ internal static class Program
             MessageBox.Show($"Cue could not start: {e.Message}\n\nThe log is in {log.Folder}.", "Cue", MessageBoxButton.OK, MessageBoxImage.Error);
             return 1;
         }
-        finally { one.ReleaseMutex(); }
+        finally { if (held) one.ReleaseMutex(); }
         return 0;
     }
 
