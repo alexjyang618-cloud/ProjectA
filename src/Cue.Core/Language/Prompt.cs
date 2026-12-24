@@ -162,7 +162,7 @@ public sealed class Prompt : IPrompt
         foreach (var (into, values, count) in w.Put.Take(12))
         {
             var few = values.Count > first + last || count > values.Count ? [.. values.Take(first), "...", .. values.Skip(Math.Max(first, values.Count - last))] : values;
-            Line("typed into " + Times(Clean.Line(into, 40), count) + ": ", string.Join(" | ", few.Select(v => Clean.Line(v, count == 1 ? 600 : 40))));
+            Line("typed " + Times(into.Length > 0 ? "into " + Clean.Line(into, 40) : "at the cursor", count) + ": ", string.Join(" | ", few.Select(v => Clean.Line(v, count == 1 ? 600 : 40))));
         }
         Line("clicked: ", string.Join(", ", w.Clicked.OrderByDescending(c => c.Count).Take(12).Select(c => Times(Clean.Line(c.What, 40), c.Count))));
         Line("also: ", string.Join("; ", w.Other.TakeLast(6).Select(o => Clean.Line(o, 100))));

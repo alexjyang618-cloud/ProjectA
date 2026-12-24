@@ -51,7 +51,7 @@ public sealed record Work(int Id, DateTime At, string Request, Ending Ending = E
     public IReadOnlyList<(string Question, string Answer)> Answers { get; init; } = [];
     /// <summary>The windows it worked in. The last one is the newest.</summary>
     public IReadOnlyList<(string App, string Title, string Url, long Handle)> Places { get; init; } = [];
-    /// <summary>What was typed, by field. A long list keeps its beginning and its end, so Count can be more than there are values.</summary>
+    /// <summary>What was typed, by field. A long list keeps its beginning and its end, so Count can be more than there are values. No name: at the cursor.</summary>
     public IReadOnlyList<(string Into, IReadOnlyList<string> Values, int Count)> Put { get; init; } = [];
     public IReadOnlyList<(string What, int Count)> Clicked { get; init; } = [];
     /// <summary>Whatever else was done: opened, found, run.</summary>

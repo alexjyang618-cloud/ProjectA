@@ -626,7 +626,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             // One yes, one time.
             approved = null;
             run.Know(result.Fact.Length > 0 ? result.Fact : Words.Did(aimed, on));
-            run.Also(aimed, run.Facts[^1]);
+            run.Worked(aimed, target, on, run.Facts[^1]);
             // "Opened the scene "Thesis", but Notion is not installed": the owner must hear the second half too.
             var but = aimed is Step.Scene or Step.Curtain ? result.Fact.IndexOf(", but ", StringComparison.Ordinal) : -1;
             if (aimed is Step.Timer or Step.Remind or Step.Cancel or Step.Remember or Step.Forget or Step.Scene { Act: SceneAct.Save or SceneAct.Wrap } || but > 0) run.Did(Spoken.Upper(result.Fact));

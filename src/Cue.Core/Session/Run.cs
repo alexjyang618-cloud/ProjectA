@@ -21,6 +21,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     private volatile IReadOnlyList<(string What, string Text)> results = [];
     private volatile string line = "", card = "", said = "", under = "";
     private volatile ScreenState screen = ScreenState.None;
+    private volatile Tally tally = new();
     private int recorded;
 
     public int Id { get; } = id;
@@ -84,9 +85,10 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         places = [.. places.Where(p => p.Handle != here.Handle || p.Url != here.Url).TakeLast(5), here];
     }
 
-    /// <summary>A step worked. What was typed and clicked is counted elsewhere; this is the rest: opened, found, run.</summary>
-    public void Also(Step step, string fact)
+    /// <summary>A step worked. The fact counts for what is neither typed nor clicked: opened, found, run.</summary>
+    public void Worked(Step step, Control? target, ScreenState on, string fact)
     {
+        tally = tally.With(step, target, on);
         if (step is not (Step.Type or Step.Write or Step.Click or Step.Point or Step.Drag or Step.Key or Step.Scroll or Step.Focus)) other = [.. other.TakeLast(5), Words.Cut(fact, 100)];
     }
 
@@ -99,7 +101,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         bool Note(string f) => f.StartsWith("note: ", StringComparison.Ordinal);
         return new(id, at, Words.Cut(Request, 4_000), ending, Words.Cut(why, 300))
         {
-            Answers = [.. answers.TakeLast(6).Select(a => (Words.Cut(a.Question, 300), Words.Cut(a.Answer, 300)))], Places = places, Other = other,
+            Answers = [.. answers.TakeLast(6).Select(a => (Words.Cut(a.Question, 300), Words.Cut(a.Answer, 300)))], Places = places, Other = other, Put = tally.Put, Clicked = tally.Clicked,
             Missed = [.. real.Where(f => Trouble.Any(t => f.StartsWith(t, StringComparison.Ordinal))).TakeLast(5).Select(f => Words.Cut(f, 120))], Notes = [.. real.Where(Note).TakeLast(8).Select(f => Words.Cut(f, 300))],
             Said = Words.Cut(Card.Length > 0 ? Card : Said, 2_000), Data = results is [.., var last] && !Language.AddressRules.SecretLike(last.Text) ? (last.What, Words.Cut(last.Text, 2_000)) : null,
             // All notes, because the first may be the list that is worked through.
@@ -107,8 +109,6 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         };
     }
 
-    /// <summary>Stands for a card number, a code or a key that was typed: those are never kept.</summary>
-    public const string Masked = "(filled in)";
     private static readonly string[] Trouble = ["did not work", "not allowed", "the owner said no", "stopped in the middle"];
     private static string Halfway(string step) => $"stopped in the middle of: {step}, so that may be half done";
 
@@ -124,7 +124,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         screen = before.screen;
         // Chosen by its first words. "And open my calendar" on top of them is no follow-up to an older job.
         Works = before.Works;
-        (other, places, results, Claude, From) = (before.other, before.places, before.results, before.Claude, before.From);
+        (tally, other, places, results, Claude, From) = (before.tally, before.other, before.places, before.results, before.Claude, before.From);
         if (before.under is { Length: > 0 } cut) Know(Halfway(cut));
     }
 
@@ -134,6 +134,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         From = before;
         Works = [before];
         (facts, answers, places, other) = (before.Facts, before.Answers, before.Places, before.Other);
+        tally = new() { Put = before.Put, Clicked = before.Clicked };
         if (before.Data is { } data) results = [data];
         Hint($"this job had stopped ({Words.Cut(before.Why, 160)}) and the owner says: keep going. What is done is listed above. See where it stands, then do only what is left");
     }

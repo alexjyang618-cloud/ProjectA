@@ -31,6 +31,82 @@ public class MemoryTests
         Assert.Equal("C:\\vendors.txt", work.Data?.Text);
     }
 
+    private static string[] Put(Work w) => [.. w.Put.Select(p => $"{p.Into} x{p.Count}: {string.Join(" | ", p.Values)}")];
+
+    [Fact]
+    public async Task What_was_typed_is_kept_by_field_and_clicks_are_counted()
+    {
+        using var rig = new Rig();
+        rig.Pc.OnStep = (s, _) => s is Step.Type { Text: "Nope" } ? StepResult.Miss("that field is gone") : StepResult.Did("ok");
+        rig.Brain.Then(new Step.Type(2, "Acme"), new Step.Type(4, "Texas\n"), new Step.Click(2, "Name"), new Step.Click(1, "Save"), new Step.Look())
+            .Then(new Step.Type(2, "Borealis"), new Step.Type(4, "Ohio"), new Step.Click(1, "Save"), new Step.Type(null, "and a line"), new Step.Click(3, "Cancel"), new Step.Type(2, "Nope")).Then(new Step.Done());
+        await rig.Ask(Long);
+        // What did not work was not entered, and a click into a field is no button.
+        Assert.Equal(["Name x2: Acme | Borealis", "Search x2: Texas | Ohio", " x1: and a line"], Put(Last(rig)));
+        Assert.Equal([("Save", 2), ("Cancel", 1)], Last(rig).Clicked);
+        Assert.True(Last(rig).Big);
+    }
+
+    [Fact]
+    public async Task Card_numbers_and_keys_that_were_typed_are_not_kept()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = Screens.Of("Shop", "shop.exe", 5, "Pay", ("field", "Card number"), ("field", "Name"), ("textarea", "Comment"));
+        rig.Brain.Then(new Step.Type(1, "12 34"), new Step.Type(2, "Alex Kim"), new Step.Type(3, "4111 1111 1111 1111"), new Step.Done());
+        await rig.Ask(Long);
+        Assert.Equal(["Card number x1: (filled in)", "Name x1: Alex Kim", "Comment x1: (filled in)"], Put(Last(rig)));
+    }
+
+    [Fact]
+    public void A_long_list_keeps_its_beginning_and_its_end()
+    {
+        var on = Screens.Editor();
+        var tally = new Tally();
+        for (var i = 1; i <= 85; i++) tally = tally.With(new Step.Type(2, $"v{i} " + new string('x', 700)), on.Find(2), on).With(new Step.Click(1), on.Find(1), on).With(new Step.Click(1), new Control(9, "row", "Row " + i, default), on);
+        var (_, values, count) = Assert.Single(tally.Put);
+        Assert.Equal((85, 30), (count, values.Count));
+        Assert.Equal(["v1", "v5", "v61", "v85"], new[] { 0, 4, 5, 29 }.Select(i => values[i].Split(' ')[0]));
+        Assert.All(values, v => Assert.InRange(v.Length, 1, 60));
+        // The rows are different ones each time. The button is still there.
+        Assert.Contains(("Save", 85), tally.Clicked);
+        Assert.Equal(20, tally.Clicked.Count);
+        // One letter in one field is kept nearly whole.
+        Assert.Equal(600, new Tally().With(new Step.Type(2, new string('x', 700)), on.Find(2), on).Put[0].Values[0].Length);
+    }
+
+    [Fact]
+    public void Cells_are_told_by_column_and_a_choice_belongs_to_its_list()
+    {
+        var sheet = Screens.Of("Excel", "excel.exe", 5, "a.xlsx", ("field", "A6"), ("field", "B6"), ("field", "A7"), ("popup", "Office"), ("listitem", "Boston"));
+        var tally = new Tally();
+        foreach (var (n, text) in new[] { (1, "Taxi"), (2, "120"), (3, "Bus") }) tally = tally.With(new Step.Type(n, text), sheet.Find(n), sheet);
+        foreach (var n in new[] { 4, 5, 5 }) tally = tally.With(new Step.Click(n), sheet.Find(n), sheet);
+        Assert.Equal(["column A: A6: Taxi | A7: Bus", "column B: B6: 120", "Office: Boston"], tally.Put.Select(p => $"{p.Into}: {string.Join(" | ", p.Values)}"));
+        // Without an open list it is a row that was clicked.
+        Assert.Equal([("Office", 1), ("Boston", 1)], tally.Clicked);
+    }
+
+    /// <summary>"Keep going" and "and also ..." both take over what was entered, so the record is that of the whole job.</summary>
+    [Theory]
+    [InlineData("keep going")]
+    [InlineData("and also Cedar from Utah")]
+    public async Task A_job_in_two_halves_is_kept_whole(string more)
+    {
+        using var rig = new Rig();
+        rig.Brain.Then(new Step.Type(2, "Acme"), new Step.Click(1, "Save"), new TaskCompletionSource().Task);
+        rig.Speak(Long);
+        await rig.Until(() => rig.Pc.Did.Count == 2);
+        if (more == "keep going") { rig.Keys.Esc(); await rig.Until(() => !rig.Conductor.Busy); }
+        rig.Brain.Then(new Step.Type(2, "Borealis"), new Step.Click(1, "Save"), new Step.Done());
+        rig.Speak(more);
+        await rig.Until(() => rig.Pc.Did.Count == 4 && !rig.Conductor.Busy);
+        Assert.Equal(["Name x2: Acme | Borealis"], Put(Last(rig)));
+        Assert.Equal([("Save", 2)], Last(rig).Clicked);
+        Assert.Equal(Ending.Done, Last(rig).Ending);
+        Assert.Single(rig.Conductor.Recent.For("and again", ScreenState.None));
+        Assert.Null(rig.Conductor.Recent.Unfinished());
+    }
+
     [Fact]
     public async Task Only_what_claude_worked_on_is_a_job()
     {

@@ -39,7 +39,7 @@ internal sealed partial class Runner
         private void Carry(Work w)
         {
             var own = AddressRules.Words(string.Join('\n', [w.Request, .. w.Answers.Select(a => a.Answer)]));
-            var typed = w.Put.SelectMany(p => p.Values).Where(v => v != Run.Masked).ToLookup(v => AddressRules.Own(v, own));
+            var typed = w.Put.SelectMany(p => p.Values).Where(v => v != Tally.Masked).ToLookup(v => AddressRules.Own(v, own));
             // The owner said these words for exactly this use.
             Give(typed[true], facts: true);
             Give([.. typed[false], .. w.Notes, .. w.Missed, w.Said, .. w.Answers.Select(a => a.Question), .. w.Places.Select(p => p.Title)]);
