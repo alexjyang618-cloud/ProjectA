@@ -150,6 +150,21 @@ public interface ITierPolicy
     Tier GoOn(Tier from) => from;
 }
 
+/// <summary>
+/// Ears that can stay open for a few seconds after an answer, without a key. They are strict: only a voice that begins now and is about as
+/// loud as the owner was in the last request counts.
+/// </summary>
+public interface IOpenEars
+{
+    /// <summary>
+    /// Starts such a take. False: not possible now, for example because the owner's loudness is not known. It ends like a hands-free one, with
+    /// <see cref="IEars.Finished"/>, and with "" after some seconds in which the owner said nothing.
+    /// </summary>
+    bool Open();
+    /// <summary>The owner has begun to talk. Partial and Level only come after this.</summary>
+    event Action? Voiced;
+}
+
 /// <summary>The microphone and speech recognition, on this PC.</summary>
 public interface IEars
 {

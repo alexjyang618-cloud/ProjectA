@@ -12,8 +12,8 @@ namespace Cue.App.Voice;
 /// The recogniser loads in the background (about 2 seconds). A request that starts before it is ready is recorded and
 /// understood as soon as it is.
 /// </summary>
-/// <remarks>Partial, Level, Finished and Changed come on worker threads.</remarks>
-public sealed class Ears : IEars, IDisposable
+/// <remarks>Partial, Level, Finished, Voiced and Changed come on worker threads.</remarks>
+public sealed class Ears : IEars, IOpenEars, IDisposable
 {
     private const string NotInstalled = "Speech is not set up yet. Right-click the Cue icon by the clock to finish that, or type instead.";
     private const string Loading = "Speech recognition is starting. Try again in a few seconds.";
@@ -29,6 +29,8 @@ public sealed class Ears : IEars, IDisposable
         /// <summary>True for the first one who asks: the words of a take are given once, by StopAsync or by Finished.</summary>
         public bool Claim() => Interlocked.Exchange(ref given, 1) == 0;
         public string? Failure;
+        /// <summary>Opened after an answer, without a key.</summary>
+        public bool Open;
     }
 
     private readonly Func<Settings> settings;
@@ -49,6 +51,7 @@ public sealed class Ears : IEars, IDisposable
     public event Action<string>? Partial;
     public event Action<double>? Level;
     public event Action<string>? Finished;
+    public event Action? Voiced;
     /// <summary><see cref="Ready"/> or <see cref="Problem"/> changed.</summary>
     public event Action? Changed;
 
@@ -131,6 +134,46 @@ public sealed class Ears : IEars, IDisposable
             if (others is not null) others.Listening = true;
         }
         Wake();
+    }
+
+    /// <summary>
+    /// The microphone after an answer. The sound waits in <see cref="OpenMic"/> until the owner talks, and then the take goes on like
+    /// any hands-free one. Music is only turned down from that moment, not after every answer.
+    /// </summary>
+    public bool Open()
+    {
+        lock (gate)
+        {
+            Reload();
+            // Without the voice model or a loudness to compare with, this could be anybody.
+            if (disposed || current is not null || recognizer is null || voices is null || mic.Problem is not null || ownerLevel <= 0) return false;
+            var take = New(true);
+            take.Open = true;
+            var door = new OpenMic(take.Voice!, ownerLevel, take.Listener);
+            door.Began += () =>
+            {
+                lock (gate) { if (!ReferenceEquals(current, take)) return; if (others is not null) others.Listening = true; }
+                Wake();
+                Voiced?.Invoke();
+            };
+            door.Nobody += () => _ = Task.Run(() => Leave(take));
+            current = take;
+            mic.Start(door.Hear, why => { take.Failure = why; _ = Task.Run(() => EndByItself(take, ListenEnd.Failed)); });
+        }
+        return true;
+    }
+
+    /// <summary>Nobody spoke. What is known of the owner's loudness stays.</summary>
+    private void Leave(Take take)
+    {
+        lock (gate)
+        {
+            if (!ReferenceEquals(current, take) || !take.Claim()) return;
+            take.Listener.Cancel();
+            current = null;
+            StopMic();
+        }
+        try { Finished?.Invoke(""); } catch (Exception e) { Log.Error("ears", e); }
     }
 
     /// <summary>
@@ -220,7 +263,9 @@ public sealed class Ears : IEars, IDisposable
             current = null;
             if (words.Length == 0 && take.Failure is null && take.Listener.Length.TotalSeconds > 0.6 && take.Listener.Loudest < 1e-5) takeProblem = Mic.MutedText;
             // Without words the owner may just have been too soft, or have moved away: then nothing is expected next time.
-            ownerLevel = words.Length > 0 ? take.Voice?.Owner ?? 0 : 0;
+            // What came in without a key never makes the bar lower, or a voice further off could get in after a few.
+            var level = words.Length > 0 ? take.Voice?.Owner ?? 0 : 0;
+            ownerLevel = take.Open ? Math.Max(ownerLevel, level) : level;
             StopMic();
         }
         if (takeProblem is not null) Tell();

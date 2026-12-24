@@ -1134,7 +1134,7 @@ public class ConductorTests
         for (var seed = 0; seed < 25; seed++)
         {
             var random = new Random(seed);
-            using var rig = new Rig();
+            using var rig = new Rig(r => r.Settings = new Settings { OpenMic = seed % 2 == 1 });
             rig.Brain.Always = _ => [new Step.Click(1, "Save"), new Step.Type(2, "x"), new Step.Say("Hm."), random.Next(3) switch { 0 => new Step.Look(), 1 => new Step.Ask("Which?"), _ => new Step.Done() }];
             rig.Safety.Rule = (s, _, _) => s is Step.Type && s.GetHashCode() % 3 == 0 ? new Verdict(Ruling.Ask, "Sure?") : Verdict.Allow;
             var tasks = Enumerable.Range(0, 3).Select(t => Task.Run(async () =>
@@ -1142,7 +1142,7 @@ public class ConductorTests
                 var r = new Random(seed * 100 + t);
                 for (var i = 0; i < 40; i++)
                 {
-                    switch (r.Next(17))
+                    switch (r.Next(18))
                     {
                         case 0 or 1 or 2: rig.Keys.Down(); break;
                         case 3 or 4: rig.Keys.Up(); break;
@@ -1157,6 +1157,7 @@ public class ConductorTests
                         case 13: rig.Keys.Box(); rig.Conductor.Typing(true); break;
                         case 14: rig.Conductor.Typing(false); break;
                         case 15: rig.Stage.Silent(); break;
+                        case 17: rig.Ears.Voice(); break;
                         case 16: rig.Stage.Answer.TrySetResult("Sam"); rig.Stage.Answer = new(TaskCreationOptions.RunContinuationsAsynchronously); break;
                     }
                     if (r.Next(3) == 0) await Task.Delay(1);
