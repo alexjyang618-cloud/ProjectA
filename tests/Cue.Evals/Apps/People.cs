@@ -128,6 +128,8 @@ internal sealed class PeopleSite : FakeWindow
     private string contract = "", message = "";
     private string? open;
     private int tab, top, marked;
+    /// <summary>Where each tab was before, for going back.</summary>
+    private readonly Dictionary<int, Stack<string>> before = [];
 
     /// <summary>Everything the form has stored, in order.</summary>
     public List<Person> Stored { get; } = [];
@@ -158,7 +160,14 @@ internal sealed class PeopleSite : FakeWindow
         contract = Roster.Contracts[0]; open = null; Focus = null;
     }
 
-    private void Go(string url) { tabs[tab] = url; open = null; Focus = null; }
+    private void Go(string url)
+    {
+        if (!before.TryGetValue(tab, out var past)) before[tab] = past = new();
+        past.Push(Where);
+        tabs[tab] = url; open = null; Focus = null;
+    }
+
+    private void Back() { if (before.TryGetValue(tab, out var past) && past.TryPop(out var url)) { tabs[tab] = url; open = null; Focus = null; } }
 
     private void Save(bool another)
     {
@@ -246,6 +255,7 @@ internal sealed class PeopleSite : FakeWindow
         switch (chord)
         {
             case "ctrl+tab" or "ctrl+pagedown": tab = (tab + 1) % tabs.Count; open = null; Focus = null; return true;
+            case "alt+left": Back(); return true;
             case "ctrl+shift+tab" or "ctrl+pageup": tab = (tab + tabs.Count - 1) % tabs.Count; open = null; Focus = null; return true;
         }
         if (Focus?.StartsWith("popup:", StringComparison.Ordinal) != true) return false;

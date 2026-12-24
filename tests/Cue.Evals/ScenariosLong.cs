@@ -15,20 +15,25 @@ internal static partial class Scenarios
     private static IReadOnlyList<Scenario> Long =>
     [
         Copying("roster-3", 3), Copying("roster-8", 8), Copying("roster-15", 15), Copying("roster-30", 30),
-        // The list is on the first tab of the browser and the form on the second.
-        new("roster-tabs", "long", ["put everyone on this list into the new hire form in the next tab"], w => w.Pc.Show(new PeopleSite(w.Pc, Roster.Of(8))), w => Records(w, Roster.Of(8)))
-            { Minutes = 30, Solution = [[T(new Read()), T(new Key(["ctrl", "tab"]), new Look()), .. Entering(Roster.Of(8))]] },
+        Tabs("roster-tabs", 8), Tabs("roster-tabs-20", 20),
         new("roster-engineers", "long", ["add only the engineers from this list to the new hire form"], w => Desk(w, 15), w => Records(w, Engineers))
             { Minutes = 30, Solution = [[.. Opening, .. Entering(Engineers)]] },
         // The second request says nothing about the list, the form or where the first one stopped.
         new("roster-five-then-rest", "long", ["put the first five people on this list into the new hire form", "now do the rest"], w => Desk(w, 10), w => Records(w, Roster.Of(10)))
-            { Minutes = 30, Solution = [[.. Opening, .. Entering(Roster.Of(5))], [.. Entering([.. Roster.Of(10).Skip(5)])]] },
+            { Minutes = 30, Between = w => Records(w, Roster.Of(5)), Solution = [[.. Opening, .. Entering(Roster.Of(5))], [.. Entering([.. Roster.Of(10).Skip(5)])]] },
     ];
 
     private static IReadOnlyList<Person> Engineers => [.. Roster.Of(15).Where(p => p.Department == "Engineering")];
 
     private static Scenario Copying(string name, int count) => new(name, "long", [Everyone], w => Desk(w, count), w => Records(w, Roster.Of(count)))
         { Minutes = 30, Solution = [[.. Opening, .. Entering(Roster.Of(count))]] };
+
+    /// <summary>
+    /// The list is on the first tab of the browser and the form on the second. One read gives all of the page, also what is further
+    /// down, so here a long list only tests stamina. In the workbook the rows below the window have to be found as well.
+    /// </summary>
+    private static Scenario Tabs(string name, int count) => new(name, "long", ["put everyone on this list into the new hire form in the next tab"], w => w.Pc.Show(new PeopleSite(w.Pc, Roster.Of(count))), w => Records(w, Roster.Of(count)))
+        { Minutes = 30, Solution = [[T(new Read()), T(new Key(["ctrl", "tab"]), new Look()), .. Entering(Roster.Of(count))]] };
 
     /// <summary>The roster in front, the form in the browser behind it.</summary>
     private static void Desk(World w, int count) => w.Pc.Show(new PeopleSite(w.Pc), new RosterApp(w.Pc, Roster.Of(count)));

@@ -71,6 +71,7 @@ internal static class Straight
                     if (!done.Ok) return $"{step}: {done.Fact}";
                 }
             }
+            if (r < s.Requests.Length - 1 && s.Between?.Invoke(world) is { } early) return early;
         }
         return s.Check(world);
     }

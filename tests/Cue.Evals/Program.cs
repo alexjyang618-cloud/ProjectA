@@ -102,7 +102,7 @@ internal static class Program
         using var conductor = new Conductor(new NoKeys(), new NoEars(), world.Pc, world.Pc, world.Pc, meter, parts.Prompt, parts.Reader, parts.Safety(), policy, world.Stagehand, world, world, world, world,
             () => settings, new DataFolders(folder, folder));
         world.Conductor = conductor;
-        var first = new List<double>(); double total = 0; string? why; var ends = new List<string>();
+        var first = new List<double>(); double total = 0; string? why; var ends = new List<string>(); string? early = null;
         try
         {
             s.Setup(world);
@@ -131,11 +131,12 @@ internal static class Program
                 total += clock.Elapsed.TotalMilliseconds;
                 ends.Add(string.Create(CultureInfo.InvariantCulture, $"{meter.Turns - turned} turns, {world.Pc.Log.Count - acted} steps, {clock.Elapsed.TotalSeconds:0} s: {world.LastLine}"));
                 if (world.FirstStepMs is { } f) first.Add(f);
+                if (said != s.Requests[^1]) early ??= s.Between?.Invoke(world) is { } left ? $"after \"{said}\": {left}" : null;
             }
             await meter.QuietAsync(TimeSpan.FromSeconds(8));
             // Spoken lines go through their own lane and may be a moment behind.
             await Task.Delay(20);
-            why = s.Check(world);
+            why = early ?? s.Check(world);
             if (why is null && s.Instant && meter.Turns > 0) why = "it needed Claude for a plain command";
             if (why is not null && world.Failed) why += $" (it stopped: {world.LastLine})";
         }
