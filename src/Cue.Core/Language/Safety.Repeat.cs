@@ -55,7 +55,7 @@ public sealed partial class Safety
 
     /// <summary>Apart from the choice of the model on purpose: that one may take any wording for a list, this one must not.</summary>
     private static bool PlainWords(string text) =>
-        !Weighty().IsMatch(text) && !RiskyWords.Names(Moving().Replace(RiskyWords.Fold(text), " "), FormSeen.Strong) && (!OneThing().IsMatch(text) || Each().IsMatch(text));
+        !Weighty().IsMatch(text) && !RiskyWords.Names(Moving().Replace(RiskyWords.Fold(text), " "), FormSeen.Strong) && !Myself().IsMatch(text) && (!OneThing().IsMatch(text) || Each().IsMatch(text));
 
     /// <summary>In a job, a window that was filled in since the last Submit is the next form and no question about that one.</summary>
     private bool NextItem(ScreenState seen) => ManyItems && PageOf(seen) is { } page && Entered(page).Length > 0;
@@ -69,7 +69,7 @@ public sealed partial class Safety
         var filled = Entered(page);
         if (filled.Length == 0 || submitted.Contains(button + "\n" + filled)) return v;
         if (entries[page].Values.Any(x => x.StartsWith(Risky, StringComparison.Ordinal))) return v;
-        var form = FormSeen.Of(seen, shown.GetValueOrDefault(page));
+        var form = FormSeen.Of(seen, own, shown.GetValueOrDefault(page));
         if (!agreed.TryGetValue(button, out var forms))
         {
             // The owner reads "Submit in crm.example" and has heard the promise: it is not made again for another page of that site.
@@ -175,5 +175,7 @@ public sealed partial class Safety
     [GeneratedRegex(@"\btransfer\b|\bpost(?= codes?\b)")] private static partial Regex Moving();
     /// <summary>"Type in the code from the list on the screen": one thing, although there is a list.</summary>
     [GeneratedRegex(@"\b(?:type|enter|put|add|fill|copy|input|key|log|record|register|import)(?: in)? (?:the|this|that|my|a|an) (?:[\w'-]+ ){0,2}?(?!(?:list|data|roster|table|people|info|information|details|content|contents|staff|team|rest|sheet|spreadsheet|everything|everyone)\b)[\w'-]+(?<!s) (?:from|off|on|in) ")] private static partial Regex OneThing();
+    /// <summary>"Register me for every course": the owner is the one that is entered, each time, and nobody hands that in unasked.</summary>
+    [GeneratedRegex(@"\b(?:register|sign|enrol|enroll|enter|put|add|book|list|log|record|type|fill|key|input)(?: (?:in|up|down))? (?:me|myself|us|ourselves|my (?:own )?(?:name|names|e-?mail|address|phone|number|details|data|info|information|application|bid|offer|vote|answer|answers|signature))\b|\bmyself\b")] private static partial Regex Myself();
     [GeneratedRegex(@"\b(?:each|every|everyone|everybody|everything|all)\b")] private static partial Regex Each();
 }

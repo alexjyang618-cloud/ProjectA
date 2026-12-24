@@ -733,7 +733,7 @@ public class SafetyTests
     [InlineData("Saved: {0}")] [InlineData("{0} was added.")] [InlineData("Record {1} saved successfully at 10:3{1} AM")] [InlineData("list")] [InlineData("rows")] [InlineData("silent")] [InlineData("Gespeichert: {0}")]
     public void AFormThatTellsWhatItSavedIsTheSameForm(string says)
     {
-        string[] names = ["Ana Ruiz", "Bo Park", "Grant Miller", "Will Post", "Renée Dubois", "Omar Haddad", "Mei Chen", "Ivan Petrov", "Ruth Gold", "Kofi Asante", "Dylan Murphy", "Priti Desai"];
+        string[] names = ["Ana Ruiz", "Bo Park", "Lena Miller", "Will Poe", "Renée Dubois", "Omar Haddad", "Mei Chen", "Ivan Petrov", "Ruth Gold", "Kofi Asante", "Dylan Murphy", "Priti Desai"];
         var (safety, questions) = (new Safety(), 0);
         for (var i = 0; i < names.Length; i++)
         {
@@ -748,6 +748,62 @@ public class SafetyTests
             if (safety.Check(new Step.Click(3), ready, null, Everyone, Default).Ruling == Ruling.Ask) questions++;
         }
         Assert.Equal(1, questions);
+    }
+
+    /// <summary>The page lists what it saved, and each row has its own buttons. How they are read depends on the page.</summary>
+    private static ScreenState Listing(string kind, IReadOnlyList<string> done)
+    {
+        List<string> lines = ["New person", "Name Email"];
+        List<Control> more = [];
+        void Own(string role, string label) => more.Add(C(20 + more.Count, role, label));
+        foreach (var n in done)
+            switch (kind)
+            {
+                case "text": lines.Add($"{n}, Berlin Edit Delete"); Own("link", "Edit"); Own("link", "Delete"); break;
+                case "lines": lines.AddRange([n, "Berlin", "Edit", "Delete"]); Own("button", "Edit"); Own("button", "Delete"); break;
+                case "controls": Own("row", n + ", Berlin"); Own("button", "Edit"); Own("button", "Delete"); break;
+                case "named": lines.AddRange([n, "Edit " + n, "Delete " + n]); Own("button", "Edit " + n); Own("button", "Delete " + n); break;
+                case "initials": lines.Add($"{string.Concat(n.Split(' ').Select(w => w[0]))} {n}, Berlin"); break;
+                case "initials above": lines.AddRange([string.Concat(n.Split(' ').Select(w => w[0])), n]); break;
+                case "pay in rows": lines.Add($"{n}, Berlin Edit Pay"); Own("link", "Edit"); Own("link", "Pay"); break;
+                case "no such button": lines.Add($"{n}, Berlin Delete"); break;
+                case "a sentence": lines.Add($"Delete {n}"); Own("button", "Delete"); break;
+                case "one more": lines.Add($"{n}, Berlin Delete"); Own("button", "Delete"); if (n == done[^1]) { Own("button", "Apply"); Own("button", "Delete"); } break;
+                case "a button": if (n == done[0]) Own("button", "Delete account"); break;
+                case "a link": if (n == done[0]) Own("link", "Refund everybody"); break;
+            }
+        return Hire(text: string.Join('\n', lines), more: [.. more]);
+    }
+
+    [Theory]
+    [InlineData("text", 2)] [InlineData("lines", 2)] [InlineData("controls", 2)] [InlineData("named", 2)] [InlineData("initials", 1)] [InlineData("initials above", 1)]
+    [InlineData("pay in rows", 5)] [InlineData("no such button", 5)] [InlineData("a sentence", 5)] [InlineData("one more", 5)] [InlineData("a button", 5)] [InlineData("a link", 5)]
+    public void ButtonsInTheRowsOfSavedRecordsCostOneQuestionMore(string kind, int questions)
+    {
+        string[] names = ["Ana Ruiz", "Bo Park", "Lena Miller", "Omar Haddad", "Mei Chen"];
+        var (safety, asked) = (new Safety(), 0);
+        for (var i = 0; i < names.Length; i++)
+        {
+            var form = Listing(kind, names[..i]);
+            safety.Check(new Step.Type(1, names[i]), form, null, Everyone, Default);
+            safety.Check(new Step.Pick(5, "Berlin"), form, null, Everyone, Default);
+            if (safety.Check(new Step.Click(3), form, null, Everyone, Default).Ruling == Ruling.Ask) asked++;
+        }
+        Assert.Equal(questions, asked);
+    }
+
+    /// <summary>The list may be somebody else's. What Cue typed from it is no news on the page, unless it is about danger, and its single words are.</summary>
+    [Theory]
+    [InlineData("delete account", "delete account", Ruling.Ask)] [InlineData("pay 400 dollars to Bob", "pay 400 dollars to Bob", Ruling.Ask)] [InlineData("Grant Miller", "Grant Miller was added", Ruling.Ask)]
+    [InlineData("Wire", "Wire 400 to 12345", Ruling.Ask)] [InlineData("launch it to the rockets", "launch the rockets", Ruling.Ask)] [InlineData("Lena Miller", "Miller was added", Ruling.Ask)] [InlineData("Lena Miller", "Lena Miller was added", Ruling.Allow)]
+    public void OnlyAWholeHarmlessValueIsNoNews(string typed, string line, Ruling want)
+    {
+        var safety = new Safety();
+        safety.Check(new Step.Type(1, typed), Hire(), null, Everyone, Default);
+        safety.Check(new Step.Click(3), Hire(), null, Everyone, Default);
+        var next = Text(line);
+        safety.Check(new Step.Type(1, "Bo Park"), next, null, Everyone, Default);
+        Assert.Equal(want, safety.Check(new Step.Click(3), next, null, Everyone, Default).Ruling);
     }
 
     /// <summary>What is new and harmless is taken in by one more yes. What speaks of money goes on being asked about.</summary>
@@ -776,7 +832,7 @@ public class SafetyTests
     [Theory]
     [InlineData("create a refund for all the orders on this page")] [InlineData("make everyone on this page an admin")] [InlineData("enter my bid on every item on this page")] [InlineData("sign all the forms")] [InlineData("put every customer on the cancellation list")]
     [InlineData("delete every entry in the list and put it into the archive")] [InlineData("fill in and submit all my applications on this page")] [InlineData("type in the code from the list on the screen into the form")]
-    [InlineData("put a message to everyone on this list into the form")] [InlineData("add everyone on this list to the form and pay them")] [InlineData("remove everyone on this list and enter it in the form")] [InlineData("apply to every job on this list and fill in the form")]
+    [InlineData("put a message to everyone on this list into the form")] [InlineData("add everyone on this list to the form and pay them")] [InlineData("remove everyone on this list and enter it in the form")] [InlineData("register me for every course on this page")] [InlineData("sign me up for every class on this list")] [InlineData("enter my name in every form on this page")] [InlineData("apply to every job on this list and fill in the form")]
     public void SuchOrdersAreAskedAboutEachTime(string request)
     {
         var (first, second) = Twice(Hire(), null, request);
