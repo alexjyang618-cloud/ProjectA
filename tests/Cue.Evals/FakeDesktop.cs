@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Cue.Core;
+using Cue.Core.Language;
 
 namespace Cue.Evals;
 
@@ -10,6 +11,9 @@ internal sealed record Item(string Key, string Role, string Label)
     public bool? On { get; init; }
     public Action? Click { get; init; }
     public Field? Field { get; init; }
+    /// <summary>What a drop-down offers. Seen only once it is open, or when something is asked for that is not there.</summary>
+    public IReadOnlyList<string>? Options { get; init; }
+    public Action<string>? Choose { get; init; }
 }
 
 /// <summary>A place for text, with a cursor at its end and an optional selection.</summary>
@@ -209,6 +213,8 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
                     into.Click?.Invoke();
                     if (into.Field is { Many: false } line) line.Selected = line.Text;
                     return Done(f.TypeHere(t.Text));
+                case Step.Pick p: return Done(Pick(f, At(p.N), p.Option));
+                case Step.Check k: return Done(Check(At(k.N), k.On));
                 case Step.Type t: return Done(f.TypeHere(t.Text));
                 case Step.Write w: return Done(f.TypeHere(w.Text));
                 case Step.Key k: return Done(f.Press(string.Join('+', k.Keys)));
@@ -216,6 +222,35 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
                 default: return Done(StepResult.Miss("that does not work here"));
             }
         }
+    }
+
+    /// <summary>As the real hands do it: a name that is not there brings the names that are.</summary>
+    private static StepResult Pick(FakeWindow f, Item? list, string wanted)
+    {
+        if (list is null) return StepResult.Miss("that list is gone");
+        if (list is { Options: { } names, Choose: { } choose })
+        {
+            if (OptionNames.Same(list.Value ?? "", wanted)) return StepResult.Did($"\"{list.Label}\" is already \"{wanted}\"");
+            var fit = OptionNames.Find(names, wanted);
+            if (fit.At < 0) return new(false, fit.Several ? $"more than one entry of \"{list.Label}\" fits \"{wanted}\"" : $"\"{wanted}\" is not in \"{list.Label}\"", OptionNames.List(names, wanted));
+            choose(names[fit.At]);
+            return StepResult.Did($"chose \"{names[fit.At]}\" in \"{list.Label}\"");
+        }
+        if (list.Field is not { Many: false } field) return StepResult.Miss($"\"{list.Label}\" is no drop-down. Click it, then look");
+        f.Focus = list.Key;
+        list.Click?.Invoke();
+        field.Selected = field.Text;
+        return f.TypeHere(wanted) is { Ok: false } no ? no : StepResult.Did($"typed \"{wanted}\" into \"{list.Label}\"; no suggestions came up");
+    }
+
+    private static StepResult Check(Item? box, bool on)
+    {
+        if (box is null) return StepResult.Miss("that box is gone");
+        if (box is not { Role: "checkbox" or "switch" or "radio", On: { } now, Click: { } click }) return StepResult.Miss($"\"{box.Label}\" is no box or switch, so it cannot be {(on ? "ticked" : "cleared")}. Click it instead");
+        if (now == on) return StepResult.Did($"\"{box.Label}\" is already {(on ? "on" : "off")}");
+        if (box.Role == "radio" && !on) return StepResult.Miss($"\"{box.Label}\" goes off when another one of its group is chosen. Check that one");
+        click();
+        return StepResult.Did($"{(on ? "ticked" : "cleared")} \"{box.Label}\"");
     }
 
     // ---- shell ----

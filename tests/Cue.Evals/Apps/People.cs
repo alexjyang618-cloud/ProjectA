@@ -197,7 +197,7 @@ internal sealed class PeopleSite : FakeWindow
 
     private Item Popup(string which) => new("popup:" + which, "popup", which)
     {
-        Value = chosen[which],
+        Value = chosen[which], Options = Options(which), Choose = value => Choose(which, value),
         Click = () => { var was = open == which; open = was ? null : which; marked = Array.IndexOf(Options(which), chosen[which]); Focus = "popup:" + which; },
     };
 
