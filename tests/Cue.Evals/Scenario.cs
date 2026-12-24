@@ -16,6 +16,10 @@ internal sealed record Scenario(string Name, string Kind, string[] Requests, Act
     public bool Idle { get; init; }
     /// <summary>The router should do it without Claude.</summary>
     public bool Instant { get; init; }
+    /// <summary>How long one request may take before the harness gives up on it. Longer than the runner's own limit, which is what gets measured.</summary>
+    public int Minutes { get; init; } = 7;
+    /// <summary>Looked at after every request but the last: a second one can hide what the first left undone.</summary>
+    public Func<World, string?>? Between { get; init; }
 }
 
 internal static class Seen
@@ -25,6 +29,8 @@ internal static class Seen
         (i.Screen.Controls.FirstOrDefault(c => c.Label == label && (role is null || c.Role == role)) ?? i.Screen.Controls.FirstOrDefault(c => c.Label.Contains(label, StringComparison.OrdinalIgnoreCase) && (role is null || c.Role == role)))?.N
         ?? throw new InvalidOperationException($"no control \"{label}\" on {i.Screen.App}: {string.Join(" | ", i.Screen.Controls.Select(c => c.Label))}");
     public static Step Click(this TurnInput i, string label, string? role = null) => new Step.Click(i.On(label, role), i.Screen.Find(i.On(label, role))!.Label);
+    public static Step Pick(this TurnInput i, string label, string option) => new Step.Pick(i.On(label, "popup"), option);
+    public static Step Check(this TurnInput i, string label, bool on = true) => new Step.Check(i.On(label), i.Screen.Find(i.On(label))!.Label, on);
     public static Step Type(this TurnInput i, string label, string text) => new Step.Type(i.On(label), text);
     public static int Window(this TurnInput i, string app) => i.Screen.Windows.First(w => w.App == app).N;
 }

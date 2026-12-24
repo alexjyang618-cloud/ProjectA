@@ -10,7 +10,8 @@ namespace Cue.App.Pc;
 /// <summary>The clipboard. Other programs hold it for moments at a time, so everything is tried several times.</summary>
 internal static class Clip
 {
-    private const int MaxText = 8000;
+    /// <summary>All of a long list. What Claude is shown of it, and that it was cut, is decided in Prompt.</summary>
+    private const int MaxText = 120_000;
 
     public static async Task<StepResult> CopyAsync(string text, CancellationToken ct)
     {

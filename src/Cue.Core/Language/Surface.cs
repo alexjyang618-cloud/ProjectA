@@ -47,6 +47,8 @@ internal static partial class Surface
     public static bool Account(ScreenState s) => AccountHost().IsMatch(Host(s)) || s.Url is { } u && AccountPage().IsMatch(u);
     /// <summary>Windows itself: its settings, the taskbar and the Start menu.</summary>
     public static bool System(ScreenState s) => s.Exe.Length == 0 || Explorer(s) || Starters.Contains(s.Exe) || s.Exe.ToLowerInvariant() is "systemsettings.exe" or "applicationframehost.exe" or "shellexperiencehost.exe" or "winlogon.exe";
+    /// <summary>Here a field called "B6" is a cell. In a form it is question six.</summary>
+    public static bool Sheet(ScreenState s) => s.Exe.ToLowerInvariant() is "excel.exe" or "soffice.bin" or "et.exe" || Host(s) == "docs.google.com" && Path(s).Contains("/spreadsheets/", StringComparison.Ordinal);
     /// <summary>Documents that undo a deleted row, slide or comment.</summary>
     public static bool Undoes(ScreenState s) => s.Exe.ToLowerInvariant() is "excel.exe" or "winword.exe" or "powerpnt.exe" || Host(s) == "docs.google.com" && Path(s).Contains("/d/", StringComparison.Ordinal);
     public static bool Explorer(ScreenState s) => s.Exe.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase);
@@ -99,7 +101,7 @@ internal static partial class Surface
     private static string Full(string url) => url.Contains("://", StringComparison.Ordinal) ? url : "https://" + url;
 
     [GeneratedRegex(@"\b(?:password|passcode|passphrase|passwort|kennwort|mot de passe|contrasena|clave|senha|palavra passe|wachtwoord|losenord|adgangskode|passord|salasana|haslo|heslo|jelszo|parola|sifre|пароль|κωδικος)\b")] private static partial Regex PasswordName();
-    [GeneratedRegex(@"\b(?:card number|credit card|debit card|cvv|cvc|security code|kartennummer|numero de carte|numero de tarjeta|numero do cartao|numero della carta|kaartnummer|kortnummer|iban|account number|routing number|social security|ssn|pin|seed phrase|recovery phrase|private key|secret key|api key)\b")] private static partial Regex CardName();
+    [GeneratedRegex(@"\b(?:card number|credit card|debit card|cvv|cvc|security code|one time (?:pass)?code|onetime code|verification code|authentication code|authenticator code|login code|access code|confirmation code|sms code|otp|totp|2fa(?: code)?|mfa(?: code)?|two factor code|tan|kartennummer|numero de carte|numero de tarjeta|numero do cartao|numero della carta|kaartnummer|kortnummer|iban|account number|routing number|social security|ssn|pin|seed phrase|recovery phrase|private key|secret key|api key)\b")] private static partial Regex CardName();
     [GeneratedRegex(@"^(?:subject|add a subject|betreff|objet|asunto|assunto|oggetto|onderwerp|amne|emne|aihe|temat|predmet|targy|subiect|konu|тема)\b")] private static partial Regex SubjectName();
     [GeneratedRegex(@"^(?:to|to recipients|recipients|an|a|para|aan|till|til|do|komu|vastaanottaja|destinataires|destinatarios|destinatari|кому)$")] private static partial Regex ToName();
     [GeneratedRegex(@"^(?:cc|bcc|cc recipients|bcc recipients|kopie|blindkopie|cci|cco|copia|copia oculta|ccn|kopia|hemlig kopia|dw|udw|kopie skryta)$")] private static partial Regex CopyName();

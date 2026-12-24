@@ -13,12 +13,14 @@ internal sealed record Tools(IEyes Eyes, IHands Hands, IShell Shell, IBrain Brai
 /// </summary>
 internal sealed partial class Runner(Tools tools, IRunHost host)
 {
+    /// <summary>What a step says that was given up on, and not one that found nothing to click.</summary>
+    [GeneratedRegex("did not react|went wrong|did not finish|did not work")] private static partial Regex Unanswered();
     [GeneratedRegex(@"\(https?://[^\s)]+\)|https?://[^\s)\]>""']+", RegexOptions.IgnoreCase)] private static partial Regex CardLink();
 
-    internal const int MaxTurns = 40, MaxPictures = 8, MaxSteps = 250;
-    internal static readonly TimeSpan MaxTime = TimeSpan.FromMinutes(6);
     internal const string TooLong = "That took more than six minutes, so I stopped.";
     internal const string SlowLine = "Claude is slow to answer. Still waiting";
+    internal const string TryingLine = "Claude is not answering. Trying again";
+    private const string TooSlow = "Claude is taking too long to answer. Try again in a moment.";
     internal const string TookWrong = "Something went wrong on my side. Try that again.";
 
     public async Task<RunEnd> RunAsync(Run run, Glance glance, CancellationToken ct)
@@ -49,7 +51,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
 
     private sealed partial class Job(Tools t, IRunHost host, Run run, Glance glance, CancellationToken owner)
     {
-        private readonly Budget budget = new(MaxTime, t.Time, owner);
+        private readonly Budget budget = new(Limits.Time, Limits.AllTime, t.Time, owner);
         private readonly Stopwatch clock = Stopwatch.StartNew();
         private CancellationToken Token => budget.Token;
 
@@ -62,8 +64,11 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         private readonly List<(string What, string Data, bool Trusted)> results = [], given = [];
         /// <summary>The screen of the last turn of this conversation.</summary>
         private ScreenState? shown;
+        /// <summary>What was done on which screen, and how often, since the last item was finished.</summary>
         private readonly Dictionary<string, int> seen = [];
-        private int turns, steps, pictures, refusals, troubles, halfway;
+        /// <summary>The text of the next screen is there because of a circle. It must not make the circle look like something new.</summary>
+        private bool textForCircle;
+        private int turns, steps, pictures, refusals, allRefusals, troubles, halfway;
         private double firstStep = -1;
 
         // The screen. Claude's numbers belong to 'planned'; 'now' is the newest read.
@@ -80,6 +85,10 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         private bool wantText, wantLook, wantWhole, wantPicture;
         private int wantWait;
         private bool missed, stale, moved, waited, finished, looked;
+        /// <summary>The window was scrolled in this turn, and Claude has not seen it since.</summary>
+        private bool scrolled;
+        /// <summary>Names that were not in a list, with the list, once Claude has been told what is in it.</summary>
+        private readonly HashSet<string> offered = [];
         /// <summary>This turn clicked, typed or opened something.</summary>
         private bool opened;
         private int strikes;
@@ -90,6 +99,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         private bool acted;
         /// <summary>The windows Claude was shown.</summary>
         private readonly HashSet<long> visited = [];
+        /// <summary>For <see cref="Aim.Looks"/>.</summary>
+        private readonly Dictionary<(long, string), double> places = [];
 
         private bool staging, spoke, instantly;
         /// <summary>The last yes of the owner that has not been used up: what it was for, and the screen it was given on.</summary>
@@ -100,28 +111,31 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         {
             var lane = "instant";
             t.Safety.Begin();
-            // What the first half of a joined request wrote down goes to Claude again, and is as private as before.
-            foreach (var note in run.Facts.Where(f => f.StartsWith("note: ", StringComparison.Ordinal))) t.Safety.Gave(note);
             try
             {
+                if (run.Maybe is not null && await GoOnAsync().ConfigureAwait(false) is { } no) return end = no;
+                Carry();
                 var latest = glance.Latest;
-                var instant = t.Router.Match(run.Request, latest);
-                if (instant is null && latest is null) { latest = await glance.TakeAsync(Token).ConfigureAwait(false); instant = t.Router.Match(run.Request, latest); }
+                // What Claude had begun is no plain command, also when its first words sound like one.
+                var instant = run.From is null ? t.Router.Match(run.Request, latest) : null;
+                if (instant is null && latest is null && run.From is null) { latest = await glance.TakeAsync(Token).ConfigureAwait(false); instant = t.Router.Match(run.Request, latest); }
                 if (instant is not null && await InstantAsync(instant, latest).ConfigureAwait(false) is { } quick) return end = quick;
-                lane = "claude"; instantly = false;
-                now = instant is null ? await glance.TakeAsync(Token).ConfigureAwait(false) : await ReadAsync(() => t.Eyes.LookAsync(false, Token), TimeSpan.FromSeconds(4)).ConfigureAwait(false);
+                lane = "claude"; instantly = false; run.Claude = true;
+                now = instant is null && !asked ? await glance.TakeAsync(Token).ConfigureAwait(false) : await ReadAsync(() => t.Eyes.LookAsync(false, Token), TimeSpan.FromSeconds(4)).ConfigureAwait(false);
                 planned = run.Screen = now;
                 changed = false;
+                counted = run.Rounds.Count;
+                Recall();
                 return end = await PlanAsync().ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (!owner.IsCancellationRequested && budget.Over) { return end = RunEnd.Fail(TooLong); }
+            catch (OperationCanceledException) when (!owner.IsCancellationRequested && budget.Over) { return end = OutOfTime(); }
             catch (OperationCanceledException) when (!owner.IsCancellationRequested) { return end = RunEnd.Fail(TookWrong); }
             finally
             {
                 if (staging) Quietly(() => t.Scenes?.Abandon());
                 Retire();
                 budget.Dispose();
-                Log.Info("run", $"{end?.Kind.ToString() ?? "Stopped"} in {clock.ElapsedMilliseconds} ms; {lane}; {(lane == "claude" ? tier + "; " : "")}{turns} turns; {steps} steps; first after {(int)firstStep} ms; {pictures} pictures");
+                Log.Info("run", $"{end?.Kind.ToString() ?? "Stopped"} in {clock.ElapsedMilliseconds} ms; {lane}; {(lane == "claude" ? tier + "; " : "")}{turns} turns; {rounds} rounds; {steps} steps; first after {(int)firstStep} ms; {pictures} pictures");
             }
         }
 
@@ -139,6 +153,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         {
             switch (instant.Act)
             {
+                case InstantAct.ForgetJobs: t.Recent.Clear(); return Say("Okay, I forgot what we did. What you told me to remember stays.");
                 case InstantAct.CancelTimers: return Say(CancelTimers(instant.Timers ?? new TimerPick("timer", "", false)));
                 // "How much time is left?" with no timer running may be about the film, the battery or the meeting.
                 case InstantAct.TimersLeft when t.Timers.All.Count == 0 && !AboutTimers().IsMatch(run.Request): return null;
@@ -191,12 +206,13 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
 
         private async Task<RunEnd> PlanAsync()
         {
-            tier = t.Policy.Start(run.Request, planned);
+            tier = home = Began(t.Policy.Start(run.Request, planned));
             while (true)
             {
-                if (turns == MaxTurns) return RunEnd.Fail("I tried that forty times over and did not get there, so I stopped.");
+                if (Spent() is { } spent) return spent;
+                await RenewAsync().ConfigureAwait(false);
                 turns++;
-                missed = stale = moved = waited = finished = looked = spoke = opened = false; turnSteps.Clear();
+                missed = stale = moved = waited = finished = looked = spoke = opened = roundNow = scrolled = false; turnSteps.Clear();
                 wantText = wantLook = wantWhole = wantPicture = false; wantWait = 0;
                 Flow flow;
                 try
@@ -210,15 +226,16 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 {
                     // What was done so far is known, so a new conversation can go on from here.
                     feed?.Cancel(); Retire();
-                    if (Recover(e) is { } failed) return failed;
+                    if ((run.Rounds.Count >= Limits.Job ? await PatientAsync(e).ConfigureAwait(false) : Recover(e)) is { } failed) return failed;
                     await LookAgainAsync().ConfigureAwait(false);
                     continue;
                 }
                 if (flow == Flow.End)
                 {
-                    if (end is null && turns < MaxTurns && (await QuestionLeftAsync(feed).ConfigureAwait(false) || await UnsentAsync(feed).ConfigureAwait(false) || await HalfwayAsync(feed).ConfigureAwait(false))) continue;
+                    if (end is null && turns - progressTurn < Limits.Turns && (await QuestionLeftAsync(feed).ConfigureAwait(false) || await LastOneAsync(feed).ConfigureAwait(false) || await UnsentAsync(feed).ConfigureAwait(false) || await HalfwayAsync(feed).ConfigureAwait(false))) continue;
                     return end ?? await CloseSceneAsync().ConfigureAwait(false) ?? Finished();
                 }
+                await SavedAsync().ConfigureAwait(false);
                 if (Stuck() is { } stuck) return stuck;
                 // Claude's answer has to be read to its end before the next turn; the screen settles meanwhile.
                 var finishing = talk is null ? null : feed.FinishAsync(TimeSpan.FromSeconds(4));
@@ -245,12 +262,12 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         private Feed Send()
         {
             var first = talk is null;
-            if (talk is null) { feed = null; talk = Begin(); told = 0; }
+            if (talk is null) { feed = null; talk = Begin(); told = size = characters = talkTurns = 0; toldLong = false; }
             // A picture costs as much as a long page of text, so each conversation gets it once.
             var show = picture is not null && !pictureOld && !ReferenceEquals(sawPicture, talk) ? picture : null;
             if (show is not null) sawPicture = talk;
             // A new conversation has not seen what the last one was given, such as the files that were found.
-            if (first) { results.InsertRange(0, given.TakeLast(3)); given.Clear(); shown = null; }
+            if (first) { results.InsertRange(0, given.Where(g => !g.Trusted && !run.Keeps(g.Data)).TakeLast(3)); results.RemoveAll(r => r.Trusted); given.Clear(); shown = null; }
             // The list of controls and the text of a page are long. The same read is sent once; the hands still get the read itself.
             var screen = planned.Text is not null && ReferenceEquals(planned, shown) ? planned with { Text = null } : planned;
             var same = shown is not null && Aim.Same(shown, planned);
@@ -260,12 +277,24 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 screen = screen with { Controls = [], Text = null, Selection = null };
                 if (!run.Facts.Contains(secret)) run.Know(secret);
             }
+            else { run.At(planned); run.Sheets.Saw(planned); if (run.Read(planned)) GotOn(); }
             visited.Add(planned.Handle);
+            LeftOn();
+            WhichForm(first);
             var facts = run.Facts;
+            List<string> done = [.. facts.Skip(told)];
+            if (first)
+            {
+                // The prompt knows these words: without them a stronger model may hand over once more. Also when the policy began with it.
+                done.RemoveAll(f => f == TookOver);
+                if (tier != Tier.Quick) done.Add(TookOver);
+            }
+            // Whoever wrote a long note still has it.
+            else done = [.. done.Select(f => f.Length > 300 && f.StartsWith(Run.NoteMark, StringComparison.Ordinal) ? "your note is kept" : f)];
             var input = new TurnInput
             {
-                Request = run.Request, First = first, Screen = screen, SameScreen = same, Done = [.. facts.Skip(told)], Results = [.. results],
-                Recent = first ? t.Recent.Now() : [], Facts = first ? Known() : [], SceneNames = first ? t.Scenes?.Names ?? [] : [], CurrentScene = t.Scenes?.Current,
+                Request = run.Request, First = first, Screen = screen, SameScreen = same, Copy = run.Sheets.Note(planned), Done = done, Pages = first ? PagesRead() : [], Results = [.. results], Entered = first ? run.Rounds.Ledger : [], Answers = first ? run.Answers : [],
+                Recent = first ? t.Recent.Now() : [], Works = first ? [.. (run.Works ?? []).Where(w => !bare.Contains(w.Id))] : [], Repeats = first ? repeated : [], Facts = first ? Known() : [], SceneNames = first ? t.Scenes?.Names ?? [] : [], CurrentScene = t.Scenes?.Current,
                 Picture = show, Now = t.Clock.Now, FromUtc = TimeZoneInfo.Local.GetUtcOffset(t.Clock.Now),
             };
             told = facts.Count;
@@ -273,6 +302,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             given.AddRange(results);
             results.Clear();
             var text = t.Prompt.Turn(input);
+            characters += text.Length;
+            talkTurns++;
             run.Tier = tier; run.Mode = Mode.Thinking; run.Doing = Core.Doing.Nothing;
             if (turns == 1) run.Line = "";
             host.Changed(run);
@@ -303,12 +334,13 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 // a remark and not an answer, unless it says that something cannot be done.
                 if (turnSteps.Count == 0 && step is Step.Say { Text: var said } && acted && feed.Prose(said) && !Refusal().IsMatch(said)) continue;
                 any = true;
-                if (run.Line == SlowLine) (run.Line, run.Doing) = ("", Core.Doing.Nothing);
+                if (run.Line is SlowLine or TryingLine) (run.Line, run.Doing) = ("", Core.Doing.Nothing);
                 if (firstStep < 0) firstStep = clock.Elapsed.TotalMilliseconds;
                 turnSteps.Add(step.ToString());
                 // "look" and then done: the look was what it wanted.
                 if (step is Step.Done && looked && turnSteps.Count == 2) break;
                 lastStep = step;
+                sought |= step is Step.Look or Step.Read or Step.See or Step.Find or Step.Search or Step.Clipboard or Step.Weather or Step.Calc or Step.Ask;
                 var flow = await StepAsync(step).ConfigureAwait(false);
                 if (flow != Flow.Next) return flow;
             }
@@ -331,7 +363,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             switch (e)
             {
                 // One model can be used up while a cheaper one still works.
-                case BrainException { State: BrainState.LimitReached } when tier != Tier.Quick: tier = Tier.Quick; capped = true; return null;
+                case BrainException { State: BrainState.LimitReached } when tier != Tier.Quick: tier = Tier.Quick; capped = limited = true; return null;
                 case BrainException { State: not (BrainState.Broken or BrainState.Starting) } b: return RunEnd.Fail(b.Message);
                 // Overloaded, or a model that the plan does not have: the quick one does what it can.
                 case BrainException when turnSteps.Count == 0 && tier != Tier.Quick: tier = Tier.Quick; capped = true; return null;
@@ -341,42 +373,60 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             if (e is not (BrainException or TimeoutException)) Log.Error("run", e);
             run.Hint("your last answer broke off");
             if (++troubles <= 1) return null;
-            return RunEnd.Fail(e switch { BrainException b => b.Message, TimeoutException => "Claude is taking too long to answer. Try again in a moment.", _ => TookWrong });
+            return RunEnd.Fail(e switch { BrainException b => b.Message, TimeoutException => TooSlow, _ => TookWrong });
         }
 
         /// <summary>After misses or a circle: a stronger model, and in the end a plain stop.</summary>
         private RunEnd? Stuck()
         {
             var circle = 0;
-            if (turnSteps.Count > 0)
+            var job = run.Rounds.Count >= Limits.Job;
+            // In a job, a turn that finished an item is none, also when the next item has the same data.
+            if (turnSteps.Count > 0 && !(job && roundNow))
             {
-                var key = string.Join('\n', turnSteps) + "@" + Aim.Looks(planned);
+                var key = string.Join('\n', turnSteps) + "@" + Aim.Looks(textForCircle ? planned with { Text = null } : planned, places);
                 circle = seen[key] = seen.GetValueOrDefault(key) + 1;
             }
+            textForCircle = false;
             // Waiting for a download looks the same every time, and is right.
-            if (waited && !missed) { if (circle > 8) return RunEnd.Fail("I waited, but nothing changed, so I stopped."); return null; }
-            var stop = RunEnd.Fail(lastMiss.Length > 0 ? lastMiss : "I was going in circles, so I stopped.");
-            if (circle >= 4) return stop;
-            if (circle >= 2)
+            if (waited && !missed) { if (circle > 8) return RunEnd.Fail(Stopped("I waited, but nothing changed, so I stopped.")); return null; }
+            if (circle >= 4) return Stopped();
+            if (circle >= 2 && !job)
             {
                 run.Hint("the same steps on the same screen changed nothing: find another way");
-                return Stronger("Trying another way") || circle < 3 ? null : stop;
+                return Stronger("Trying another way") || circle < 3 ? null : Stopped();
+            }
+            // An empty form looks the same for every item, so once is no proof. Its text may say what is wrong, or that all is well.
+            if (circle == 2 && !missed)
+            {
+                run.Hint("you did the same steps on this same screen before: if this is a new item go on, else find another way");
+                textForCircle = !wantText;
+                wantText = true;
+                return null;
+            }
+            if (circle == 3)
+            {
+                run.Hint("the same steps on the same screen changed nothing: find another way");
+                // Without a stronger model there is one more try, unless the steps fail: a job that is well gets on with it.
+                return Stronger("Trying another way") || !missed ? null : Stopped();
             }
             // A screen that changed on the way is no failure, as long as something got done.
             if (stale && !moved) missed = true;
             if (!missed) { if (moved) strikes = 0; return null; }
+            // One field that would not take its text in an item that went in after all: that is no reason to change the model.
+            if (roundNow) return null;
             strikes++;
             if (strikes == 1) { if (!capped && t.Policy.Escalate(tier) is { } next) Quietly(() => t.Brain.Warm(next)); return null; }
             if (Stronger("Trying another way")) { strikes = 0; return null; }
-            return strikes >= 3 ? stop : null;
+            return strikes >= 3 ? Stopped() : null;
         }
 
-        private bool Stronger(string line)
+        /// <param name="needed">Claude asked for it: this is where the job belongs, and not only until it is out of a circle.</param>
+        private bool Stronger(string line, bool needed = false)
         {
             if (capped || t.Policy.Escalate(tier) is not { } next || next == tier) return false;
             tier = next;
-            // The prompt knows these words: without them the stronger model may hand over once more.
-            run.Hint("a stronger model took over: that is you");
+            if (needed) (home, climbedAt) = (next, -1); else climbedAt = run.Rounds.Count;
             // A new conversation gets everything that is known so far.
             Retire();
             run.Tier = tier; run.Line = line; run.Mode = Mode.Thinking; run.Doing = Core.Doing.Nothing;
@@ -409,13 +459,16 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         {
             if (wantWait > 0) { await Task.Delay(TimeSpan.FromSeconds(wantWait), t.Time, Token).ConfigureAwait(false); changed = true; }
             if (changed) await SettleAsync(wantText).ConfigureAwait(false);
-            else if (wantLook || wantText || wantPicture || !fresh) now = await ReadAsync(() => t.Eyes.LookAsync(wantText, Token), TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            // The screen was settled a moment ago, to see what became of an item, with or without the text that is wanted.
+            else if (!(settled && (!wantText || now.Text is not null)) && (wantLook || wantText || wantPicture || !fresh)) { now = await ReadAsync(() => t.Eyes.LookAsync(wantText, Token), TimeSpan.FromSeconds(5)).ConfigureAwait(false); Forward(run.Rounds.Look(now)); }
+            settled = false;
             planned = run.Screen = now;
             arrival = null; fresh = true;
             if (!wantPicture) return;
             if (!t.Settings().Pictures) { run.Know("the owner has turned pictures off: use look or read"); return; }
             if (!wantWhole && t.Safety.Showing(now) is not null) { run.Know("no pictures of this app: it keeps passwords"); return; }
-            if (pictures >= MaxPictures) { run.Know($"no more pictures: {MaxPictures} is the most for one request"); return; }
+            var most = Math.Min(Limits.AllPictures, Limits.Pictures + rounds);
+            if (pictures >= most) { run.Know($"no more pictures: {most} is the most for one request"); return; }
             pictures++;
             var whole = wantWhole;
             Picture? taken = null;
@@ -431,6 +484,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             var most = opening ? TimeSpan.FromSeconds(4) : TimeSpan.FromMilliseconds(1500);
             now = await ReadAsync(() => t.Eyes.SettleAsync(text, most, Token), most + TimeSpan.FromSeconds(3)).ConfigureAwait(false);
             changed = false; fresh = true;
+            Forward(run.Rounds.Look(now));
         }
 
         /// <summary>A read that hangs gives a screen without controls, so that no old number can be used.</summary>
@@ -470,7 +524,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             // The owner is talking: what they say decides whether this still happens.
             await run.Gate.WhenOpen(Token).ConfigureAwait(false);
             Halt();
-            if (++steps > MaxSteps) { end = RunEnd.Fail("That took too many steps, so I stopped."); return Flow.End; }
+            if (++steps - progressStep > Limits.Steps) { end = RunEnd.Fail(Stopped("That took too many steps, so I stopped.")); return Flow.End; }
             if (step is not Step.Say) spoke = false;
             switch (step)
             {
@@ -483,15 +537,15 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 case Step.See s: wantPicture = true; wantWhole = s.Whole; Doing(step); return Flow.Again;
                 case Step.Wait w: wantWait = Math.Clamp(w.Seconds, 1, 15); waited = true; Doing(step); return Flow.Again;
                 case Step.Hard:
-                    if (!Stronger("Thinking harder")) run.Hint("there is no stronger model right now: do the best you can, or tell the owner what is missing");
+                    if (!Stronger("Thinking harder", needed: true)) run.Hint("there is no stronger model right now: do the best you can, or tell the owner what is missing");
                     return Flow.Again;
-                case Step.Note n: run.Know("note: " + Words.Cut(n.Text, 600)); return Flow.Next;
+                case Step.Note n: run.Know(Run.NoteMark + Words.Cut(n.Text, Run.MostNote)); return Flow.Next;
                 // "Usually 180 degrees, but check the recipe": what the owner is sent to read, Cue can read.
                 case Step.Say s when turns == 1 && planned.Text is null && planned.Controls.Count > 0 && Lazy().IsMatch(s.Text):
                     wantText = true;
                     run.Hint("you had not read what is on screen: its text is here now, answer from that");
                     return Flow.Again;
-                case Step.Say s: Spoke(s.Text); return Flow.Next;
+                case Step.Say s: Spoke(await CountedAsync(s.Text).ConfigureAwait(false)); return Flow.Next;
                 case Step.Card c:
                     // The owner may click its links, so one that would carry something out goes in without its address.
                     run.Card = CardLink().Replace(c.Markdown, m => t.Safety.Check(new Step.Go(m.Value.Trim('(', ')')), now, null, run.OwnersWords, t.Settings()).Ruling == Ruling.Refuse ? "" : m.Value);
@@ -521,16 +575,18 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             run.Said = run.Line = spoke ? run.Said + " " + text : text;
             run.Mode = Mode.Answer;
             host.Changed(run);
-            host.Speak(run, spoke ? run.Said : text);
-            spoke = true;
+            // The same words in the next answer are shown and not said again.
+            if (run.Said != lastSaid) host.Speak(run, run.Said);
+            lastSaid = run.Said;
+            spoke = true; saidTurn = turns;
         }
 
         private async Task<Flow> QuestionAsync(Step.Ask ask)
         {
             var answer = await WithOwnerAsync(ask.Question, null, false).ConfigureAwait(false);
-            if (answer is null) { end = new(EndKind.Declined, "Okay, never mind."); return Flow.End; }
+            if (answer is null) { end = Nobody() ?? new(EndKind.Declined, "Okay, never mind."); return Flow.End; }
             results.Add((ask.Question, answer, true));
-            run.Answered(answer);
+            run.Answered(ask.Question, answer);
             wantLook = true;
             return Flow.Again;
         }
@@ -546,6 +602,12 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         {
             run.Settled = false;
             step = Meant(step);
+            if (step is Step.Scroll { Page: true } && scrolled)
+            {
+                // The rest of a list is needed as text when its beginning was read as text.
+                wantText = planned.Text is { Length: > 0 };
+                return Stale("only one scroll at a time, so that nothing is passed over. This is what the first one shows");
+            }
             // Some slips take more than one step to do as they were meant.
             if (step is Step.Close && TabMeant(step) is { } tab)
             {
@@ -564,16 +626,24 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 step = new Step.Write(step is Step.Type type ? type.Text : ((Step.Write)step).Text);
             }
             var aim = await AimAsync(step).ConfigureAwait(false);
+            // The next item in the same answer, and the form has not let go of the last one.
+            if (aim.Step is not null && sentTurn == turns && run.Rounds.Overwrites(aim.Step, aim.On))
+            {
+                if (!await ResetAsync().ConfigureAwait(false)) return NotTaken();
+                aim = await AimAsync(step).ConfigureAwait(false);
+            }
             if (aim.Step is null) return aim.Old ? Stale(aim.Why) : Miss(aim.Why, NotFound);
             var (aimed, on) = (aim.Step, aim.On);
             // A request that was stopped meanwhile must not touch what the rules know about the next one.
             Halt();
+            if (IsThatForm(aimed, on)) return Flow.Again;
             if (t.Safety.NeedsText(aimed, on)) on = await WithTextAsync(on).ConfigureAwait(false);
 
-            var verdict = t.Safety.Check(aimed, on, picture, run.OwnersWords, t.Settings());
+            var verdict = Judged(aimed, on);
             if (verdict.Ruling == Ruling.Refuse)
             {
-                if (++refusals > 1) { end = RunEnd.Fail(verdict.What.Length > 0 ? verdict.What : "I am not allowed to do that."); return Flow.End; }
+                refusals++; allRefusals++;
+                if (refusals >= Limits.Refusals || allRefusals >= Limits.AllRefusals) { end = RunEnd.Fail(Stopped(verdict.What.Length > 0 ? verdict.What : "I am not allowed to do that.")); return Flow.End; }
                 run.Know("not allowed: " + verdict.What);
                 lastMiss = verdict.What; missed = true;
                 return Flow.Again;
@@ -584,6 +654,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             {
                 if (await WithOwnerAsync(verdict.What, verdict.Detail, true).ConfigureAwait(false) != "yes")
                 {
+                    if (Nobody() is { } later) { end = later; return Flow.End; }
                     run.Know("the owner said no to: " + Words.Cut(verdict.What, 150));
                     end = new(EndKind.Declined, "Okay, I left it.");
                     return Flow.End;
@@ -602,33 +673,60 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             var owns = run.Acting || (hands && !instantly && aimed is not (Step.Curtain or Step.Scene));
             acted |= owns;
             host.Acting(run, true, owns);
-            var target = aimed switch { Step.Click c => on.Find(c.N), Step.Type { N: { } n } => on.Find(n), _ => null };
+            var target = aimed switch { Step.Click c => on.Find(c.N), Step.Type { N: { } n } => on.Find(n), Step.Pick p => on.Find(p.N), Step.Check k => on.Find(k.N), _ => null };
             var before = now;
             run.Under = Words.Doing(aimed, on);
             var result = await DoAsync(aimed, on).ConfigureAwait(false);
-            run.Under = "";
             host.Acting(run, false, owns);
             var effect = Effects.Of(aimed, target);
             // In a text it takes away a letter. Anywhere else it may delete a file or a message, and bring up a question.
             if (aimed is Step.Key { Keys: [.., "delete"] } && on.Controls.FirstOrDefault(c => c.Focused) is not { IsField: true }) effect = Effect.Large;
+            if (result.Moved && effect != Effect.None) effect = Effect.Large;
             if (effect != Effect.None) fresh = false;
+            // A click that the app never answered may have arrived all the same, and so it stays used up.
+            if (result is { Ok: false, Moved: false } && !(aimed is Step.Click && Unanswered().IsMatch(result.Fact))) t.Safety.Missed(aimed, on);
+            // From here on it is called what the entry is called.
+            if (aimed is Step.Pick wanted && result is { Ok: true, Took: { Length: > 0 } took })
+            {
+                aimed = wanted with { Option = took };
+                t.Safety.Took(wanted.N, took, on);
+            }
             // A command that ran and then failed has used up its yes as well.
             if (aimed is Step.Run) approved = null;
+            // The name was not in the list. What is there instead is news, as after a look, and no reason for a stronger model. The same name
+            // once more is a miss like any other, and so is a third guess.
+            if (aimed is Step.Pick pick && !result.Ok && result.Data is { } names && offered.Add($"{target?.Label}\n{Spoken.Compact(pick.Option)}") && offered.Count(o => o.StartsWith(target?.Label + "\n", StringComparison.Ordinal)) <= 2)
+            {
+                changed |= effect == Effect.Large;
+                results.Add((Words.Doing(aimed, on), names, false));
+                // They stand on this very page: typing one of them there gives nothing away.
+                t.Safety.Showing(on with { Text = names });
+                lastMiss = $"That did not work: {Words.Cut(result.Fact, 160).TrimEnd('.')}.";
+                run.Know("not done: " + result.Fact);
+                run.Under = "";
+                return Flow.Again;
+            }
             // The error a command gave, or the files whose names come close: what a miss says is what the next try goes by.
-            if (!result.Ok && result.Data is { } why) { results.Add((Words.Doing(aimed, on), why, false)); t.Safety.Gave(why); }
-            if (!result.Ok) { changed |= effect == Effect.Large; return Miss(result.Fact); }
+            if (!result.Ok && result.Data is { } why) { results.Add((Words.Doing(aimed, on), why, false)); t.Safety.Gave(why); run.Got(Words.Doing(aimed, on), why); }
+            if (!result.Ok) { changed |= effect == Effect.Large; var miss = Miss(result.Fact); run.Under = ""; return miss; }
 
             if (hands) moved = opened = true;
+            scrolled |= aimed is Step.Scroll;
             // One yes, one time.
             approved = null;
             run.Know(result.Fact.Length > 0 ? result.Fact : Words.Did(aimed, on));
+            run.Worked(aimed, run.Facts[^1]);
             // "Opened the scene "Thesis", but Notion is not installed": the owner must hear the second half too.
             var but = aimed is Step.Scene or Step.Curtain ? result.Fact.IndexOf(", but ", StringComparison.Ordinal) : -1;
             if (aimed is Step.Timer or Step.Remind or Step.Cancel or Step.Remember or Step.Forget or Step.Scene { Act: SceneAct.Save or SceneAct.Wrap } || but > 0) run.Did(Spoken.Upper(result.Fact));
             else if (aimed is not (Step.Stage or Step.Put)) run.Did(Words.Did(aimed, on));
-            if (result.Data is { } data) { results.Add((Words.Did(aimed, on), data, false)); t.Safety.Gave(data); }
+            if (result.Data is { } data) { results.Add((Words.Did(aimed, on), data, false)); t.Safety.Gave(data); run.Got(Words.Did(aimed, on), data); if (aimed is Step.Clipboard && Copying && Language.Tables.Is(data)) await CompareAsync(on, data).ConfigureAwait(false); }
             Note(aimed, effect, before);
+            if (aimed is Step.Type or Step.Write) run.Sheets.Typed(on, aimed is Step.Type typing ? typing.Text : ((Step.Write)aimed).Text);
             Remember(aimed, target, hands);
+            Advance(aimed, target, effect, on, aimed is Step.Pick or Step.Check && result.Fact.Contains(" is already ", StringComparison.Ordinal));
+            // Only now: Esc in between would leave neither the step nor that it may be half done, and "keep going" would do it again.
+            run.Under = "";
             // Claude wrote its line before it was known what opens.
             if (aimed is Step.Curtain { Text: { Length: > 0 } text }) Spoke(but > 0 ? text.TrimEnd('.', '!', ' ') + result.Fact[but..] + "." : text); else host.Changed(run);
             return aimed.NeedsTurn ? Flow.Again : Flow.Next;
@@ -669,6 +767,18 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                     if (Aim.SomebodyElse(field, planned, run.OwnersWords) is { } person && warned.Add(field.Label)) return new(null, planned, $"that box writes to {Words.Cut(field.Label, 40)}. Click \"{Words.Cut(person, 40)}\" first, then look");
                     return await AgainAsync(field).ConfigureAwait(false) is { } still ? new(type with { N = still.N }, now) : Gone("type");
 
+                case Step.Pick p:
+                    var (list, lost) = Aim.Named(p.N, p.Label, planned);
+                    // Called by what it shows now: 7 "Choose..." for the popup Country = "Choose...".
+                    if (list is null && planned.Find(p.N) is { Value: { } shows } named && Spoken.Compact(shows) == Spoken.Compact(p.Label ?? "")) list = named;
+                    if (list is null) return new(null, planned, lost!);
+                    return await AgainAsync(list).ConfigureAwait(false) is { } popup ? new(p with { N = popup.N, Label = null }, now) : Gone("pick");
+
+                case Step.Check k:
+                    var (box, wrong) = Aim.Named(k.N, k.Label, planned);
+                    if (box is null) return new(null, planned, wrong!);
+                    return await AgainAsync(box).ConfigureAwait(false) is { } tick ? new(k with { N = tick.N }, now) : Gone(k.On ? "check" : "uncheck");
+
                 case Step.Drag d:
                     if (planned.Find(d.From) is not { } from || planned.Find(d.To) is not { } to) return new(null, planned, "one of these controls is not on the list");
                     return await AgainAsync(from).ConfigureAwait(false) is { } a && await AgainAsync(to).ConfigureAwait(false) is { } b ? new(new Step.Drag(a.N, b.N), now) : Gone("drag");
@@ -689,7 +799,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
 
                 // At the cursor: no number, but the right window has to be in front.
                 case Step.Type or Step.Key or Step.Scroll or Step.Write:
-                    if (!changed) return Crowded(step) ?? new(step, now);
+                    // Where the keyboard is after a choice or a tick is up to the program, and a question may have it.
+                    if (!changed && (step is Step.Scroll || fresh || lastDone is not (Step.Pick or Step.Check))) return Crowded(step) ?? new(step, now);
                     var (by, before) = arrival ?? (step, now);
                     await SettleAsync(false).ConfigureAwait(false);
                     if (Aim.Arrived(by, planned, before, now)) return Crowded(step) ?? new(step, now);
@@ -722,7 +833,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         /// </summary>
         private async Task<Aimed> AimAfterYesAsync(Step asked, Step aimed, ScreenState then)
         {
-            if (!(aimed is Step.Click or Step.Type or Step.Drag or Step.Key or Step.Scroll or Step.Write or Step.Point)) return new(aimed, then);
+            if (!(aimed is Step.Click or Step.Type or Step.Pick or Step.Check or Step.Drag or Step.Key or Step.Scroll or Step.Write or Step.Point)) return new(aimed, then);
             await Task.Delay(TimeSpan.FromMilliseconds(120), t.Time, Token).ConfigureAwait(false);
             now = await ReadAsync(() => t.Eyes.LookAsync(false, Token), TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             changed = false; fresh = true;
@@ -731,6 +842,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             {
                 case Step.Click c: return then.Find(c.N) is { } was && Aim.Again(was, then, now) is { } x ? new(c with { N = x.N }, now) : moved;
                 case Step.Type { N: { } n } type: return then.Find(n) is { } field && Aim.Again(field, then, now) is { } y ? new(type with { N = y.N }, now) : moved;
+                case Step.Pick p: return then.Find(p.N) is { } list && Aim.Again(list, then, now) is { } z ? new(p with { N = z.N }, now) : moved;
+                case Step.Check k: return then.Find(k.N) is { } box && Aim.Again(box, then, now) is { } v ? new(k with { N = v.N }, now) : moved;
                 case Step.Drag: return Aim.SamePage(then, now) ? await AimAsync(asked).ConfigureAwait(false) : moved;
                 default:
                     var focus = then.Controls.FirstOrDefault(c => c.Focused);
@@ -755,11 +868,22 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
 
         // ---- doing it ----------------------------------------------------------------------------------------------
 
+        /// <summary>The step before copied something, so the clipboard holds what Claude wanted and not what the owner copied last.</summary>
+        private bool Copying => lastDone is Step.Key { Keys: ["ctrl", "c"] };
+
+        /// <summary>A sheet needs a moment until what was copied is there. Read at once, it could be what the owner copied before.</summary>
+        private async Task<StepResult> CopiedAsync(Step step, ScreenState on)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(300), t.Time, Token).ConfigureAwait(false);
+            return await LimitedAsync(ct => t.Shell.DoAsync(step, on, ct), Longest(step)).ConfigureAwait(false);
+        }
+
         private Task<StepResult> DoAsync(Step step, ScreenState on)
         {
             switch (step)
             {
-                case Step.Click or Step.Type or Step.Key or Step.Scroll or Step.Drag or Step.Point or Step.Write:
+                case Step.Clipboard when Copying: return CopiedAsync(step, on);
+                case Step.Click or Step.Type or Step.Pick or Step.Check or Step.Key or Step.Scroll or Step.Drag or Step.Point or Step.Write:
                     if (on.Blocked) return Task.FromResult(StepResult.Miss($"{Words.Cut(on.App, 40)} runs as administrator, so Windows does not let me control it"));
                     return LimitedAsync(ct => t.Hands.DoAsync(step, on, picture, ct), Longest(step));
                 case Step.Timer x: return Task.FromResult(SetTimer(x));
@@ -776,7 +900,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
 
         private static TimeSpan Longest(Step step) => TimeSpan.FromSeconds(step switch
         {
-            Step.Type x => 15 + x.Text.Length / 40.0, Step.Write x => 15 + x.Text.Length / 40.0,
+            Step.Type x => 15 + x.Text.Length / 40.0, Step.Write x => 15 + x.Text.Length / 40.0, Step.Pick => 20,
             Step.Run => 90, Step.Open => 30, Step.Find or Step.Weather => 20, Step.Search => 40, _ => 15,
         });
 
@@ -881,8 +1005,23 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
 
         private RunEnd Finished()
         {
+            run.Rounds.Close();
+            Restore();
+            var last = Last();
+            // The count is true, and half of the list was never copied. Nobody else would tell the owner.
+            if (last.Line.Length == 0 || LeftOut() + Twice() is not { Length: > 0 } doubt) return last;
+            Log.Info("run", "the owner is told what to check");
+            if (run.Said.Length > 0) { run.Said += doubt; host.Speak(run, doubt.Trim()); }
+            return last with { Line = last.Line + doubt };
+        }
+
+        private RunEnd Last()
+        {
             if (run.Said.Length > 0) return new(EndKind.Done, run.Said);
+            if (run.Card.Length == 0 && run.Rounds is { Held: true, Count: >= Limits.Job }) return new(EndKind.Done, $"{(run.Rounds.Far is { Length: > 0 } far ? far + ". " : "")}The form still shows the last one, so check that it is saved.");
+            if (run.Card.Length == 0 && run.Rounds.End is { Length: > 0 } all) return new(EndKind.Done, all);
             if (run.Card.Length > 0) return new(EndKind.Done, "");
+            if (run.Rounds.Single is { } one) return new(EndKind.Done, one);
             if (run.Trail.Count > 0) return new(EndKind.Done, run.Trail[^1]);
             // Silence looks like a fault. Say that the words were heard and left alone.
             return new(EndKind.Done, $"I heard “{Words.Cut(run.Request, 60)}”, but found nothing to do.");
@@ -895,18 +1034,19 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         }
     }
 
-    /// <summary>The time one request may take, without the time the owner needs to answer a question.</summary>
+    /// <summary>The time one request may take, without the time the owner needs to answer a question: so long without progress, and so long in all.</summary>
     private sealed class Budget : IDisposable
     {
         private readonly TimeProvider time;
+        private readonly TimeSpan most;
         private readonly CancellationTokenSource spent;
         private readonly CancellationTokenSource either;
-        private TimeSpan left;
+        private TimeSpan left, all;
         private long since;
 
-        public Budget(TimeSpan most, TimeProvider time, CancellationToken owner)
+        public Budget(TimeSpan most, TimeSpan whole, TimeProvider time, CancellationToken owner)
         {
-            this.time = time; left = most; since = time.GetTimestamp();
+            this.time = time; this.most = left = most; all = whole; since = time.GetTimestamp();
             spent = new CancellationTokenSource(most, time);
             either = CancellationTokenSource.CreateLinkedTokenSource(spent.Token, owner);
             Token = either.Token;
@@ -914,10 +1054,20 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
 
         public CancellationToken Token { get; }
         public bool Over => spent.IsCancellationRequested;
+        /// <summary>It was the time for all of it that ran out. A timer may ring a moment early.</summary>
+        public bool AllUsed => all - time.GetElapsedTime(since) < TimeSpan.FromSeconds(1);
+
+        /// <summary>The request got on, so it may go on, as long as the whole allows.</summary>
+        public void Extend()
+        {
+            Count();
+            left = most < all ? most : all;
+            if (left > TimeSpan.Zero) spent.CancelAfter(left);
+        }
 
         public Paused Pause()
         {
-            left -= time.GetElapsedTime(since);
+            Count();
             if (left > TimeSpan.Zero) spent.CancelAfter(Timeout.InfiniteTimeSpan);
             return new Paused(this);
         }
@@ -926,6 +1076,13 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         {
             since = time.GetTimestamp();
             if (left > TimeSpan.Zero) spent.CancelAfter(left);
+        }
+
+        private void Count()
+        {
+            var gone = time.GetElapsedTime(since);
+            since = time.GetTimestamp();
+            left -= gone; all -= gone;
         }
 
         public void Dispose() { either.Dispose(); spent.Dispose(); }

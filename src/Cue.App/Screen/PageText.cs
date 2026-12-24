@@ -14,6 +14,9 @@ internal static class PageText
     public const string OnlyDrawn = "[This page is drawn as a picture, so its words are missing here. Selected words can be read: after key ctrl+a, read gives all of them.]\n";
     public const string Below = "\n\n[Further down, not on screen now:]\n", Above = "\n\n[Further up, not on screen now:]\n";
 
+    /// <summary>Whose text was read, and whether it holds everything below and above what is on screen, too.</summary>
+    public sealed record Reach(Box Of, bool Below, bool Above);
+
     /// <summary>The selected text, or null. Never from a password field.</summary>
     public static string? Selection(Node? node)
     {
@@ -36,15 +39,16 @@ internal static class PageText
         catch (Exception e) when (Uia.Known(e)) { return null; }
     }
 
-    public static string Read(Uia uia, IUIAutomationElement? root, IReadOnlyList<IUIAutomationElement> popups, IReadOnlyList<Node> nodes, Node? page, Node? focus, Box frame, Func<bool> stop)
+    public static string Read(Uia uia, IUIAutomationElement? root, IReadOnlyList<IUIAutomationElement> popups, IReadOnlyList<Node> nodes, Node? page, Node? focus, Box frame, Func<bool> stop, out Reach? reach)
     {
+        reach = null;
         var sb = new StringBuilder();
         foreach (var popup in popups)
         {
             if (stop()) break;
             Add(sb, Choose.Join(uia.Pieces(popup, false, 300).Select(p => (p.Text, p.Box)), 3000));
         }
-        if (page is not null && !stop() && Page(uia, page, Most - sb.Length, stop) is { Length: >= 40 } found) return Add(sb, found);
+        if (page is not null && !stop() && Page(uia, page, Most - sb.Length, stop) is { Text.Length: >= 40 } found) { reach = found.Reach; return Add(sb, found.Text); }
 
         // An editor, a document, a terminal: the part that knows its own text.
         var own = nodes.Where(n => n is { Texts: true, Password: false, Page: false } && n.Type is Kind.Document or Kind.Edit or Kind.Text or Kind.Custom or Kind.Pane
@@ -54,7 +58,9 @@ internal static class PageText
         foreach (var n in own)
         {
             if (stop()) break;
-            Add(sb, Own(n, Most - sb.Length));
+            var (text, whole) = Own(n, Most - sb.Length);
+            reach ??= whole;
+            Add(sb, text);
         }
         // Then everything else that is written in the window.
         if (sb.Length < Most - 500 && root is not null && !stop())
@@ -69,28 +75,29 @@ internal static class PageText
     }
 
     /// <summary>A web page: its visible pieces of text, then the text after the last of them, then the text before the first.</summary>
-    private static string Page(Uia uia, Node page, int most, Func<bool> stop)
+    private static (string Text, Reach? Reach) Page(Uia uia, Node page, int most, Func<bool> stop)
     {
         var pieces = uia.Pieces(page.Element!, true, 1500);
         var text = Choose.Join(pieces.Select(p => (p.Text, p.Box)), most);
-        if (pieces.Count == 0 || stop() || Uia.Pattern<IUIAutomationTextPattern>(page.Element, UIA_PatternIds.UIA_TextPatternId) is not { } pattern) return text;
+        if (pieces.Count == 0 || stop() || Uia.Pattern<IUIAutomationTextPattern>(page.Element, UIA_PatternIds.UIA_TextPatternId) is not { } pattern) return (text, null);
         // The last visible piece in the page's own order may be a cookie banner at the very end. The article before it goes on.
-        text = Beyond(text, most, Below, room => Longest(Enumerable.Range(1, Math.Min(10, pieces.Count)).Select(i => pieces[^i].Element), 0, piece =>
+        (text, var below) = Beyond(text, most, Below, room => Longest(Enumerable.Range(1, Math.Min(10, pieces.Count)).Select(i => pieces[^i].Element), 0, piece =>
         {
             var range = pattern.DocumentRange;
             var last = pattern.RangeFromChild((IUIAutomationElement)piece);
             range.MoveEndpointByRange(TextPatternRangeEndpoint.TextPatternRangeEndpoint_Start, last, TextPatternRangeEndpoint.TextPatternRangeEndpoint_End);
             return range.GetText(room);
         }, stop));
-        if (stop()) return text;
+        if (stop()) return (text, null);
         // The first may be a header that stays in place while the page scrolls under it.
-        return Beyond(text, most, Above, room => Longest(pieces.Take(8).Select(p => p.Element), 200, piece =>
+        (text, var above) = Beyond(text, most, Above, room => Longest(pieces.Take(8).Select(p => p.Element), 200, piece =>
         {
             var range = pattern.DocumentRange;
             var first = pattern.RangeFromChild((IUIAutomationElement)piece);
             range.MoveEndpointByRange(TextPatternRangeEndpoint.TextPatternRangeEndpoint_End, first, TextPatternRangeEndpoint.TextPatternRangeEndpoint_Start);
             return range.GetText(room);
         }, stop));
+        return (text, new(page.Box, below, above));
     }
 
     /// <summary>The first answer longer than a line or two, or nothing. A piece inside a frame has no place in the outer page and is passed over.</summary>
@@ -108,30 +115,32 @@ internal static class PageText
         return best.Length >= least ? best : "";
     }
 
-    private static string Beyond(string text, int most, string mark, Func<int, string?> ask)
+    /// <returns>All: something was there, and it was added to its end.</returns>
+    private static (string Text, bool All) Beyond(string text, int most, string mark, Func<int, string?> ask)
     {
         var room = most - text.Length - mark.Length;
-        if (room < 300) return text;
+        if (room < 300) return (text, false);
         try
         {
-            var more = Choose.Tidy(ask(room), room).Trim('\n', ' ');
-            return more.Length < 3 ? text : text + mark + more;
+            var found = ask(room) ?? "";
+            var more = Choose.Tidy(found, room).Trim('\n', ' ');
+            return more.Length < 3 ? (text, false) : (text + mark + more, found.Length < room);
         }
-        catch (Exception e) when (Uia.Known(e)) { return text; }
+        catch (Exception e) when (Uia.Known(e)) { return (text, false); }
     }
 
     /// <summary>The start of what a field holds, asked in the other way: as text and not as a value.</summary>
-    public static string InField(Node field) => field.Password || !field.Texts ? "" : Own(field, 2000);
+    public static string InField(Node field) => field.Password || !field.Texts ? "" : Own(field, 2000).Text;
 
     /// <summary>A document's own text: all of it when it is short, else what is on screen and then what follows.</summary>
-    private static string Own(Node node, int most)
+    private static (string Text, Reach? Reach) Own(Node node, int most)
     {
-        if (most < 100) return "";
-        if (Uia.Pattern<IUIAutomationTextPattern>(node.Element, UIA_PatternIds.UIA_TextPatternId) is not { } pattern) return Choose.Tidy(node.Value, most);
+        if (most < 100) return ("", null);
+        if (Uia.Pattern<IUIAutomationTextPattern>(node.Element, UIA_PatternIds.UIA_TextPatternId) is not { } pattern) return (Choose.Tidy(node.Value, most), null);
         try
         {
             var all = pattern.DocumentRange.GetText(most + 1) ?? "";
-            if (all.Length <= most) return Choose.Tidy(all, most);
+            if (all.Length <= most) return (Choose.Tidy(all, most), new(node.Box, true, true));
             var ranges = pattern.GetVisibleRanges();
             var sb = new StringBuilder();
             IUIAutomationTextRange? last = null;
@@ -141,14 +150,15 @@ internal static class PageText
                 sb.Append(last.GetText(most - sb.Length));
                 if (sb.Length > 0 && sb[^1] is not ('\n' or '\r')) sb.Append('\n');
             }
-            if (sb.Length == 0 || last is null) return Choose.Tidy(all, most);
-            return Beyond(Choose.Tidy(sb.ToString(), most), most, Below, room =>
+            if (sb.Length == 0 || last is null) return (Choose.Tidy(all, most), null);
+            var (text, below) = Beyond(Choose.Tidy(sb.ToString(), most), most, Below, room =>
             {
                 var range = pattern.DocumentRange;
                 range.MoveEndpointByRange(TextPatternRangeEndpoint.TextPatternRangeEndpoint_Start, last, TextPatternRangeEndpoint.TextPatternRangeEndpoint_End);
                 return range.GetText(room);
             });
+            return (text, new(node.Box, below, false));
         }
-        catch (Exception e) when (Uia.Known(e)) { return ""; }
+        catch (Exception e) when (Uia.Known(e)) { return ("", null); }
     }
 }

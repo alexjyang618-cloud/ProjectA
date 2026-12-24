@@ -129,6 +129,188 @@ public class RunnerTests
         Assert.Equal(1, rig.Pc.Settles);
     }
 
+    // ---- drop-downs and boxes ----
+
+    private static ScreenState NewHire(string country = "Choose...", bool phone = false) => Screens.Of("Google Chrome", "chrome.exe", 9, "New hire",
+        ("field", "Name"), ("field", "Email"), ("popup", "Country"), ("popup", "Office"), ("checkbox", "Laptop"), ("checkbox", "Phone"), ("radio", "Part-time"), ("field", "City"), ("button", "Save")) with { Url = "https://people.example/new" } is var s
+        ? s with { Controls = [.. s.Controls.Select(c => c.Label switch { "Country" => c with { Value = country }, "Phone" => c with { On = phone }, "Laptop" => c with { On = true }, _ => c })] } : s;
+
+    [Fact]
+    public async Task A_whole_record_goes_in_with_one_answer_and_no_wait_before_save()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = NewHire();
+        var settled = -1;
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Click { Label: "Save" }) settled = rig.Pc.Settles; return StepResult.Did("ok"); };
+        rig.Brain.Then(new Step.Type(1, "Ann"), new Step.Type(2, "ann@x.example"), new Step.Pick(3, "Canada"), new Step.Pick(4, "Boston", "Office"), new Step.Check(5, "Laptop", false), new Step.Check(6, "Phone"), new Step.Check(7, "Part-time"),
+            new Step.Pick(8, "Boston"), new Step.Click(9, "Save"), new Step.Done());
+        await rig.Ask(Long);
+        Assert.Equal(9, rig.Pc.Did.Count);
+        Assert.Equal(new Step.Pick(4, "Boston"), rig.Pc.Steps[3]);
+        Assert.Equal((0, 1, 1), (settled, rig.Pc.Settles, rig.Prompt.Turns.Count));
+        Assert.Contains(rig.Stage.Shows, s => s is { Line: "Choosing “Canada”", Doing: Doing.Clicking });
+        Assert.Contains(rig.Stage.Shows, s => s.Line == "Clearing “Laptop”");
+        Assert.Contains("Chose “Canada” in “Country”", rig.Stage.Shows.Last().Trail);
+        Assert.Contains("Ticked “Phone”", rig.Stage.Shows.Last().Trail);
+    }
+
+    [Fact]
+    public async Task A_text_for_a_drop_down_is_a_choice_and_an_entry_called_by_its_own_number_is_clicked()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = NewHire();
+        rig.Brain.Then(new Step.Type(3, "Canada\n"), new Step.Pick(7, "Part-time"), new Step.Pick(3, "Chile", "Choose..."), new Step.Done());
+        await rig.Ask(Long);
+        Assert.Equal<Step>([new Step.Pick(3, "Canada"), new Step.Click(7, "Part-time"), new Step.Pick(3, "Chile")], rig.Pc.Steps);
+    }
+
+    [Fact]
+    public async Task A_name_that_is_not_in_the_list_brings_the_list_and_costs_no_strike()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = NewHire();
+        rig.Pc.OnStep = (s, _) => s is Step.Pick { Option: not "United States" } ? new(false, "\"USA\" is not in \"Country\"", "United Kingdom\nUnited States") : StepResult.Did("ok");
+        rig.Brain.Then(new Step.Pick(3, "USA"), new Step.Click(9, "Save")).Then(new Step.Pick(3, "America"), new Step.Click(9, "Save")).Then(new Step.Pick(3, "United States"), new Step.Click(9, "Save"), new Step.Done());
+        await rig.Ask(Long);
+        // Save waits for the right one, and two wrong names in a row call no stronger model.
+        Assert.Single(rig.Pc.Steps, s => s is Step.Click);
+        Assert.Equal([Tier.Quick], rig.Brain.Begun);
+        Assert.DoesNotContain(rig.Brain.Warmed, t => t != Tier.Quick);
+        Assert.Equal(("Choosing “USA”", "United Kingdom\nUnited States", false), Assert.Single(rig.Prompt.Turns[1].Results));
+        Assert.Contains("not done: \"USA\" is not in \"Country\"", rig.FactsOf(1));
+    }
+
+    [Fact]
+    public async Task The_same_wrong_name_again_is_a_miss()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = NewHire();
+        rig.Pc.OnStep = (_, _) => new(false, "\"USA\" is not in \"Country\"", "United Kingdom");
+        rig.Brain.Always = _ => [new Step.Pick(3, "USA"), new Step.Done()];
+        await rig.Ask(Long);
+        Assert.True(rig.Brain.Begun.Count > 1);
+        Assert.Equal(Mode.Error, rig.Stage.Now.Mode);
+        Assert.InRange(rig.Prompt.Turns.Count, 3, 12);
+    }
+
+    [Fact]
+    public async Task A_box_that_is_right_already_is_done()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = NewHire(phone: true);
+        rig.Pc.OnStep = (_, _) => StepResult.Did("\"Phone\" is already on");
+        rig.Brain.Then(new Step.Check(6, "Phone"));
+        rig.Brain.Then(new Step.Done());
+        await rig.Ask(Long);
+        Assert.Equal<Step>([new Step.Check(6, "Phone")], rig.Pc.Steps);
+        Assert.Contains("\"Phone\" is already on", rig.FactsOf(1));
+    }
+
+    /// <summary>With the real rules: a yes that was followed by a miss still holds, but for that very entry.</summary>
+    [Theory]
+    [InlineData("Everything", 1, 2)] [InlineData("Old drafts", 2, 2)] [InlineData("Old drafts", 1, 1)]
+    public async Task A_yes_to_a_choice_is_for_the_same_entry_of_the_same_list_only(string next, int list, int questions)
+    {
+        using var rig = new Rig(r => r.Safety.Real = new());
+        rig.Pc.Screen = Screens.Of("Google Chrome", "chrome.exe", 100, "Admin", ("popup", "Delete"), ("popup", "Delete for good"), ("button", "Help")) with { Url = "https://admin.example/users" };
+        var missed = false;
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Pick && !missed) { missed = true; return new(false, "\"Old drafts\" is not in \"Delete\"", "Drafts\nEverything"); } return StepResult.Did("ok"); };
+        rig.Brain.Then(new Step.Pick(1, "Old drafts")).Then(new Step.Pick(list, next), new Step.Done());
+        rig.Stage.Yes.TrySetResult(true);
+        await rig.Ask("clean up my old drafts");
+        Assert.Equal(questions, rig.Stage.Questions.Count);
+        Assert.Equal("Choose “Old drafts” in “Delete”?", rig.Stage.Questions.First());
+        Assert.Contains($"“{next}”", rig.Stage.Questions.Last());
+        Assert.Equal(2, rig.Pc.Did.Count);
+    }
+
+    [Fact]
+    public async Task After_a_yes_the_list_is_found_under_its_new_number()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = NewHire();
+        rig.Safety.Rule = (s, _, _) => s is Step.Pick ? new(Ruling.Ask, "Really?") : Verdict.Allow;
+        rig.Brain.Then(new Step.Pick(3, "Canada"), new Step.Done());
+        rig.Speak(Long);
+        await rig.Until(() => rig.Stage.Questions.Count == 1);
+        // Another field came in above it meanwhile.
+        rig.Pc.Screen = Screens.Of("Google Chrome", "chrome.exe", 9, "New hire", ("button", "Help"), ("field", "Name"), ("field", "Email"), ("popup", "Country")) with { Url = "https://people.example/new" };
+        rig.Stage.Yes.SetResult(true);
+        await rig.Until(() => !rig.Conductor.Busy && rig.Pc.Did.Count == 1);
+        Assert.Equal(new Step.Pick(4, "Canada"), rig.Pc.Steps[0]);
+    }
+
+    private static ScreenState Asking(string label = "Delete everything") => Screens.Of("Google Chrome", "chrome.exe", 100, label + "?", ("button", label), ("button", "Cancel")) is var s
+        ? s with { Url = "https://admin.example/users", Text = "This will delete all projects. This cannot be undone.", Controls = [s.Controls[0] with { Focused = true }, s.Controls[1]] } : s;
+
+    /// <summary>The entry of a menu, a drop-down or a box that brings a question up, and then Enter in the same answer: the question is judged and not the old screen.</summary>
+    [Theory]
+    [InlineData("button", false, false)] [InlineData("menu", false, false)] [InlineData("popup", true, false)] [InlineData("popup", false, false)] [InlineData("checkbox", true, true)] [InlineData("checkbox", false, true)]
+    public async Task Enter_after_a_choice_is_judged_on_what_came_up(string role, bool told, bool box)
+    {
+        using var rig = new Rig(r => r.Safety.Real = new());
+        rig.Pc.Screen = Screens.Of("Google Chrome", "chrome.exe", 100, "Admin", (role, "Project"), ("button", "Help")) with { Url = "https://admin.example/users" };
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Pick or Step.Check) rig.Pc.Screen = Asking(); return StepResult.Did("ok") with { Moved = told }; };
+        rig.Brain.Then(box ? new Step.Check(1, "Project") : new Step.Pick(1, "Archive"), new Step.Key(["enter"]), new Step.Done());
+        rig.Stage.Yes.TrySetResult(false);
+        await rig.Ask("archive the project");
+        Assert.Contains("Delete everything", Assert.Single(rig.Stage.Questions));
+        Assert.DoesNotContain(rig.Pc.Steps, s => s is Step.Key);
+    }
+
+    [Fact]
+    public async Task A_control_of_the_old_page_is_not_clicked_after_a_choice_that_brought_a_new_one()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = NewHire();
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Pick) rig.Pc.Screen = Asking() with { Handle = 9 }; return StepResult.Did("ok") with { Moved = true }; };
+        rig.Brain.Then(new Step.Pick(3, "Canada"), new Step.Click(9, "Save")).Then(new Step.Done());
+        await rig.Ask(Long);
+        Assert.Single(rig.Pc.Did);
+        Assert.Contains(rig.FactsOf(1), f => f.StartsWith("not done: the screen changed"));
+    }
+
+    [Theory]
+    [InlineData("add one more: Zoe Park", true)] [InlineData("add Zoe Park and then close this window", false)]
+    public async Task The_X_of_a_window_with_a_form_in_it_is_asked_about_unless_closing_was_asked_for(string request, bool asks)
+    {
+        using var rig = new Rig(r => r.Safety.Real = new());
+        rig.Pc.Screen = Screens.Of("Google Chrome", "chrome.exe", 9, "New hire", ("window button", "Close"), ("field", "Name"), ("button", "Save")) with { Url = "https://people.example/new" };
+        rig.Brain.Then(new Step.Type(2, "Zoe Park"), new Step.Click(1, "Close"), new Step.Done());
+        rig.Stage.Yes.TrySetResult(false);
+        await rig.Ask(request);
+        if (asks) Assert.Equal("Close “New hire”?", Assert.Single(rig.Stage.Questions)); else Assert.Empty(rig.Stage.Questions);
+        Assert.Equal(!asks, rig.Pc.Steps.Contains(new Step.Click(1, "Close")));
+    }
+
+    [Theory]
+    [InlineData("add one more: Zoe Park", true)] [InlineData("add Zoe Park and then close this window", false)] [InlineData("add Zoe Park and close everything but Spotify", false)]
+    public async Task A_window_with_a_form_that_was_filled_in_is_not_closed_by_its_number_without_a_word(string request, bool asks)
+    {
+        using var rig = new Rig(r => r.Safety.Real = new());
+        rig.Pc.Screen = Screens.Of("Google Chrome", "chrome.exe", 9, "New hire", ("field", "Name"), ("button", "Save")) with { Url = "https://people.example/new" };
+        rig.Brain.Then(new Step.Type(1, "Zoe Park"), new Step.Close(1), new Step.Done());
+        rig.Stage.Yes.TrySetResult(false);
+        await rig.Ask(request);
+        if (asks) Assert.Equal("Close “New hire”?", Assert.Single(rig.Stage.Questions)); else Assert.Empty(rig.Stage.Questions);
+        Assert.Equal(!asks, rig.Pc.Steps.Contains(new Step.Close(1)));
+    }
+
+    [Fact]
+    public async Task What_was_chosen_is_called_as_the_entry_is_written()
+    {
+        using var rig = new Rig(r => r.Safety.Real = new());
+        rig.Pc.Screen = Screens.Of("Google Chrome", "chrome.exe", 9, "Join", ("popup", "Country"), ("button", "Submit")) with { Url = "https://club.example/join" };
+        rig.Pc.OnStep = (s, _) => s is Step.Pick ? StepResult.Did("chose \"Côte d’Ivoire\" in \"Country\"") with { Took = "Côte d’Ivoire" } : StepResult.Did("ok");
+        string? detail = null;
+        rig.Brain.Then(new Step.Pick(1, "cote d'ivoire"), new Step.Click(2, "Submit"), new Step.Done());
+        rig.Stage.Yes.TrySetResult(true);
+        await rig.Ask("sign me up");
+        detail = rig.Stage.Details.LastOrDefault();
+        Assert.Contains("Country: Côte d’Ivoire", detail);
+        Assert.Contains("Chose “Côte d’Ivoire” in “Country”", rig.Stage.Shows.Last().Trail);
+    }
+
     [Fact]
     public async Task A_question_that_the_last_click_brings_up_is_not_left_open()
     {
@@ -195,6 +377,157 @@ public class RunnerTests
         await rig.Ask(Long);
         Assert.Empty(rig.Pc.Did);
         Assert.Contains(rig.FactsOf(1), f => f == "did not work: control 3 is called \"Cancel\", not \"Delete all\", so it was not clicked");
+    }
+
+    private static ScreenState People() => Screens.Of("Google Chrome", "chrome.exe", 100, "New hire - Northwind People", ("tab", "Team roster - Northwind People"), ("tab", "New hire - Northwind People"), ("link", "New hire"), ("button", "Save as…"), ("button", "Reply all"), ("button", "Reply"));
+
+    [Theory]
+    // The first words of one control, and all of another's name.
+    [InlineData(2, "New hire", 0)]
+    [InlineData(5, "Reply", 0)]
+    // Written in full, each of the two can be had.
+    [InlineData(2, "New hire - Northwind People", 2)]
+    [InlineData(3, "New hire", 3)]
+    // No other control is called that.
+    [InlineData(4, "Save", 4)]
+    [InlineData(1, "Team roster", 1)]
+    // The number is that of something else altogether: the name wins.
+    [InlineData(4, "New hire", 3)]
+    [InlineData(99, "Reply", 6)]
+    public void One_name_that_begins_another(int n, string label, int clicked)
+    {
+        var (control, why) = Aim.Named(n, label, People());
+        Assert.Equal(clicked, control?.N ?? 0);
+        Assert.Equal(clicked == 0, why is not null);
+    }
+
+    [Fact]
+    public void Names_that_only_seem_to_begin_another()
+    {
+        // Two controls have the name: neither is "the other one", and the number decides, as before.
+        var twice = Screens.Of("Mail", "mail.exe", 100, "Mail", ("row", "Dana Reyes, lunch"), ("link", "Dana Reyes"), ("link", "Dana Reyes"));
+        Assert.Equal(1, Aim.Named(1, "Dana Reyes", twice).Control?.N);
+        // A control without a name can be called anything, but not by the name of another.
+        var nameless = Screens.Of("Mail", "mail.exe", 100, "Mail", ("button", ""), ("button", "Send"));
+        Assert.Equal((1, 2), (Aim.Named(1, "Attach", nameless).Control?.N, Aim.Named(1, "Send", nameless).Control?.N));
+        // A long name is shown cut short, and written like that it is still longer than the other.
+        var longer = Screens.Of("Files", "files.exe", 100, "Files", ("row", "Minutes of the meeting in December about the budget of next year and the travel costs"), ("row", "Minutes"));
+        Assert.Equal(1, Aim.Named(1, "Minutes of the meeting in December about the budget of next…", longer).Control?.N);
+        Assert.Null(Aim.Named(1, "Minutes", longer).Control);
+    }
+
+    [Fact]
+    public async Task A_click_that_fits_two_controls_clicks_neither_and_names_both()
+    {
+        using var rig = new Rig();
+        // Window 2 has the same words in its title, and a cell would take them as its text: neither is a way out.
+        rig.Pc.Screen = People() with { Windows = [new(1, 100, "Google Chrome", "New hire - Northwind People", default, Front: true), new(2, 777, "New hire", "New hire", default)] };
+        rig.Brain.Then(new Step.Click(2, "New hire")).Then(new Step.Click(3, "New hire"), new Step.Done());
+        await rig.Ask(Long);
+        Assert.Contains(rig.FactsOf(1), f => f == "did not work: control 2 is \"New hire - Northwind People\" and control 3 is \"New hire\", so nothing was clicked: write the whole name of the one you mean");
+        Assert.Equal(3, Assert.IsType<Step.Click>(rig.Pc.Steps.Single()).N);
+    }
+
+    [Fact]
+    public async Task A_cell_whose_name_begins_another_is_not_typed_over()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = Screens.Of("Excel", "excel.exe", 100, "budget.xlsx", ("field", "B1"), ("field", "B10"));
+        rig.Brain.Then(new Step.Click(2, "B1")).Then(new Step.Done());
+        await rig.Ask(Long);
+        Assert.Empty(rig.Pc.Did);
+    }
+
+    [Fact]
+    public void Not_knowing_where_a_page_is_scrolled_to_is_no_change_but_scrolling_is()
+    {
+        static ScreenState At(double? to, long window = 100, string url = "https://a.example/story") => Screens.Of("Google Chrome", "chrome.exe", window, "A story", ("link", "Home")) with { ScrolledTo = to, Url = url };
+        Dictionary<(long, string), double> places = [];
+        int Looks(ScreenState s) => Aim.Looks(s, places);
+        var twelve = Looks(At(12));
+        Assert.Equal(twelve, Looks(At(null)));
+        Assert.Equal(twelve, Looks(At(12)));
+        // Nothing but the place tells the parts of a page of text from each other.
+        var forty = Looks(At(40));
+        Assert.NotEqual(twelve, forty);
+        Assert.Equal(forty, Looks(At(null)));
+        // Another page, and another window, know nothing of it, and do not make it forget.
+        Assert.Equal(Looks(At(null, url: "https://a.example/other")), Aim.Looks(At(null, url: "https://a.example/other")));
+        Assert.Equal(Looks(At(null, window: 5)), Aim.Looks(At(null, window: 5)));
+        Assert.Equal(forty, Looks(At(null)));
+    }
+
+    [Fact]
+    public async Task A_circle_is_noticed_as_soon_when_the_page_does_not_always_say_where_it_is()
+    {
+        static async Task<int> Turns(bool silent)
+        {
+            using var rig = new Rig();
+            var n = 0;
+            rig.Pc.Screen = Screens.Editor() with { ScrolledTo = 12 };
+            rig.Brain.Always = _ => { rig.Pc.Screen = Screens.Editor() with { ScrolledTo = silent && ++n % 2 == 1 ? null : 12 }; return [new Step.Key(["ctrl", "f"]), new Step.Look()]; };
+            await rig.Ask(Long);
+            return rig.Prompt.Turns.Count;
+        }
+        Assert.Equal(await Turns(false), await Turns(true));
+    }
+
+    private static ScreenState Rows(int from, int to, int of = 60) => Screens.Of("Excel", "excel.exe", 100, "roster.xlsx", [.. Enumerable.Range(from, to - from + 1).Select(n => ("row", "A" + n))]) with { ScrolledTo = from, MoreAbove = from > 1, MoreBelow = to < of };
+
+    [Theory]
+    [InlineData(9, 1, 14, true)]
+    [InlineData(-9, 20, 33, true)]
+    // Nothing is hidden there, or nobody knows.
+    [InlineData(-9, 1, 14, false)]
+    [InlineData(9, 47, 60, false)]
+    public async Task Notches_never_go_further_than_a_page_where_a_list_goes_on(int notches, int from, int to, bool page)
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = Rows(from, to);
+        rig.Brain.Then(new Step.Scroll(notches), new Step.Look()).Then(new Step.Done());
+        await rig.Ask(Long);
+        Assert.Equal(page ? new Step.Scroll(Math.Sign(notches), Page: true) : new Step.Scroll(notches), rig.Pc.Steps.Single());
+    }
+
+    [Fact]
+    public async Task The_owners_own_scroll_down_goes_as_far_as_ever()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = Rows(1, 14);
+        rig.Speak("scroll down");
+        await rig.Until(() => rig.Pc.Steps.Count == 1);
+        Assert.Equal(new Step.Scroll(9), rig.Pc.Steps.Single());
+    }
+
+    [Fact]
+    public async Task Two_pages_in_one_answer_are_one_page_and_a_look()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = Rows(1, 14) with { Text = "the rows" };
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Scroll) rig.Pc.Screen = Rows(14, 27) with { Text = "more rows" }; return StepResult.Did("scrolled down one page"); };
+        var page = new Step.Scroll(1, Page: true);
+        rig.Brain.Then(new Step.Read()).Then(page, page, new Step.Focus(2)).Then(new Step.Done());
+        await rig.Ask(Long);
+        // What would have come after the second one was planned for another screen.
+        Assert.Equal(page, rig.Pc.Steps.Single());
+        Assert.Contains(rig.FactsOf(2), f => f.StartsWith("not done: only one scroll at a time"));
+        Assert.Equal(("more rows", 14), (rig.Prompt.Turns[2].Screen.Text, rig.Prompt.Turns[2].Screen.ScrolledTo));
+        Assert.Equal(3, rig.Prompt.Turns.Count);
+    }
+
+    [Fact]
+    public void Scrolling_changes_how_a_screen_looks_but_not_knowing_does_not_change_the_list()
+    {
+        var top = Screens.Editor() with { ScrolledTo = 0, MoreBelow = true, MoreAbove = false };
+        Assert.NotEqual(Aim.Looks(top), Aim.Looks(top with { ScrolledTo = 40, MoreAbove = true }));
+        Assert.Equal(Aim.Looks(top), Aim.Looks(top with { ScrolledTo = 0.01 }));
+        Assert.True(Aim.Same(top, top with { MoreBelow = null, MoreAbove = null, ScrolledTo = null }));
+        Assert.False(Aim.Same(top, top with { MoreBelow = false }));
+        // Now it is known that there is more: that is news. That there is no more is none.
+        Assert.False(Aim.Same(top with { MoreBelow = null }, top));
+        Assert.True(Aim.Same(top with { MoreAbove = null }, top));
+        Assert.False(Aim.Same(top, top with { MoreRight = true }));
+        Assert.True(Aim.Same(top with { MoreRight = true }, top with { MoreRight = null }));
     }
 
     [Fact]
@@ -312,7 +645,7 @@ public class RunnerTests
         var n = 0;
         many.Brain.Always = _ => [new Step.Scroll(++n), new Step.See()];
         await many.Ask(Long);
-        Assert.Equal(Runner.MaxPictures, many.Pc.Pictures);
+        Assert.Equal(Limits.Pictures, many.Pc.Pictures);
     }
 
     [Fact]
@@ -440,9 +773,9 @@ public class RunnerTests
     {
         using var rig = new Rig();
         var n = 0;
-        rig.Brain.Always = _ => [new Step.Type(2, "a" + ++n), new Step.Look()];
+        rig.Brain.Always = _ => [new Step.Scroll(++n), new Step.Look()];
         await rig.Ask(Long);
-        Assert.Equal(Runner.MaxTurns, rig.Prompt.Turns.Count);
+        Assert.Equal(Limits.Turns, rig.Prompt.Turns.Count);
         Assert.Contains("forty", rig.Stage.Now.Line);
     }
 
@@ -459,7 +792,7 @@ public class RunnerTests
 
         using var slow = new Rig();
         var n = 0;
-        slow.Brain.Always = _ => { slow.Time.Advance(TimeSpan.FromSeconds(25)); return [new Step.Type(2, "a" + ++n), new Step.Look()]; };
+        slow.Brain.Always = _ => { slow.Time.Advance(TimeSpan.FromSeconds(25)); return [new Step.Scroll(++n), new Step.Look()]; };
         await slow.Ask(Long);
         Assert.Contains(slow.Stage.Shows, x => x.Line == Runner.TooLong);
         Assert.InRange(slow.Prompt.Turns.Count, 13, 16);
@@ -831,7 +1164,7 @@ public class RunnerTests
         {
             [Doing.Reading] = [new Step.Look(), new Step.Read(), new Step.See(), new Step.Clipboard()],
             [Doing.Searching] = [new Step.Find("a"), new Step.Search("a"), new Step.Web("a", "b"), new Step.Weather("a")],
-            [Doing.Clicking] = [new Step.Click(1), new Step.Point(1, 1, "a"), new Step.Drag(1, 2)],
+            [Doing.Clicking] = [new Step.Click(1), new Step.Pick(1, "a"), new Step.Check(1), new Step.Point(1, 1, "a"), new Step.Drag(1, 2)],
             [Doing.Typing] = [new Step.Type(1, "a"), new Step.Write("a"), new Step.Key(["ctrl", "s"])],
             [Doing.Command] = [new Step.Run("a")],
             [Doing.Scene] = [new Step.Scene(SceneAct.Open, "a"), new Step.Stage("a"), new Step.Put(Slot.Left, PutKind.App, "a"), new Step.Curtain("a")],

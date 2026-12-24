@@ -1,7 +1,9 @@
 namespace Cue.Core;
 
 /// <summary>What a step did. Fact is one short past-tense line for the history Claude sees ("clicked Save"). Data goes into the next turn as untrusted text.</summary>
-public sealed record StepResult(bool Ok, string Fact, string? Data = null)
+/// <param name="Moved">The window may look different now, beyond what the step is known to change: a page or a question came up.</param>
+/// <param name="Took">What a Pick really chose, as the entry itself is written.</param>
+public sealed record StepResult(bool Ok, string Fact, string? Data = null, bool Moved = false, string? Took = null)
 {
     public static StepResult Did(string fact, string? data = null) => new(true, fact, data);
     public static StepResult Miss(string why) => new(false, why);
@@ -19,7 +21,10 @@ public interface IEyes
 /// <summary>Acts on the front window with real mouse and keyboard input or UI Automation. Refuses to act when the window behind 'seen' is no longer in front.</summary>
 public interface IHands
 {
-    /// <summary>Click, Type, Key, Scroll, Drag, Point, Write.</summary>
+    /// <summary>
+    /// Click, Type, Pick, Check, Key, Scroll, Drag, Point, Write. A Pick that misses because the name is not there, or fits several, has the
+    /// names that are there in Data.
+    /// </summary>
     Task<StepResult> DoAsync(Step step, ScreenState seen, Picture? picture, CancellationToken ct);
 }
 

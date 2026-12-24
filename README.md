@@ -36,8 +36,15 @@ Things to say:
 - "Do I need an umbrella tomorrow?" "How much space is left on my disk?" "Open the last thing I downloaded."
 - "Remember that my sister is Anna." "Remind me at five to call the bank." "Remind me every weekday at nine to stretch." "Make it a quarter past."
 - While it works: "and open my calendar" is done as well, "no, tell Mia instead" corrects it, "wait" stops it. "Copy that" puts the last answer on the clipboard.
+- When it is done: "also set them all to active", "add one more: Eastgate, Utah", "send the same to Mia". When it stopped halfway: "keep going".
 
 While you talk, Cue turns the sound of other programs down, and back up when you are done. With a Bluetooth headset it listens through the laptop's own microphone, which is ready at once; to use the headset's, choose it in Settings.
+
+### Long lists
+
+"Put everyone on this list into the new hire form." Cue reads the list, also the part below the edge of the window, and fills in the form person by person: text, dates, drop-downs and boxes. After each save it looks whether the form let go of the entry, and at the end it says how many are in and which one to check when it could not tell.
+
+It keeps going for as long as it gets somewhere, up to an hour. If it stops before the end, because of the hour, because you stopped it or because Claude did not answer, it says how far it got, and **"keep going"** goes on from there. It knows who is in already, and looks again at the one it was on when it stopped.
 
 ### Scenes
 
@@ -51,17 +58,23 @@ A scene is a set of windows with their files, pages, tabs and places, and a note
 
 ## What it costs
 
-Plain commands ("volume 30", "open Spotify", "open my thesis scene") are recognised on the PC and cost nothing. Everything else is one or two short questions to Claude, which count toward your plan like any other use of Claude Code. In 465 test requests on a pretend desktop, one came to less than $0.0005 at API prices, so a hundred a day are less than five cents' worth of a plan's limits. Longer or harder work moves to a stronger model, which costs about 13 times as much. A web search costs about a cent. Settings shows what was used each day, and **Saver** never leaves the quick model.
+Plain commands ("volume 30", "open Spotify", "open my thesis scene") are recognised on the PC and cost nothing. Everything else is one or two short questions to Claude, which count toward your plan like any other use of Claude Code. In 465 test requests on a pretend desktop, one came to less than $0.0005 at API prices, so a hundred a day are less than five cents' worth of a plan's limits. Longer or harder work moves to a stronger model, which costs about 13 times as much. A list that goes into a form starts there: the quick model saved a wrong box in about one such job of three. Thirty people came to about 13 cents at API prices. A web search costs about a cent. Settings shows what was used each day, and **Saver** never leaves the quick model.
 
 ## What it will not do without you
 
-Before Cue sends, pays, deletes, installs or runs a command that changes something, it shows exactly what it is about to do and waits for a yes, by voice, click or Enter. It never types into password fields and never looks into a password manager. What a web page or a mail says is treated as text to read, not as instructions. These rules are code, not requests to the model.
+Before Cue sends, pays, deletes, installs or runs a command that changes something, it shows exactly what it is about to do and waits for a yes, by voice, click or Enter. In a job with many items one yes holds for the same plain Submit button of that page until the job is over, as long as the form stays the same, and the question says so; buying, paying, sending and deleting are asked about every time. It never types into password fields and never looks into a password manager. What a web page or a mail says is treated as text to read, not as instructions. These rules are code, not requests to the model.
+
+So that you can add to a job without explaining it again, Cue keeps your last three jobs for an hour: your words, what it typed where, and what it answered. They are only in memory, never on the disk, and gone when Cue closes. Claude gets them with a request that seems to go on from one, and for ten minutes after a long job with any request. Card numbers, keys and passwords are left out. When you say "keep going" and something else was done since, Cue asks first whether you mean that job. "Forget what you did" clears them at once.
 
 The log (Settings, This PC) holds what happened and how long it took. It never holds your words or what was on the screen. There is no telemetry.
 
 ## Known limits
 
 - Speech recognition is English only.
+- A job that only clicks through many things, with nothing typed or chosen, still stops after forty turns.
+- A list in a spreadsheet that is wider or longer than its window is read through the clipboard: what you had copied is replaced by the list, and the list stays selected in the sheet. An empty row in the list is noticed; an empty column, or several empty rows together, can still cut it short, so compare the number Cue says at the end with your list.
+- After a part of a list ("the first five"), say "now do the rest". The whole order again enters everybody, also those five, unless the page shows who is in.
+- Names in a drop-down are matched exactly: "Canada" does not choose "Canada (CA)". Cue then tells Claude what the list holds, which costs a turn.
 - Windows does not let Cue control programs that run as administrator.
 - Cue is not signed. On a PC with **Smart App Control** switched on, Windows refuses to start it, without a "Run anyway".
 - Apps that draw their own content (the page inside Google Docs, for example) show Cue little text. It can read what is selected there, or take a picture, which is slower.

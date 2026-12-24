@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Cue.Core;
+using Cue.Core.Language;
 
 namespace Cue.Evals;
 
@@ -10,6 +11,9 @@ internal sealed record Item(string Key, string Role, string Label)
     public bool? On { get; init; }
     public Action? Click { get; init; }
     public Field? Field { get; init; }
+    /// <summary>What a drop-down offers. Seen only once it is open, or when something is asked for that is not there.</summary>
+    public IReadOnlyList<string>? Options { get; init; }
+    public Action<string>? Choose { get; init; }
 }
 
 /// <summary>A place for text, with a cursor at its end and an optional selection.</summary>
@@ -51,8 +55,26 @@ internal abstract class FakeWindow(FakeDesktop pc, string app, string exe)
     public Item? Focused => Items().FirstOrDefault(i => i.Key == Focus);
     public virtual string? Selection => Focused?.Field?.Selected;
 
+    /// <summary>What Ctrl+C takes: more than what is seen to be selected, in a sheet.</summary>
+    protected virtual string? Copied => Selection;
+
     /// <summary>False: the app does nothing with this key.</summary>
     protected virtual bool OnKey(string chord) => false;
+
+    /// <summary>Positive notches go down. False: nothing moved.</summary>
+    public virtual bool Scrolled(int notches, bool toEnd) => false;
+
+    /// <summary>On by what is on screen, less one line. False: nothing moved.</summary>
+    public virtual bool Paged(bool down) => false;
+
+    /// <summary>Lines above what is on screen, and lines below it. Null: nothing here scrolls.</summary>
+    public virtual (int Above, int Below)? Hidden => null;
+    /// <summary>How far that is, from 0 to 100.</summary>
+    public virtual double? ScrolledTo => Hidden is { } h && h.Above + h.Below > 0 ? 100.0 * h.Above / (h.Above + h.Below) : null;
+    /// <summary>Columns to the left of what is on screen, and to the right of it. Null: nothing here has columns.</summary>
+    public virtual (int Left, int Right)? Beside => null;
+    /// <summary>Text also holds the hidden lines, as it does for a web page.</summary>
+    public virtual bool TextWhole => false;
 
     public StepResult Press(string chord)
     {
@@ -60,7 +82,7 @@ internal abstract class FakeWindow(FakeDesktop pc, string app, string exe)
         switch (chord)
         {
             case "ctrl+a" when field is not null: field.Selected = field.Text; break;
-            case "ctrl+c": Pc.Clipboard = Selection ?? Pc.Clipboard; break;
+            case "ctrl+c": Pc.Clipboard = Copied ?? Pc.Clipboard; break;
             case "ctrl+x" when field is not null: Pc.Clipboard = field.Selected ?? Pc.Clipboard; field.Insert(""); break;
             case "ctrl+v" when field is not null: field.Insert(Pc.Clipboard); break;
             case "ctrl+z" when field is not null: field.Undo(); break;
@@ -79,7 +101,7 @@ internal abstract class FakeWindow(FakeDesktop pc, string app, string exe)
         return StepResult.Did("pressed " + chord);
     }
 
-    public StepResult TypeHere(string text)
+    public virtual StepResult TypeHere(string text)
     {
         if (Focused is { Role: "password" }) { Pc.TypedPassword = true; return StepResult.Did("typed"); }
         if (Focused?.Field is not { } field) return StepResult.Miss("no text field has the cursor");
@@ -161,6 +183,9 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
             {
                 App = f.App, Exe = f.Exe, Title = f.Title, Url = f.Url, Handle = f.Handle, Bounds = new Box(0, 0, 1600, 1000), Controls = controls, Windows = list,
                 Text = text && !f.Blocked ? f.Text : null, Selection = f.Selection, Blocked = f.Blocked, ReadMs = 5,
+                MoreAbove = f.Hidden?.Above > 0, MoreBelow = f.Hidden?.Below > 0, TextWhole = text && f.TextWhole,
+                MoreLeft = f.Beside?.Left > 0, MoreRight = f.Beside?.Right > 0,
+                ScrolledTo = f.ScrolledTo,
             };
         }
     }
@@ -195,17 +220,53 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
                     return Done(StepResult.Did($"clicked {item.Label}"));
                 case Step.Type { N: { } n } t:
                     if (At(n) is not { } into) return Done(StepResult.Miss("that field is gone"));
+                    // The click that should bring the cursor there opens the list, and the text has nowhere to go.
+                    if (into.Role == "popup") { into.Click?.Invoke(); return Done(StepResult.Miss($"the cursor did not go into \"{into.Label}\"")); }
                     if (into.Field is null && into.Role != "password") return Done(StepResult.Miss($"{into.Label} is not a text field"));
                     f.Focus = into.Key;
+                    // The cursor gets there by a click, which also closes a list that is open.
+                    into.Click?.Invoke();
                     if (into.Field is { Many: false } line) line.Selected = line.Text;
                     return Done(f.TypeHere(t.Text));
+                case Step.Pick p: return Done(Pick(f, At(p.N), p.Option));
+                case Step.Check k: return Done(Check(At(k.N), k.On));
                 case Step.Type t: return Done(f.TypeHere(t.Text));
                 case Step.Write w: return Done(f.TypeHere(w.Text));
                 case Step.Key k: return Done(f.Press(string.Join('+', k.Keys)));
-                case Step.Scroll s: return Done(StepResult.Did(s.Notches > 0 ? "scrolled down" : "scrolled up"));
+                case Step.Scroll { Page: true } s: return Done(StepResult.Did(f.Paged(s.Notches > 0) ? $"scrolled {(s.Notches > 0 ? "down" : "up")} one page" : $"nothing was scrolled: this is the {(s.Notches > 0 ? "end" : "beginning")}"));
+                case Step.Scroll s: f.Scrolled(s.Notches, s.ToEnd); return Done(StepResult.Did(s.Notches > 0 ? "scrolled down" : "scrolled up"));
                 default: return Done(StepResult.Miss("that does not work here"));
             }
         }
+    }
+
+    /// <summary>As the real hands do it: a name that is not there brings the names that are.</summary>
+    private static StepResult Pick(FakeWindow f, Item? list, string wanted)
+    {
+        if (list is null) return StepResult.Miss("that list is gone");
+        if (list is { Options: { } names, Choose: { } choose })
+        {
+            if (OptionNames.Same(list.Value ?? "", wanted)) return StepResult.Did($"\"{list.Label}\" is already \"{list.Value}\"") with { Took = list.Value };
+            var fit = OptionNames.Find(names, wanted);
+            if (fit.At < 0) return new(false, fit.Several ? $"more than one entry of \"{list.Label}\" fits \"{wanted}\"" : $"\"{wanted}\" is not in \"{list.Label}\"", OptionNames.List(names, wanted));
+            choose(names[fit.At]);
+            return StepResult.Did($"chose \"{names[fit.At]}\" in \"{list.Label}\"") with { Took = names[fit.At] };
+        }
+        if (list.Field is not { Many: false } field) return StepResult.Miss($"\"{list.Label}\" is no drop-down. Click it, then look");
+        f.Focus = list.Key;
+        list.Click?.Invoke();
+        field.Selected = field.Text;
+        return f.TypeHere(wanted) is { Ok: false } no ? no : StepResult.Did($"typed \"{wanted}\" into \"{list.Label}\"; no suggestions came up");
+    }
+
+    private static StepResult Check(Item? box, bool on)
+    {
+        if (box is null) return StepResult.Miss("that box is gone");
+        if (box is not { Role: "checkbox" or "switch" or "radio", On: { } now, Click: { } click }) return StepResult.Miss($"\"{box.Label}\" is no box or switch, so it cannot be {(on ? "ticked" : "cleared")}. Click it instead");
+        if (now == on) return StepResult.Did($"\"{box.Label}\" is already {(on ? "on" : "off")}");
+        if (box.Role == "radio" && !on) return StepResult.Miss($"\"{box.Label}\" goes off when another one of its group is chosen. Check that one");
+        click();
+        return StepResult.Did($"{(on ? "ticked" : "cleared")} \"{box.Label}\"");
     }
 
     // ---- shell ----

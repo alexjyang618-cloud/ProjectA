@@ -40,6 +40,8 @@ internal sealed class Rig : IAsyncDisposable
     private LogFile log = null!;
     private CueApp app = null!;
     private int turns;
+    /// <summary>Set when Claude is the real one: how its processes are started. Nothing in this file answers for it then.</summary>
+    private Func<LaunchSpec, IChild>? real;
 
     private Rig(Func<int, string, string[]> answers)
     {
@@ -56,6 +58,15 @@ internal sealed class Rig : IAsyncDisposable
         catch { await rig.DisposeAsync(); throw; }
     }
 
+    /// <summary>The same Cue with the owner's own Claude. Only the microphone is pretended; settings, facts and scenes are still those of an empty folder.</summary>
+    /// <param name="start">Starts a process of Claude, and may listen in.</param>
+    public static async Task<Rig> StartLiveAsync(Func<LaunchSpec, IChild> start)
+    {
+        var rig = new Rig((_, _) => []) { real = start };
+        try { await rig.StartAsync(false); return rig; }
+        catch { await rig.DisposeAsync(); throw; }
+    }
+
     private async Task StartAsync(bool hears)
     {
         var folders = new DataFolders(Path.Combine(folder, "roaming"), Path.Combine(folder, "local"));
@@ -65,7 +76,11 @@ internal sealed class Rig : IAsyncDisposable
         log = new LogFile(folders.Logs);
         var own = Log.Sink;
         Log.Sink = line => { own?.Invoke(line); sink?.Invoke(line); if (line.Contains(" 0x", StringComparison.Ordinal)) errors.Enqueue(line[13..]); };
-        var pretend = new Pretend((settings, where, rules, ledger) => new ClaudeBrain(settings, where, rules, ledger, world.ForBrain(), new BrainTimes()), mic);
+        var pretend = new Pretend((settings, where, rules, ledger) =>
+        {
+            Ledger = ledger;
+            return new ClaudeBrain(settings, where, rules, ledger, real is null ? world.ForBrain() : new BrainWorld { Start = real }, new BrainTimes());
+        }, mic);
         // The first start on a test machine, two slow cores that also hold the speech models, took 2 to 50 seconds; the ones after it less
         // than one. How fast Cue is has checks of its own, this only ends a start that hangs.
         app = await Ui.Value.InvokeAsync(() => new CueApp(Ui.Value, folders, log, true, pretend)).Task.WaitAsync(TimeSpan.FromSeconds(120));
@@ -77,6 +92,7 @@ internal sealed class Rig : IAsyncDisposable
         await Task.Delay(700);
     }
 
+    public UsageLedger Ledger { get; private set; } = null!;
     public Conductor Conductor => app.Conductor;
     public Eyes Eyes => app.Eyes;
     public Shell Shell => app.Shell;
@@ -203,7 +219,8 @@ internal sealed class Rig : IAsyncDisposable
         mic.Dispose();
         log?.Dispose();
         Log.Sink = sink;
-        foreach (var p in Process.GetProcesses())
+        // With the real Claude this is somebody's own PC, and an editor that came up meanwhile is theirs.
+        if (real is null) foreach (var p in Process.GetProcesses())
         {
             try { if (!before.Contains(p.Id) && p.ProcessName is "notepad" or "Notepad" or "CalculatorApp" or "calc" or "win32calc") p.Kill(); }
             catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }

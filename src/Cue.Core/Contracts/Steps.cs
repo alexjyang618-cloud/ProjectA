@@ -14,6 +14,10 @@ public abstract record Step
     public sealed record Click(int N, string? Label = null, ClickKind Kind = ClickKind.Single) : Step;
     /// <summary>type 4 "text" (into control 4) | type "text" (where the cursor is). \n in quotes is a line break.</summary>
     public sealed record Type(int? N, string Text) : Step;
+    /// <summary>pick 7 "Canada" | pick 7 "Country" "Canada": chooses an entry of a drop-down, or a suggestion of a field, without a click before it.</summary>
+    public sealed record Pick(int N, string Option, string? Label = null) : Step;
+    /// <summary>check 9 "Events" | uncheck 9 "Events": a box, switch, radio button or entry of a list gets this state, whatever it has now.</summary>
+    public sealed record Check(int N, string? Label = null, bool On = true) : Step;
     /// <summary>key ctrl+shift+t. Keys are lower-case names from KeyNames.</summary>
     public sealed record Key(IReadOnlyList<string> Keys) : Step
     {
@@ -21,8 +25,9 @@ public abstract record Step
         public override int GetHashCode() => Keys.Aggregate(17, (h, k) => HashCode.Combine(h, k));
         public override string ToString() => "Key " + string.Join('+', Keys);
     }
-    /// <summary>scroll down 9 | scroll up 3 | scroll top | scroll bottom. Notches, positive is down; ToEnd ignores Notches' size.</summary>
-    public sealed record Scroll(int Notches, bool ToEnd = false) : Step;
+    /// <summary>scroll down 9 | scroll up 3 | scroll top | scroll bottom. Notches, positive is down; ToEnd ignores Notches' size.
+    /// scroll down page | scroll up page: on by what is on screen, less a little, so that nothing between two looks is passed over. Page ignores Notches' size too.</summary>
+    public sealed record Scroll(int Notches, bool ToEnd = false, bool Page = false) : Step;
     /// <summary>drag 3 7: press on control 3, let go on control 7.</summary>
     public sealed record Drag(int From, int To) : Step;
     /// <summary>point 640 210 "red play button": clicks a place in the newest picture, in picture pixels.</summary>

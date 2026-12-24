@@ -38,7 +38,7 @@ internal static partial class Aim
 
     /// <summary>
     /// A click names its control. When the number and the name disagree, the name wins if exactly one control has it; otherwise
-    /// nothing is clicked.
+    /// nothing is clicked. Nor is anything when both fit, each in its way (<see cref="Rival"/>).
     /// </summary>
     public static (Control? Control, string? Why) Named(int n, string? label, ScreenState seen)
     {
@@ -46,6 +46,7 @@ internal static partial class Aim
         var wanted = Spoken.Compact(label ?? "");
         if (wanted.Length == 0) return at is null ? (null, $"control {n} is not on the list") : (at, null);
         if (at is not null && Spoken.Compact(at.Label) == wanted) return (at, null);
+        if (Rival(n, label, seen) is { } rival) return (null, $"control {n} is \"{Words.Cut(at!.Label, 60)}\" and control {rival.N} is \"{Words.Cut(rival.Label, 60)}\", so nothing was clicked: write the whole name of the one you mean");
         var exact = seen.Controls.Where(c => Spoken.Compact(c.Label) == wanted).Take(2).ToList();
         if (exact.Count == 1) return (exact[0], null);
         if (at is null) return (null, $"control {n} is not on the list");
@@ -55,6 +56,19 @@ internal static partial class Aim
         // A cell called by what it holds: 9 "1850" for the field B3 = "1850".
         if (at.IsField && Spoken.Compact(at.Value ?? "") is { Length: > 0 } held && (held == wanted || wanted.Length >= 4 && held.StartsWith(wanted, StringComparison.Ordinal))) return (at, null);
         return (null, $"control {n} is called \"{Words.Cut(at.Label, 60)}\", not \"{Words.Cut(label, 60)}\", so it was not clicked");
+    }
+
+    /// <summary>
+    /// click 2 "New hire", where 2 is the tab "New hire - Northwind" and 31 the link "New hire": the first words of one control are
+    /// all of another's name, and either can be meant. This is the other one. Null: the click has only one meaning, or none.
+    /// </summary>
+    public static Control? Rival(int n, string? label, ScreenState seen)
+    {
+        var wanted = Spoken.Compact(label ?? "");
+        if (wanted.Length == 0 || seen.Find(n) is not { } at) return null;
+        var has = Spoken.Compact(at.Label);
+        if (has.Length == wanted.Length || !has.StartsWith(wanted, StringComparison.Ordinal)) return null;
+        return seen.Controls.Where(c => Spoken.Compact(c.Label) == wanted).Take(2).ToList() is [var one] ? one : null;
     }
 
     /// <summary>
@@ -114,13 +128,28 @@ internal static partial class Aim
     /// <summary>Claude would be told the very same list again.</summary>
     public static bool Same(ScreenState a, ScreenState b) =>
         ReferenceEquals(a, b) || a.Handle == b.Handle && a.App == b.App && a.Title == b.Title && a.Url == b.Url && a.Selection == b.Selection && a.Blocked == b.Blocked && a.Partial == b.Partial
-        && a.Controls.SequenceEqual(b.Controls) && a.Windows.SequenceEqual(b.Windows);
+        && a.Controls.SequenceEqual(b.Controls) && a.Windows.SequenceEqual(b.Windows) && Told(a.MoreBelow, b.MoreBelow) && Told(a.MoreAbove, b.MoreAbove) && Told(a.MoreRight, b.MoreRight) && Told(a.MoreLeft, b.MoreLeft);
+
+    /// <summary>A read that did not find out has nothing new to say.</summary>
+    private static bool Told(bool? before, bool? now) => now is null || (before ?? false) == now;
 
     /// <summary>One number for how a screen looks, to notice when nothing changes.</summary>
-    public static int Looks(ScreenState s)
+    /// <param name="places">
+    /// Where each window and page was scrolled to when that was last known. A slow app does not always say it in time, and then the
+    /// screen counts as standing where it stood: not knowing must not look like a change, or a circle is never noticed.
+    /// </param>
+    public static int Looks(ScreenState s, Dictionary<(long, string), double>? places = null)
     {
         var h = new HashCode();
         h.Add(s.Handle); h.Add(s.Title); h.Add(s.Url); h.Add(s.Text);
+        // A page of nothing but text has the same few controls wherever it is scrolled to.
+        var at = s.ScrolledTo;
+        if (places is not null)
+        {
+            var here = (s.Handle, Page(s.Url));
+            if (at is { } known) places[here] = known; else if (places.TryGetValue(here, out var was)) at = was;
+        }
+        h.Add(at is { } place ? (int)Math.Round(place * 10) : -1);
         foreach (var c in s.Controls) { h.Add(c.Role); h.Add(c.Label); h.Add(c.Value); h.Add(c.On); h.Add(c.Focused); h.Add((int)c.Box.Y); }
         return h.ToHashCode();
     }
@@ -130,7 +159,7 @@ internal enum Effect
 {
     /// <summary>The window in front is as it was.</summary>
     None,
-    /// <summary>Text in a field or a box ticked: the controls stay where they are.</summary>
+    /// <summary>Text in a field, a box ticked or an entry chosen: the controls stay where they are.</summary>
     Small,
     /// <summary>The window may look different now, or another one is in front.</summary>
     Large,
@@ -142,6 +171,10 @@ internal static class Effects
     {
         Step.Type t => t.Text.Contains('\n') ? Effect.Large : Effect.Small,
         Step.Write => Effect.Small,
+        // The list of a form is closed again afterwards. The entries of a menu do something, and so does a suggestion in a search box. When a
+        // page or a question comes up all the same, the hands say so.
+        Step.Pick => target?.Role is "popup" or "field" ? Effect.Small : Effect.Large,
+        Step.Check => target?.Role is "checkbox" or "switch" or "radio" or "listitem" or "row" or "treeitem" ? Effect.Small : Effect.Large,
         Step.Click { Kind: ClickKind.Single } when target is not null && (target.IsField || target.Role is "checkbox" or "radio" or "switch") => Effect.Small,
         Step.Key k when Harmless(k.Keys) => Effect.Small,
         Step.Volume or Step.Media or Step.Brightness or Step.Copy or Step.Clipboard or Step.Find or Step.Search or Step.Calc or Step.Weather or Step.Timer or Step.Remind or Step.Cancel
@@ -152,7 +185,7 @@ internal static class Effects
     private static bool Harmless(IReadOnlyList<string> keys) => string.Join('+', keys) is "ctrl+a" or "ctrl+c" or "home" or "end" or "shift+home" or "shift+end" or "ctrl+home" or "ctrl+end" or "backspace" or "delete" or "left" or "right";
 
     /// <summary>Steps that take over the owner's desktop, so touching the mouse or keyboard means "let me".</summary>
-    public static bool Hands(Step step) => step is Step.Click or Step.Type or Step.Key or Step.Scroll or Step.Drag or Step.Point or Step.Write
+    public static bool Hands(Step step) => step is Step.Click or Step.Type or Step.Pick or Step.Check or Step.Key or Step.Scroll or Step.Drag or Step.Point or Step.Write
         or Step.Open or Step.Focus or Step.Close or Step.Snap or Step.Minimize or Step.Web or Step.Go or Step.Curtain
         or Step.Scene { Act: SceneAct.Open or SceneAct.Wrap } or Step.System { What: "showdesktop" };
 }

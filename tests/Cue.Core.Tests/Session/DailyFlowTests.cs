@@ -42,7 +42,8 @@ public class DailyFlowTests
         rig.Stage.Sound(true);
         var hushed = rig.Stage.Hushed;
         await rig.Conductor.SubmitAsync("open the paint thing and draw a cat").WaitAsync(Speed.Enough);
-        Assert.True(rig.Stage.Hushed > hushed);
+        // The voice has a thread of its own.
+        await rig.Until(() => rig.Stage.Hushed > hushed);
         rig.Stage.Sound(false);
         await Rig.Calm();
         Assert.Equal(1, Opened(rig));

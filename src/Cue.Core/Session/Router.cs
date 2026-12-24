@@ -5,7 +5,7 @@ using Cue.Core.Scenes;
 
 namespace Cue.Core.Session;
 
-public enum InstantAct { None, CancelTimers, TimersLeft }
+public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs }
 
 /// <summary>Which timers a request means. Kind is "timer", "reminder" or "alarm"; Label is a word of its name, or empty.</summary>
 public sealed record TimerPick(string Kind, string Label, bool All)
@@ -396,6 +396,9 @@ public sealed partial class Router
     {
         When("(what's|what is|whats|calculate|compute|how much is|how much's|what does|work out) (?<e>.+?)( equal| make)?", (m, _) => Sum(m.Groups["e"].Value, true));
         When("(?<e>.*\\d.*|.*(plus|minus|times|divided|multiplied|percent of|squared|cubed|square root).*)", (m, _) => Sum(m.Groups["e"].Value, false));
+        // "Forget it" means stop, and "forget that I moved" is about the facts. This is about the jobs.
+        When("forget (about )?(what|everything|all|the things?|the stuff)( that)? you( have|'ve)?( just)? (did|done)( so far| for me| today)?|forget (about )?(the|your|my|our) (last|recent|previous|earlier) (job|request|conversation)s?|forget (about )?the last (thing|few things|task) you( just)? did|forget (about )?(what|everything) we( just)? (did|talked about)|forget (this|our) conversation",
+            (_, _) => new Instant([], InstantAct.ForgetJobs));
         When("what can you do|what can i (say|ask|ask you)|help|help me|how do you work|what do you do", (_, _) => new Instant([new Step.Say("Just say what you want done."), new Step.Card(Help)]));
     }
 

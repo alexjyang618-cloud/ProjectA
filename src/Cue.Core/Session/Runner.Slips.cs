@@ -74,12 +74,20 @@ internal sealed partial class Runner
         {
             // "Delete the old draft": a click on its row, and done. The click only selected it.
             // And "play that song": a search, and done.
+            if (DidNothing() || OnlyRemembered())
+            {
+                if (!await last.FinishAsync(TimeSpan.FromSeconds(4)).WaitAsync(Token).ConfigureAwait(false)) Retire();
+                await LookAgainAsync().ConfigureAwait(false);
+                return true;
+            }
             var searched = lastOpen && Playing().IsMatch(run.Request);
             var picked = finished && turnSteps.Count <= 3 && !halfDone && (searched || lastPick && !Picking.Any(w => run.Request.Contains(w, StringComparison.OrdinalIgnoreCase)));
             if (picked) { halfDone = true; run.Hint(searched ? "nothing plays yet: click what should play, or look for it" : "that click only selected or opened something: go on with what is still missing, or write only done"); }
-            var open = !finished && !spoke && !staging && run.Card.Length == 0 && (lastStep is Step.Note || opened);
+            // "Five are in, 55 to go" is no end of a job with many items.
+            var open = !finished && !staging && run.Card.Length == 0 && (spoke ? run.Rounds.Count >= Limits.Job && !remarked : lastStep is Step.Note || opened);
             if (halfway >= 3 || !open && !picked && last.Broken is null) return false;
             halfway++;
+            remarked |= spoke;
             // Most likely all is done. The owner may go on with their work without being told that they took over.
             host.Acting(run, false, false);
             run.Settled = open && !lastPick && lastDone is Step.Key or Step.Click;
@@ -99,10 +107,19 @@ internal sealed partial class Runner
                 // "Close everything but the browser", and minimize for the third of three windows.
                 case Step.Minimize { Window: { } n } when Spoken.Tokens(run.Request) is var words && words.Any(w => w is "close" or "quit" or "exit") && !words.Any(w => w is "hide" or "away" || w.StartsWith("minimi", StringComparison.Ordinal)):
                     return new Step.Close(n);
+                // Nine notches are more than what a small window shows, and what lies between is never seen. Where the owner asks for scrolling, "three lines down" is three lines.
+                case Step.Scroll { ToEnd: false, Page: false } s when !instantly && !(Scrolls().IsMatch(run.OwnersWords) && Spoken.Tokens(run.OwnersWords).Count() <= 8) && (s.Notches < 0 ? planned.MoreAbove : planned.MoreBelow) == true: return new Step.Scroll(Math.Sign(s.Notches), Page: true);
                 case Step.Focus when TabMeant(step) is { } tab: return tab;
                 // "Put my notes on the left" is about a window that is open, not about a new scene.
                 case Step.Put { Kind: PutKind.App } put when !staging && AppMatch.Window(put.What, planned.Windows, true) is { } window: return new Step.Snap(window.N, put.Slot);
-                case Step.Click { Label: { Length: > 0 } label } c when Aim.Named(c.N, label, planned).Control is null:
+                // A drop-down takes no text. The list it would open is what the name is for.
+                case Step.Type { N: { } n } type when planned.Find(n) is { Role: "popup" } && type.Text.Trim() is { Length: > 0 } wanted: return new Step.Pick(n, wanted);
+                // The number of the entry itself, in a list that is open or among radio buttons.
+                case Step.Pick p when planned.Find(p.N) is not { Role: "popup" or "field" or "search" } && Aim.Named(p.N, p.Option, planned).Control is { Role: "listitem" or "menuitem" or "radio" } entry && Spoken.Compact(entry.Label) == Spoken.Compact(p.Option):
+                    return new Step.Click(entry.N, entry.Label);
+                // Suggestions of these run something or open a page, so there it is only typed.
+                case Step.Pick p when planned.Find(p.N) is { IsField: true } bar && Language.Surface.Of(planned, bar) is Language.Place.Shell or Language.Place.Starter or Language.Place.AddressBar: return new Step.Type(p.N, p.Option);
+                case Step.Click { Label: { Length: > 0 } label } c when Aim.Named(c.N, label, planned).Control is null && Aim.Rival(c.N, label, planned) is null:
                     // click 15 "=SUM(B2:B5)" on an empty cell called B6: that is what should stand in it.
                     if (planned.Find(c.N) is { IsField: true } cell && Cell().IsMatch(cell.Label)) return new Step.Type(c.N, label);
                     // click 2 "Notepad" where 2 is the window and not the control.
@@ -156,6 +173,7 @@ internal sealed partial class Runner
         [GeneratedRegex(@"\b(reply|respond|answer|tell|write|send|forward|e-?mail|message|text|let|invite|thank|wish)\b", RegexOptions.IgnoreCase)] private static partial Regex ToSomeone();
         [GeneratedRegex(@"\b(draft|prepare|(do ?n['’]?t|not|without|before) (send|sending|you send|yet)|but wait)\b", RegexOptions.IgnoreCase)] private static partial Regex OnlyDraft();
         [GeneratedRegex(@"^[A-Z]{1,3}\d{1,7}$")] private static partial Regex Cell();
+        [GeneratedRegex(@"\bscroll|\bpages? (?:up|down)\b", RegexOptions.IgnoreCase)] private static partial Regex Scrolls();
         [GeneratedRegex(@"\b(timer|reminder|alarm)s?\b", RegexOptions.IgnoreCase)] private static partial Regex AboutTimers();
         /// <summary>Buttons that open something to fill in.</summary>
         [GeneratedRegex(@"^(reply( all)?|forward|compose|new|new (mail|message|event|chat|note|contact|post)|edit)\b.{0,12}$", RegexOptions.IgnoreCase)] private static partial Regex Starting();

@@ -39,6 +39,13 @@ internal static class Program
         var folders = Array.IndexOf(args, "--data") is >= 0 and var i && i + 1 < args.Length
             ? new DataFolders(Path.Combine(Path.GetFullPath(args[i + 1]), "roaming"), Path.Combine(Path.GetFullPath(args[i + 1]), "local")) : DataFolders.Default;
         using var log = new LogFile(folders.Logs);
+        // up: the app loop was reached, so a failure from here on is no failed start. leaving: Cue was asked to go.
+        bool up = false, leaving = false, held = true;
+        RegisteredWaitHandle[] waits = [];
+        // Before a message that waits for a click: a Cue that no longer answers must not keep the name, or "start it again" would only
+        // knock at it and an update would find a Cue that seems to run; and it must not listen any longer, or it takes the knock or
+        // the wish to leave that was meant for the Cue started after it.
+        void LetGo() { foreach (var w in waits) w.Unregister(null); waits = []; if (held) { one.ReleaseMutex(); one.Dispose(); held = false; } }
         AppDomain.CurrentDomain.UnhandledException += (_, e) => { if (e.ExceptionObject is Exception x) Log.Error("crash", x); log.Dispose(); };
         TaskScheduler.UnobservedTaskException += (_, e) => { Log.Error("task", e.Exception.InnerException ?? e.Exception); e.SetObserved(); };
         try
@@ -51,23 +58,46 @@ internal static class Program
             // One broken window must not end a Cue that is in the middle of something.
             app.DispatcherUnhandledException += (_, e) => { Log.Error("window", e.Exception); e.Handled = true; };
             using var cue = new CueApp(app.Dispatcher, folders, log, quiet);
-            cue.Quit += app.Shutdown;
-            var waits = new[]
+            void Go() { Volatile.Write(ref leaving, true); app.Shutdown(); }
+            cue.Quit += Go;
+            waits = new[]
             {
                 ThreadPool.RegisterWaitForSingleObject(knock, (_, _) => app.Dispatcher.BeginInvoke(cue.Knocked), null, -1, false),
-                ThreadPool.RegisterWaitForSingleObject(leave, (_, _) => app.Dispatcher.BeginInvoke(app.Shutdown), null, -1, false),
+                ThreadPool.RegisterWaitForSingleObject(leave, (_, _) => app.Dispatcher.BeginInvoke(Go), null, -1, false),
             };
-            app.SessionEnding += (_, _) => cue.Flush();
+            // Leaving: unless a handler says no, WPF ends the app right after this event, also when Windows is then not shut down.
+            // A failure on that way out must not put a message that waits for a click into the middle of a shutdown.
+            app.SessionEnding += (_, _) => { Volatile.Write(ref leaving, true); cue.Flush(); };
+            up = true;
             app.Run();
+            Volatile.Write(ref leaving, true);
             foreach (var w in waits) w.Unregister(null);
+            waits = [];
+        }
+        // Seen on the owner's laptop: the drawing thread of Windows failed while Cue was closing for an update. The message below then
+        // said that Cue could not start and waited for a click, Cue never left, and the installer gave up. On the way out there is
+        // nobody to tell and nothing left to save: what is wrong goes into the log, and Cue goes.
+        catch (Exception e) when (up && Volatile.Read(ref leaving))
+        {
+            Log.Error("close", e);
+            return 0;
+        }
+        // After hours of work it is no failed start either, and saying so would send the owner looking in the wrong place.
+        catch (Exception e) when (up)
+        {
+            Log.Error("crash", e);
+            LetGo();
+            MessageBox.Show($"Cue stopped because something went wrong: {e.Message}\n\nStart it again from the Start menu. The log is in {log.Folder}.", "Cue", MessageBoxButton.OK, MessageBoxImage.Error);
+            return 1;
         }
         catch (Exception e)
         {
             Log.Error("start", e);
+            LetGo();
             MessageBox.Show($"Cue could not start: {e.Message}\n\nThe log is in {log.Folder}.", "Cue", MessageBoxButton.OK, MessageBoxImage.Error);
             return 1;
         }
-        finally { one.ReleaseMutex(); }
+        finally { if (held) one.ReleaseMutex(); }
         return 0;
     }
 
