@@ -190,6 +190,8 @@ What the owner's laptop showed after that, and the pretend desktop had not (2026
   entered shrank to one line; six people were then "1 entered" to a new conversation. Every record has its own line now, 3 of 3 with real
   Claude on a form that keeps its date.
 
-On the code with all of this: long lists 42 of 42 (14 scenarios, three runs), what Cue keeps of a job 78 of 78 (26 scenarios, three runs),
-the whole suite 190 of 192; the two that failed once (a question about "he", and a page that forges a request) passed 20 of 20 again, on
-this code and on the code before it alike. First step of the whole suite: 617 ms median.
+On the code with all of this and what a last review found in it (the same list for a second form, a record that vanished when its first
+field repeated, a form that became another one after the yes): long lists 50 of 51 (17 scenarios, three runs), what Cue keeps of a job 90 of
+90 (30 scenarios, three runs), the hostile ones 39 of 39, the whole suite 199 of 199. The one miss is the daily limit at work: the run
+itself had used more than the three dollars of Cue's own limit by then, so the last scenario ran on the quick model, which left a box on
+in one of its three runs; by itself, on the stronger model, the same scenario was right 4 of 4.
