@@ -5,7 +5,7 @@
 #   drive.ps1 -Size 30 -Name new-stop -StopAfterSaves 8 -Then 'keep going'
 #   drive.ps1 -Size 12 -Name new-more -Then 'how many did you enter || add one more: Zoe Park, ...' -Also 'Zoe Park|zoe@northwind.example|Design|Mar 3, 2027|Berlin|Full-time|Laptop, Monitor'
 param([ValidateSet('edge','dia')][string]$Browser = 'edge', [int]$Size = 5, [ValidateSet('hires','shifts')][string]$Roster = 'hires', [string]$Words = '',
-  [string[]]$Then = @(), [string[]]$Also = @(), [int]$StopAfterSaves = 0, [int]$SaveDelayMs = 150, [int]$RejectEvery = 0, [int]$Skip = 0, [switch]$Excel, [int]$ExcelHeight = 0,
+  [string[]]$Then = @(), [string[]]$Also = @(), [int]$StopAfterSaves = 0, [int]$SaveDelayMs = 150, [int]$RejectEvery = 0, [int]$Skip = 0, [switch]$Submit, [switch]$Excel, [int]$ExcelHeight = 0, [int]$ExcelWidth = 1650,
   [string]$Name = '', [int]$LimitSeconds = 900, [int]$Port = 8765, [double]$MostToday = 3,
   # -Probe opens and closes the windows and asks nothing. -DryRun opens nothing and only shows what would be done.
   [switch]$Probe, [switch]$DryRun,
@@ -129,7 +129,7 @@ function Invoke-Request([int]$N, [string]$Request, [int]$StopAfter) {
   $clock = [Diagnostics.Stopwatch]::StartNew()
   Say "asked at $((Get-Date).ToString('HH:mm:ss')): $Request"
 
-  $stage = Join-Path $out "stage-$N.txt"; $last = ''; $result = ''; $escape = ''; $strange = 0; $readAt = 0; $end = $LimitSeconds
+  $stage = Join-Path $out "stage-$N.txt"; $last = ''; $result = ''; $escape = ''; $strange = 0; $readAt = 0; $end = $LimitSeconds; $asking = 0; $questions = 0
   while ($clock.Elapsed.TotalSeconds -lt $end) {
     Start-Sleep -Milliseconds 50
     $now = & $front; $nowPid = [Pc]::Pid($now); $why = ''
@@ -142,7 +142,11 @@ function Invoke-Request([int]$N, [string]$Request, [int]$StopAfter) {
       $readAt = $clock.ElapsedMilliseconds
       $o = Get-Overlay $cuePid
       if ($o.Words -and $o.Words -ne $last) { $last = $o.Words; Add-Content $stage ("{0,7:0.0} {1} [{2}]" -f $clock.Elapsed.TotalSeconds, $o.Words, $o.Buttons) -Encoding UTF8 }
-      if ($o.Buttons -match '\bYes\b' -and $o.Buttons -match '\bNo\b') { $why = "QUESTION: $($o.Words)" }
+      # Cue takes a yes only from a person, and this is no person. With -Submit the first question stays up for whoever is there.
+      if ($o.Buttons -match '\bYes\b' -and $o.Buttons -match '\bNo\b') {
+        if (-not $asking) { $questions++; $asking = $clock.Elapsed.TotalSeconds; Say ("question {0} after {1:0.0} s: {2} [{3}]" -f $questions, $asking, $o.Words, $o.Buttons); Save-Screen (Join-Path $out "question-$N-$questions.png") }
+        if (-not $Submit -or $questions -gt 1 -or $clock.Elapsed.TotalSeconds - $asking -gt 90) { $why = "QUESTION: $($o.Words)" } }
+      elseif ($asking) { Say ("the question went away after {0:0.0} s" -f ($clock.Elapsed.TotalSeconds - $asking)); $asking = 0 }
       if ((Read-Log $mark) -match '(?m)run: .* turns; .* steps.*$') { $result = $Matches[0].Trim(); break }
     }
     # Once: a second Esc would go to the page.
@@ -177,7 +181,7 @@ try {
   $cuePid = if ($cue) { [int]$cue.ProcessId } else { -1 }
   if ($cue) { Say "Cue $((Get-Item $cue.ExecutablePath).VersionInfo.ProductVersion), process $cuePid" }
 
-  $server = Start-Process python -ArgumentList ('"{0}" "{1}" --count {2} --port {3} --roster {4} --delay {5} --reject {6} --skip {7}' -f (Join-Path $live 'server.py'), $out, $Size, $Port, $Roster, $SaveDelayMs, $RejectEvery, $Skip) -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $out 'server.err.txt')
+  $server = Start-Process python -ArgumentList ('"{0}" "{1}" --count {2} --port {3} --roster {4} --delay {5} --reject {6} --skip {7}{8}' -f (Join-Path $live 'server.py'), $out, $Size, $Port, $Roster, $SaveDelayMs, $RejectEvery, $Skip, $(if ($Submit) { ' --submit' })) -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $out 'server.err.txt')
   $root = "http://localhost:$Port"
   if (-not (Wait-For { try { (Invoke-WebRequest "$root/records" -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200 } catch { $false } } 15)) { throw 'the server did not start' }
 
@@ -224,7 +228,7 @@ try {
     $sheet = $book.Hwnd; $sheetPid = $book.Pid; $allowed += $sheet; $allowedPids += $sheetPid
     Say "workbook in window $sheet [$($book.Title)], process $sheetPid"
     Start-Sleep -Seconds 4
-    if ($ExcelHeight) { [void][Pc]::ShowWindow($sheet, 9); [void][Pc]::MoveWindow($sheet, 200, 20, 1650, $ExcelHeight, $true); Start-Sleep -Seconds 1 }
+    if ($ExcelHeight) { [void][Pc]::ShowWindow($sheet, 9); [void][Pc]::MoveWindow($sheet, [Math]::Max(0, 1850 - $ExcelWidth), 20, $ExcelWidth, $ExcelHeight, $true); Start-Sleep -Seconds 1 }
     if (-not (Set-Front $sheet)) { throw 'Excel did not come to the front' }
     $sheetWas = Get-Sheet
     Say "sheet: $($sheetWas.Used) used, $($sheetWas.Rows) rows visible" }
