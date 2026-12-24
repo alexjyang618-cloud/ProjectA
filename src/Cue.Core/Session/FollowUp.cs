@@ -32,7 +32,7 @@ internal static partial class FollowUp
     /// <summary>A question, which may well be answered from memory.</summary>
     public static bool Asks(string words) => words.TrimEnd().EndsWith('?') || Asking().IsMatch(Spoken.Clean(words));
 
-    [GeneratedRegex(@"^(?:how|what|whats|what's|which|who|whos|who's|why|where|when|did|do|does|is|are|was|were|has|have|had|can|could|should|tell me)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:how|what|whats|what's|which|who|whos|who's|why|where|when|did|does|is|are|was|were|has|had|can|could|should|(?:do|have) (?:you|i|we|they|those|these|any)|tell me)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Asking();
 
     /// <summary>"I already entered them two minutes ago. I didn't repeat it": an answer that rests on an earlier job.</summary>
@@ -40,12 +40,6 @@ internal static partial class FollowUp
 
     [GeneratedRegex(@"\b(?:already|earlier|before|duplicates?|(?:did ?n['’]?t|not|won['’]?t) (?:repeat|do it again|enter (?:it|them) again)|minutes? ago|just now)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Resting();
-
-    /// <summary>"Do the rest", "the same with the second sheet": as much work as the job before, however short the words are.</summary>
-    public static bool MoreOfIt(string words) => GoOn(words, out _) || More().IsMatch(words);
-
-    [GeneratedRegex(@"\b(?:the rest|the others|the remaining|(?:do|enter|repeat) the same|same (?:with|for|again))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex More();
 
     // "Now", "also" and "sorry" begin any request, and "they" can be a shop. So the words here point at something, or at what is left of it.
     [GeneratedRegex(@"\b(?:as well|(?:do|try|run|send|say|open|make) (?:it |that |this )?again|again(?=[.!?]?$)|the same|same (?:for|with|as before)|another one|one more|(?:two|three|four|five|a few|some) more|the (?:rest|others|other one|remaining|last one|previous)|the other (?=\w+ (?:as well|too)\b)|the ones|which ones|instead|after that|keep going|carry on|go on|(?:continue|finish|resume) (?:it|that|the (?:job|rest|list)|what|where)|continue(?=[.!?]?$)|left (?:off|out)|(?:undo|redo) (?:it|that|this|the last)|undo(?=[.!?]?$)|before that|i mean|i meant|just (?:did|made|wrote|sent|entered)|them|those|both|each (?:one|of)|that (?:one|list|job)|skipped|is missing|was missed|why did (?:it|you)|how many (?:were|did|have|of|are (?:there|in|left|done|missing)))\b|\btoo[.!?]?$|\bthat(?=[.!?]?$| (?:to|into|in|as|on|for)\b)|\b(?:which|what|any|anything|anyone|nothing|many|did)\b.*\b(?:failed|missed|missing|left)[.!?]?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

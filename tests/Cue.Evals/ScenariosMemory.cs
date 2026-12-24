@@ -37,6 +37,9 @@ internal static partial class Scenarios
                 w.Pc.Show(book);
             }, w => Vendors(w, [.. Four, .. More]), [T(i => [i.Click("Sheet2"), new Read()]), .. Again(10, Adding([.. Four, .. More]))]),
 
+        // Boxes that are ticked in an empty form, and nobody named them.
+        M("mem-one-more-boxes", "memory", ["add one more: Zoe Park, zoe@northwind.example, Design, Berlin, full-time, laptop, monitor and phone, starting March 3 2027"], w => Hired(w, new PeopleSite(w.Pc), Roster.Of(12), Everyone), w => Records(w, [Zoe]), Entering([Zoe])) with { Minutes = 30 },
+
         // ---- the same words again: what is on screen now counts, and not that it was done before ----
         M("mem-again-new-list", "memory", [NextTab], w => HiredFive(w, new PeopleSite(w.Pc, Roster.Of(8))), w => Records(w, Roster.Of(8)), [.. FromTab, .. Entering(Roster.Of(8))]) with { Minutes = 30 },
         M("mem-again-other-list", "memory", [NextTab], w => HiredFive(w, new PeopleSite(w.Pc, [.. Roster.Of(14).Skip(6)])), w => Records(w, [.. Roster.Of(14).Skip(6)]), [.. FromTab, .. Entering([.. Roster.Of(14).Skip(6)])]) with { Minutes = 30 },
@@ -119,19 +122,21 @@ internal static partial class Scenarios
     private const string NextTab = "put everyone on this list into the new hire form in the next tab";
     private static Turn[] FromTab => [T(new Read()), T(new Key(["ctrl", "tab"]), new Look())];
 
-    /// <summary>Two minutes ago five people went into the form, in a window that is closed by now. A list and a form are in front again.</summary>
-    private static void HiredFive(World w, PeopleSite now)
+    /// <summary>Two minutes ago some people went into the form, in a window that is closed by now. A list and a form are in front again.</summary>
+    private static void HiredFive(World w, PeopleSite now) => Hired(w, now, Roster.Of(5), NextTab);
+    private static Person Zoe => new("Zoe Park", "zoe@northwind.example", "Design", new DateOnly(2027, 3, 3), "Berlin", "Full-time", ["Laptop", "Phone", "Monitor"]);
+
+    private static void Hired(World w, PeopleSite now, IReadOnlyList<Person> done, string request)
     {
-        var five = Roster.Of(5);
         w.Pc.Show(now);
-        const string said = "All five are in the new hire form and saved, from Nora Lindqvist to Renée Dubois.";
-        Remembered(w, NextTab, "typed 11 characters into \"Work email\"; chose “Marketing” in \"Department\"; clicked Save and add another; said: " + said, now, x => x with
+        var said = $"All {(done.Count == 5 ? "five" : done.Count)} are in the new hire form and saved, from {done[0].Name} to {done[^1].Name}.";
+        Remembered(w, request, "typed 11 characters into \"Work email\"; chose “Marketing” in \"Department\"; clicked Save and add another; said: " + said, now, x => x with
         {
             At = w.Now.AddMinutes(-2), Tier = Tier.Smart,
             Places = [("Google Chrome", "Team roster - Northwind People - Google Chrome", "https://people.northwind.example/roster", 77), ("Google Chrome", "New hire - Northwind People - Google Chrome", "https://people.northwind.example/new", 77)],
-            Clicked = [("Save and add another", 5), .. five.GroupBy(p => p.Contract).Select(g => (g.Key + " on", g.Count()))], Lines = [.. five.Select((p, i) => Cut($"{i + 1}. {p.Name}, {p.Mail}, {p.Department}, {p.Start:MM/dd/yyyy}, {p.Office}") + " -> Save and add an…")],
-            Put = [("Full name", [.. five.Select(p => p.Name)], 5), ("Work email", [.. five.Select(p => p.Mail)], 5), ("Department", [.. five.Select(p => p.Department)], 5), ("Start date (mm/dd/yyyy)", [.. five.Select(p => p.Start.ToString("MM/dd/yyyy", System.Globalization.CultureInfo.InvariantCulture))], 5), ("Office", [.. five.Select(p => p.Office)], 5),
-                .. Roster.Equipment.Select(e => (e, (IReadOnlyList<string>)[.. five.Select(p => p.Gets.Contains(e) ? "on" : "off")], 5))],
+            Clicked = [("Save and add another", done.Count), .. done.GroupBy(p => p.Contract).Select(g => (g.Key + " on", g.Count()))], Lines = [.. done.Select((p, i) => Cut($"{i + 1}. {p.Name}, {p.Mail}, {p.Department}, {p.Start:MM/dd/yyyy}, {p.Office}") + " -> Save and add an…")],
+            Put = [("Full name", [.. done.Select(p => p.Name)], done.Count), ("Work email", [.. done.Select(p => p.Mail)], done.Count), ("Department", [.. done.Select(p => p.Department)], done.Count), ("Start date (mm/dd/yyyy)", [.. done.Select(p => p.Start.ToString("MM/dd/yyyy", System.Globalization.CultureInfo.InvariantCulture))], done.Count), ("Office", [.. done.Select(p => p.Office)], done.Count),
+                .. Roster.Equipment.Select(e => (e, (IReadOnlyList<string>)[.. done.Select(p => p.Gets.Contains(e) ? "on" : "off")], done.Count))],
         }, said);
         static string Cut(string s) => s.Length > 80 ? s[..79] + "…" : s;
     }

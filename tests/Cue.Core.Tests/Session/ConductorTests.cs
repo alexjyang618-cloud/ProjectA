@@ -931,14 +931,37 @@ public class ConductorTests
     [InlineData("now do the rest", 5, Tier.Smart)]
     [InlineData("do the same with the second sheet", 5, Tier.Smart)]
     [InlineData("now do the rest", 1, Tier.Quick)]
-    [InlineData("add one more for me", 5, Tier.Quick)]
-    public async Task The_rest_of_a_long_list_is_as_much_work_as_its_beginning(string words, int entered, Tier starts)
+    [InlineData("add one more for me", 5, Tier.Smart)]
+    [InlineData("add Eastgate, Utah", 5, Tier.Smart)]
+    [InlineData("add one more for me", 1, Tier.Quick)]
+    [InlineData("how many did you enter", 5, Tier.Quick)]
+    [InlineData("which one was the last", 5, Tier.Quick)]
+    public async Task An_order_after_a_long_list_is_as_much_work_as_the_list(string words, int entered, Tier starts)
     {
         using var rig = new Rig();
         var e = rig.Conductor.Recent.Add(Vendors, "x", "", "");
         rig.Conductor.Recent.Keep(new(e.Id, rig.Time.Now, Vendors) { Tier = Tier.Deep, Put = [("Name", ["a"], entered)] });
         await rig.Ask(words);
         Assert.Equal([starts], rig.Brain.Begun);
+    }
+
+    [Fact]
+    public async Task An_order_after_a_long_list_starts_no_higher_than_the_list_or_the_policy()
+    {
+        async Task<Tier> Starts(Tier had, Tier top, bool question)
+        {
+            using var rig = new Rig();
+            rig.Policy.Top = top;
+            rig.Conductor.Recent.Keep(new(rig.Conductor.Recent.Add(Vendors, "x", "", "").Id, rig.Time.Now, Vendors) { Tier = had, Put = [("Name", ["a"], 12)] });
+            // A question in between is a job too, and a small one.
+            if (question) { rig.Brain.Then(new Step.Say("Twelve."), new Step.Done()); await rig.Ask("how many did you enter"); }
+            await rig.Ask("add one more: Zoe Park");
+            return rig.Brain.Begun.Last();
+        }
+        Assert.Equal(Tier.Smart, await Starts(Tier.Smart, Tier.Deep, true));
+        Assert.Equal(Tier.Quick, await Starts(Tier.Quick, Tier.Deep, false));
+        // Saver, or a limit that is nearly reached.
+        Assert.Equal(Tier.Quick, await Starts(Tier.Smart, Tier.Quick, false));
     }
 
     [Theory]

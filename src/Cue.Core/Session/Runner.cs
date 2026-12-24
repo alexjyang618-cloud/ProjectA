@@ -276,6 +276,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             }
             else { run.At(planned); if (run.Read(planned)) GotOn(); }
             visited.Add(planned.Handle);
+            LeftOn();
             var facts = run.Facts;
             List<string> done = [.. facts.Skip(told)];
             if (first)

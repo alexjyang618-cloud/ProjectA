@@ -108,12 +108,13 @@ internal sealed partial class Runner
         }
 
         /// <summary>
-        /// A job that goes on starts where it was, not with the quick model that had given up on it. And "now do the rest" of a long list is
-        /// that list once more, though its own words sound like a small thing. The policy still has the last word.
+        /// A job that goes on starts where it was, not with the quick model that had given up on it. And an order after a long list, such as
+        /// "add one more: ...", is one more item of that list, however small it sounds: the quick model left the boxes of the form as they
+        /// were. A question about it stays quick. The policy still has the last word.
         /// </summary>
         private Tier Began(Tier first)
         {
-            var had = run.From?.Tier ?? (run.Works is [.., { Big: true } last] && FollowUp.MoreOfIt(run.Request) ? last.Tier < Tier.Smart ? last.Tier : Tier.Smart : Tier.Quick);
+            var had = run.From?.Tier ?? (FollowUp.Asks(run.Request) || run.Works?.LastOrDefault(w => w.Big) is not { } big ? Tier.Quick : big.Tier < Tier.Smart ? big.Tier : Tier.Smart);
             while (had > first && t.Policy.Escalate(first) is { } next && next > first) first = next;
             return first;
         }
@@ -143,6 +144,24 @@ internal sealed partial class Runner
             run.Said = run.Line = "";
             run.Hint("nothing was done yet in this request. It is asked now, so look at what is on screen now and do it there. The earlier job is listed only so that nothing goes into the same place twice");
             return true;
+        }
+
+        private bool leftOn;
+
+        /// <summary>
+        /// "Add one more: ..., laptop and monitor", and the form of the list has Lunch card ticked from the start. In a list every row says which
+        /// boxes it has; here the owner named theirs, and both models leave the others as they are. Told once, and only when the owner
+        /// named a box at all: otherwise the usual ones may well be meant.
+        /// </summary>
+        private void LeftOn()
+        {
+            if (leftOn || run.From is not null || run.Works?.LastOrDefault(w => w.Big) is not { } big || repeated.Contains(big.Id) || FollowUp.Asks(run.Request)) return;
+            var words = AddressRules.Words(run.OwnersWords);
+            var boxes = planned.Controls.Where(c => c.Role is "checkbox" or "switch" && big.Put.Any(p => p.Into == c.Label)).ToLookup(c => AddressRules.Own(c.Label, words));
+            var on = boxes[false].Where(c => c.On == true).ToList();
+            if (!boxes[true].Any() || on.Count == 0) return;
+            leftOn = true;
+            run.Hint($"on already in this form, and the request does not name it: {string.Join(", ", on.Take(6).Select(c => $"{c.N} \"{Words.Cut(c.Label, 40)}\""))}. The request names the boxes it wants, so uncheck this before you save");
         }
 
         /// <summary>"Keep going", a look at the list, done: the quick model takes what is there for all there is. It is asked once.</summary>

@@ -222,6 +222,27 @@ public class MemoryTests
 
     private static Rig Real() { var rig = new Rig(); rig.Safety.Real = new Cue.Core.Language.Safety(); return rig; }
 
+    /// <summary>A box that is ticked in the empty form, and the owner named others.</summary>
+    [Theory]
+    [InlineData("add one more: Zoe Park, laptop and phone", true)]
+    [InlineData("add one more: Zoe Park, laptop and a lunch card", false)]
+    [InlineData("add one more: Zoe Park", false)]
+    [InlineData("does it have a laptop", false)]
+    public async Task A_box_that_is_on_and_was_not_named_is_told_once(string words, bool told)
+    {
+        using var rig = new Rig();
+        var form = Screens.Of("Hire", "hire.exe", 5, "New hire", ("field", "Name"), ("checkbox", "Laptop"), ("checkbox", "Phone"), ("checkbox", "Lunch card"), ("checkbox", "Newsletter"), ("button", "Save"));
+        rig.Pc.Screen = form with { Controls = [.. form.Controls.Select(c => c.Role == "checkbox" ? c with { On = c.N is 2 or 4 or 5 } : c)] };
+        IReadOnlyList<string> on = ["on", "off"];
+        rig.Conductor.Recent.Keep(new(rig.Conductor.Recent.Add("enter the list", "x", "", "").Id, rig.Time.Now, "enter the list") { Put = [("Name", ["Ann", "Bob"], 12), ("Laptop", on, 12), ("Phone", on, 12), ("Lunch card", on, 12)] });
+        rig.Brain.Then(new Step.Read()).Then(new Step.Done());
+        await rig.Ask(words);
+        var hints = rig.Prompt.Turns.SelectMany(t => t.Done).Where(d => d.StartsWith("on already in this form")).ToList();
+        Assert.Equal(told ? 1 : 0, hints.Count);
+        // Not the newsletter: the list never touched it.
+        if (told) Assert.Contains("name it: 4 \"Lunch card\". The", hints[0]);
+    }
+
     /// <summary>"Also set them all to active" and "keep going": without the list before it nobody knows who "them" is.</summary>
     [Fact]
     public async Task A_follow_up_that_goes_on_keeps_what_it_followed()
