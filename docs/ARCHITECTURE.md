@@ -145,7 +145,7 @@ Sound lives in memory for the length of a request. Only with `Settings.KeepTakes
 - `Cue.exe --replay FOLDER-OR-WAV [--whole] [--threads N] [--out FILE]` plays them through a `Listener` with the same gate as live, also while Cue runs. Without `--out` the table goes into `replay.txt` beside the takes and is deleted with them. `dotnet run --project tests/Cue.Replay -c Release -- --models DIR FOLDER-OR-WAV` does the same anywhere. A .wav without a .json is a held take whose key comes up at its end.
 - `--whole` also decodes all of the sound at once. Right there and wrong in the take: the listener cut badly. Wrong in both: the model does not know better.
 - The words can differ a little from one replay to the next, as they would live: which decode the last words come from depends on how fast the decodes were, and a short clip is sensitive to where it ends. So compare over all takes, and play them twice, with nothing else running.
-- A recording ends where the microphone was stopped. A listener that waits longer than the one that recorded it gets silence from there on, marked "+" for hands-free takes.
+- The tape hears 1.2 s more after Cue has its words (`Ears.Linger`), unless the next take or a failure took the microphone first; `stoppedAt` in the .json is where Cue stopped listening. So a last word that was cut off is in the file, and a listener that waits longer than the one that recorded it hears what was really said. The microphone is on for that time, and only while takes are kept. Where the recording still ends first, such a listener gets silence from there on, marked "+" for hands-free takes.
 
 ## Latency budget
 

@@ -19,6 +19,11 @@ public sealed record KeptTake
     public int? HandsFreeAt { get; init; }
     /// <summary>Where the key came up, or in a hands-free take was pressed again. Null when no key ended it.</summary>
     public int? KeyUpAt { get; init; }
+    /// <summary>
+    /// Where Cue had its words and stopped listening. The sound behind it was only taped, for a second: a last word that was
+    /// cut off is there, and a listener that waits longer can be tried on it. Null in files from before, and when nothing follows.
+    /// </summary>
+    public int? StoppedAt { get; init; }
     public TakeEnd End { get; init; }
 
     /// <summary>The words of the recogniser, before names were put right.</summary>

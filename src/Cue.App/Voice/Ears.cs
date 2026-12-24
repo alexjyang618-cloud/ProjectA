@@ -31,6 +31,8 @@ public sealed class Ears : IEars, IDisposable
         public string? Failure;
         /// <summary>Only while takes are kept.</summary>
         public TakeTape? Tape { get; init; }
+        /// <summary>What goes beside the tape's sound, from the moment the words were out until the tape is written.</summary>
+        public KeptTake? About;
     }
 
     private readonly Func<Settings> settings;
@@ -44,6 +46,7 @@ public sealed class Ears : IEars, IDisposable
     private Task loading = Task.CompletedTask;
     private string? modelProblem = Loading, takeProblem, chosenMic;
     private Take? current;
+    private Take? lingering;            // its words are out, its tape still hears: see Linger
     private volatile bool disposed;
     private long usedAt;
     private float ownerLevel;           // how loud the owner was in the last request, or 0
@@ -121,6 +124,8 @@ public sealed class Ears : IEars, IDisposable
             if (handsFree && current is { Failure: null, Listener.HandsFree: false } running) { running.Listener.HandsFree = true; running.Tape?.WentHandsFree(); return; }
             current?.Listener.Cancel();
             Drop(current);
+            // The microphone is this take's from here on, so a tape that still heard the last one ends now.
+            Write(Interlocked.Exchange(ref lingering, null));
             takeProblem = null;
             Reload();
             var take = New(handsFree);
@@ -190,6 +195,7 @@ public sealed class Ears : IEars, IDisposable
             Drop(current);
             current = null;
             StopMic();
+            Write(Interlocked.Exchange(ref lingering, null));
         }
     }
 
@@ -222,7 +228,7 @@ public sealed class Ears : IEars, IDisposable
     {
         var words = "";
         // The microphone goes off as soon as the last word can have come in, also when the recogniser needs longer.
-        _ = Task.Delay(Listener.TailMs + 200).ContinueWith(_ => StopMic(take), TaskScheduler.Default);
+        _ = Task.Delay(Listener.TailMs + 200).ContinueWith(_ => Rest(take), TaskScheduler.Default);
         try { words = await take.Listener.FinishAsync().WaitAsync(TimeSpan.FromSeconds(take.Listener.Length.TotalSeconds + 25)); }
         catch (TimeoutException) { Log.Info("ears", "the recogniser did not answer"); take.Tape?.Ended(TakeEnd.Failed); take.Listener.Cancel(); }
         lock (gate)
@@ -232,14 +238,62 @@ public sealed class Ears : IEars, IDisposable
             if (words.Length == 0 && take.Failure is null && take.Listener.Length.TotalSeconds > 0.6 && take.Listener.Loudest < 1e-5) takeProblem = Mic.MutedText;
             // Without words the owner may just have been too soft, or have moved away: then nothing is expected next time.
             ownerLevel = words.Length > 0 ? take.Voice?.Owner ?? 0 : 0;
-            StopMic();
+            Quiet(take);
+            if (take.Tape is not null && take.Failure is null) lingering = take;
         }
         if (takeProblem is not null) Tell();
         var given = words;
         try { given = NameRepair.Fix(words, Apps(), Scenes()); }
         catch (Exception e) { Log.Error("ears", e); }
-        Keep(take, words, given);
+        Linger(take, words, given);
         return given;
+    }
+
+    /// <summary>
+    /// While takes are kept, the tape hears this much more after Cue stopped listening. A last word that was cut off is then
+    /// in the file, and a listener that waits longer can be tried on it. The microphone is on for that second, and only then.
+    /// </summary>
+    private const int TapeTailMs = 1200;
+
+    private void Rest(Take take) { lock (gate) if (ReferenceEquals(current, take)) Quiet(take); }
+
+    /// <summary>
+    /// Listening is over. Other programs get their sound back, and the microphone goes off unless a tape wants its tail.
+    /// Under the gate.
+    /// </summary>
+    private void Quiet(Take take)
+    {
+        if (take.Tape is null || take.Failure is not null) { StopMic(); return; }
+        if (others is not null) others.Listening = false;
+    }
+
+    /// <summary>The words are out. What goes beside the sound is settled now; the sound is written when its tail is over.</summary>
+    private void Linger(Take take, string heard, string given)
+    {
+        if (take.Tape is not { } tape) return;
+        take.About = tape.Note(heard, given, mic.Facts);
+        bool waits;
+        lock (gate) waits = ReferenceEquals(lingering, take);
+        // Not waiting: the microphone failed, or the next take has it already.
+        if (!waits) { Write(take); return; }
+        _ = Task.Delay(TapeTailMs).ContinueWith(_ =>
+        {
+            lock (gate)
+            {
+                if (!ReferenceEquals(lingering, take)) return;
+                lingering = null;
+                if (current is null) StopMic();
+            }
+            Write(take);
+        }, TaskScheduler.Default);
+    }
+
+    /// <summary>The tape takes no more sound and goes to the disk in the background, once.</summary>
+    private void Write(Take? take)
+    {
+        if (take?.Tape is not { } tape) return;
+        tape.Seal();
+        if (Interlocked.Exchange(ref take.About, null) is { } about) _ = Takes?.KeepAsync(tape, about);
     }
 
     private void Drop(Take? take)

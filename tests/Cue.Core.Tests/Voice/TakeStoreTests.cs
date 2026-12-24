@@ -130,6 +130,36 @@ public sealed class TakeStoreTests : IDisposable
     }
 
     [Fact]
+    public void After_the_words_the_tape_hears_on_until_it_is_sealed()
+    {
+        var tape = Tape();
+        tape.Hear(new float[5000]);
+        tape.KeyUp();
+        var about = tape.Note("Open.", "Open.", Mic)!;
+        tape.Hear(new float[1600]);             // the tail: what was said after Cue stopped listening
+        tape.Seal();
+        tape.Hear(new float[800]);              // too late
+        Assert.Equal((5000, 5000), (about.KeyUpAt, about.StoppedAt));
+        Assert.Equal(6600, tape.Sounds().Length);
+        Assert.Null(tape.Note("", "", Mic));
+        Assert.Null(tape.Close("", "", Mic));
+        Assert.Equal(5000, KeptTake.FromJson(about.ToJson())!.StoppedAt);
+    }
+
+    [Fact]
+    public void A_tape_that_was_sealed_first_still_says_what_was_heard()
+    {
+        var tape = Tape();
+        tape.Hear(new float[5000]);
+        tape.KeyUp();
+        tape.Seal();                            // the next take took the microphone before the words were out
+        tape.Hear(new float[800]);
+        var about = tape.Note("Open.", "Open.", Mic)!;
+        Assert.Equal(("Open.", 5000), (about.Heard, about.StoppedAt));
+        Assert.Equal(5000, tape.Sounds().Length);
+    }
+
+    [Fact]
     public void A_tap_leaves_its_place_and_silence_ends_it()
     {
         var tape = Tape();

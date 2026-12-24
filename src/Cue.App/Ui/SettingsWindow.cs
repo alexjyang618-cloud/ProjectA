@@ -227,7 +227,7 @@ public sealed class SettingsWindow : Window
             // Also with the switch off when some are left, because another program had them open.
             below.Visibility = Now.KeepTakes || n > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
-        var row = Parts.Row("Keep the last 20 requests", Parts.Note("To find out why Cue mishears. The sound of each request and the words Cue heard are then on this PC's disk, and nowhere else. Switching it off deletes them."),
+        var row = Parts.Row("Keep the last 20 requests", Parts.Note("To find out why Cue mishears. The sound of each request and the words Cue heard are then on this PC's disk, and nowhere else, and the microphone stays on a second longer each time. Switching it off deletes them."),
             Switch(Now.KeepTakes, on => { Change(s => s with { KeepTakes = on }); Count(); }));
         var beside = row.Child;
         row.Child = null;

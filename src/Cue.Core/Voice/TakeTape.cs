@@ -20,7 +20,7 @@ public sealed class TakeTape(bool handsFree, int silenceMs, string micMode, floa
     private long over;                                  // when the key came up or the take ended by itself
     private TakeEnd? end;
     private string shown = "";
-    private bool closed;
+    private bool closed, noted;
 
     /// <summary>On the microphone thread.</summary>
     public void Hear(ReadOnlySpan<float> samples)
@@ -71,14 +71,29 @@ public sealed class TakeTape(bool handsFree, int silenceMs, string micMode, floa
     /// </summary>
     public KeptTake? Close(string heard, string given, MicFacts mic)
     {
+        var about = Note(heard, given, mic);
+        Seal();
+        return about;
+    }
+
+    /// <summary>No more sound is taken.</summary>
+    public void Seal() { lock (gate) closed = true; }
+
+    /// <summary>
+    /// The words are out, and what is written beside the sound is settled now. The sound itself may go on until
+    /// <see cref="Seal"/>: what the owner said after Cue stopped listening is what shows that it stopped too early.
+    /// Null as for <see cref="Close"/>. Also right after a Seal, when the next take took the microphone first.
+    /// </summary>
+    public KeptTake? Note(string heard, string given, MicFacts mic)
+    {
         lock (gate)
         {
-            if (closed) return null;
-            closed = true;
+            if (noted) return null;
+            noted = true;
             if (end == TakeEnd.Cancelled && !handsFree && handsFreeAt is null && Stopwatch.GetElapsedTime(started).TotalMilliseconds < KeyWatch.TapMs) return null;
             return new KeptTake
             {
-                When = when, HandsFree = handsFree, HandsFreeAt = handsFreeAt, KeyUpAt = keyUpAt, End = end ?? TakeEnd.Cancelled,
+                When = when, HandsFree = handsFree, HandsFreeAt = handsFreeAt, KeyUpAt = keyUpAt, StoppedAt = count, End = end ?? TakeEnd.Cancelled,
                 Heard = heard, Given = given, Shown = shown, Microphone = mic.Name, Bluetooth = mic.Bluetooth, MicMode = micMode,
                 SilenceMs = silenceMs, OwnerLevel = ownerLevel, LoudnessOnly = loudnessOnly,
                 FirstSoundMs = firstSoundMs, MicOpenMs = mic.OpenMs, MicFirstSoundMs = mic.FirstSoundMs,
