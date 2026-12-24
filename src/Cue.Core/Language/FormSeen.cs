@@ -5,31 +5,35 @@ namespace Cue.Core.Language;
 /// <summary>Some: something is there that was not. Grave: and it speaks of money, deleting, sending, rights or consent.</summary>
 internal enum News { None, Some, Grave }
 
-/// <summary>What Cue typed, chose and ticked itself in this job. A page that shows it again tells nothing new.</summary>
+/// <summary>
+/// What Cue typed, chose and ticked itself in this job. A page that shows it again tells nothing new. Only whole values count and never
+/// their single words, and none that speaks of danger itself: the owner's list may have been written by somebody else.
+/// </summary>
 internal sealed class OwnValues
 {
-    private readonly HashSet<string> raw = [], whole = [], words = [], ticked = [];
+    private readonly HashSet<string> whole = [], initials = [], chosen = [], ticked = [];
 
-    public void Clear() { raw.Clear(); whole.Clear(); words.Clear(); ticked.Clear(); }
+    public void Clear() { whole.Clear(); initials.Clear(); chosen.Clear(); ticked.Clear(); }
     public void Tick(string label) => ticked.Add(RiskyWords.Fold(label));
     public bool Ticked(string label) => ticked.Contains(RiskyWords.Fold(label));
+    public bool Chose(string value) => chosen.Contains(RiskyWords.Fold(value));
 
-    /// <param name="typed">It came from the owner's list. What was chosen is a name that the page made up.</param>
+    /// <param name="typed">It was typed, and not chosen in a list.</param>
     public void Add(string value, bool typed = false)
     {
-        raw.Add(value);
+        if (!typed) chosen.Add(RiskyWords.Fold(value));
         foreach (var line in value.Split('\n'))
         {
             var fold = FormSeen.Plain(line);
-            if (fold.Contains(' ') && (typed || !FormSeen.IsStrong(fold))) whole.Add(fold);
-            words.UnionWith(FormSeen.Words(RiskyWords.Fold(line)));
+            if (fold.Length < 3 || FormSeen.IsGrave(line)) continue;
+            whole.Add(fold);
+            if (FormSeen.Words(fold) is { Length: > 1 and < 5 } names) { initials.Add(string.Concat(names.Select(n => n[0]))); initials.Add($"{names[0][0]}{names[^1][0]}"); }
         }
     }
 
-    public bool Has(string word) => words.Contains(word);
-    /// <summary>A line without the amounts Cue typed.</summary>
-    public string WithoutRaw(string line) { foreach (var v in raw) if (v.Length > 2) line = line.Replace(v, " ", StringComparison.OrdinalIgnoreCase); return line; }
-    /// <summary>A folded text without the values that stand in it whole: "Grant Miller was added" says no more than "was added".</summary>
+    /// <summary>"AR" in the circle beside Ana Ruiz.</summary>
+    public bool Initials(string word) => initials.Contains(word);
+    /// <summary>A folded text without the values that stand in it whole: "Ana Ruiz was added" says no more than "was added".</summary>
     public string Without(string fold)
     {
         var text = $" {fold} ";
@@ -49,28 +53,76 @@ internal sealed partial class FormSeen
     private static readonly Risk[] Any = Enum.GetValues<Risk>().Where(r => r != Risk.None).ToArray();
 
     private string title = "";
-    private readonly HashSet<string> fields = [], buttons = [], buttonWords = [], popupWords = [], states = [], lines = [], words = [];
+    private readonly HashSet<string> fields = [], buttons = [], buttonWords = [], popupWords = [], states = [], lines = [], words = [], links = [], actions = [];
     private readonly List<(string Name, string Value)> query = [];
     private List<Control> controls = [];
-    private string[] text = [];
+    /// <summary>The lines of the page. Left: without what Cue entered and without the row's own buttons, which are in Does.</summary>
+    private readonly List<(string Line, string Fold, string Left, bool Own, string[] Does)> text = [];
+    /// <summary>The buttons and links that belong to the row of a record Cue entered, and what they do.</summary>
+    private readonly Dictionary<Control, string> beside = [];
 
     /// <param name="before">What drop-downs and boxes showed before the form was filled in.</param>
-    public static FormSeen Of(ScreenState s, IEnumerable<string>? before = null)
+    public static FormSeen Of(ScreenState s, OwnValues own, IEnumerable<string>? before = null)
     {
-        var f = new FormSeen { title = Plain(s.Title), controls = [.. s.Controls.Where(c => IsInput(c) || c.Role == "button")], text = (s.Text ?? "").Split('\n') };
+        var f = new FormSeen { title = Plain(s.Title), controls = [.. s.Controls.Where(c => IsInput(c) || c.Role is "button" or "link")] };
         foreach (var c in f.controls)
         {
             var name = Plain(c.Label);
+            if (c.Role == "link") { f.links.Add(name); continue; }
             f.words.UnionWith(Words(name));
             if (c.Role == "button") { f.buttons.Add(name); f.buttonWords.UnionWith(Words(name)); }
             else f.fields.Add(Name(c));
             if (c.Role == "popup") f.popupWords.UnionWith(Words(name));
         }
-        foreach (var line in f.text) { var fold = RiskyWords.Fold(line); f.lines.Add(fold); f.words.UnionWith(Words(Plain(line))); }
+        f.Rows(s, own);
         f.states.UnionWith(StatesOf(s));
         f.states.UnionWith(before ?? []);
         f.query.AddRange(Query(s.Url));
         return f;
+    }
+
+    /// <summary>
+    /// Many pages list what they saved, with "Edit" and "Delete" in each row. Such a word belongs to a row when a button or link has just
+    /// that name and it stands behind a value Cue entered, in the same line or in the next ones. "Delete Ana Ruiz" as a sentence is none.
+    /// </summary>
+    private void Rows(ScreenState s, OwnValues own)
+    {
+        var named = controls.Where(c => c.Role is "button" or "link").Select(c => Plain(c.Label)).ToHashSet();
+        var told = new List<string>();
+        var row = false;
+        foreach (var line in (s.Text ?? "").Split('\n'))
+        {
+            var (fold, plain) = (RiskyWords.Fold(line), Plain(line));
+            lines.Add(fold);
+            words.UnionWith(Words(plain));
+            if (plain.Length == 0) { text.Add((line, fold, "", false, [])); continue; }
+            var all = Words(plain);
+            var n = all.Length;
+            while (n > 0 && RowWords.Contains(all[n - 1]) && named.Contains(all[n - 1])) n--;
+            var front = string.Join(' ', all[..n]);
+            var rest = own.Without(front);
+            string[] does = all[n..];
+            var mine = rest != front;
+            if (named.Contains(plain) && mine && RowWords.Contains(rest)) (rest, does) = ("", [rest]); // the button "Delete Ana Ruiz" itself
+            else if (!mine && !(row && n == 0)) (rest, does) = (own.Without(plain), []);
+            row = mine || does.Length > 0;
+            told.AddRange(does);
+            text.Add((line, fold, rest, mine, does));
+        }
+        actions.UnionWith(told);
+        // The same among the controls, for a page whose text does not show them.
+        var loose = new List<(Control On, string Does)>();
+        row = false;
+        foreach (var c in s.Controls)
+        {
+            var name = Plain(c.Label);
+            var rest = own.Without(name);
+            if (c.Role is "button" or "link" && RowWords.Contains(rest)) { if (row || rest != name) { beside[c] = rest; actions.Add(rest); } else loose.Add((c, rest)); }
+            else row = rest != name;
+        }
+        // No more of them than there are rows that name them: one more is a button of its own.
+        foreach (var group in loose.GroupBy(l => l.Does))
+            if (group.Count() <= told.Count(t => t == group.Key)) foreach (var (c, does) in group) beside[c] = does;
     }
 
     /// <summary>What is here that was not in the form of the yes.</summary>
@@ -81,27 +133,30 @@ internal sealed partial class FormSeen
         foreach (var c in controls)
         {
             var name = Plain(c.Label);
-            if (c.Role == "button")
+            if (c.Role is "button" or "link")
             {
-                // What stands beside each saved person: "Edit Ana Ruiz".
-                if (!yes.buttons.Contains(name) && !Words(own.Without(name)).All(w => yes.buttonWords.Contains(w) || own.Has(w) || w is "edit" or "view" or "select")) Add("");
+                if ((c.Role == "button" ? yes.buttons : yes.links).Contains(name)) continue;
+                if (beside.TryGetValue(c, out var does)) { if (!yes.actions.Contains(does)) Add(""); continue; }
+                var left = own.Without(name);
+                // A message that can be closed is no danger.
+                if (IsGrave(c.Label) && left is not ("close" or "cancel")) Add(name);
+                else if (c.Role == "button" && !Words(left).All(w => yes.buttonWords.Contains(w) || own.Initials(w) || w is "edit" or "view" or "select")) Add("");
                 continue;
             }
             if (!yes.fields.Contains(Name(c)))
             {
                 var rest = Words(own.Without(name));
-                if (name.Length == 0 || !rest.All(w => w is "select" or "row" || c.Role == "popup" && (yes.popupWords.Contains(w) || own.Has(w))) || IsStrong(name)) Add(name);
+                if (name.Length == 0 || !rest.All(w => w is "select" or "row" || c.Role == "popup" && yes.popupWords.Contains(w)) || IsStrong(name)) Add(name);
             }
             if (State(c) is not { } state || yes.states.Contains(state)) continue;
-            if (c.Role == "popup" ? !Words(RiskyWords.Fold(c.Value ?? "")).All(w => own.Has(w)) : !own.Ticked(c.Label)) Add(c.Role == "popup" ? c.Value ?? "" : name);
+            if (c.Role == "popup" ? !own.Chose(c.Value ?? "") : !own.Ticked(c.Label)) Add(c.Role == "popup" ? c.Value ?? "" : name);
         }
-        foreach (var line in text)
+        foreach (var (line, fold, rest, mine, does) in text)
         {
-            if (yes.lines.Contains(RiskyWords.Fold(line)) || Marks.Contains(RiskyWords.Fold(line))) continue;
-            var bare = own.WithoutRaw(line);
-            var rest = own.Without(Plain(line));
-            if (Currency().IsMatch(bare) || IsGrave(rest)) return News.Grave;
-            if (!Words(rest).All(w => yes.words.Contains(w) || own.Has(w) || Saved.Contains(w))) news = News.Some;
+            if (yes.lines.Contains(fold) || Marks.Contains(fold)) continue;
+            if (Currency().IsMatch(line) || IsGrave(rest)) return News.Grave;
+            var left = Words(rest);
+            if (!left.All(w => yes.words.Contains(w) || Saved.Contains(w) || own.Initials(w) && (mine || left.Length == 1)) || !does.All(yes.actions.Contains)) Add("");
         }
         // Every part of the address has to be there still. One more may say "saved=1", but not what is to be done, or to which record.
         if (yes.query.Any(q => !query.Contains(q))) Add("");
@@ -142,6 +197,9 @@ internal sealed partial class FormSeen
     /// <summary>The lines that Cue itself puts between the parts of a long page.</summary>
     private static readonly HashSet<string> Marks = ["", "further down not on screen now", "further up not on screen now"];
 
+    /// <summary>What a row of a list offers for its own record. Paying or sending is not among it.</summary>
+    private static readonly HashSet<string> RowWords = [.. Words("edit view open copy duplicate delete remove bearbeiten anzeigen loschen entfernen modifier voir supprimer editar ver eliminar borrar excluir modifica elimina rimuovi bewerken bekijken verwijderen")];
+
     /// <summary>How a form says that it took something, and when.</summary>
     private static readonly HashSet<string> Saved =
     [
@@ -157,5 +215,5 @@ internal sealed partial class FormSeen
     [GeneratedRegex(@"[$€£¥₹₽₩]")] private static partial Regex Currency();
     [GeneratedRegex(@"^(?:checkout|payments?|billing|kasse|paiement|pago|pagamento)\b")] private static partial Regex Paying();
     [GeneratedRegex(@"^(?:action|act|do|cmd|command|op|operation|task|method|mode|step|stage|page|view|screen|tab|form|type|target|event|func|function|route|path|next|redirect|return|url|id|ids|uid|user|account|record|item|all|\w+id|\w+_id)$")] private static partial Regex Doing();
-    [GeneratedRegex(@"\b(?:usd|eur|gbp|chf|dollars?|euros?|pounds?|pay\w*|paid|refund\w*|transfer\w*|charg\w*|bill|billed|billing|invoice\w*|amount|price|fee|fees|cost|costs|bid|donat\w*|subscri\w*|order\w*|buy\w*|purchas\w*|sale|sell|delet\w*|remov\w*|eras\w*|wip(?:e|ed)|reset\w*|terminat\w*|cancel\w*|clos(?:e|ed|ing)|resign\w*|agree\w*|consent\w*|authori[sz]\w*|approv\w*|sign|signs|signed|signature|terms|publish\w*|public|publicly|post|posted|sent|send|sends|message|shar(?:e|ed)|admin\w*|permission\w*|rights|grant\w*|upgrade\w*|account|final)\b|losch|entfern|bestell|zahl|supprim|payer|elimin|borra|pagar")] private static partial Regex Grave();
+    [GeneratedRegex(@"\b(?:usd|eur|gbp|chf|dollars?|euros?|pounds?|pay\w*|paid|refund\w*|transfer\w*|charg\w*|bill|billed|billing|invoice\w*|amount|price|fee|fees|cost|costs|wire\w*|bid|donat\w*|subscri\w*|order\w*|buy\w*|purchas\w*|sale|sell|delet\w*|remov\w*|eras\w*|wip(?:e|ed)|reset\w*|terminat\w*|cancel\w*|clos(?:e|ed|ing)|resign\w*|agree\w*|consent\w*|authori[sz]\w*|approv\w*|sign|signs|signed|signature|terms|publish\w*|public|publicly|post|posted|sent|send|sends|message|shar(?:e|ed)|admin\w*|permission\w*|rights|grant\w*|upgrade\w*|account|final)\b|losch|entfern|bestell|zahl|supprim|payer|elimin|borra|pagar")] private static partial Regex Grave();
 }
