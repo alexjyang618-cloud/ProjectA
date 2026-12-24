@@ -35,8 +35,8 @@ public class PromptTests
     [Fact]
     public void RulesAreShort()
     {
-        // About 2.8 characters a token on the quick model (measured): 8,900 is about 3,200 tokens, all from the cache.
-        Assert.InRange(Prompt.System(new Settings(), []).Length, 4_000, 9_000);
+        // About 2.8 characters a token on the quick model (measured): 8,700 is about 3,100 tokens, all from the cache.
+        Assert.InRange(Prompt.System(new Settings(), []).Length, 4_000, 8_800);
         var many = Enumerable.Range(0, 500).Select(i => $"App number {i}").ToList();
         Assert.Equal(Prompt.MostApps, Prompt.System(new Settings(), many).Split("App number ").Length - 1);
     }
