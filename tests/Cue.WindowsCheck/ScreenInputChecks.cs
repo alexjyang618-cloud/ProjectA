@@ -1039,6 +1039,7 @@ public static class ScreenInputChecks
         t.Say(TitleOf(hwnd).Contains("copies=1.", StringComparison.Ordinal), "one copy", TitleOf(hwnd));
         await t.Do(null, Pick("Department", "Magic"), works: false, also: r => r.Data == "Engineering\nFinance\nLegal");
         await t.Do("city=Ber.", Pick("City", "Ber"), works: false, also: r => r.Data == "Berlin\nBergen\nBern");
+        // The page answers twice, for "Berl" and for "Berlin", and the second answer draws the list again after the choice.
         await t.Do("city=Berlin.", Pick("City", "Berlin"), also: r => r.Fact.StartsWith("chose", StringComparison.Ordinal));
         await t.Do("city=Zzz.", Pick("City", "Zzz"), also: r => r.Fact.Contains("no suggestions", StringComparison.Ordinal));
         await t.Do(null, Pick("Do nothing", "Finance"), works: false);
