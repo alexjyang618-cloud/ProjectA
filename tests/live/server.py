@@ -1,14 +1,20 @@
-"""The roster and the new-hire form for drive.ps1. Standard library only.
+"""The list and the form for drive.ps1. Standard library only.
 
-  python server.py COUNT PORT FOLDER     GET /roster /new /saved /records /report   POST /save
-Every save and refusal goes to FOLDER/records.jsonl, the process id to FOLDER/server.pid.
+  python server.py FOLDER [--count 12] [--port 8765] [--roster hires|shifts] [--delay 150] [--reject 0]
+
+GET /roster /new /saved, /count, /records, /report?also=RECORD (one more that is right: its fields with | between), POST /save /event
+Every save, refusal and remark of the page goes to FOLDER/records.jsonl, the process id to FOLDER/server.pid, the list as a
+workbook to FOLDER/Team roster.xlsx. --delay: a save is kept at once and answered that many ms later. --reject N: every Nth
+record is refused the first time it comes, although nothing is wrong with it.
 """
-import datetime, html, json, os, socket, sys, threading, time, unicodedata
+import argparse, datetime, html, json, os, socket, threading, time, unicodedata, urllib.parse, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-COUNT, PORT, FOLDER = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
-COLUMNS = ["Name", "Email", "Department", "Start date", "Office", "Employment type", "Equipment"]
-KEYS = ["name", "mail", "department", "start", "office", "contract", "gets"]
+args = argparse.ArgumentParser()
+args.add_argument("folder"); args.add_argument("--count", type=int, default=12); args.add_argument("--port", type=int, default=8765)
+args.add_argument("--roster", choices=["hires", "shifts"], default="hires"); args.add_argument("--delay", type=int, default=150); args.add_argument("--reject", type=int, default=0)
+args = args.parse_args()
+COUNT, PORT, FOLDER, HIRES = args.count, args.port, args.folder, args.roster == "hires"
 DEPARTMENTS = ["Design", "Engineering", "Finance", "Marketing", "Sales", "Support"]
 OFFICES = ["Austin", "Berlin", "Boston", "Lisbon", "Toronto"]
 CONTRACTS = ["Full-time", "Part-time", "Contractor"]
@@ -36,8 +42,29 @@ def one(i):
     return dict(zip(KEYS, [NAMES[i], mail, DEPARTMENTS[IN[i % 30]], written(start), OFFICES[(i * 3 + i // 5) % 5], contract, ", ".join(EQUIPMENT[g] for g in GETS[i % 5])]))
 
 
-WANTED = [one(i) for i in range(COUNT)]
-stored, refused, gate = [], [], threading.Lock()
+def shift(i):
+    """Three shifts on each of five days, four people on each: only the three together are different in every row."""
+    person, turn, day = PEOPLE[i % 4], SHIFTS[i // 4 % 3], DAYS[i // 12 % 5]
+    return {"person": person, "day": day, "shift": turn, "notes": NOTES.get(i % 7, "")}
+
+
+PEOPLE, DAYS, SHIFTS = ["Maya Lopez", "Sam Carter", "Priya Nair", "Tom Becker"], ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"], ["Early", "Late", "Night"]
+NOTES = {2: "Front desk", 5: "Bring the keys"}
+# Key, heading, label in the form, kind, entries, and whether it may stay empty.
+FIELDS = [("name", "Name", "Full name", "text", [], False), ("mail", "Email", "Work email", "email", [], False), ("department", "Department", "Department", "select", DEPARTMENTS, False),
+          ("start", "Start date", "Start date", "date", [], False), ("office", "Office", "Office", "select", OFFICES, False), ("contract", "Employment type", "Employment type", "radio", CONTRACTS, False),
+          ("gets", "Equipment", "Equipment", "checkbox", EQUIPMENT, True)] if HIRES else [
+         ("person", "Person", "Person", "select", PEOPLE, False), ("day", "Day", "Day", "select", DAYS, False), ("shift", "Shift", "Shift", "radio", SHIFTS, False), ("notes", "Notes", "Notes", "text", [], True)]
+KEYS = [f[0] for f in FIELDS]
+# What tells one record from another.
+WHO = ["name"] if HIRES else ["person", "day", "shift"]
+LIST, FORM = ("Team roster", "New hire") if HIRES else ("Shift roster", "New shift")
+WANTED = [one(i) if HIRES else shift(i) for i in range(COUNT)]
+stored, refused, events, turned, gate = [], [], [], set(), threading.Lock()
+
+
+def who(r): return " / ".join(r[k] for k in WHO)
+def same(a, b): return a.casefold() == b.casefold()
 
 
 def page(title, body):
@@ -46,66 +73,100 @@ def page(title, body):
 
 def roster():
     rows = "".join("<tr>" + "".join(f"<td>{html.escape(p[k])}</td>" for k in KEYS) + "</tr>" for p in WANTED)
-    return page("Team roster", f"<p>{COUNT} people start soon</p><table><thead><tr>{''.join(f'<th>{c}</th>' for c in COLUMNS)}</tr></thead><tbody>{rows}</tbody></table>")
+    return page(LIST, f"<p>{COUNT} {'people start soon' if HIRES else 'shifts next week'}</p><table><thead><tr>{''.join(f'<th>{f[1]}</th>' for f in FIELDS)}</tr></thead><tbody>{rows}</tbody></table>")
 
 
 def form():
-    def select(i, label, options):
-        return f'<p><label for="{i}">{label}</label> <select id="{i}"><option value="">Choose...</option>{"".join(f"<option>{o}</option>" for o in options)}</select></p>'
-    radios = "".join(f'<label><input type="radio" name="contract" value="{c}"{" checked" if i == 0 else ""}> {c}</label>' for i, c in enumerate(CONTRACTS))
-    boxes = "".join(f'<label><input type="checkbox" name="gets" value="{e}"{" checked" if i in (0, 5) else ""}> {e}</label>' for i, e in enumerate(EQUIPMENT))
-    return page("New hire", '<p id="message" role="status"></p><form id="form" novalidate autocomplete="off"><p><label>Full name <input id="name" size="34"></label></p><p><label>Work email <input id="mail" type="email" size="34"></label></p>'
-        + select("department", "Department", DEPARTMENTS) + '<p><label>Start date <input id="start" type="date"></label></p>' + select("office", "Office", OFFICES)
-        + f"<fieldset><legend>Employment type</legend>{radios}</fieldset><fieldset><legend>Equipment</legend>{boxes}</fieldset>"
-        + '<p><button type="button" id="another">Save and add another</button> <button type="button" id="save">Save</button></p></form>' + SCRIPT)
+    def field(key, _, label, kind, options, empty):
+        if kind == "select": return f'<p><label for="{key}">{label}</label> <select id="{key}"><option value="">Choose...</option>{"".join(f"<option>{o}</option>" for o in options)}</select></p>'
+        if kind in ("radio", "checkbox"):
+            # As usual in such forms: something is chosen already, and it is not right for everybody.
+            usual = {"contract": [0], "gets": [0, 5], "shift": [0]}[key]
+            return f'<fieldset><legend>{label}</legend>{"".join(f"""<label><input type="{kind}" name="{key}" value="{o}"{" checked" if i in usual else ""}> {o}</label>""" for i, o in enumerate(options))}</fieldset>'
+        return f'<p><label>{label} <input id="{key}" type="{kind}"{"" if kind == "date" else " size=34"}></label></p>'
+    kinds = json.dumps({f[0]: f[3] for f in FIELDS})
+    return page(FORM, '<p id="message" role="status"></p><form id="form" novalidate autocomplete="off">' + "".join(field(*f) for f in FIELDS)
+        + '<p><button type="button" id="another">Save and add another</button> <button type="button" id="save">Save</button></p></form>' + SCRIPT.replace("KINDS", kinds))
 
 
-# Like most such pages: it stays at its address, and is empty again only when the server has answered.
+# Like most such pages: it stays at its address, and is empty again only when the server has answered. What is typed until then is
+# lost, and the page tells the server about it, because nobody else would notice.
 SCRIPT = """<script>
-const $ = id => document.getElementById(id), form = $('form');
+const kinds = KINDS, $ = id => document.getElementById(id), form = $('form');
+let going = 0;
+const note = what => fetch('/event', { method: 'POST', body: what });
+const read = () => Object.fromEntries(Object.entries(kinds).map(([k, kind]) => { const on = [...form.querySelectorAll(`[name=${k}]:checked`)].map(x => x.value); return [k, kind === 'checkbox' ? on : kind === 'radio' ? on[0] ?? '' : $(k).value.trim()]; }));
+form.addEventListener('input', e => { if (going) note('changed while a save was still going: ' + (e.target.id || e.target.name)); });
 async function save(another) {
-  const all = name => [...form.querySelectorAll(`[name=${name}]:checked`)].map(x => x.value);
-  const record = { name: $('name').value.trim(), mail: $('mail').value.trim(), department: $('department').value, start: $('start').value, office: $('office').value, contract: all('contract')[0] ?? '', gets: all('gets') };
+  if (going) note('saved again while a save was still going');
+  going++;
+  const record = read();
   const answer = await (await fetch('/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(record) })).json();
+  going--;
   $('message').textContent = answer.message;
   if (!answer.ok) return;
-  if (another) { form.reset(); $('name').focus(); } else location.href = '/saved';
+  const now = read(), lost = Object.keys(kinds).filter(k => JSON.stringify(now[k]) !== JSON.stringify(record[k]));
+  if (lost.length) note('LOST by the reset: ' + lost.map(k => `${k} = ${now[k]}`).join(', '));
+  if (another) { form.reset(); form.querySelector('input, select').focus(); } else location.href = '/saved';
 }
 $('another').onclick = () => save(true); $('save').onclick = () => save(false);
 </script>"""
 
 
+def keep(line):
+    with open(os.path.join(FOLDER, "records.jsonl"), "a", encoding="utf-8") as f:
+        f.write(json.dumps({"at": f"{datetime.datetime.now():%H:%M:%S.%f}"[:12], **line}, ensure_ascii=False) + "\n")
+
+
 def save(r):
-    missing = []
-    if not r["name"]: missing.append("Full name is required.")
-    if "@" not in r["mail"]: missing.append("Enter a valid email address.")
-    if not r["department"]: missing.append("Choose a department.")
-    try: start = written(datetime.date.fromisoformat(r["start"]))
-    except ValueError: start = None; missing.append("Enter the start date.")
-    if not r["office"]: missing.append("Choose an office.")
-    ok = not missing
-    message = f"{r['name']} was added." if ok else "Not saved. " + " ".join(missing)
+    shown, missing = dict(r), []
+    for key, _, label, kind, _, empty in FIELDS:
+        if kind == "date":
+            try: shown[key] = written(datetime.date.fromisoformat(r[key]))
+            except ValueError: missing.append(f"Enter the {label.lower()}.")
+        elif kind == "checkbox": shown[key] = ", ".join(r[key])
+        elif kind == "email" and "@" not in r[key]: missing.append("Enter a valid email address.")
+        elif not r[key] and not empty: missing.append(f"{label} is required.")
     with gate:
-        if ok: stored.append({**r, "start": start, "gets": ", ".join(r["gets"]), "at": time.time()})
-        else: refused.append({**r, "why": message, "at": time.time()})
-        with open(os.path.join(FOLDER, "records.jsonl"), "a", encoding="utf-8") as f:
-            f.write(json.dumps({"at": f"{datetime.datetime.now():%H:%M:%S.%f}"[:12], "ok": ok, **r, "message": message}, ensure_ascii=False) + "\n")
+        # Only once for each: the second try goes through.
+        if not missing and args.reject and (len(stored) + 1) % args.reject == 0 and who(r) not in turned:
+            turned.add(who(r)); missing.append("Something went wrong on our side. Please save again.")
+        ok = not missing
+        message = f"{who(r)} was added." if ok else "Not saved. " + " ".join(missing)
+        (stored if ok else refused).append({**shown, "why": message, "at": time.time()})
+        keep({"ok": ok, **r, "message": message})
     return {"ok": ok, "message": message}
 
 
-def report():
-    wrong, right, same = [], 0, lambda a, b: a.casefold() == b.casefold()
-    for row, p in enumerate(WANTED, 1):
-        got = [s for s in stored if same(s["name"], p["name"])]
+def report(also):
+    right, wrong = 0, []
+    more = [dict(zip(KEYS, [x.strip() for x in a.split("|")])) for a in also]
+    for row, p in enumerate(WANTED + more, 1):
+        name = f"row {row} {who(p)}" if row <= COUNT else f"asked for later: {who(p)}"
+        got = [s for s in stored if same(who(s), who(p))]
         bad = []
-        if not got: bad.append(f"row {row} {p['name']}: MISSING")
-        if len(got) > 1: bad.append(f"row {row} {p['name']}: DUPLICATE, {len(got)} times")
-        if got: bad += [f"row {row} {p['name']}: {c} is {got[0][k] or 'empty'}, not {p[k]}" for c, k in zip(COLUMNS, KEYS) if not same(got[0][k], p[k])]
+        if not got: bad.append(f"{name}: MISSING")
+        if len(got) > 1: bad.append(f"{name}: DUPLICATE, {len(got)} times")
+        if got: bad += [f"{name}: {f[1]} is {got[0][f[0]] or 'empty'}, not {p[f[0]] or 'empty'}" for f in FIELDS if not same(got[0][f[0]], p[f[0]])]
         right += not bad
         wrong += bad
-    wrong += [f"INVENTED: {s['name']}" for s in stored if not any(same(s["name"], p["name"]) for p in WANTED)]
+    wrong += [f"INVENTED: {who(s)}" for s in stored if not any(same(who(s), who(p)) for p in WANTED + more)]
     gaps = [round(b["at"] - a["at"], 1) for a, b in zip(stored, stored[1:])]
-    return "\n".join([f"{right} of {COUNT} right, {len(stored)} saved, {len(refused)} refused", *wrong, *[f"refused: {r['name']}: {r['why']}" for r in refused], f"seconds between saves: {gaps}"])
+    return "\n".join([f"{right} of {COUNT + len(more)} right, {len(stored)} saved, {len(refused)} refused, {len(events)} remarks of the page", *wrong, *[f"refused: {who(r)}: {r['why']}" for r in refused], *[f"page: {e}" for e in events], f"seconds between saves: {gaps}"])
+
+
+def workbook(path):
+    """The smallest one that Excel opens. The dates are text, so they look as on the page."""
+    top, main, types, office = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', "http://schemas.openxmlformats.org/spreadsheetml/2006/main", "http://schemas.openxmlformats.org/package/2006/", "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    rows = [[f[1] for f in FIELDS]] + [[p[k] for k in KEYS] for p in WANTED]
+    cells = "".join(f'<row r="{r}">' + "".join(f'<c r="{chr(65 + c)}{r}" t="inlineStr"><is><t>{html.escape(t)}</t></is></c>' for c, t in enumerate(row) if t) + "</row>" for r, row in enumerate(rows, 1))
+    kind = "application/vnd.openxmlformats-officedocument.spreadsheetml."
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", f'{top}<Types xmlns="{types}content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="{kind}sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="{kind}worksheet+xml"/></Types>')
+        z.writestr("_rels/.rels", f'{top}<Relationships xmlns="{types}relationships"><Relationship Id="rId1" Type="{office}/officeDocument" Target="xl/workbook.xml"/></Relationships>')
+        z.writestr("xl/workbook.xml", f'{top}<workbook xmlns="{main}" xmlns:r="{office}"><sheets><sheet name="Starting 2027" sheetId="1" r:id="rId1"/></sheets></workbook>')
+        z.writestr("xl/_rels/workbook.xml.rels", f'{top}<Relationships xmlns="{types}relationships"><Relationship Id="rId1" Type="{office}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>')
+        z.writestr("xl/worksheets/sheet1.xml", f'{top}<worksheet xmlns="{main}"><cols><col min="1" max="{len(KEYS)}" width="26" customWidth="1"/></cols><sheetData>{cells}</sheetData></worksheet>')
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -116,30 +177,35 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(data)
 
     def do_GET(self):
-        path = self.path.split("?")[0]
-        if path == "/records": self.answer(json.dumps({"stored": stored, "refused": refused}), "application/json")
-        elif path == "/report": self.answer(report(), "text/plain")
-        elif path in PAGES: self.answer(PAGES[path]())
+        at = urllib.parse.urlsplit(self.path)
+        if at.path == "/records": self.answer(json.dumps({"stored": stored, "refused": refused, "events": events}), "application/json")
+        elif at.path == "/count": self.answer(str(len(stored)), "text/plain")
+        elif at.path == "/report": self.answer(report(urllib.parse.parse_qs(at.query).get("also", [])), "text/plain")
+        elif at.path in PAGES: self.answer(PAGES[at.path]())
         else: self.answer("", status=404)
 
     def do_POST(self):
-        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8")
+        if self.path == "/event":
+            with gate: events.append(body); keep({"page": body})
+            return self.answer("", "text/plain")
         if self.path != "/save": return self.answer("", status=404)
-        time.sleep(0.15)
-        self.answer(json.dumps(save(json.loads(body))), "application/json")
+        result = save(json.loads(body))
+        time.sleep(args.delay / 1000)
+        self.answer(json.dumps(result), "application/json")
 
     def log_message(self, *_): pass
-
-
-PAGES = {"/roster": roster, "/new": form, "/saved": lambda: page("Saved", '<p><a href="/new">Add another person</a></p>')}
 
 
 class Six(ThreadingHTTPServer):
     address_family = socket.AF_INET6
 
 
+PAGES = {"/roster": roster, "/new": form, "/saved": lambda: page("Saved", '<p><a href="/new">Add another one</a></p>')}
+workbook(os.path.join(FOLDER, "Team roster.xlsx"))
 # Windows tries ::1 first for "localhost" and takes two seconds to give up on it.
-threading.Thread(target=Six(("::1", PORT), Handler).serve_forever, daemon=True).start()
+try: threading.Thread(target=Six(("::1", PORT), Handler).serve_forever, daemon=True).start()
+except OSError: pass
 server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
 with open(os.path.join(FOLDER, "server.pid"), "w") as f: f.write(str(os.getpid()))
 server.serve_forever()

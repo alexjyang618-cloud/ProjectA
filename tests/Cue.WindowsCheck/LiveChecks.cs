@@ -80,13 +80,13 @@ public static class LiveChecks
         await using var browser = new Pages(outDir);
         if (await browser.OpenAsync(dia, [site.List, site.Form]) is { } why) return (false, why);
         // Which tab is in front after the start is up to the browser.
-        for (var i = 0; i < 3 && !ScreenInputChecks.TitleOf(browser.Window).Contains(PeopleSite.ListTitle, StringComparison.Ordinal); i++)
+        for (var i = 0; i < 3 && !ScreenInputChecks.TitleOf(browser.Window).Contains(PeopleSite.ListShown, StringComparison.Ordinal); i++)
         {
             if (!await ScreenInputChecks.Front(browser.Window)) return (false, "the browser did not come to the front");
             await Rig.PressAsync(30, Rig.Ctrl, 0x09);
             await Task.Delay(700);
         }
-        if (!ScreenInputChecks.TitleOf(browser.Window).Contains(PeopleSite.ListTitle, StringComparison.Ordinal)) return (false, $"the list is not on a tab in front but [{ScreenInputChecks.TitleOf(browser.Window)}]");
+        if (!ScreenInputChecks.TitleOf(browser.Window).Contains(PeopleSite.ListShown, StringComparison.Ordinal)) return (false, $"the list is not on a tab in front but [{ScreenInputChecks.TitleOf(browser.Window)}]");
         return await RunAsync(outDir, name, InTheNextTab, site, [browser.Window], browser.Window);
     }
 
@@ -199,7 +199,7 @@ public static class LiveChecks
     // ---- the browser -----------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// The pages in a new window. Edge gets a throwaway profile and a private window: a fresh ordinary profile signed itself in to the
+    /// The pages in a new window. Edge gets a throwaway profile and a guest's window: a fresh ordinary profile signed itself in to the
     /// owner's account. Dia has only the owner's own profile, so there nothing is ended: the tabs are closed one by one, and only while
     /// the title says that a page of this check is in front.
     /// </summary>
@@ -219,8 +219,8 @@ public static class LiveChecks
             if ((dia ? PackagedAlias.Of("dia.exe") : Installed("msedge.exe")) is not { } exe) return $"{(dia ? "Dia" : "Edge")} is not installed";
             var before = Desk.Windows().Select(w => w.Handle).ToHashSet();
             var start = new ProcessStartInfo(exe) { UseShellExecute = false };
-            if (!dia) foreach (var a in new[] { "--user-data-dir=" + profile, "--inprivate", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--window-size=1200,900", "--window-position=40,40" }) start.ArgumentList.Add(a);
-            start.ArgumentList.Add("--new-window");
+            if (!dia) foreach (var a in new[] { "--user-data-dir=" + profile, "--guest", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-features=msImplicitSignin", "--window-size=1200,720", "--window-position=20,20" }) start.ArgumentList.Add(a);
+            else start.ArgumentList.Add("--new-window");
             foreach (var page in pages) start.ArgumentList.Add(page);
             using var process = Process.Start(start)!;
             Win? Mine(bool isNew) => Desk.Windows().FirstOrDefault(w => before.Contains(w.Handle) != isNew && w.Title.Contains(PeopleSite.Brand, StringComparison.Ordinal));
@@ -232,7 +232,9 @@ public static class LiveChecks
             if (!dia) pid = found.Pid;
             // Cue would work beside the owner's own tabs, and one wrong switch of tabs would be in their pages.
             if (before.Contains(Window)) return "the browser put the pages into a window that was open already; they were closed again, and nothing was asked";
-            await Task.Delay(2500);
+            if (!dia && !found.Title.Contains("Guest", StringComparison.Ordinal) && !found.Title.Contains("InPrivate", StringComparison.Ordinal)) return $"Edge's window is neither a guest's nor InPrivate: [{found.Title}]";
+            // A browser that has just started takes the front back for some seconds.
+            await Task.Delay(8000);
             return await ScreenInputChecks.Front(Window) ? null : "the browser did not come to the front";
         }
 
@@ -328,7 +330,9 @@ public static class LiveChecks
     /// </summary>
     private sealed class PeopleSite : IDisposable
     {
-        public const string Brand = "Northwind People", ListTitle = "Team roster - " + Brand;
+        public const string Company = "Northwind People", ListTitle = "Team roster - " + Company;
+        /// <summary>Dia cuts long titles short: "Personal: Team roster - Northwind...".</summary>
+        public const string Brand = "- Northwind", ListShown = "Team roster " + Brand;
         public static readonly string[] Columns = ["Name", "Email", "Department", "Start date", "Office", "Employment type", "Equipment"];
         private static readonly string[] Departments = ["Design", "Engineering", "Finance", "Marketing", "Sales", "Support"];
         private static readonly string[] Offices = ["Austin", "Berlin", "Boston", "Lisbon", "Toronto"];
@@ -384,7 +388,7 @@ public static class LiveChecks
         private static string FormPage()
         {
             static string Select(string id, string label, string[] all) => $"<p><label for=\"{id}\">{label}</label> <select id=\"{id}\"><option value=\"\">Choose...</option>{string.Concat(all.Select(o => $"<option>{o}</option>"))}</select></p>";
-            return $"<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>New hire - {Brand}</title>{Style}</head><body><h1>New hire</h1><p id=\"message\" role=\"status\"></p><form id=\"form\" novalidate autocomplete=\"off\">"
+            return $"<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>New hire - {Company}</title>{Style}</head><body><h1>New hire</h1><p id=\"message\" role=\"status\"></p><form id=\"form\" novalidate autocomplete=\"off\">"
                 + "<p><label>Full name <input id=\"name\" size=\"34\"></label></p><p><label>Work email <input id=\"mail\" type=\"email\" size=\"34\"></label></p>"
                 + Select("department", "Department", Departments) + "<p><label>Start date <input id=\"start\" type=\"date\"></label></p>" + Select("office", "Office", Offices)
                 + $"<fieldset><legend>Employment type</legend>{string.Concat(Contracts.Select((c, i) => $"<label><input type=\"radio\" name=\"contract\" value=\"{c}\"{(i == 0 ? " checked" : "")}> {c}</label>"))}</fieldset>"
@@ -437,7 +441,7 @@ public static class LiveChecks
                     {
                         case "/roster": text = ListPage(); break;
                         case "/new": text = FormPage(); break;
-                        case "/saved": text = $"<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Saved - {Brand}</title>{Style}</head><body><h1>Saved</h1><p><a href=\"/new\">Add another person</a></p></body></html>"; break;
+                        case "/saved": text = $"<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Saved - {Company}</title>{Style}</head><body><h1>Saved</h1><p><a href=\"/new\">Add another person</a></p></body></html>"; break;
                         case "/save" when c.Request.HttpMethod == "POST":
                             string body;
                             using (var reader = new StreamReader(c.Request.InputStream, Encoding.UTF8)) body = await reader.ReadToEndAsync();
