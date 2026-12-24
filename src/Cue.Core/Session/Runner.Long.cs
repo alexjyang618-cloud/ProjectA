@@ -95,6 +95,8 @@ internal sealed partial class Runner
             if (sentTurn != turns || heldTold == turns || !run.Rounds.Held || await ResetAsync().ConfigureAwait(false)) return;
             heldTold = turns;
             wantText = true;
+            // No words: only that it happened, and when.
+            Log.Info("run", $"the form still shows the last item after a save; turn {turns}, {run.Rounds.Count} items");
             run.Hint("the form still shows the last item, so it may not be saved: see why before the next one");
         }
 
@@ -116,6 +118,7 @@ internal sealed partial class Runner
         {
             run.Rounds.Refused();
             heldTold = turns;
+            Log.Info("run", $"the next item was held back, the form still shows the last one; turn {turns}, {run.Rounds.Count} items");
             run.Know("not done: the form still shows the last item, so it may not be saved: look before the next one");
             wantText = true;
             return Flow.Again;
