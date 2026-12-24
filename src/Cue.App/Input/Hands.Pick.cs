@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using Cue.App.Screen;
 using Cue.Core;
 using Cue.Core.Language;
@@ -14,7 +15,7 @@ namespace Cue.App.Input;
 public sealed partial class Hands
 {
     /// <summary>How long a list may take to show its entries, and a control to show what was chosen.</summary>
-    private const int ListMs = 1200, TakenMs = 500;
+    private const int ListMs = 1200, TakenMs = 400;
 
     private StepResult Pick(Step.Pick step, ScreenState seen, CancellationToken ct)
     {
@@ -23,12 +24,13 @@ public sealed partial class Hands
         var front = InFront(seen, ct);
         var node = Live(seen, control, front, ct, patient: true);
         if (node.Password) throw new MissedException("that is a password field. Only the owner types passwords");
+        if (eyes.Uia.Classic(node) is not 0 and var combo && new ComboWindow(combo) is { Names: { } names } classic) return Classic(classic, names, step.Option, control, node, ct);
         if (control.Role == "textarea") throw new MissedException($"{Quote(control)} takes text and has no list. Use type");
         // The field of a page asks for text and then offers something. One of a Windows program has its list behind an arrow.
         if (control.IsField && !(node.Type == Kind.ComboBox && !node.Web)) return Suggested(step.Option, node, control, front, ct);
         if (node.Type != Kind.ComboBox && !node.Expands) throw new MissedException($"{Quote(control)} is no drop-down. Click it, then look");
 
-        if (OptionNames.Same(Shows(node), step.Option)) return StepResult.Did($"{Quote(control)} is already {Quote(step.Option)}");
+        if (Shows(node) is var shown && OptionNames.Same(shown, step.Option)) return StepResult.Did($"{Quote(control)} is already {Quote(shown)}");
         var list = new OpenList(this, eyes.Uia, node, front, ct);
         try
         {
@@ -38,7 +40,7 @@ public sealed partial class Hands
             var found = list.Search(step.Option, ListMs, unopened: 400);
             if (found.All.Count == 0 && !list.Expanded && ClickOn(node, front, ct)) found = list.Search(step.Option, ListMs);
             if (found.Hit is null && found.All.Count > 0) found = list.Stored(step.Option, found);
-            if (found.All.Count == 0) throw new MissedException($"no list came up at {Quote(control)}. Click it, then look");
+            if (found.All.Count == 0) throw new MissedException(list.Busy ? $"{front.App} is too busy to show the list of {Quote(control)}. Try once more" : $"no list came up at {Quote(control)}. Click it, then look");
             var entry = Meant(found, step.Option, control, "");
             return Take(list, entry, step.Option, node, control, front, ct);
         }
@@ -153,6 +155,73 @@ public sealed partial class Hands
         return true;
     }
 
+    // ---- the drop-down of Windows' own kind ------------------------------------------------------------------------
+
+    /// <summary>
+    /// Old programs and Windows Forms: the control knows its entries without being opened, and takes a choice as a message. Through UI
+    /// Automation its list only marked the entry, stayed open, and the program heard nothing.
+    /// </summary>
+    private StepResult Classic(ComboWindow combo, List<string> names, string wanted, Control control, Node node, CancellationToken ct)
+    {
+        var fit = OptionNames.Find(names, wanted);
+        Log.Info("hands", $"a drop-down of Windows with {names.Count} entries, {(fit.At >= 0 ? "found" : fit.Several ? "several" : "none")}");
+        if (fit.At < 0) throw new MissedException(fit.Several ? $"more than one entry of {Quote(control)} fits {Quote(wanted)}" : $"{Quote(wanted)} is not in {Quote(control)}", OptionNames.List(names, wanted));
+        var name = names[fit.At];
+        if (combo.Current == fit.At) return StepResult.Did($"{Quote(control)} is already {Quote(name)}");
+        ct.ThrowIfCancellationRequested();
+        eyes.BeforeActing();
+        // Programs check a control when the keyboard leaves it.
+        try { ((IUIAutomationElement)node.Element!).SetFocus(); } catch (Exception e) when (Uia.Known(e)) { }
+        try { combo.Choose(fit.At); } finally { combo.Close(); }
+        for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < TakenMs; Pause(20, ct)) if (combo.Current == fit.At) return StepResult.Did($"chose {Quote(name)} in {Quote(control)}");
+        throw new MissedException($"{Quote(control)} did not take {Quote(name)}{(combo.Current is >= 0 and var at && at < names.Count ? $" and shows {Quote(names[at])}" : "")}");
+    }
+
+    /// <summary>A window of the class ComboBox in any program. Every question has a limit, so a hung program holds nothing up for long.</summary>
+    private sealed class ComboWindow
+    {
+        private readonly nint hwnd;
+        /// <summary>All entries in their order. Null: it does not say, or has none.</summary>
+        public List<string>? Names { get; }
+
+        public ComboWindow(nint hwnd)
+        {
+            this.hwnd = hwnd;
+            var style = (long)InputNative.GetWindowLongPtr(hwnd, InputNative.GWL_STYLE);
+            if ((style & InputNative.CBS_OWNERDRAW) != 0 && (style & InputNative.CBS_HASSTRINGS) == 0) return;
+            if (Ask(InputNative.CB_GETCOUNT) is not (> 0 and var count)) return;
+            var names = new List<string>();
+            var clock = Stopwatch.StartNew();
+            for (var i = 0; i < count; i++)
+            {
+                // Half a list would say that an entry is not there.
+                if (clock.ElapsedMilliseconds > 900 || Ask(InputNative.CB_GETLBTEXTLEN, i) is not (>= 0 and < 4000 and var length)) return;
+                var text = new StringBuilder((int)length + 2);
+                if (InputNative.SendMessageTimeoutW(hwnd, InputNative.CB_GETLBTEXT, i, text, SMTO_ABORTIFHUNG, 300, out _) == 0) return;
+                names.Add(text.ToString());
+            }
+            Names = names;
+        }
+
+        public int Current => (int)(Ask(InputNative.CB_GETCURSEL) ?? -1);
+
+        /// <summary>The control does not tell its program of a choice that came as a message, so that is said as well, as it would after a click.</summary>
+        public void Choose(int at)
+        {
+            Close();
+            Ask(InputNative.CB_SETCURSEL, at);
+            var (parent, id) = (InputNative.GetParent(hwnd), InputNative.GetDlgCtrlID(hwnd) & 0xFFFF);
+            // What the program does then may bring up a question and not come back before that is answered.
+            foreach (var what in (int[])[InputNative.CBN_SELENDOK, InputNative.CBN_SELCHANGE]) SendMessageTimeoutW(parent, InputNative.WM_COMMAND, id | what << 16, hwnd, SMTO_ABORTIFHUNG, 500, out _);
+        }
+
+        public void Close() { if (Ask(InputNative.CB_GETDROPPEDSTATE) is not (null or 0)) Ask(InputNative.CB_SHOWDROPDOWN); }
+
+        private nint? Ask(uint what, nint which = 0) => SendMessageTimeoutW(hwnd, what, which, 0, SMTO_ABORTIFHUNG, 300, out var answer) == 0 ? null : answer;
+    }
+
+    // ---- every other list ------------------------------------------------------------------------------------------
+
     /// <summary>All: the entries that are there. Several: more than one fits the name.</summary>
     private sealed record Found(Node? Hit, List<Node> All, bool Several);
 
@@ -194,6 +263,7 @@ public sealed partial class Hands
             if (!Expanded) return;
             // A list that is just closing by itself says no.
             try { Pattern?.Collapse(); } catch (Exception e) when (Uia.Known(e)) { }
+            if (uia.Classic(node) is not 0 and var combo) SendMessageTimeoutW(combo, InputNative.CB_SHOWDROPDOWN, 0, 0, SMTO_ABORTIFHUNG, 300, out _);
             for (var n = 0; n < 6; n++) { if (!Expanded) return; Thread.Sleep(15); }
             if (ct.IsCancellationRequested || !StillThere(front)) return;
             if (uia.Focus() is { } focus && uia.Within(focus, node)) try { Sender.Chord(KeyCodes.Escape); } catch (InputRefusedException) { }
@@ -202,19 +272,24 @@ public sealed partial class Hands
         /// <summary>The entry can still be seen.</summary>
         public bool Has(Node entry) => uia.Again(entry) is { Box: { W: > 1, H: > 1 } };
 
-        private List<Node> Entries()
+        /// <summary>The program did not answer the last time it was asked for its entries. That is no empty list.</summary>
+        public bool Busy { get; private set; }
+
+        private List<Node> Entries(string? name = null)
         {
-            var own = uia.Entries(node.Element!, node.Web, false);
-            Own = own.Count > 0;
-            var all = own;
-            if (!Own)
+            Busy = false;
+            List<(Node Node, string Id)> In(object part, bool web, bool popup) { if (uia.Entries(part, web, popup, name) is { } found) return found; Busy = true; return []; }
+            var all = In(node.Element!, node.Web, false);
+            Own = all.Count > 0;
+            if (!Own && name is null)
             {
-                foreach (var part in uia.Controlled(node)) all.AddRange(uia.Entries(part, node.Web, false));
+                foreach (var part in uia.Controlled(node)) all.AddRange(In(part, node.Web, false));
                 // The browser's own list is drawn in a window as well, so a window only counts when the control has no entries itself.
-                if (all.Count == 0) foreach (var popup in front.Popups()) if (!popups.Contains(popup) && uia.Root(popup) is { } window) all.AddRange(uia.Entries(window, node.Web, true));
+                if (all.Count == 0) foreach (var popup in front.Popups()) if (!popups.Contains(popup) && uia.Root(popup) is { } window) all.AddRange(In(window, node.Web, true));
+                if (all.Count == 0 && before is not null && root is not null) all.AddRange(In(root, node.Web, false).Where(e => !before.Contains(e.Id)));
             }
-            if (all.Count == 0 && before is not null && root is not null) all.AddRange(uia.Entries(root, node.Web, false).Where(e => !before.Contains(e.Id)));
-            return [.. all.DistinctBy(e => e.Id).Select(e => e.Node).Where(e => Name(e).Length > 0)];
+            // A menu is no list of a drop-down. The one of the window itself was seen to come up here.
+            return [.. all.DistinctBy(e => e.Id).Select(e => e.Node).Where(e => Name(e).Length > 0 && (node.Type != Kind.ComboBox || e.Type != Kind.MenuItem))];
         }
 
         /// <summary>
@@ -225,36 +300,54 @@ public sealed partial class Hands
         public Found Search(string wanted, int most, int unopened = int.MaxValue)
         {
             var clock = Stopwatch.StartNew();
-            var (last, since) = ("", 0L);
+            var (last, since, rounds) = ("", 0L, 0);
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
-                var all = Entries();
+                rounds++;
+                var all = Entries(wanted);
+                var fit = OptionNames.Find([.. all.Select(Name)], wanted);
+                // One that is greyed out needs the others, to be named instead.
+                if (fit is { Exact: true, At: >= 0 } && all[fit.At].Enabled) return Said(new(all[fit.At], all, false));
+                all = Entries();
                 var names = all.Select(Name).ToList();
-                var fit = OptionNames.Find(names, wanted);
+                fit = OptionNames.Find(names, wanted);
                 var found = new Found(fit.At < 0 ? null : all[fit.At], all, fit.Several);
-                if (fit is { Exact: true, At: >= 0 }) return found;
+                if (fit is { Exact: true, At: >= 0 }) return Said(found);
                 var now = string.Join('\n', names);
                 if (now != last) (last, since) = (now, clock.ElapsedMilliseconds);
                 var still = all.Count > 0 ? clock.ElapsedMilliseconds - since : 0;
                 // The browser and Windows programs have the whole list at once. A page may still be fetching it, and a list with next to nothing
                 // in it ("Choose...", "Loading") waits for what was chosen before.
-                if (found.Hit is not null && still > 200 || Own && all.Count > 2 && still > 300 || clock.ElapsedMilliseconds > most || all.Count == 0 && clock.ElapsedMilliseconds > unopened && !Expanded) return found;
+                if (found.Hit is not null && still > 200 || Own && all.Count > 2 && still > (node.Web ? 300 : 120)) return Said(found);
+                // Opening its first long list can keep a browser busy for longer than one question waits.
+                if (clock.ElapsedMilliseconds > (Busy ? most + 1500 : most) || all.Count == 0 && !Busy && clock.ElapsedMilliseconds > unopened && !Expanded) return Said(found);
                 Pause(20, ct);
+            }
+
+            Found Said(Found found)
+            {
+                Log.Info("hands", $"list: {(Expanded ? "open" : "not open")}, {found.All.Count} entries{(Own ? " of its own" : "")}, {(found.Hit is not null ? "found" : "not found")}{(Busy ? ", busy" : "")}, {rounds} looks, {clock.ElapsedMilliseconds} ms");
+                return found;
             }
         }
 
-        /// <summary>A long list of a WPF program only has the entries that show. The rest is asked for by name, then one by one.</summary>
+        /// <summary>A long list of a WPF program only has the entries that show. The rest is asked for by name, then all their names.</summary>
         public Found Stored(string wanted, Found found)
         {
             if (node.Web) return found;
-            if (uia.Stored(node, wanted) is { } exact) return found with { Hit = exact };
+            // It tells capitals apart.
+            var title = System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(wanted.ToLowerInvariant());
+            foreach (var name in new[] { wanted, title, wanted.ToLowerInvariant(), wanted.ToUpperInvariant() }.Distinct())
+                if (uia.Stored(node, name) is { } exact) return found with { Hit = exact };
             var clock = Stopwatch.StartNew();
-            var all = uia.AllStored(node, 400, () => ct.IsCancellationRequested || clock.ElapsedMilliseconds > 1500).Where(e => Name(e).Length > 0).ToList();
+            var names = uia.AllStored(node, 1000, () => ct.IsCancellationRequested || clock.ElapsedMilliseconds > 700);
+            Log.Info("hands", $"{names.Count} names of a long list in {clock.ElapsedMilliseconds} ms");
             ct.ThrowIfCancellationRequested();
-            if (all.Count <= found.All.Count) return found;
-            var fit = OptionNames.Find([.. all.Select(Name)], wanted);
-            return new(fit.At < 0 ? null : all[fit.At], all, fit.Several);
+            if (names.Count <= found.All.Count) return found;
+            var fit = OptionNames.Find(names, wanted);
+            // The others only serve to be named.
+            return new(fit.At < 0 ? null : uia.Stored(node, names[fit.At]), [.. names.Select(n => new Node { Type = Kind.ListItem, Name = n })], fit.Several);
         }
     }
 
@@ -282,7 +375,8 @@ public sealed partial class Hands
                 try { Uia.Pattern<IUIAutomationTogglePattern>(node.Element, UIA_PatternIds.UIA_TogglePatternId)?.Toggle(); }
                 // It asks something, and answers nobody until that is settled.
                 catch (Exception e) when (Uia.Known(e)) { if (Uia.TimedOut(e)) return StepResult.Did($"pressed {Quote(control)}, and something came up. Look"); }
-                if (Becomes(900)) return Set();
+                if (Becomes(900, was)) return Set();
+                Log.Info("hands", $"a box went from {was} to {node.Toggle}");
                 if (node.Toggle == was) break;
             }
             // It did not move at all. Some pages listen to the mouse only.
@@ -306,12 +400,14 @@ public sealed partial class Hands
 
         StepResult Set() => StepResult.Did($"{(step.On ? "ticked" : "cleared")} {Quote(control)}");
 
-        bool Becomes(int ms)
+        bool Becomes(int ms, int was = 2)
         {
             for (var clock = Stopwatch.StartNew(); ; Pause(25, ct))
             {
                 // Some pages build the box anew when it changes.
                 if ((eyes.Uia.Again(node) ?? eyes.Uia.Find(front.Hwnd, node)) is { } now) { node = now; if (Is(now) == step.On) return true; }
+                // The third state is on the way to the wanted one, and does not change by itself.
+                if (node.Toggles && was != 2 && node.Toggle == 2) return false;
                 if (clock.ElapsedMilliseconds > ms) return false;
             }
         }
