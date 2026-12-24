@@ -62,6 +62,7 @@ internal sealed class Parakeet : IDisposable
         c.ModelConfig.NumThreads = threads;
         c.ModelConfig.Provider = "cpu";
         c.ModelConfig.Debug = 0;
+        // Hotwords work here with modified_beam_search, but each decode then takes 1.5 times as long: see docs/MEASUREMENTS.md.
         c.DecodingMethod = "greedy_search";
         recognizer = new OfflineRecognizer(c);
     }
