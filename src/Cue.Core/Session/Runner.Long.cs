@@ -20,6 +20,8 @@ internal sealed partial class Runner
         private int doubts;
         /// <summary>Since the last item Claude has ended an answer with a remark and no "done", and was asked to go on.</summary>
         private bool remarked;
+        /// <summary>The items there were when this run took over.</summary>
+        private int counted;
         private string lastSaid = "";
         private int talkTurns;
         /// <summary>This turn ended an item. The turn that said something to the owner last.</summary>
@@ -104,15 +106,32 @@ internal sealed partial class Runner
             run.Hint("the form still shows the last item, so it may not be saved: see why before the next one");
         }
 
-        /// <summary>A slow page empties its form a moment later. True: it did, or it is another page now.</summary>
-        private async Task<bool> ResetAsync()
+        /// <summary>
+        /// What Claude says about how many are in, against what was counted. The owner goes by that sentence, it is spoken, and it is what a
+        /// later "how many did you enter" is answered from. Only when every item is confirmed: then the count is a fact.
+        /// </summary>
+        private async Task<string> CountedAsync(string text)
         {
+            if (run.Rounds.Count == 0 || !Claims.Says(text)) return text;
+            // "Save", and the sentence right after it: the last one may just be going in.
+            await SavedAsync().ConfigureAwait(false);
+            var all = run.Rounds.Sure;
+            if (all == 0 || run.Rounds.Ledger.Count != all) return text;
+            var told = Claims.Put(text, [all, all - counted], $"Done. {all} entered.");
+            if (told != text) Log.Info("run", $"Claude said another number than the {all} items that were counted");
+            return told;
+        }
+
+        /// <summary>A slow page empties its form a moment later. True: it did, or it is another page now.</summary>
+        private async Task<bool> ResetAsync(TimeSpan? limit = null)
+        {
+            var whole = limit ?? Limits.Reset;
             // By the clock: in an app that hangs, the reads take longer than the pauses.
             var from = t.Time.GetTimestamp();
-            while (Limits.Reset - t.Time.GetElapsedTime(from) is var left && left > TimeSpan.Zero)
+            while (whole - t.Time.GetElapsedTime(from) is var left && left > TimeSpan.Zero)
             {
                 await Task.Delay(left < Limits.Peek ? left : Limits.Peek, t.Time, Token).ConfigureAwait(false);
-                var most = Limits.Reset + Limits.Peek - t.Time.GetElapsedTime(from);
+                var most = whole + Limits.Peek - t.Time.GetElapsedTime(from);
                 now = await ReadAsync(() => t.Eyes.LookAsync(false, Token), most > Limits.Peek ? most : Limits.Peek).ConfigureAwait(false);
                 Forward(run.Rounds.Look(now));
                 if (!run.Rounds.Holds) return true;
@@ -134,6 +153,8 @@ internal sealed partial class Runner
         /// <summary>"Save, done", and the form did not take the last one of twelve. Claude hears of it before the owner is told that all is in.</summary>
         private async Task<bool> LastOneAsync(Feed last)
         {
+            // One form: only a moment for the answer of the server, so that the owner can be told that it is saved.
+            if (finished && sentTurn == turns && run.Said.Length == 0 && run.Rounds.Storing) await ResetAsync(2 * Limits.Peek).ConfigureAwait(false);
             if (run.Rounds.Count == 0 || doubts >= 3) return false;
             await SavedAsync().ConfigureAwait(false);
             if (sentTurn != turns || !run.Rounds.Held) return false;

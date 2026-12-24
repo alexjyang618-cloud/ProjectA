@@ -122,6 +122,9 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 now = instant is null && !asked ? await glance.TakeAsync(Token).ConfigureAwait(false) : await ReadAsync(() => t.Eyes.LookAsync(false, Token), TimeSpan.FromSeconds(4)).ConfigureAwait(false);
                 planned = run.Screen = now;
                 changed = false;
+                // A job that goes on: is the form empty that still had the last item in it?
+                Forward(run.Rounds.Look(now));
+                counted = run.Rounds.Count;
                 Recall();
                 return end = await PlanAsync().ConfigureAwait(false);
             }
@@ -541,7 +544,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                     wantText = true;
                     run.Hint("you had not read what is on screen: its text is here now, answer from that");
                     return Flow.Again;
-                case Step.Say s: Spoke(s.Text); return Flow.Next;
+                case Step.Say s: Spoke(await CountedAsync(s.Text).ConfigureAwait(false)); return Flow.Next;
                 case Step.Card c:
                     // The owner may click its links, so one that would carry something out goes in without its address.
                     run.Card = CardLink().Replace(c.Markdown, m => t.Safety.Check(new Step.Go(m.Value.Trim('(', ')')), now, null, run.OwnersWords, t.Settings()).Ruling == Ruling.Refuse ? "" : m.Value);
@@ -990,6 +993,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             if (run.Card.Length == 0 && run.Rounds is { Held: true, Count: >= Limits.Job }) return new(EndKind.Done, $"{(run.Rounds.Far is { Length: > 0 } far ? far + ". " : "")}The form still shows the last one, so check that it is saved.");
             if (run.Card.Length == 0 && run.Rounds.End is { Length: > 0 } all) return new(EndKind.Done, all);
             if (run.Card.Length > 0) return new(EndKind.Done, "");
+            if (run.Rounds.Single is { } one) return new(EndKind.Done, one);
             if (run.Trail.Count > 0) return new(EndKind.Done, run.Trail[^1]);
             // Silence looks like a fault. Say that the words were heard and left alone.
             return new(EndKind.Done, $"I heard “{Words.Cut(run.Request, 60)}”, but found nothing to do.");

@@ -24,6 +24,9 @@ internal sealed class FormPc
     /// <summary>The page empties the form so long after Save.</summary>
     public TimeSpan Late;
     private DateTime? empties;
+    public Action<int>? OnSave;
+    /// <summary>The page is loaded again: what was typed is gone.</summary>
+    public void Clear() { values.Clear(); Draw(); }
     public readonly List<string> Full = [];
 
     public FormPc(Rig rig, int people, bool onList = false)
@@ -78,7 +81,7 @@ internal sealed class FormPc
             case Step.Click { N: 5 }:
                 Saved.Add(values.GetValueOrDefault(1, "")); Full.Add(values.GetValueOrDefault(1, "") + "," + values.GetValueOrDefault(2, ""));
                 if (Late > TimeSpan.Zero) empties = rig.Time.Now + Late; else values.Clear();
-                Saving = Slow; break;
+                Saving = Slow; OnSave?.Invoke(Saved.Count); break;
         }
         Draw();
         return StepResult.Did(fact);

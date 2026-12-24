@@ -603,6 +603,85 @@ public class LongJobTests
         Assert.Equal("Done. 36 entered.", rig.Stage.Now.Line);
     }
 
+    /// <summary>From a run on a real page: twelve were saved, and Claude said thirteen. Also in the same answer as the last Save.</summary>
+    [Theory]
+    [InlineData(true)] [InlineData(false)]
+    public async Task A_wrong_count_is_neither_spoken_nor_kept(bool sameAnswer)
+    {
+        using var rig = new Rig();
+        rig.Settings = new Settings { Speak = "always" };
+        var page = new LivePage(rig, false, false);
+        Step wrong = new Step.Say("All 13 people from the roster are saved in the new hire form. The page said 12, but 13 were listed.");
+        Step[] all = [.. Enumerable.Range(0, 12).SelectMany(k => page.Enter(k, k == 11))];
+        if (sameAnswer) rig.Brain.Then([.. all, wrong, new Step.Done()]); else rig.Brain.Then([.. all, Look]).Then(wrong, new Step.Done());
+        await rig.Ask("put everyone on this list into the form", 20);
+        Assert.Equal("Done. 12 entered.", rig.Stage.Now.Line);
+        Assert.Equal(["Done. 12 entered."], rig.Stage.Said);
+        Assert.Equal("Done. 12 entered.", rig.Conductor.Recent.Last()!.Said);
+        Assert.DoesNotContain("13", rig.Conductor.Recent.All.Single().Outcome);
+    }
+
+    [Theory]
+    [InlineData("All 12 people are in the form.")] [InlineData("Everybody is in, from Nora to Ivan.")]
+    public async Task What_claude_says_stays_when_it_is_right(string said)
+    {
+        using var rig = new Rig();
+        var page = new LivePage(rig, false, false);
+        rig.Brain.Then([.. Enumerable.Range(0, 12).SelectMany(k => page.Enter(k, k == 11)), new Step.Say(said), new Step.Done()]);
+        await rig.Ask("put everyone on this list into the form", 20);
+        Assert.Equal(said, rig.Stage.Now.Line);
+    }
+
+    [Fact]
+    public async Task One_form_that_was_saved_is_called_by_its_first_field()
+    {
+        using var rig = new Rig();
+        var page = new LivePage(rig, false, false);
+        rig.Brain.Then([.. page.Enter(7, true), new Step.Done()]);
+        await rig.Ask("add one more, person 7", 20);
+        Assert.Equal("Done. “Person 7” is saved.", rig.Stage.Now.Line);
+    }
+
+    /// <summary>Stopped after eight, and then "keep going": the owner reads the count of the whole job.</summary>
+    [Theory]
+    [InlineData("before the form was seen empty")] [InlineData("before the save")] [InlineData("in the click")] [InlineData("not saved")]
+    public async Task A_job_that_was_stopped_and_goes_on_is_counted_whole(string when)
+    {
+        using var rig = new Rig();
+        var form = new FormPc(rig, 20);
+        var hold = new TaskCompletionSource();
+        var act = rig.Pc.OnStep!;
+        var clicks = 0;
+        Step[] part = when == "before the save" ? form.Fill(8) : [.. form.Fill(8), FormPc.Save];
+        rig.Pc.OnStep = (s, on) =>
+        {
+            if (s is Step.Click && ++clicks == 9)
+            {
+                // The page never got it. / It got it, and the hands were stopped before they could say so.
+                if (when == "not saved") { form.Clear(); return StepResult.Did("clicked"); }
+                if (when == "in the click") { act(s, on); throw new OperationCanceledException(); }
+            }
+            return act(s, on);
+        };
+        if (when == "in the click") form.OnSave = n => { if (n == 9) { rig.Keys.Esc(); Thread.Sleep(30); } };
+        rig.Brain.Then([.. Enumerable.Range(0, 8).SelectMany(k => (Step[])[.. form.Fill(k), FormPc.Save]), .. part, hold.Task]);
+        rig.Speak(FormPc.Ask);
+        await rig.Until(() => rig.Pc.Did.Count >= (when is "in the click" ? 26 : when == "before the save" ? 26 : 27));
+        if (when != "in the click") rig.Keys.Esc();
+        await rig.Until(() => !rig.Conductor.Busy);
+        // The hands may still be letting go: the page is only empty after that.
+        if (when == "in the click") await rig.Until(() => rig.Pc.Screen.Controls[0].Value == "");
+        Assert.Equal(when is "before the save" or "not saved" ? 8 : 9, form.Saved.Count);
+        var i = form.Saved.Count;
+        rig.Brain.Always = _ => i == 20 ? [new Step.Done()] : [.. form.Enter(i++)];
+        rig.Speak("keep going");
+        await rig.Until(() => form.Saved.Count == 20 && !rig.Conductor.Busy);
+        Assert.Equal(form.Names, form.Saved);
+        // Stopped in the very click, nobody can know about that one.
+        Assert.Equal(when == "in the click" ? "Done. I filled in 20; 19 are confirmed." : "Done. 20 entered.", rig.Stage.Now.Line);
+        Assert.Equal(20, Lines(rig).Count);
+    }
+
     /// <summary>One save where nobody could tell. The owner hears both numbers, and never only the last click.</summary>
     [Fact]
     public async Task What_is_not_confirmed_is_said_at_the_end()
