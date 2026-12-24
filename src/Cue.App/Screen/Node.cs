@@ -37,7 +37,8 @@ internal sealed class Node
     /// <summary>0 off, 1 on, 2 in between.</summary>
     public int Toggle { get; init; }
     public bool Selected { get; init; }
-    public string Value { get; init; } = "";
+    /// <summary>A drop-down that has no value of its own gets the name of its chosen entry, see <see cref="Uia.NameTheChosen"/>.</summary>
+    public string Value { get; set; } = "";
     public double Range { get; init; }
     public bool Dialog { get; init; }
     /// <summary>In a menu, drop-down or pop-up window above the front window.</summary>

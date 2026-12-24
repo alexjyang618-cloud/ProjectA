@@ -12,9 +12,9 @@ namespace Cue.App.Input;
 /// hung app can hold up a step but never Cue. Every answer says in a few words what happened, or why it did not.
 ///
 /// "type 4 ..." fills field 4: a one-line field is emptied first, a longer text gets the words at its end. "type ..."
-/// without a number writes where the cursor is.
+/// without a number writes where the cursor is. Drop-downs and boxes are in Hands.Pick.cs, dates in Hands.Dates.cs.
 /// </summary>
-public sealed class Hands(Eyes eyes) : IHands
+public sealed partial class Hands(Eyes eyes) : IHands
 {
     /// <summary>In dwExtraInfo of every event Cue sends, so its own hooks can tell them from the owner's.</summary>
     public const nint Tag = 0x43554531;
@@ -23,7 +23,8 @@ public sealed class Hands(Eyes eyes) : IHands
     private const int PasteFrom = 80, WritePasteFrom = 40;
 
     /// <summary>The step did not work, for a reason the owner and Claude should hear.</summary>
-    private sealed class MissedException(string why) : Exception(why);
+    /// <param name="there">What was found instead, such as the names in a list. It comes from the app, so it is untrusted.</param>
+    private sealed class MissedException(string why, string? there = null) : Exception(why) { public string? There { get; } = there; }
 
     private readonly SemaphoreSlim one = new(1, 1);
     /// <summary>Until then a new window in front is Cue's own doing (it pressed the Windows key), and typing may go there.</summary>
@@ -46,7 +47,7 @@ public sealed class Hands(Eyes eyes) : IHands
             try { stop.Cancel(); } catch (ObjectDisposedException) { }
             result = StepResult.Miss($"{seen.App} did not react, so I stopped waiting for it");
         }
-        catch (MissedException e) { result = StepResult.Miss(e.Message); }
+        catch (MissedException e) { result = new StepResult(false, e.Message, e.There); }
         catch (InputRefusedException) { result = StepResult.Miss("Windows did not accept the input. Another program may be blocking the keyboard and mouse"); }
         catch (Exception e) { Log.Error("hands", e); result = StepResult.Miss($"something in {seen.App} went wrong with that"); }
         Log.Info("hands", $"{step.GetType().Name} {(result.Ok ? "done" : "missed")} in {clock.ElapsedMilliseconds} ms");
@@ -57,6 +58,8 @@ public sealed class Hands(Eyes eyes) : IHands
     {
         Step.Type t => 12 + t.Text.Length / 60.0,
         Step.Write w => 12 + w.Text.Length / 60.0,
+        // Each of its waits is short, but a list that takes nothing goes through all of them.
+        Step.Pick => 16,
         _ => 10,
     });
 
@@ -65,6 +68,8 @@ public sealed class Hands(Eyes eyes) : IHands
         _ when Away() => throw new MissedException("Windows shows a permission question or the lock screen, and no program can click or type there. The owner has to answer it first"),
         Step.Click c => Click(c, seen, ct),
         Step.Type t => Type(t, seen, ct),
+        Step.Pick p => Pick(p, seen, ct),
+        Step.Check c => Check(c, seen, ct),
         Step.Key k => Press(k, seen, ct),
         Step.Scroll s => Scroll(s, seen, ct),
         Step.Drag d => Drag(d, seen, ct),
@@ -131,7 +136,8 @@ public sealed class Hands(Eyes eyes) : IHands
     }
 
     /// <summary>The control as it is now: found again when the page rebuilt it, and scrolled into view.</summary>
-    private Node Live(ScreenState seen, Control control, AppWindow front, CancellationToken ct)
+    /// <param name="patient">Waits a moment for one that is greyed out: the states of a country come when the country is chosen.</param>
+    private Node Live(ScreenState seen, Control control, AppWindow front, CancellationToken ct, bool patient = false)
     {
         // The numbers belong to the window that was read. What came up over it since has numbers of its own.
         if (seen.Handle != 0 && front.Hwnd != (nint)seen.Handle) throw new MissedException($"{front.App} opened another window since. Look again first");
@@ -139,7 +145,7 @@ public sealed class Hands(Eyes eyes) : IHands
         var known = eyes.NodeOf(seen, control) ?? throw new MissedException($"I lost track of {Quote(control)}. Look again first");
         var now = uia.Again(known);
         // A list that scrolls reuses its rows: the same element may show another item by now.
-        if (now is null || !Choose.Names(known.Name, now.Name) || now.Type != known.Type)
+        if (now is null || now.Type != known.Type || !(now.Type == Kind.ComboBox ? Choose.Names(Choose.Label(known, "popup"), Choose.Label(now, "popup")) : Choose.Names(known.Name, now.Name)))
         {
             var other = now;
             now = uia.Find(front.Hwnd, known);
@@ -147,6 +153,7 @@ public sealed class Hands(Eyes eyes) : IHands
         }
         ct.ThrowIfCancellationRequested();
         if (Visible(now, front) is { W: < 3 } or { H: < 3 }) now = IntoView(now, ct) ?? now;
+        for (var clock = Stopwatch.StartNew(); patient && !now.Enabled && clock.ElapsedMilliseconds < 600; now = uia.Again(now) ?? now) Pause(40, ct);
         if (!now.Enabled) throw new MissedException($"{Quote(control)} is greyed out right now");
         return now;
     }
@@ -377,6 +384,7 @@ public sealed class Hands(Eyes eyes) : IHands
             var node = Live(seen, control, front, ct);
             if (node.Password) throw new MissedException("that is a password field. Only the owner types passwords");
             if (control.Role == "slider") return Slide(node, control, text, ct);
+            if (When(node, control, text, front, ct) is { } filled) return filled;
             var held = eyes.Uia.Focus() is { } f && eyes.Uia.Same(f.Element, node.Element);
             field = held ? node : IntoField(node, control, front, ct);
             where = $" into {Quote(control)}";
@@ -546,7 +554,7 @@ public sealed class Hands(Eyes eyes) : IHands
     /// </summary>
     private bool Unchanged(Node? field, string? before, string typed, AppWindow front, CancellationToken ct)
     {
-        if (field is not { Type: Kind.Edit, Values: true } || before is null || before == typed || string.IsNullOrWhiteSpace(typed)) return false;
+        if (field is not { Type: Kind.Edit or Kind.Spinner, Values: true } || before is null || before == typed || string.IsNullOrWhiteSpace(typed)) return false;
         // Google Docs, VS Code and terminals on a page draw their text themselves. They take the keys in a tiny or invisible field and empty it at once.
         if (field.Box.W < 40 || field.Box.H < 12 || eyes.PageIn(front) is { } page && AppNames.IsDrawn(page)) return false;
         for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < 1500; Pause(40, ct))

@@ -244,6 +244,7 @@ public sealed class Eyes : IEyes, IDisposable
             d.Selection = Paster.Copy(front.Hwnd, (int)Math.Min(600, limitMs - 400 - d.Clock.ElapsedMilliseconds)) is { } copied && Choose.Tidy(copied, PageText.SelectionMost) is { Length: > 0 } tidy ? tidy : null;
         if (withText && !AppNames.IsSecret(front.Exe) && !Stop())
             d.Text = (drawn && d.Selection is null ? PageText.OnlyDrawn : "") + PageText.Read(ui, root, popups, nodes, page, d.Focus, d.Frame, Stop);
+        ui.NameTheChosen(nodes, () => Late(Math.Min(limitMs - 150, 620)));
         // The nodes are shared with the state made at the time limit, and a name that comes too late does no harm.
         ui.NameTheNameless(nodes, () => Late(Math.Min(limitMs - 150, 620)));
     }
