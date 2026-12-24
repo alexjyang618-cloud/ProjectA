@@ -48,6 +48,20 @@ internal static partial class ShowMe
         return named.Where(c => Session.Spoken.Tokens(c.Label).Length == longest).ToList() is [var one] ? one : null;
     }
 
+    /// <summary>
+    /// say "Press Place order to buy this." to somebody who asked which button: the quick model answers in words more often than not.
+    /// The words name the control, so the ring can go there. Null unless they begin with what to press and exactly one control is called that.
+    /// </summary>
+    public static Control? Told(string said, IReadOnlyList<Control> all)
+    {
+        if (Verb().Match(said) is not { Success: true } verb) return null;
+        var rest = Session.Spoken.Tokens(said[verb.Length..]);
+        var named = all.Where(c => Session.Spoken.Tokens(c.Label) is { Length: > 0 } name && name.Length <= rest.Length && name.SequenceEqual(rest[..name.Length])).ToList();
+        if (named.Count == 0) return null;
+        var longest = named.Max(c => Session.Spoken.Tokens(c.Label).Length);
+        return named.Where(c => Session.Spoken.Tokens(c.Label).Length == longest).ToList() is [var one] ? one : null;
+    }
+
     /// <summary>"Done", "what's next": the owner did what was shown. Right after a walk that ended, it goes on.</summary>
     public static bool Next(string words) => Onward().IsMatch(string.Join(' ', Session.Spoken.Tokens(words)));
 

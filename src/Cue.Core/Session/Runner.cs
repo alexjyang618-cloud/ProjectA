@@ -548,6 +548,9 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                     if (!Stronger("Thinking harder", needed: true)) run.Hint("there is no stronger model right now: do the best you can, or tell the owner what is missing");
                     return Flow.Again;
                 case Step.Note n: run.Know(Run.NoteMark + Words.Cut(n.Text, Run.MostNote)); return Flow.Next;
+                // Asked which button it is, and told in words: the ring says it better, and the owner need not look for it.
+                case Step.Say s when !instantly && shows == 0 && ShowMe.Theirs(run.Request) && ShowMe.Told(s.Text, planned.Controls) is { } told:
+                    return await ShowAsync(new(told.N, $"Click {Words.Cut(told.Label, 50)}")).ConfigureAwait(false);
                 // "Usually 180 degrees, but check the recipe": what the owner is sent to read, Cue can read.
                 case Step.Say s when turns == 1 && planned.Text is null && planned.Controls.Count > 0 && Lazy().IsMatch(s.Text):
                     wantText = true;

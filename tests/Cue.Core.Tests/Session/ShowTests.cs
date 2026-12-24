@@ -314,6 +314,35 @@ public class ShowTests
     }
 
     [Fact]
+    public async Task An_answer_in_words_that_names_the_button_becomes_a_ring()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = Bar("Back", "Place order");
+        rig.Brain.Then(new Step.Say("Press Place order to buy this."), new Step.Done());
+        rig.Brain.Then(new Step.Say("That was it."), new Step.Done());
+        rig.Speak("which button do I press to buy this");
+        await Up(rig, 1);
+        Assert.Equal(("Click Place order", "Place order"), (rig.Ring.Marks.Last().Caption, rig.Ring.Marks.Last().Control!.Label));
+        Click(rig);
+        await rig.Until(() => !rig.Conductor.Busy);
+        Assert.Empty(rig.Pc.Steps);
+        Assert.Single(rig.Ring.Marks);
+    }
+
+    [Fact]
+    public async Task An_answer_in_words_to_another_kind_of_request_stays_words()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = Bar("Back", "Place order");
+        rig.Brain.Then(new Step.Say("Press Place order to buy this."), new Step.Done());
+        rig.Speak("what does this page want from me");
+        await rig.Until(() => rig.Stage.Now.Mode == Mode.Answer);
+        await rig.Until(() => !rig.Conductor.Busy);
+        Assert.Empty(rig.Ring.Marks);
+        Assert.Equal("Press Place order to buy this.", rig.Stage.Now.Line);
+    }
+
+    [Fact]
     public async Task Do_it_for_me_does_it()
     {
         using var rig = new Rig();

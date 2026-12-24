@@ -195,6 +195,9 @@ public sealed class UsageAndTierTests : IDisposable
     [InlineData("build me a workspace for laptop shopping")]
     [InlineData("open the invoice, copy the total, find the budget sheet, paste it there and email it to Sam")]
     [InlineData("write an email to my landlord that says the heating has been out since Monday and that I want a date for the repair in writing")]
+    [InlineData("where do I change the margins")]
+    [InlineData("show me how to add a layer mask")]
+    [InlineData("which button do I press to buy this")]
     public void Requests_that_need_thought_start_smart(string request) => Assert.Equal(Tier.Smart, TierPolicy.Judge(request, ScreenState.None));
 
     /// <summary>A miss costs wrong data saved in silence (the quick model on a form of boxes), a false hit a few cents.</summary>

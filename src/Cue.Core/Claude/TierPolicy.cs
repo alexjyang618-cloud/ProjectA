@@ -65,7 +65,10 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
         var steps = Actions().Count(text) >= 4 || words >= 60 || ManyItems().IsMatch(text) || ListJob(text);
         var scene = NewScene().IsMatch(text);
         var vague = (screen.Controls.Count >= BigScreen || screen.Partial) && (Vague().IsMatch(text) || Picky().IsMatch(text));
-        return judgement || writing || steps || scene || vague ? Tier.Smart : Tier.Quick;
+        // Where something is in an app has to be known, not read off the screen. The quick model sends the owner to Review for the
+        // margins in most tries, and they click where the ring is (measured).
+        var way = Language.ShowMe.Asked(request);
+        return judgement || writing || steps || scene || vague || way ? Tier.Smart : Tier.Quick;
     }
 
     [GeneratedRegex(@"\s+")] private static partial Regex Spaces();

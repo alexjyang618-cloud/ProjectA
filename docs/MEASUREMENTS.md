@@ -257,6 +257,10 @@ are out, and a beam decode only at the end would come on top after the key is up
 - **An example is copied.** With `show 12 "Click Layer"` in that line the quick model told the owner of a calendar to "Click Layer". It stands as `"Click ..."` now.
 - **What the code catches.** In 60 tries while the line was being written, the quick model clicked Delete itself twice in "show me how to delete this email", put the ring on Insert with the words "Click Layout",
   and wrote "done" after the first click of three. Each of these is put right without a stronger model.
+- **Under load the quick model points wrong.** Run alone, "where do I change the margins" was right 8 times of 8, with a first answer after 2.6 s. Twelve times among 36 other walks, with the
+  answers after 0.6 s as the owner gets them, it was right once: the ring went to Review first ("Click Review or Layout"). "Which button do I press to buy this" was answered in words 10 times of 12.
+  So a request that asks for the way starts on the stronger model (`TierPolicy`): 48 of 48 on those four walks, a first ring after 0.8 s, fewer turns (3.6 against 5 to 6), and seven times the price
+  of a walk. And an answer in words that begins with what to press ("Press Place order to buy this.") becomes the ring (`ShowMe.Told`). All fifteen scenarios six times after that: 90 of 90.
 
 ## The open microphone: who gets in (2026-12-24)
 

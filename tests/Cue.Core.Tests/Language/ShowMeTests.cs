@@ -145,4 +145,25 @@ public class ShowMeTests
         Assert.DoesNotContain("show 12", prompt.Turn(In("what's next", true, new Exchange(1, default, "open my calendar", "opened", "", ""))));
         Assert.Contains("show 640 210", prompt.Turn(In("show me how to add a mask", false) with { Picture = new([1], 640, 400, default, false) }));
     }
+
+    private static Control C(int n, string role, string label) => new(n, role, label, new(0, 0, 10, 10));
+    private static Control[] Checkout => [C(1, "tab", "Checkout - Shop"), C(2, "field", "Address and search bar"), C(3, "button", "Place order"), C(4, "button", "Place order and subscribe"), C(5, "link", "Back to the shop"), C(6, "button", "")];
+
+    [Theory]
+    [InlineData("Press Place order to buy this.", 3)]
+    [InlineData("Click the Place order button, the third control.", 3)]
+    [InlineData("press place order and subscribe", 4)]
+    [InlineData("Click on Back to the shop.", 5)]
+    public void Words_that_begin_with_what_to_press_name_the_control(string said, int n) => Assert.Equal(n, ShowMe.Told(said, Checkout)?.N);
+
+    [Theory]
+    [InlineData("The button is called Place order.")]
+    [InlineData("Press Enter.")]
+    [InlineData("Click Pay now.")]
+    [InlineData("You can buy this with Place order.")]
+    [InlineData("That was it.")]
+    public void Other_words_name_none(string said) => Assert.Null(ShowMe.Told(said, Checkout));
+
+    [Fact]
+    public void Two_controls_of_one_name_are_none() => Assert.Null(ShowMe.Told("Press Save.", [C(1, "button", "Save"), C(2, "button", "Save")]));
 }
