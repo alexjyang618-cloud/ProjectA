@@ -29,6 +29,16 @@ internal static class Limits
 
 internal enum Progress { None, Input, Round }
 
+/// <summary>What one field was given: how often, and the first five and the last 25 values in order.</summary>
+/// <param name="Field">The field's or the drop-down's name. Empty: text typed at the cursor, where no field was known.</param>
+internal sealed record Filled(string Field, int Count, IReadOnlyList<string> Values);
+
+/// <summary>How often a button, a link or a row of a list was clicked.</summary>
+internal sealed record Clicked(string Label, int Count);
+
+/// <summary>What a job entered and clicked, in the order in which each field and each control first came. Lines are the ledger, one for each item.</summary>
+internal sealed record Entered(IReadOnlyList<Filled> Fields, IReadOnlyList<Clicked> Clicks, IReadOnlyList<string> Lines);
+
 /// <summary>
 /// How far a job with many items has got, judged from the steps that worked and never from what Claude says about them. An input is
 /// a text typed into a field or something picked from a list. A round is an input that was new and then a click on something like
@@ -51,6 +61,14 @@ internal sealed class Rounds
     private readonly Dictionary<string, (int All, int Typed)> ends = [];
     private int count, dropped, values, batches;
 
+    // For later requests: what each field got, and what was clicked how often.
+    internal const int MostFields = 12, FirstValues = 5, LastValues = 25, MostClicks = 20;
+    private const int LongValue = 60, OnlyValue = 600;
+    private const string Kept = "(filled in)";
+    private sealed record Field(string Name, int Count, List<string> First, List<string> Last);
+    private readonly List<Field> fields = [];
+    private readonly List<Clicked> clicks = [];
+
     // Since the last round.
     private readonly List<(string Key, string Shown)> pending = [];
     private int fresh;
@@ -69,6 +87,7 @@ internal sealed class Rounds
         {
             inputs = [.. before.inputs]; sets = [.. before.sets]; lines = [.. before.lines]; ends = new(before.ends);
             (count, dropped, values, batches) = (before.count, before.dropped, before.values, before.batches);
+            fields = [.. before.fields.Select(f => f with { First = [.. f.First], Last = [.. f.Last] })]; clicks = [.. before.clicks];
             pending = [.. before.pending];
             (fresh, typed, searched, open, popup) = (before.fresh, before.typed, before.searched, before.open, before.popup);
         }
@@ -91,6 +110,12 @@ internal sealed class Rounds
                 return batches >= 2 ? $"I entered {values} values" : "";
             }
         }
+    }
+
+    /// <summary>A copy that does not change any more.</summary>
+    public Entered Entered
+    {
+        get { lock (gate) return new([.. fields.Select(f => new Filled(f.Name, f.Count, [.. f.First, .. f.Last]))], [.. clicks], Ledger); }
     }
 
     /// <summary>One line for each round, the oldest first, and at the end what was entered without a Save so far.</summary>
@@ -138,6 +163,7 @@ internal sealed class Rounds
         if (at.Label.Trim().Length == 0) return Progress.None;
         var of = popup;
         popup = at.Role == "popup" ? at.Label : "";
+        if (at.Role is "button" or "link" or "tab" || at.Role is "menuitem" or "row" or "listitem" or "treeitem" && of.Length == 0) CountClick(at.Label);
         switch (at.Role)
         {
             case "row" or "listitem" or "treeitem" or "radio": return Input(of, at.Label, at.Label, false);
@@ -155,14 +181,16 @@ internal sealed class Rounds
     {
         popup = "";
         if (text.Trim().Length == 0) return Progress.None;
-        var secret = into is not null && (Surface.Password(into) || Surface.Sensitive(into));
+        var secret = into is not null && (Surface.Password(into) || Surface.Sensitive(into)) || AddressRules.SecretLike(text);
         // Looking something up is a part of the work, but not an item that was entered.
         if (into?.Role == "search") searched = true; else typed = true;
-        return Input(into?.Label ?? "", text, secret ? "(hidden)" : text, true);
+        return secret ? Input(into?.Label ?? "", $"{Kept} {text.GetHashCode()}", Kept, true) : Input(into?.Label ?? "", text, text, true);
     }
 
     private Progress Input(string field, string value, string shown, bool text)
     {
+        // The name of a box says more in the ledger than "on", and less beside its own name.
+        if (field.Length > 0 || text) Fill(field, field.Length > 0 && !text && shown.StartsWith(field, StringComparison.Ordinal) ? value : shown);
         var key = Fold(field) + "=" + Fold(value);
         var isNew = inputs.Add(key);
         // The same field once more: the newer text is what stands there.
@@ -173,6 +201,32 @@ internal sealed class Rounds
         if (text) values++;
         if (++fresh < Batch) return Progress.Input;
         return Close("") ? Progress.Round : Progress.Input;
+    }
+
+    private void Fill(string name, string value)
+    {
+        var i = fields.FindIndex(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (i < 0)
+        {
+            if (fields.Count < MostFields) fields.Add(new(name, 1, [Words.Cut(value, OnlyValue)], []));
+            return;
+        }
+        var field = fields[i];
+        // A letter is written once. A field that is filled again and again belongs to a list, and there the start is enough.
+        if (field.Count == 1) field.First[0] = Words.Cut(field.First[0], LongValue);
+        (field.First.Count < FirstValues ? field.First : field.Last).Add(Words.Cut(value, LongValue));
+        if (field.Last.Count > LastValues) field.Last.RemoveAt(0);
+        fields[i] = field with { Count = field.Count + 1 };
+    }
+
+    private void CountClick(string label)
+    {
+        label = Words.Cut(label.ReplaceLineEndings(" ").Trim(), LongValue);
+        var i = clicks.FindIndex(c => c.Label == label);
+        if (i >= 0) { clicks[i] = clicks[i] with { Count = clicks[i].Count + 1 }; return; }
+        // The buttons of a job are clicked for every item, its rows once.
+        if (clicks.Count == MostClicks && clicks.FindIndex(c => c.Count == 1) is >= 0 and var once) clicks.RemoveAt(once);
+        if (clicks.Count < MostClicks) clicks.Add(new(label, 1));
     }
 
     private Progress Commit(string label)
@@ -218,7 +272,7 @@ internal sealed class Rounds
 
     private static string Line(string entered, string label)
     {
-        var end = " -> " + Words.Cut(label.ReplaceLineEndings(" "), 24);
+        var end = " -> " + Words.Cut(label.ReplaceLineEndings(" "), 16);
         return Words.Cut(entered, MostLine - end.Length) + end;
     }
 

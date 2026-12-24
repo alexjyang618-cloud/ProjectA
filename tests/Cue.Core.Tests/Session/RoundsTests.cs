@@ -139,7 +139,34 @@ public class RoundsTests
         Type(r, new Control(1, "field", "Card number", default), "4111 1111 1111 1111");
         Type(r, new Control(2, "password", "Password", default), "hunter2");
         Click(r, Save);
-        Assert.Equal(["1. (hidden), (hidden) -> Save"], r.Ledger);
+        Type(r, Name, "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"); Click(r, Save);
+        Assert.Equal("2. (filled in) -> Save", r.Ledger[^1]);
+        Assert.All(r.Entered.Fields, f => Assert.Equal(["(filled in)"], f.Values));
+        Assert.Equal("1. (filled in), (filled in) -> Save", r.Ledger[0]);
+    }
+
+    [Fact]
+    public void What_each_field_got_and_what_was_clicked_can_be_read_as_a_copy()
+    {
+        var r = new Rounds();
+        var letter = new Control(9, "textarea", "Letter", default);
+        Type(r, letter, new string('l', 900));
+        for (var i = 1; i <= 40; i++) { Type(r, Name, "Person " + i); Click(r, Country); Click(r, Germany); Click(r, Active); Click(r, new Control(30, "row", "Row " + i, default)); Click(r, Save); }
+        var now = r.Entered;
+        Type(r, Name, "later"); Click(r, Save);
+        Assert.Equal(["Letter", "Name", "Country", "Active"], now.Fields.Select(f => f.Field));
+        Assert.Equal((1, 600), (now.Fields[0].Count, now.Fields[0].Values.Single().Length));
+        Assert.Equal(40, now.Fields[1].Count);
+        Assert.Equal([.. Enumerable.Range(1, 5).Concat(Enumerable.Range(16, 25)).Select(i => "Person " + i)], now.Fields[1].Values);
+        Assert.Equal(("Germany", "on"), (now.Fields[2].Values[0], now.Fields[3].Values[0]));
+        Assert.Contains(new Clicked("Save", 40), now.Clicks);
+        Assert.InRange(now.Clicks.Count, 2, Rounds.MostClicks);
+        Assert.Equal(40, now.Lines.Count);
+        // Twice in the same field: from then on only its start.
+        Type(r, letter, "short");
+        Assert.Equal([60, 5], r.Entered.Fields[0].Values.Select(v => v.Length));
+        for (var i = 0; i < 30; i++) Type(r, new Control(50, "field", "Extra " + i, default), "x");
+        Assert.Equal(Rounds.MostFields, r.Entered.Fields.Count);
     }
 
     [Fact]

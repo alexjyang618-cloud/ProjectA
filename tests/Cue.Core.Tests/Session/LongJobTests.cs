@@ -202,6 +202,18 @@ public class LongJobTests
         Assert.Equal(10 + Limits.Turns, rig.Prompt.Turns.Count);
     }
 
+    [Fact]
+    public async Task A_field_that_fails_beside_others_that_work_is_no_reason_for_a_stronger_model()
+    {
+        using var rig = new Rig();
+        var form = new FormPc(rig, 20);
+        var i = 0;
+        rig.Brain.Always = _ => i == 20 ? [new Step.Done()] : i % 2 == 0 ? [.. form.Fill(i++), new Step.Click(99, "Nothing")] : form.Enter(i++);
+        await rig.Ask(FormPc.Ask);
+        Assert.Equal(10, form.Saved.Count);
+        Assert.Equal([Tier.Quick], rig.Brain.Begun);
+    }
+
     // ---- jobs that are not ----
 
     [Fact]

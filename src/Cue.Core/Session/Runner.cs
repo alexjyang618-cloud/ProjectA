@@ -393,6 +393,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             // A screen that changed on the way is no failure, as long as something got done.
             if (stale && !moved) missed = true;
             if (!missed) { if (moved) strikes = 0; return null; }
+            // One field that would not take its text, and nine that did: that is no reason to change the model.
+            if (progressTurn == turns) return null;
             strikes++;
             if (strikes == 1) { if (!capped && t.Policy.Escalate(tier) is { } next) Quietly(() => t.Brain.Warm(next)); return null; }
             if (Stronger("Trying another way")) { strikes = 0; return null; }

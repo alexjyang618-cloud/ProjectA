@@ -63,9 +63,11 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     public void Hint(string fact) { Know(fact); hints = [.. hints, facts[^1]]; }
     public void Answered(string answer) => answers = answers.Length == 0 ? answer : answers + "\n" + answer;
 
-    /// <summary>What was entered so far, one item after the other.</summary>
+    /// <summary>How far the request got, item by item. Only the runner writes it.</summary>
     public Rounds Rounds => rounds;
-    /// <summary>What was read last in each of the last two windows, the oldest first: most often the list and the form.</summary>
+    /// <summary>What was entered and clicked so far, as it is now: a copy that never changes, for any thread.</summary>
+    public Entered Entered => rounds.Entered;
+    /// <summary>The pages that were read, the oldest first: the last two, most often the list and the form, and the longest before them.</summary>
     public IReadOnlyList<ScreenState> Pages => pages;
 
     /// <summary>
@@ -74,9 +76,15 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     /// </summary>
     public void Read(ScreenState page)
     {
-        if (page.Text is not { Length: > 0 } && (Rows(page).Length == 0 || pages.Any(p => p.Handle == page.Handle && p.Text is { Length: > 0 }))) return;
-        pages = [.. pages.Where(p => p.Handle != page.Handle).TakeLast(1), page];
+        if (page.Text is not { Length: > 0 } && (Rows(page).Length == 0 || pages.Any(p => Same(p, page) && p.Text is { Length: > 0 }))) return;
+        List<ScreenState> others = [.. pages.Where(p => !Same(p, page))];
+        // A form may have a new address for every item, and must not push out the list it is filled in from.
+        if (others.Count > 2) others.Remove(TextOf(others[0]).Length < TextOf(others[1]).Length ? others[0] : others[1]);
+        pages = [.. others, page];
     }
+
+    /// <summary>The tabs of a browser are one window. What comes after the question mark is most often about one item.</summary>
+    private static bool Same(ScreenState a, ScreenState b) => a.Handle == b.Handle && a.Url?.Split('?', '#')[0] == b.Url?.Split('?', '#')[0];
 
     /// <summary>The words of a page that was kept.</summary>
     public static string TextOf(ScreenState page) => page.Text is { Length: > 0 } text ? text : Rows(page);

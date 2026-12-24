@@ -45,7 +45,7 @@ public class RotationTests
         });
         // 60,000 tokens after the twelfth turn: two for the list and ten people.
         Assert.Equal(10, starts[0].Entered.Count);
-        Assert.Equal("1. Person Number1 Of List, p0@x.org -> Save and add another", starts[0].Entered[0]);
+        Assert.Equal("1. Person Number1 Of List, p0@x.org -> Save and add an…", starts[0].Entered[0]);
         // Told once in each conversation, some turns before.
         Assert.Equal(1, turns.Take(12).Count(t => t.Done.Any(f => f.StartsWith("this conversation starts over soon"))));
         // In a conversation that goes on nothing of it is repeated, and nobody gets their own long note back.
@@ -65,6 +65,16 @@ public class RotationTests
         Assert.Equal("A1: Ann Lee\nB1: Sales\nA2: Bob\nB2: Design", Run.TextOf(Assert.Single(run.Pages)));
         run.Read(sheet with { Text = "Ann Lee  Sales" }); run.Read(sheet);
         Assert.Equal("Ann Lee  Sales", Run.TextOf(Assert.Single(run.Pages)));
+    }
+
+    [Fact]
+    public void The_list_stays_when_the_form_has_an_address_for_every_item()
+    {
+        static ScreenState Tab(string path, string text) => new() { App = "Google Chrome", Handle = 2, Url = "https://people.example/" + path, Text = text };
+        var run = new Run(1, "x", false);
+        run.Read(Tab("list", new string('a', 500)));
+        for (var i = 0; i < 20; i++) { run.Read(Tab("new?n=" + i, "form")); run.Read(Tab("saved/" + i, "saved")); }
+        Assert.Equal(["/list", "/new", "/saved/19"], run.Pages.Select(p => new Uri(p.Url!).AbsolutePath).Order());
     }
 
     [Fact]
@@ -235,7 +245,6 @@ public class RotationTests
         for (var i = 0; i < 3; i++) { before.Rounds.Did(new Step.Type(1, form.Names[i]), name, Effect.Small, ScreenState.None); before.Rounds.Did(new Step.Click(5), save, Effect.Large, ScreenState.None); }
         before.Know(Run.NoteMark + new string('n', 5_000));
         before.Read(new ScreenState { App = "Excel", Handle = 1, Text = form.List });
-        before.Read(new ScreenState { App = "Word", Handle = 3, Text = "older" });
         before.Read(new ScreenState { App = "Excel", Handle = 1, Text = form.List + "\nmore" });
         before.Read(new ScreenState { App = "Chrome", Handle = 2, Text = "form" });
         var after = new Run(2, "keep going", false);
