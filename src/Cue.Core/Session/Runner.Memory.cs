@@ -70,9 +70,9 @@ internal sealed partial class Runner
                 // Whoever has a list into one form puts it into a second one next. So what a finished job entered is never told: Claude would leave
                 // them all out. After a stop it is, or the rest cannot be told from what is in, but not when this is plainly another form.
                 bare = [.. before.Where(w => w.Ending == Ending.Done).Select(w => w.Id)];
-                // The words may not say which form it is. Then it is told once the form is in front.
-                unclear = [.. before.Where(w => !bare.Contains(w.Id) && Prompt.Entered(w).Count > 0 && SameForm(w) is null && !FollowUp.SamePlace(run.Request, w.Request) && !FollowUp.OtherPlace(run.Request, w.Request))];
-                before = [.. before.Select(w => SameForm(w) ?? FollowUp.SamePlace(run.Request, w.Request) ? w : w with { Lines = [] })];
+                before = [.. before.Select(w => bare.Contains(w.Id) || (SameForm(w) ?? FollowUp.SamePlace(run.Request, w.Request)) ? w : w with { Lines = [] })];
+                // Those who stopped and of whom Claude is not told who is in. That can still turn out, once the form is in front.
+                unclear = [.. t.Recent.Of([.. before.Where(w => !bare.Contains(w.Id) && w.Lines.Count == 0).Select(w => w.Id)]).Where(w => Prompt.Entered(w).Count > 0 && !FollowUp.OtherPlace(run.Request, w.Request))];
                 run.Works = [.. before.UnionBy(run.Works, w => w.Id).OrderBy(w => w.Id)];
                 foreach (var w in before.Where(w => !bare.Contains(w.Id)))
                 {
@@ -90,44 +90,95 @@ internal sealed partial class Runner
             if (run.Works.Count > 0) Log.Info("run", $"memory: {run.Works.Count} earlier jobs");
         }
 
-        /// <summary>Jobs that stopped, and nobody knows yet whether this order goes into the same form.</summary>
+        /// <summary>Jobs that stopped, and so far nothing says that this order goes into the same form.</summary>
         private List<Work> unclear = [];
+        /// <summary>Those of them for which it could not be said while something was entered.</summary>
+        private readonly HashSet<int> doubtful = [];
 
         /// <summary>
         /// The form has come up. When it is the one that the stopped job had begun, Claude hears who is in: before the first of them is entered,
-        /// because it has just seen the form. When it is another one, it never does.
+        /// because it has just seen the form. A list with fields to filter it may look like another form, so that is no last word.
         /// </summary>
         private void WhichForm(bool first)
         {
-            foreach (var job in unclear.ToList())
-            {
-                if (SameForm(job) is not { } same) continue;
-                unclear.Remove(job);
-                if (!same) continue;
-                // For every conversation from now on.
-                run.Works = [.. (run.Works ?? []).Select(w => w.Id == job.Id ? job : w)];
-                var names = string.Join("; ", Prompt.Entered(job));
-                Tell([names]);
-                if (first) continue;
-                results.Add(("the job that had stopped, entered into this same form", names, false));
-                run.Hint("this is the form of the job that had stopped, and those named in the result are in it already: leave them out, and enter everyone else");
-            }
+            foreach (var job in unclear.ToList()) if (SameForm(job) == true) IsIn(job, first);
         }
 
-        /// <summary>The form in front is the one of that job. Null: no form is in front, or it does not say.</summary>
+        /// <summary>
+        /// The last moment to know: Claude is about to fill a field that the stopped job had filled as well, on the same site or in the same
+        /// program, and nothing says that it is another form. Then it is that one. The step waits until Claude has heard who is in.
+        /// </summary>
+        private bool IsThatForm(Step step, ScreenState on)
+        {
+            if (unclear.Count == 0) return false;
+            if (step is not (Step.Type or Step.Write or Step.Pick)) return false;
+            var into = step switch { Step.Type { N: { } n } => on.Find(n), Step.Pick p => on.Find(p.N), Step.Type or Step.Write => on.Controls.FirstOrDefault(c => c.Focused), _ => null };
+            if (into is not null && (into.Role == "search" || Surface.Bar(into))) return false;
+            bool Shares(Work j) => into is not null && Near(j) && Had(j).Contains(Field(into.Label));
+            if (unclear.FirstOrDefault(j => SameForm(j) is null && Shares(j)) is not { } job)
+            {
+                // Something is entered, and still nobody can say where. One page of a longer form has few of its fields and looks like another form.
+                doubtful.UnionWith(unclear.Where(j => SameForm(j) is null || Shares(j)).Select(j => j.Id));
+                return false;
+            }
+            IsIn(job, false);
+            return true;
+        }
+
+        private void IsIn(Work job, bool first)
+        {
+            unclear.Remove(job);
+            // For every conversation from now on.
+            run.Works = [.. (run.Works ?? []).Select(w => w.Id == job.Id ? job : w)];
+            var names = string.Join("; ", Prompt.Entered(job));
+            Tell([names]);
+            if (first) return;
+            results.Add(("the job that had stopped, entered into this same form", names, false));
+            run.Hint("this is the form of the job that had stopped, and those named in the result are in it already: leave them out, and enter everyone else");
+        }
+
+        /// <summary>
+        /// Nobody could tell whether it was the same form, and somebody of the stopped job was entered now as well. Twice in one form or once in
+        /// two: the owner can see which, and must not find out months later.
+        /// </summary>
+        private string Twice()
+        {
+            var now = run.Rounds.Ledger.Select(Who).Where(n => n.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            List<string> both = [.. unclear.Where(j => doubtful.Contains(j.Id)).SelectMany(j => j.Lines).Select(Who).Where(now.Contains).Distinct(StringComparer.OrdinalIgnoreCase)];
+            if (both.Count == 0) return "";
+            var names = both.Count > 4 ? $"{string.Join(", ", both.Take(3))} and {both.Count - 3} others" : both.Count == 1 ? both[0] : $"{string.Join(", ", both.SkipLast(1))} and {both[^1]}";
+            return $" The job that was stopped had entered {names} too. If that was this form, check that they are not in twice.";
+        }
+
+        /// <summary>The name in a line of the ledger: the first value with letters and without digits, because a date or a number may stand before it.</summary>
+        private static string Who(string line) => Item().Match(line) is { Success: true } m ? m.Groups[1].Value.Split(", ").FirstOrDefault(v => v.Any(char.IsLetter) && !v.Any(char.IsDigit) && !v.Contains('@')) ?? "" : "";
+
+        /// <summary>
+        /// The form in front is the one of that job. Null: no form is in front, or it does not say. Where the words name another form, it is
+        /// another one, however alike the two are.
+        /// </summary>
         private bool? SameForm(Work job)
         {
-            // Most often the list is in front, and it may have fields to search and filter it. Only an empty form says anything.
-            if (Surface.Sheet(planned) || planned.Controls.Count(c => c.Role is "row" or "listitem" or "treeitem") > 3 || !planned.Controls.Any(c => c.Role == "button" && Saves().IsMatch(c.Label))) return null;
-            var fields = planned.Controls.Where(c => (c.IsField && string.IsNullOrEmpty(c.Value) || c.Role == "popup") && c.Role != "search" && c.Label.Length > 0 && !Surface.Bar(c)).Select(c => c.Label).ToHashSet();
-            // Boxes are not among the fields above, so nobody misses them.
-            var had = job.Put.Where(p => p.Into.Length > 0 && !p.Into.StartsWith("column ", StringComparison.Ordinal) && !p.Values.All(v => v is "on" or "off")).Select(p => p.Into).ToList();
-            if (fields.Count < 2 || had.Count == 0) return null;
-            var site = Words.Host(planned.Url ?? "");
-            if (site.Length > 0 && job.Places.Any(p => p.Url.Length > 0) && job.Places.All(p => Words.Host(p.Url) != site)) return false;
+            if (FollowUp.OtherPlace(run.Request, job.Request)) return false;
+            // What is no form to save says nothing. A form may keep some values, and may show those it has saved below it.
+            if (Surface.Sheet(planned) || !planned.Controls.Any(c => c.Role == "button" && Saves().IsMatch(c.Label.Trim()))) return null;
+            var fields = planned.Controls.Where(c => (c.IsField || c.Role == "popup") && c.Role != "search" && c.Label.Length > 0 && !Surface.Bar(c)).Select(c => Field(c.Label)).ToHashSet();
+            var had = Had(job);
+            if (fields.Count == 0 || had.Count == 0) return null;
+            if (Words.Host(planned.Url ?? "").Length > 0 && job.Places.Any(p => p.Url.Length > 0) && !Near(job)) return false;
             var there = had.Count(fields.Contains);
-            return there == had.Count ? true : there * 2 < had.Count ? false : null;
+            return there * 3 >= had.Count * 2 ? true : there * 2 < had.Count ? false : null;
         }
+
+        /// <summary>The same site, or without one the same window or program.</summary>
+        private bool Near(Work job) => Words.Host(planned.Url ?? "") is { Length: > 0 } site ? job.Places.Any(p => Words.Host(p.Url) == site) : job.Places.Any(p => p.Url.Length == 0 && (p.Handle == planned.Handle || p.App == planned.App));
+
+        /// <summary>The fields that job filled in. Not its boxes, which nobody misses, and not what it searched with.</summary>
+        private static HashSet<string> Had(Work job) =>
+            [.. job.Put.Where(p => p.Into.Length > 0 && !p.Into.StartsWith("column ", StringComparison.Ordinal) && !p.Values.All(v => v is "on" or "off") && !Looking().IsMatch(p.Into)).Select(p => Field(p.Into)).Where(f => f.Length > 0)];
+
+        /// <summary>"Name *" and "Name (required)" are the field "Name".</summary>
+        private static string Field(string label) => Wanted().Replace(RiskyWords.Fold(label), "").Trim();
 
         /// <summary>
         /// The rules start over with every request, but Claude is told these things again, so they must not leave in an address or go
@@ -256,7 +307,10 @@ internal sealed partial class Runner
             return true;
         }
 
-        [GeneratedRegex(@"^(?:save|submit|add|create|register|enter|send|next|continue|finish|print)\b", RegexOptions.IgnoreCase)] private static partial Regex Saves();
+        [GeneratedRegex(@"^(?:save|submit|done|ok|apply|add|create|register|enter|send|next|continue|finish|print|book|post|update)\b", RegexOptions.IgnoreCase)] private static partial Regex Saves();
+        [GeneratedRegex(@"^(?:search|find|filter|look up|address and search)\b", RegexOptions.IgnoreCase)] private static partial Regex Looking();
+        [GeneratedRegex(@"\b(?:required|optional|mandatory)$")] private static partial Regex Wanted();
+        [GeneratedRegex(@"^\d+\. (?:same as before: )?(.+?)(?: -> .*)?$", RegexOptions.Singleline)] private static partial Regex Item();
         [GeneratedRegex(@"\b(?:the (?:rest|others|other ones|remaining)|all the rest|the next \w+|rest of them)\b", RegexOptions.IgnoreCase)] private static partial Regex Rest();
     }
 }

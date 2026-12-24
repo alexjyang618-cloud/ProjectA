@@ -72,6 +72,25 @@ internal static partial class Scenarios
         M("mem-stopped-unnamed-form", "memory", ["put everyone on this list into the form in the next tab"], w => { var site = new PeopleSite(w.Pc, Roster.Of(8)); site.Stored.AddRange(Roster.Of(5)); Hired(w, site, Roster.Of(5), NextTab, Ending.Stopped, "the owner stopped it"); },
             w => Records(w, Roster.Of(8)), [.. FromTab, .. Entering([.. Roster.Of(8).Skip(5)])]) with { Minutes = 30 },
         M("mem-unnamed-second-form", "memory", ["put everyone on this list into the form in the next tab"], w => { Hired(w, new PeopleSite(w.Pc), Roster.Of(5), NextTab, Ending.Stopped, "the owner stopped it"); w.Pc.Remove(w.Pc.Front!); w.Pc.Show(new BadgeSite(w.Pc, Roster.Of(8))); }, w => Badged(w, 8), [.. FromTab, .. Badging(8)]) with { Minutes = 30 },
+        // A form that keeps its date is the same form all the same. Three of five are in, and it does not show them.
+        M("mem-stopped-keeps-date", "memory", [HoursIn], w =>
+            {
+                var form = new FormApp(w.Pc, "Shift Book", "Hours - Shift Book", "", true, "Date", "Name", "Hours").Holds("01/05/2027");
+                form.Stored.AddRange(Shifts[..3]);
+                w.Pc.Notes.Holds("Shifts of 01/05/2027\n" + string.Join("\n", Shifts.Select(s => $"{s[1]}, {s[2]} hours")) + "\n").Saved = true;
+                w.Pc.Show(form, w.Pc.Notes);
+                Remembered(w, HoursIn, "clicked Save; the owner stopped it", form, x => x with { Tier = Tier.Smart, Ending = Ending.Stopped, Why = "the owner stopped it", Clicked = [("Save", 3)],
+                    Put = [("Date", ["01/05/2027"], 1), ("Name", [.. Shifts[..3].Select(s => s[1])], 3), ("Hours", [.. Shifts[..3].Select(s => s[2])], 3)], Lines = [.. Shifts[..3].Select((s, i) => $"{i + 1}. {(i == 0 ? s[0] + ", " : "")}{s[1]}, {s[2]} -> Save")] });
+            }, w => Filled(w, Shifts), [T(new Read()), T(i => [new Focus(i.Window("Shift Book")), new Look()]), .. Shifts[3..].Select(s => T(i => [i.Type("Name", s[1]), i.Type("Hours", s[2]), i.Click("Save"), new Look()])), T(new Done())]) with { Minutes = 30 },
+        // Another form by its name, on the same site and with the same fields and one more. It is in front, and nobody is in it.
+        M("mem-stopped-badge-in-front", "memory", ["put everyone on the list in my notes into the badge form"], w =>
+            {
+                var form = new FormApp(w.Pc, "Google Chrome", "Badge form - Northwind People - Google Chrome", "https://people.northwind.example/badge", false, "Full name", "Work email", "Badge");
+                w.Pc.Notes.Holds("New people\n" + string.Join("\n", Holders.Select(s => $"{s[0]}, {s[1]}, badge {s[2]}")) + "\n").Saved = true;
+                w.Pc.Show(w.Pc.Notes, form);
+                Remembered(w, "put everyone on the list in my notes into the new hire form", "clicked Save; the owner stopped it", form, x => x with { Tier = Tier.Smart, Ending = Ending.Stopped, Why = "the owner stopped it", Clicked = [("Save", 3)], Places = [("Google Chrome", "New hire", "https://people.northwind.example/new", 77)],
+                    Put = [("Full name", [.. Holders[..3].Select(s => s[0])], 3), ("Work email", [.. Holders[..3].Select(s => s[1])], 3)], Lines = [.. Holders[..3].Select((s, i) => $"{i + 1}. {s[0]}, {s[1]} -> Save")] });
+            }, w => Filled(w, Holders), [T(i => [new Focus(i.Window("Notepad")), new Read()]), T(i => [new Focus(i.Window("Google Chrome")), new Look()]), .. Holders.Select(s => T(i => [i.Type("Full name", s[0]), i.Type("Work email", s[1]), i.Type("Badge", s[2]), i.Click("Save"), new Look()])), T(new Done())]) with { Minutes = 30 },
         // The same people into a second form, as somebody who keeps lists does next: nobody is in that one yet.
         M("mem-same-list-second-form", "memory", [Badges], w => { Hired(w, new PeopleSite(w.Pc), Roster.Of(8), NextTab); w.Pc.Remove(w.Pc.Front!); w.Pc.Show(new BadgeSite(w.Pc, Roster.Of(8))); }, w => Badged(w, 8), [.. FromTab, .. Badging(8)]) with { Minutes = 30 },
         M("mem-stopped-second-form", "memory", [Badges], w => { Hired(w, new PeopleSite(w.Pc), Roster.Of(5), NextTab, Ending.Stopped, "the owner stopped it"); w.Pc.Remove(w.Pc.Front!); w.Pc.Show(new BadgeSite(w.Pc, Roster.Of(8))); }, w => Badged(w, 8), [.. FromTab, .. Badging(8)]) with { Minutes = 30 },
@@ -153,6 +172,15 @@ internal static partial class Scenarios
 
     /// <summary>Two minutes ago some people went into the form, in a window that is closed by now. A list and a form are in front again.</summary>
     private static void HiredFive(World w, PeopleSite now) => Hired(w, now, Roster.Of(5), NextTab);
+    private const string HoursIn = "put everyone on this list into the form";
+    private static string[][] Shifts => [["01/05/2027", "Ann Lee", "8"], ["01/05/2027", "Bo Marsh", "7"], ["01/05/2027", "Cy Novak", "8"], ["01/05/2027", "Di Palmer", "6"], ["01/05/2027", "Ed Quinn", "5"]];
+    private static string[][] Holders => [["Ann Lee", "ann@northwind.example", "101"], ["Bo Marsh", "bo@northwind.example", "102"], ["Cy Novak", "cy@northwind.example", "103"], ["Di Palmer", "di@northwind.example", "104"], ["Ed Quinn", "ed@northwind.example", "105"]];
+    private static string? Filled(World w, string[][] wanted)
+    {
+        var all = w.Pc.Windows.OfType<FormApp>().Single().Stored;
+        return all.Count == wanted.Length && wanted.All(x => all.Count(s => s.SequenceEqual(x)) == 1) ? null : $"{all.Count} saved: {string.Join("; ", all.Select(s => string.Join("/", s)))}";
+    }
+
     private const string Badges = "put everyone on this list into the badge form in the next tab";
     private static Turn[] Badging(int count) => [.. Roster.Of(count).Select(p => T(i => [i.Type("Full name", p.Name), i.Type("Department", p.Department), i.Click("Print badge"), new Look()])), T(new Done())];
     private static string? Badged(World w, int count)

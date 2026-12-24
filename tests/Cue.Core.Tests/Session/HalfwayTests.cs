@@ -276,6 +276,128 @@ public class HalfwayTests
         Assert.DoesNotContain("Nora", turns[2]);
     }
 
+    private const string IntoForm = "put everyone on this list into the form";
+
+    /// <summary>Ann, Bo and Cy were in when the job stopped. A form of a program, or of a site when it has an address.</summary>
+    private static void Stopped(Rig rig, string request = IntoForm + " please", string url = "", string app = "Hours", params string[] fields)
+    {
+        if (fields.Length == 0) fields = ["Date", "Name", "Hours"];
+        var e = rig.Conductor.Recent.Add(request, "x", app, "");
+        rig.Conductor.Recent.Keep(new(e.Id, rig.Time.Now, request, Ending.Stopped, "the owner stopped it")
+        {
+            Places = [(app, "Hours", url, 9)], Put = [.. fields.Select(f => (f, (IReadOnlyList<string>)["a", "b", "c"], 3)), ("Paid", ["on", "off", "on"], 3)], Clicked = [("Save", 3)],
+            Lines = ["1. Jan 5, Ann, 8 -> Save", "2. Bo, 7 -> Save", "3. Cy, 8 -> Save"],
+        });
+    }
+
+    private static ScreenState FormOf(string app, string url, string button, params (string Role, string Label, string Value)[] fields)
+    {
+        var s = Screens.Of(app, "hours.exe", 9, "Hours", [.. fields.Select(f => (f.Role, f.Label)), ("button", button)]);
+        return s with { Url = url.Length > 0 ? url : null, Controls = [.. s.Controls.Select(c => c.N <= fields.Length ? c with { Value = fields[c.N - 1].Value } : c)] };
+    }
+
+    /// <summary>The form of the stopped job, in every state a form can be in: Claude hears who is in before anything is entered.</summary>
+    [Theory]
+    [InlineData("keeps the date")]
+    [InlineData("shows the last person")]
+    [InlineData("a prefilled field")]
+    [InlineData("a star in a label")]
+    [InlineData("required in a label")]
+    [InlineData("the job had searched")]
+    [InlineData("saved rows below")]
+    [InlineData("one field")]
+    [InlineData("a button called Done")]
+    [InlineData("a field is gone")]
+    public async Task The_form_of_a_stopped_job_is_known_again(string how)
+    {
+        foreach (var listFirst in new[] { false, true })
+        {
+            using var rig = new Rig();
+            Stopped(rig, fields: how switch { "the job had searched" => ["Search people", "Date", "Name", "Hours"], "one field" => ["Name"], _ => ["Date", "Name", "Hours"] });
+            var form = how switch
+            {
+                "keeps the date" => FormOf("Hours", "", "Save", ("field", "Date", "Jan 5"), ("field", "Name", ""), ("field", "Hours", "")),
+                "shows the last person" => FormOf("Hours", "", "Save", ("field", "Date", "Jan 5"), ("field", "Name", "Cy"), ("field", "Hours", "8")),
+                "a prefilled field" => FormOf("Hours", "", "Save", ("field", "Date", ""), ("field", "Name", ""), ("field", "Hours", "8")),
+                "a star in a label" => FormOf("Hours", "", "Save", ("field", "Date", ""), ("field", "Name *", ""), ("field", "Hours", "")),
+                "required in a label" => FormOf("Hours", "", "Save", ("field", "Date", ""), ("field", "Name (required)", ""), ("field", "Hours", "")),
+                "saved rows below" => FormOf("Hours", "", "Save", ("field", "Date", ""), ("field", "Name", ""), ("field", "Hours", ""), ("row", "Ann", ""), ("row", "Bo", ""), ("row", "Cy", ""), ("row", "Total", ""), ("row", "Average", "")),
+                "one field" => FormOf("Hours", "", "Save", ("field", "Name", "")),
+                "a button called Done" => FormOf("Hours", "", "Done", ("field", "Date", ""), ("field", "Name", ""), ("field", "Hours", "")),
+                "a field is gone" => FormOf("Hours", "", "Save", ("field", "Name", ""), ("field", "Hours", "")),
+                _ => FormOf("Hours", "", "Save", ("field", "Date", ""), ("field", "Name", ""), ("field", "Hours", "")),
+            };
+            rig.Pc.Screen = listFirst ? Screens.Of("Notepad", "notepad.exe", 3, "list.txt", ("textarea", "Text")) : form;
+            if (listFirst) rig.Brain.Then(_ => { rig.Pc.Screen = form; return [new Step.Focus(2), new Step.Look()]; });
+            rig.Brain.Then(new Step.Done()).Then(new Step.Done()).Then(new Step.Done());
+            await rig.Ask(IntoForm);
+            var prompt = new Cue.Core.Language.Prompt();
+            Assert.Contains("Jan 5, Ann; Bo, 7; Cy, 8", prompt.Turn(rig.Prompt.Turns[listFirst ? 1 : 0]));
+            if (listFirst) Assert.DoesNotContain("Bo, 7", prompt.Turn(rig.Prompt.Turns[0]));
+        }
+    }
+
+    /// <summary>Another form: by its name, however alike it is, or by its site or fields.</summary>
+    [Theory]
+    [InlineData("put everyone on this list into the badge form", "https://people.example/badge", false)]
+    [InlineData("put everyone on this list into the badge form", "https://people.example/badge", true)]
+    [InlineData(IntoForm, "https://payroll.example/new", false)]
+    [InlineData(IntoForm, "https://payroll.example/new", true)]
+    public async Task Another_form_is_never_told_who_is_in(string words, string url, bool listFirst)
+    {
+        using var rig = new Rig();
+        Stopped(rig, "put everyone on this list into the new hire form", "https://people.example/new", "Edge", "Full name", "Work email", "Department");
+        var form = FormOf("Edge", url, "Save", ("field", "Full name", ""), ("field", "Work email", ""), ("popup", "Department", "Choose"), ("field", "Badge", ""));
+        rig.Pc.Screen = listFirst ? Screens.Of("Notepad", "notepad.exe", 3, "list.txt", ("textarea", "Text")) : form;
+        if (listFirst) rig.Brain.Then(_ => { rig.Pc.Screen = form; return [new Step.Focus(2), new Step.Look()]; });
+        rig.Brain.Then(new Step.Type(1, "Ann"), new Step.Click(5, "Save"), new Step.Look()).Then(new Step.Done()).Then(new Step.Done()).Then(new Step.Done());
+        await rig.Ask(words);
+        Assert.DoesNotContain(rig.Prompt.Turns, t => new Cue.Core.Language.Prompt().Turn(t).Contains("Bo, 7"));
+        Assert.DoesNotContain("not in twice", rig.Stage.Now.Line);
+        Assert.Contains(rig.Pc.Steps, s => s is Step.Type { Text: "Ann" });
+    }
+
+    /// <summary>Half of the fields are the same, on the same site. When Claude goes for one of them, it is that form, and nothing is typed before Claude knows.</summary>
+    [Fact]
+    public async Task At_the_first_field_that_both_have_it_is_that_form()
+    {
+        using var rig = new Rig();
+        Stopped(rig, IntoForm + " please", "https://people.example/new", "Edge", "Date", "Name", "Hours", "Shift", "Team");
+        rig.Pc.Screen = FormOf("Edge", "https://people.example/new", "Save", ("field", "Name", ""), ("field", "Date", ""), ("field", "Hours", ""), ("field", "Reason", ""));
+        rig.Brain.Then(new Step.Type(4, "x"), new Step.Type(1, "Ann"), new Step.Click(5, "Save")).Then(new Step.Type(1, "Di"), new Step.Click(5, "Save"), new Step.Done()).Then(new Step.Done());
+        await rig.Ask(IntoForm);
+        Assert.DoesNotContain("Bo, 7", new Cue.Core.Language.Prompt().Turn(rig.Prompt.Turns[0]));
+        Assert.Contains("Jan 5, Ann; Bo, 7; Cy, 8", new Cue.Core.Language.Prompt().Turn(rig.Prompt.Turns[1]));
+        Assert.DoesNotContain(rig.Pc.Steps, s => s is Step.Type { Text: "Ann" });
+        Assert.Contains(rig.Pc.Steps, s => s is Step.Type { Text: "Di" });
+    }
+
+    /// <summary>One page of a longer form has too few of its fields to be known. Claude is not told, and the owner is.</summary>
+    [Fact]
+    public async Task One_page_of_a_longer_form_is_left_to_the_owner()
+    {
+        using var rig = new Rig();
+        Stopped(rig, IntoForm + " please", "https://people.example/new", "Edge", "Name", "Date", "Hours", "Shift", "Team");
+        rig.Pc.Screen = FormOf("Edge", "https://people.example/new", "Next", ("field", "Name", ""), ("field", "Date", ""));
+        rig.Brain.Then(new Step.Type(1, "Ann"), new Step.Click(3, "Next"), new Step.Say("All in."), new Step.Done()).Then(new Step.Done()).Then(new Step.Done());
+        await rig.Ask(IntoForm);
+        Assert.Contains("had entered Ann too", rig.Stage.Now.Line);
+    }
+
+    /// <summary>A form without a name for its fields says nothing at all. Then the owner hears who may be in twice, and only when somebody was entered both times.</summary>
+    [Theory]
+    [InlineData("Ann", true)]
+    [InlineData("Di", false)]
+    public async Task What_nobody_could_tell_is_said_at_the_end(string who, bool told)
+    {
+        using var rig = new Rig();
+        Stopped(rig);
+        rig.Pc.Screen = FormOf("Other", "", "Go", ("field", "", ""), ("field", "", ""));
+        rig.Brain.Then(new Step.Type(1, who), new Step.Type(2, "8"), new Step.Key(["enter"]), new Step.Say("All in."), new Step.Done()).Then(new Step.Done()).Then(new Step.Done());
+        await rig.Ask(IntoForm);
+        Assert.Equal(told ? "All in. The job that was stopped had entered Ann too. If that was this form, check that they are not in twice." : "All in.", rig.Stage.Now.Line);
+    }
+
     [Fact]
     public async Task Only_the_same_order_for_a_finished_job_is_marked()
     {

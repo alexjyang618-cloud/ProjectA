@@ -636,6 +636,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             var (aimed, on) = (aim.Step, aim.On);
             // A request that was stopped meanwhile must not touch what the rules know about the next one.
             Halt();
+            if (IsThatForm(aimed, on)) return Flow.Again;
             if (t.Safety.NeedsText(aimed, on)) on = await WithTextAsync(on).ConfigureAwait(false);
 
             var verdict = Judged(aimed, on);
@@ -1008,8 +1009,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             Restore();
             var last = Last();
             // The count is true, and half of the list was never copied. Nobody else would tell the owner.
-            if (last.Line.Length == 0 || LeftOut() is not { Length: > 0 } doubt) return last;
-            Log.Info("run", "rows of a sheet were seen and not copied");
+            if (last.Line.Length == 0 || LeftOut() + Twice() is not { Length: > 0 } doubt) return last;
+            Log.Info("run", "the owner is told what to check");
             if (run.Said.Length > 0) { run.Said += doubt; host.Speak(run, doubt.Trim()); }
             return last with { Line = last.Line + doubt };
         }

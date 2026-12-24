@@ -23,3 +23,23 @@ internal sealed class BadgeSite : FakeWindow
     }
     public override string Text => form ? "Badge form\nFull name\nDepartment" : list.Text;
 }
+
+/// <summary>A program with one form. The first field can keep its text after a save, as a date often does.</summary>
+internal sealed class FormApp(FakeDesktop pc, string app, string title, string url, bool keepsFirst, params string[] fields) : FakeWindow(pc, app, url.Length > 0 ? "chrome.exe" : "hours.exe")
+{
+    private readonly Field[] values = [.. fields.Select(_ => new Field())];
+    public List<string[]> Stored { get; } = [];
+    public override string Title => title;
+    public override string? Url => url.Length > 0 ? url : null;
+    public FormApp Holds(string first) { values[0].Set(first); return this; }
+    public override IEnumerable<Item> Items()
+    {
+        for (var i = 0; i < fields.Length; i++) yield return Input(fields[i], values[i]);
+        yield return Button("Save", () =>
+        {
+            if (values[1].Text.Length == 0) return;
+            Stored.Add([.. values.Select(v => v.Text.Trim())]);
+            foreach (var v in keepsFirst ? values.Skip(1) : values) v.Set("");
+        });
+    }
+}
