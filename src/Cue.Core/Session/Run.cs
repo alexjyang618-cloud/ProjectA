@@ -1,11 +1,13 @@
 namespace Cue.Core.Session;
 
-internal enum EndKind { Done, Failed, Declined, Stopped }
+/// <summary>Paused: nothing is wrong, only the most that one request may take is reached, or Claude cannot be asked for now. It can go on later.</summary>
+internal enum EndKind { Done, Failed, Declined, Stopped, Paused }
 
 /// <summary>How a request ended. Line is the last thing the owner reads.</summary>
 internal sealed record RunEnd(EndKind Kind, string Line)
 {
     public static RunEnd Fail(string line) => new(EndKind.Failed, line);
+    public static RunEnd Pause(string line) => new(EndKind.Paused, line);
 }
 
 /// <summary>
@@ -15,6 +17,8 @@ internal sealed record RunEnd(EndKind Kind, string Line)
 internal sealed class Run(int id, string request, bool aloud, bool handsFree = false)
 {
     private volatile IReadOnlyList<string> trail = [];
+    private volatile IReadOnlyList<ScreenState> pages = [];
+    private volatile Rounds rounds = new();
     private volatile IReadOnlyList<string> facts = [], hints = [];
     private volatile string line = "", card = "", said = "", answers = "", under = "";
     private volatile ScreenState screen = ScreenState.None;
@@ -51,10 +55,19 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     public string OwnersWords => answers.Length == 0 ? Request : Request + "\n" + answers;
 
     public void Did(string what) => trail = [.. trail.TakeLast(39), what];
-    public void Know(string fact) => facts = [.. facts, Words.Cut(fact, 700)];
+    /// <summary>A note is Claude's own memory of the job, such as the whole list it copies. Everything else is one step.</summary>
+    public const string NoteMark = "note: ";
+    public const int MostNote = 4_000;
+    public void Know(string fact) => facts = [.. facts, Words.Cut(fact, fact.StartsWith(NoteMark, StringComparison.Ordinal) ? MostNote + NoteMark.Length : 700)];
     /// <summary>A fact about this conversation, not about the PC: later requests have no use for it.</summary>
     public void Hint(string fact) { Know(fact); hints = [.. hints, facts[^1]]; }
     public void Answered(string answer) => answers = answers.Length == 0 ? answer : answers + "\n" + answer;
+
+    /// <summary>What was entered so far, one item after the other.</summary>
+    public Rounds Rounds => rounds;
+    /// <summary>The newest text read from each of the last two windows, the oldest first: most often the list and the form.</summary>
+    public IReadOnlyList<ScreenState> Pages => pages;
+    public void Read(ScreenState page) => pages = [.. pages.Where(p => p.Handle != page.Handle).TakeLast(1), page];
 
     /// <summary>All is done that Claude had to do; only its last word is missing.</summary>
     public bool Settled { get; set; }
@@ -66,6 +79,8 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         facts = before.facts; hints = before.hints;
         answers = before.answers;
         screen = before.screen;
+        pages = before.pages;
+        rounds = new(before.rounds);
         if (before.under is { Length: > 0 } cut) Know($"stopped in the middle of: {cut}, so that may be half done");
     }
 

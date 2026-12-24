@@ -569,8 +569,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         if (active != a) return;
         LetGo(a);
-        Record(a.Run, end.Kind switch { EndKind.Failed => "failed: " + end.Line, EndKind.Declined => "the owner said no", EndKind.Stopped => "stopped", _ => "" });
-        var failed = end.Kind == EndKind.Failed;
+        Record(a.Run, end.Kind switch { EndKind.Failed => "failed: " + end.Line, EndKind.Paused => "paused: " + end.Line, EndKind.Declined => "the owner said no", EndKind.Stopped => "stopped", _ => "" });
+        var failed = end.Kind is EndKind.Failed or EndKind.Paused;
         var last = a.Run.Show() with { Mode = failed ? Mode.Error : Mode.Answer, Line = end.Line };
         // The owner is talking: what they say comes first. If it was nothing, this is still shown.
         if (listen is not null) { parked = last; return; }

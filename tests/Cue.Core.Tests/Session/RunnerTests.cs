@@ -312,7 +312,7 @@ public class RunnerTests
         var n = 0;
         many.Brain.Always = _ => [new Step.Scroll(++n), new Step.See()];
         await many.Ask(Long);
-        Assert.Equal(Runner.MaxPictures, many.Pc.Pictures);
+        Assert.Equal(Limits.Pictures, many.Pc.Pictures);
     }
 
     [Fact]
@@ -440,9 +440,9 @@ public class RunnerTests
     {
         using var rig = new Rig();
         var n = 0;
-        rig.Brain.Always = _ => [new Step.Type(2, "a" + ++n), new Step.Look()];
+        rig.Brain.Always = _ => [new Step.Scroll(++n), new Step.Look()];
         await rig.Ask(Long);
-        Assert.Equal(Runner.MaxTurns, rig.Prompt.Turns.Count);
+        Assert.Equal(Limits.Turns, rig.Prompt.Turns.Count);
         Assert.Contains("forty", rig.Stage.Now.Line);
     }
 
@@ -459,7 +459,7 @@ public class RunnerTests
 
         using var slow = new Rig();
         var n = 0;
-        slow.Brain.Always = _ => { slow.Time.Advance(TimeSpan.FromSeconds(25)); return [new Step.Type(2, "a" + ++n), new Step.Look()]; };
+        slow.Brain.Always = _ => { slow.Time.Advance(TimeSpan.FromSeconds(25)); return [new Step.Scroll(++n), new Step.Look()]; };
         await slow.Ask(Long);
         Assert.Contains(slow.Stage.Shows, x => x.Line == Runner.TooLong);
         Assert.InRange(slow.Prompt.Turns.Count, 13, 16);

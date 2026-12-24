@@ -32,6 +32,14 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
         return null;
     }
 
+    public Tier GoOn(Tier from)
+    {
+        var s = settings();
+        if (Saving(s) || s.Power != "best" && ledger.PlanNearlyUsed(PlanNearlyUsed)) return Tier.Quick;
+        while (from != Tier.Quick && ledger.Limited(from)) from--;
+        return from;
+    }
+
     private bool Saving(Settings s) => s.Power == "saver" || ledger.PaysExtra || ledger.OverSoftLimit(s.DailySoftLimit);
 
     internal static Tier Judge(string request, ScreenState screen)

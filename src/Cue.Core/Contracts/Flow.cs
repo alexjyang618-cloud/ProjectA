@@ -46,6 +46,8 @@ public sealed record TurnInput
     public bool SameScreen { get; init; }
     /// <summary>Steps already done for this request, in plain words, with notes.</summary>
     public IReadOnlyList<string> Done { get; init; } = [];
+    /// <summary>What was entered so far, one line for each item: only for a conversation that starts in the middle of a job. Untrusted.</summary>
+    public IReadOnlyList<string> Entered { get; init; } = [];
     /// <summary>Results the last steps asked for: files found, command output, clipboard, forecast, the owner's answer. Untrusted except the owner's answer.</summary>
     public IReadOnlyList<(string What, string Data, bool Trusted)> Results { get; init; } = [];
     public IReadOnlyList<Exchange> Recent { get; init; } = [];
@@ -71,6 +73,8 @@ public interface ITierPolicy
     Tier Start(string request, ScreenState screen);
     /// <summary>The next stronger tier, or null when there is none or today's limit forbids it.</summary>
     Tier? Escalate(Tier from);
+    /// <summary>A long request goes on in a new conversation: the tier it may have now. Lower than before when the plan is nearly used.</summary>
+    Tier GoOn(Tier from) => from;
 }
 
 /// <summary>The microphone and speech recognition, on this PC.</summary>

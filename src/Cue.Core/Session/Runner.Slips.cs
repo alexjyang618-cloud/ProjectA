@@ -77,7 +77,8 @@ internal sealed partial class Runner
             var searched = lastOpen && Playing().IsMatch(run.Request);
             var picked = finished && turnSteps.Count <= 3 && !halfDone && (searched || lastPick && !Picking.Any(w => run.Request.Contains(w, StringComparison.OrdinalIgnoreCase)));
             if (picked) { halfDone = true; run.Hint(searched ? "nothing plays yet: click what should play, or look for it" : "that click only selected or opened something: go on with what is still missing, or write only done"); }
-            var open = !finished && !spoke && !staging && run.Card.Length == 0 && (lastStep is Step.Note || opened);
+            // "Five are in, 55 to go" is no end of a job with many items.
+            var open = !finished && !staging && run.Card.Length == 0 && (spoke ? run.Rounds.Count >= 2 : lastStep is Step.Note || opened);
             if (halfway >= 3 || !open && !picked && last.Broken is null) return false;
             halfway++;
             // Most likely all is done. The owner may go on with their work without being told that they took over.
