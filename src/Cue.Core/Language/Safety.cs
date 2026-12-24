@@ -46,8 +46,8 @@ public sealed partial class Safety : ISafety
     private Risk asking;
     /// <summary>Unknown pages that the owner has agreed to give text to, for this request.</summary>
     private readonly HashSet<string> handed = [];
-    /// <summary>Windows that this request has typed, chosen or ticked something in. Searching is not meant.</summary>
-    private readonly HashSet<long> filled = [];
+    /// <summary>Windows that this request has typed, chosen or ticked something in. Searching is not meant. With the newest look at each.</summary>
+    private readonly Dictionary<long, ScreenState> filled = [];
 
     /// <summary>In a request that goes on with an older one: what the owner said since then.</summary>
     private Func<string>? sinceThen;
@@ -115,6 +115,7 @@ public sealed partial class Safety : ISafety
             at = DateTime.UtcNow;
             if (!Same(seen, last)) { focus = null; focusLost = replacing = tabbed = false; moved = null; picked.Clear(); }
             last = seen;
+            if (filled.ContainsKey(seen.Handle)) filled[seen.Handle] = seen;
             if (!Surface.Vault(seen)) given.Add(seen);
             asking = Risk.None;
             var verdict = Rule(step, seen, picture, settings);
@@ -155,7 +156,8 @@ public sealed partial class Safety : ISafety
             case Step.Put { Kind: PutKind.Web } p: return AddressRules.CheckSearch(p.What, p.Query ?? "", given, request);
             case Step.Put { Kind: PutKind.App or PutKind.File } p: return OpenRules.Check(p.What, given, request);
 
-            case Step.Close c: return seen.Windows.FirstOrDefault(w => w.N == c.Window) is { } window && Unsaved(window.Title) ? CloseUnsaved(window.Title) : Verdict.Allow;
+            case Step.Close c: return seen.Windows.FirstOrDefault(w => w.N == c.Window) is not { } window ? Verdict.Allow
+                : Unsaved(window.Title) ? CloseUnsaved(window.Title) : filled.TryGetValue(window.Handle, out var form) ? Close(form, window.Title) : Verdict.Allow;
             case Step.Run r: return Run(r.Command);
             case Step.System { What: "emptybin" }: return Ask("Empty the Recycle Bin? Everything in it is gone for good.");
             case Step.Scene { Act: SceneAct.Delete } s: return Ask($"Delete the scene “{Clean.Line(s.Name, 60)}”? The windows and files stay.");
@@ -447,7 +449,7 @@ public sealed partial class Safety : ISafety
             case "alt+f4" when Surface.Explorer(seen) && seen.Title.Length == 0: return Ask("Open the shut down window?");
             case "alt+f4" or "ctrl+w" or "ctrl+f4" or "ctrl+q" or "ctrl+shift+w" when Unsaved(seen.Title): return CloseUnsaved(seen.Title);
             // Most of the time it is a tab or a window that was only looked at. What this request has written there is another matter.
-            case "alt+f4" or "ctrl+w" or "ctrl+f4" or "ctrl+q" or "ctrl+shift+w" when filled.Contains(seen.Handle): return Close(seen);
+            case "alt+f4" or "ctrl+w" or "ctrl+f4" or "ctrl+q" or "ctrl+shift+w" when filled.ContainsKey(seen.Handle): return Close(seen);
         }
 
         var target = Focused(seen);
@@ -704,7 +706,7 @@ public sealed partial class Safety : ISafety
                     break;
                 }
                 Unknown();
-                filled.Add(seen.Handle);
+                filled[seen.Handle] = seen;
                 chosen.RemoveAll(x => x.N == p.N && Same(x.Seen, seen));
                 chosen.Add((p.N, p.Option, seen));
                 if (chosen.Count > 60) chosen.RemoveAt(0);
@@ -712,7 +714,7 @@ public sealed partial class Safety : ISafety
             case Step.Check k when seen.Find(k.N) is { } box:
                 if (asking is Risk.Send or Risk.Post) sent = true;
                 Unknown();
-                filled.Add(seen.Handle);
+                filled[seen.Handle] = seen;
                 if (box.Role is not ("row" or "listitem" or "treeitem" or "checkbox")) break;
                 // Nothing else is let go: an entry joins those that are chosen, or leaves them.
                 if (picked.Count == 0 && box.Role != "checkbox") picked.AddRange(seen.Controls.Where(c => c is { On: true, Role: "listitem" or "row" or "treeitem" }));
@@ -750,7 +752,7 @@ public sealed partial class Safety : ISafety
             if (Stranger(place, seen) && given.From(text, Surface.Host(seen), AddressRules.Words(request)) is not null) handed.Add(Surface.Host(seen));
             if (sent) { typed.Clear(); sent = false; }
             var field = moved is null ? Focused(seen) : null;
-            if (field is not { Role: "search" } && text.Trim().Length > 0) filled.Add(seen.Handle);
+            if (field is not { Role: "search" } && text.Trim().Length > 0) filled[seen.Handle] = seen;
             typed.Add((field?.N, text, seen, replacing, field?.Label ?? "")); replacing = false;
         }
     }
@@ -809,12 +811,14 @@ public sealed partial class Safety : ISafety
     /// The X of the window. It stands at the top of every list and is called "Close", so the quick model once took it for the button of a
     /// form, and the whole browser went. Only an owner who speaks of closing is not asked.
     /// </summary>
-    private Verdict Close(ScreenState seen)
+    /// <param name="title">What the window is called now, when it is not the one in front.</param>
+    private Verdict Close(ScreenState seen, string? title = null)
     {
-        if (Unsaved(seen.Title)) return CloseUnsaved(seen.Title);
+        title ??= seen.Title;
+        if (Unsaved(title)) return CloseUnsaved(title);
         if (AsksToClose(request)) return Verdict.Allow;
         var tabs = Surface.Browser(seen) ? seen.Controls.Count(c => c.Role == "tab") : 0;
-        return Ask($"Close “{Shown(seen.Title.Length > 0 ? seen.Title : Name(seen))}”?", Join(tabs > 1 ? $"All {tabs} tabs in it close too." : "", Fields(seen) is { Length: > 0 } fields ? "This stands in it now:\n" + fields : ""));
+        return Ask($"Close “{Shown(title.Length > 0 ? title : Name(seen))}”?", Join(tabs > 1 ? $"All {tabs} tabs in it close too." : "", Fields(seen) is { Length: > 0 } fields ? "This stands in it now:\n" + fields : ""));
     }
 
     /// <summary>"Close this", "get rid of this window". Not "don't close anything", and not the closed deals or the closest shop.</summary>
