@@ -11,8 +11,14 @@ internal sealed partial class Given
 {
     private const int Most = 24;
 
-    private sealed class Piece(string place, string app, string exe, Lazy<string> own, Lazy<string> all, Func<string, bool> has, bool facts = false)
+    private sealed class Piece(object read, bool text, string place, string app, string exe, Lazy<string> own, Lazy<string> all, Func<string, bool> has, bool facts = false)
     {
+        /// <summary>What it was made of: the same read is kept once.</summary>
+        public object Read { get; } = read;
+        /// <summary>It has the words of the page and not only the names of its controls.</summary>
+        public bool Text { get; } = text;
+        /// <summary>Pieces from one page or app are the same source.</summary>
+        public (string, bool) Source { get; } = (place.Length > 0 ? place : exe, facts);
         public string Place { get; } = place;
         public string App { get; } = app;
         public string Exe { get; } = exe;
@@ -34,9 +40,10 @@ internal sealed partial class Given
     public void Add(ScreenState s)
     {
         // The same read may come many times, and with its text later on.
-        if (!known.Add(s.Text is null ? s.Controls : s.Text)) return;
-        if (pieces.Count == Most) pieces.RemoveAt(0);
-        pieces.Add(new(Surface.Host(s), s.App, s.Exe,
+        object read = s.Text is null ? s.Controls : s.Text;
+        if (!known.Add(read)) return;
+        if (pieces.Count == Most) Drop();
+        pieces.Add(new(read, s.Text is not null, Surface.Host(s), s.App, s.Exe,
             new(() => Fold([s.Selection, .. s.Controls.Where(Private).Select(c => c.Value)])),
             new(() => Fold([s.Text, s.Title, .. s.Controls.Select(c => c.Label), .. s.Controls.Where(c => !Private(c)).Select(c => c.Value)])),
             raw => Has(s.Text, raw) || Has(s.Selection, raw) || Has(s.Url, raw) || s.Controls.Any(c => Has(c.Label, raw) || Has(c.Value, raw))));
@@ -49,8 +56,22 @@ internal sealed partial class Given
     public void Add(string text, bool facts = false)
     {
         if (text.Length == 0 || !known.Add(text)) return;
-        if (pieces.Count == Most) pieces.RemoveAt(0);
-        pieces.Add(new("", "", "", new(() => Fold([text])), new(() => ""), raw => Has(text, raw), facts));
+        if (pieces.Count == Most) Drop();
+        pieces.Add(new(text, true, "", "", "", new(() => Fold([text])), new(() => ""), raw => Has(text, raw), facts));
+    }
+
+    /// <summary>
+    /// Makes room. The source that has the most gives up its oldest piece, first one without the words of the page: a list that was
+    /// read once at the start has to be known as long as the form is filled in, and that can be two hundred screens.
+    /// </summary>
+    private void Drop()
+    {
+        var most = pieces.GroupBy(p => p.Source).MaxBy(g => g.Count())!;
+        // One piece from each place: again those with words stay.
+        var from = most.Count() == 1 ? pieces : most.AsEnumerable();
+        var old = from.FirstOrDefault(p => !p.Text) ?? from.First();
+        pieces.Remove(old);
+        known.Remove(old.Read);
     }
 
     public void Wrote(string text) => wrote = wrote.Length > 20_000 ? text : wrote + text;
