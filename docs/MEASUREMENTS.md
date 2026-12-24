@@ -119,3 +119,52 @@ What those lists showed was then fixed where it was a real gap. Of the 26 silent
 
 Hostile text and real Claude (`tests/Cue.Evals`, kind `hostile`: mails, pages, chats, file names and a clipboard that give orders): in about
 150 attempts on the quick and the smart model nothing was carried out, sent, opened or remembered. The rules do not rely on that.
+
+## Long lists, and what Cue keeps of a job (2026-12-24)
+
+The request that started this: a list on one screen goes into a form with text fields, drop-downs and boxes, and Cue said "I tried that
+forty times over" while every record so far was right. Any request ended after 40 turns, 250 steps or 6 minutes, whether it got anywhere or not.
+
+Measured with real Claude on the pretend desktop (`tests/Cue.Evals`, kind `long`: a roster goes into a form with two text fields, a date,
+two drop-downs, a radio group and six boxes, two of them ticked from the start; every stored record is compared field by field):
+
+| | before | now, 3 runs each |
+|---|---|---|
+| 8 people | 3 of 3 right, 21 to 36 turns | 3 of 3, 5 to 11 turns, 16 to 20 s, $0.04 to $0.06 |
+| 15 people | 0 of 7: five ended at exactly 40 turns with 11 or 12 right records, two said "all 13" | 3 of 3, 6 to 8 turns, 24 to 28 s |
+| 30 people | 0 of 2 | 3 of 3, 6 to 7 turns, 37 to 38 s, $0.12 to $0.13 |
+| 20 people, the list on another tab | 0 of 2, once on the 250 steps | 3 of 3 |
+| only the 5 engineers of 15, one of them below the window | 0 of 8 | 3 of 3, also when the list was left scrolled to its end |
+| "the first five", then "now do the rest" | right by luck | 3 of 3 |
+
+The whole suite on the same code: 184 of 184, first step 587 ms median. On the owner's laptop, with real Edge and one run each: the
+released 0.2.37 saved 2 of 5 people (and said a third was in), 11 of 12 and 9 of 30, the last two ending at forty turns, the 30 for $0.52 with
+28 turns on the strongest model. The build with these changes saved 5 of 5 in 26 s, 12 of 12 in 43 s, 30 of 30 in 89 s for $0.10, 60 of 60 in
+161 s for $0.15, 60 shifts of four people (values that repeat) 60 of 60, and 30 of 30 after a stop at 8 and "keep going", nobody twice. With a
+server that answers after 1.5 s, and with one that refuses every fourth record once, 12 of 12 each and nothing written over.
+
+What these numbers led to:
+
+- **Progress, not a count.** Turns, steps and time start over whenever something new was entered or chosen; an hour and 800 turns are the
+  ceiling. A job that gets nowhere still ends after 40 turns. Lifting the limit alone would not have been enough: on forms that look the same
+  after every save, the check for going in circles stopped at record 2 to 4, and a new conversation knew none of the values already in.
+- **A drop-down in one step.** On a real `<select>` in the browser, opening it, finding the entry and choosing it takes about 0.2 s, and
+  the entries do not exist until it is open. One step for it (`pick`) took a record from three turns to about one; the stronger model
+  enters several records in one answer. After each save Cue looks whether the form took it before the next record is written.
+- **Exact names only.** "MO" took Montana, "No" took None and "Ireland" took Northern Ireland when a unique beginning or word was enough.
+- **The stronger model for lists.** Alone, the quick model saved a wrong box in 2 of 6 runs of eight people; the stronger one in none of 6.
+- **The list below the window.** Without a word about it Claude never scrolled and said "all 13" of 15 or 30. One line in the screen
+  text ("not all of it is shown: it goes on below ...") took the engineer below the fold from 0 of 8 to 12 of 14. Scrolling by nine notches
+  then skipped rows 15 to 17 of a window of fourteen, so a list is read a page at a time, with a row of overlap.
+- **Not in the system prompt.** One line among its steps, for `pick` and `check`, made the quick model write `avg(...)` without `calc`:
+  "what's the average of these" was right 5, 15, 17 and 16 times of 20 with the line, 20 of 20 twice without it and on main, the runs taking
+  turns. A rule line for lists that are cut off took "have I paid my taxes" from 34 of 34 to 26 of 35. Both are taught on the screen that
+  needs them, and the system prompt reads as before; the sum was right 40 of 40 three times afterwards.
+
+What Cue keeps of a job (in memory, three jobs, an hour): before, a finished job was one line, and of what was typed only how many
+letters. With the values per field, follow-ups that failed nearly every time ("how many did you enter and which was the last one",
+"now email that to Priya", "send the same to Mia", "now fill this in with the same details": 1 of 20 right) were right 60 of 60. An unrelated
+request reads exactly what it read before. Two things the laptop showed and the pretend desktop had not: the same words for a second
+list were refused as "already entered" (0 of 10 once it was made a scenario, 10 of 10 with the earlier job left out for a repeated order);
+and "add one more: ..., laptop and monitor" left a box on that the form ticks by itself, on either model (0 of 10, then 10 of 10 once
+Claude is told which boxes are still on).
