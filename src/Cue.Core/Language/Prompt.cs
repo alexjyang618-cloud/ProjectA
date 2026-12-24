@@ -11,7 +11,7 @@ public sealed class Prompt : IPrompt
 {
     /// <summary>More app names than this only make every turn slower.</summary>
     public const int MostApps = 120;
-    internal const int MostControls = 320, MostWindows = 14, MostText = 14_000, MostSelection = 16_000, MostResult = 8_000, MostEntered = 20_000, MostNotes = 12_000;
+    internal const int MostControls = 320, MostWindows = 14, MostText = 14_000, MostSelection = 16_000, MostResult = 8_000, MostPage = 32_000, MostEntered = 20_000, MostNotes = 12_000;
 
     public string System(Settings settings, IReadOnlyList<string> apps)
     {
@@ -62,13 +62,13 @@ public sealed class Prompt : IPrompt
         if (input.First) Background(sb, input);
         // It holds text from pages, so it stands in a block like every other result.
         if (input.Entered.Count > 0)
-            sb.Append("already entered (kept by Cue; do not enter these again; check on screen whether the last one was saved):\n<result of=\"entering\">\n")
+            sb.Append("already entered (kept by Cue; do not enter these again; check on screen whether the last one, and any that is not confirmed, was saved):\n<result of=\"entering\">\n")
               .Append(Clean.Block(string.Join('\n', input.Entered.Select(l => Clean.Line(l, 120))), MostEntered)).Append("\n</result>\n");
+        foreach (var (what, data) in input.Pages) Result(sb, what, data, MostPage);
         foreach (var (what, data, trusted) in input.Results)
         {
             if (trusted) sb.Append("The owner answered: ").Append(Clean.Line(data, 1_000)).Append('\n');
-            else sb.Append("<result of=\"").Append(Clean.Line(what, 80).Replace('"', '\'')).Append("\">\n")
-                   .Append(data.Length == 0 ? "(nothing)" : Clean.Block(data, MostResult, 1_500)).Append("\n</result>\n");
+            else Result(sb, what, data, MostResult);
         }
 
         if (input.SameScreen) sb.Append("screen: as before, with the same numbers\n"); else Front(sb, screen);
@@ -84,6 +84,9 @@ public sealed class Prompt : IPrompt
         sb.Append(input.First ? "REQUEST: " : "Go on with the REQUEST: ").Append(Clean.Line(input.Request, 4_000));
         return sb.ToString();
     }
+
+    private static void Result(StringBuilder sb, string what, string data, int most) =>
+        sb.Append("<result of=\"").Append(Clean.Line(what, 80).Replace('"', '\'')).Append("\">\n").Append(data.Length == 0 ? "(nothing)" : Clean.Block(data, most, 1_500)).Append("\n</result>\n");
 
     private static void Front(StringBuilder sb, ScreenState screen)
     {
