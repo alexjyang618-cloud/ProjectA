@@ -113,6 +113,17 @@ of the line above. When no later copy brought those rows and they were not enter
 - Cue's questions and the owner's answers go to every new conversation of a request. "Only the ones in Berlin" holds to the end.
 - "Forget what you did" clears it all. A request that began before that is not written down after it (`RecentTalk.Since`).
 
+## Kept takes
+
+Sound lives in memory for the length of a request. Only with `Settings.KeepTakes` on (off by default) does `Ears` also give it to a `TakeTape`: all of it, from the microphone's first sample until the microphone stops, and not only what the listener cut out.
+
+- When the take is over, `TakeStore` writes a .wav and a .json into `%LOCALAPPDATA%\Cue\takes`, on a worker thread. The .json holds where the key came up, how the take ended, the words before and after `NameRepair`, the microphone and its times. Takes without words and cancelled ones are kept too. A cancelled press shorter than a tap is not: that was a shortcut with the talk key, such as Ctrl+C.
+- Twenty stay. Switching it off deletes them, also at the next start if a file was open in another program. The uninstaller deletes them with the rest of the owner's data.
+- `Cue.exe --replay FOLDER-OR-WAV [--whole] [--threads N] [--out FILE]` plays them through a `Listener` with the same gate as live, also while Cue runs. Without `--out` the table goes into `replay.txt` beside the takes and is deleted with them. `dotnet run --project tests/Cue.Replay -c Release -- --models DIR FOLDER-OR-WAV` does the same anywhere. A .wav without a .json is a held take whose key comes up at its end.
+- `--whole` also decodes all of the sound at once. Right there and wrong in the take: the listener cut badly. Wrong in both: the model does not know better.
+- The words can differ a little from one replay to the next, as they would live: which decode the last words come from depends on how fast the decodes were, and a short clip is sensitive to where it ends. So compare over all takes, and play them twice, with nothing else running.
+- A recording ends where the microphone was stopped. A listener that waits longer than the one that recorded it gets silence from there on, marked "+" for hands-free takes.
+
 ## Latency budget
 
 | From | To | Target |
@@ -131,7 +142,7 @@ of the line above. When no later copy brought those rows and they were not enter
 | `src/Cue.Core/Language` | `Cue.Core.Language` | `StepParser`, `StepReader : IStepReader`, `KeyNames`, `Prompt : IPrompt`, `Safety : ISafety` |
 | `src/Cue.Core/Claude` | `Cue.Core.Claude` | `ClaudeBrain : IBrain`, `ClaudeProcess`, `ClaudeLocator`, `UsageLedger`, `TierPolicy : ITierPolicy` |
 | `src/Cue.Core/Session` | `Cue.Core.Session` | `Conductor`, `Runner`, `Rounds`, `Router`, `Timers`, `FactBook`, `RecentTalk`, `FollowUp` |
-| `src/Cue.Core/Voice` | `Cue.Core.Voice` | What needs no Windows: `KeyWatch` (what a key press means), `Listener` (a take, decoded while it comes in), `NameRepair` (misheard app names), `SpokenText` (what a voice should say) |
+| `src/Cue.Core/Voice` | `Cue.Core.Voice` | What needs no Windows: `KeyWatch` (what a key press means), `Listener` (a take, decoded while it comes in), `NameRepair` (misheard app names), `TakeTape` and `TakeStore` (kept takes), `Replay` (plays them again), `SpokenText` (what a voice should say) |
 | `src/Cue.Core/Scenes` | `Cue.Core.Scenes` | `SceneStore`, `SceneDirector`, `SlotMath` |
 | `src/Cue.Core/Look` | `Cue.Core.Look` | The orb without WPF: `OrbField` (240 dots and where they go), `OrbPaint` (dots to pixels). Equal to the approved drawing, which `tests/Cue.Core.Tests/Look` keeps |
 | `src/Cue.App/Screen` | `Cue.App.Screen` | `Eyes : IEyes` (UI Automation, capture) |
@@ -143,6 +154,7 @@ of the line above. When no later copy brought those rows and they were not enter
 | `src/Cue.App/Start` | `Cue.App.Start` | `CueApp` makes and joins all parts; settings on disk, log file, start with Windows, what the windows show |
 | `tests/Cue.Core.Tests` | | xUnit, runs anywhere |
 | `tests/Cue.Evals` | | Real Claude against a pretend desktop: does it do the right thing, how fast, how much |
+| `tests/Cue.Replay` | | Kept takes, or any .wav files, through the real recogniser, runs anywhere |
 | `tests/Cue.WindowsCheck` | | The real app parts on a real Windows desktop, in CI, with screenshots. `WholeChecks` runs all of Cue as `CueApp` joins it (`Rig`): only Claude's program, the microphone's sound and the owner's fingers are pretended |
 
 `Cue.Core` never touches a Windows API, so everything that thinks can be tested on any machine.

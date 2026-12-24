@@ -68,6 +68,8 @@ So that you can add to a job without explaining it again, Cue keeps your last th
 
 The log (Settings, This PC) holds what happened and how long it took. It never holds your words or what was on the screen. There is no telemetry.
 
+Cue keeps no sound of you. One switch changes that, for finding out why it mishears: **Keep the last 20 requests** (Settings, Talking), off unless you turn it on. Then the sound of each request and the words Cue heard stay in a folder on this PC, and nowhere else. The oldest go by themselves, "Delete now" deletes them all, and so does switching it off. `Cue.exe --replay` with that folder plays them through the speech recognition again and writes what it hears now into `replay.txt` beside them.
+
 ## Known limits
 
 - Speech recognition is English only.
