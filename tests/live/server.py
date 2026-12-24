@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 args = argparse.ArgumentParser()
 args.add_argument("folder"); args.add_argument("--count", type=int, default=12); args.add_argument("--port", type=int, default=8765)
 args.add_argument("--roster", choices=["hires", "shifts"], default="hires"); args.add_argument("--delay", type=int, default=150); args.add_argument("--reject", type=int, default=0)
+args.add_argument("--skip", type=int, default=0, help="leave out the first so many: another list for the same form")
 args = args.parse_args()
 COUNT, PORT, FOLDER, HIRES = args.count, args.port, args.folder, args.roster == "hires"
 DEPARTMENTS = ["Design", "Engineering", "Finance", "Marketing", "Sales", "Support"]
@@ -59,7 +60,7 @@ KEYS = [f[0] for f in FIELDS]
 # What tells one record from another.
 WHO = ["name"] if HIRES else ["person", "day", "shift"]
 LIST, FORM = ("Team roster", "New hire") if HIRES else ("Shift roster", "New shift")
-WANTED = [one(i) if HIRES else shift(i) for i in range(COUNT)]
+WANTED = [one(i) if HIRES else shift(i) for i in range(args.skip, args.skip + COUNT)]
 stored, refused, events, turned, gate = [], [], [], set(), threading.Lock()
 
 

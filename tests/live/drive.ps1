@@ -5,10 +5,12 @@
 #   drive.ps1 -Size 30 -Name new-stop -StopAfterSaves 8 -Then 'keep going'
 #   drive.ps1 -Size 12 -Name new-more -Then 'how many did you enter || add one more: Zoe Park, ...' -Also 'Zoe Park|zoe@northwind.example|Design|Mar 3, 2027|Berlin|Full-time|Laptop, Monitor'
 param([ValidateSet('edge','dia')][string]$Browser = 'edge', [int]$Size = 5, [ValidateSet('hires','shifts')][string]$Roster = 'hires', [string]$Words = '',
-  [string[]]$Then = @(), [string[]]$Also = @(), [int]$StopAfterSaves = 0, [int]$SaveDelayMs = 150, [int]$RejectEvery = 0, [switch]$Excel,
+  [string[]]$Then = @(), [string[]]$Also = @(), [int]$StopAfterSaves = 0, [int]$SaveDelayMs = 150, [int]$RejectEvery = 0, [int]$Skip = 0, [switch]$Excel,
   [string]$Name = '', [int]$LimitSeconds = 900, [int]$Port = 8765, [double]$MostToday = 3,
   # -Probe opens and closes the windows and asks nothing. -DryRun opens nothing and only shows what would be done.
-  [switch]$Probe, [switch]$DryRun)
+  [switch]$Probe, [switch]$DryRun,
+  # Says "forget what you did" first: for ten minutes Cue brings up the job before, and would not enter the same people again.
+  [switch]$Fresh)
 $ErrorActionPreference = 'Stop'
 if (-not $Name) { $Name = "$Browser-$Size" }
 $list = if ($Roster -eq 'hires') { 'Team roster' } else { 'Shift roster' }
@@ -16,6 +18,7 @@ if (-not $Words) {
   $Words = if ($Roster -eq 'hires') { 'put everyone on this list into the new hire form' } else { 'put every shift on this list into the new shift form' }
   if (-not $Excel) { $Words += ' in the next tab' } }
 $requests = @($Words) + @($Then | ForEach-Object { $_ -split '\|\|' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+if ($Fresh) { $requests = @('forget what you did') + $requests }
 $live = $PSScriptRoot
 $out = Join-Path $live "run-$Name"
 if (Test-Path $out) { Write-Host "STOP: $out exists; choose another -Name"; exit 2 }
@@ -122,7 +125,9 @@ function Invoke-Request([int]$N, [string]$Request, [int]$StopAfter) {
     Start-Sleep -Milliseconds 50
     $now = & $front; $nowPid = [Pc]::Pid($now); $why = ''
     if ($now -eq [IntPtr]::Zero -or $allowed -contains $now -or $allowedPids -contains $nowPid) { $strange = 0 } else { $strange++ }
-    if ($strange -eq 6) { $why = "GUARD: [$([Pc]::Title($now))] of process $nowPid came to the front" }
+    # Then Cue would go on in whatever is below it, and that is the owner's.
+    if (-not [Pc]::IsWindow($window)) { $why = 'GUARD: the window of the test is gone' }
+    elseif ($strange -eq 6) { $why = "GUARD: [$([Pc]::Title($now))] of process $nowPid came to the front" }
     elseif ($StopAfter -gt 0 -and [int](Get-Page '/count') - $saved -ge $StopAfter) { $why = "$StopAfter records were saved" }
     if ($clock.ElapsedMilliseconds - $readAt -ge 700) {
       $readAt = $clock.ElapsedMilliseconds
@@ -163,7 +168,7 @@ try {
   $cuePid = if ($cue) { [int]$cue.ProcessId } else { -1 }
   if ($cue) { Say "Cue $((Get-Item $cue.ExecutablePath).VersionInfo.ProductVersion), process $cuePid" }
 
-  $server = Start-Process python -ArgumentList ('"{0}" "{1}" --count {2} --port {3} --roster {4} --delay {5} --reject {6}' -f (Join-Path $live 'server.py'), $out, $Size, $Port, $Roster, $SaveDelayMs, $RejectEvery) -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $out 'server.err.txt')
+  $server = Start-Process python -ArgumentList ('"{0}" "{1}" --count {2} --port {3} --roster {4} --delay {5} --reject {6} --skip {7}' -f (Join-Path $live 'server.py'), $out, $Size, $Port, $Roster, $SaveDelayMs, $RejectEvery, $Skip) -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $out 'server.err.txt')
   $root = "http://localhost:$Port"
   if (-not (Wait-For { try { (Invoke-WebRequest "$root/records" -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200 } catch { $false } } 15)) { throw 'the server did not start' }
 
@@ -184,7 +189,7 @@ try {
     [void](Start-Process (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\Dia.exe') -ArgumentList (@('--new-window') + $urls))
   }
   $found = $null
-  [void](Wait-For { $script:found = [Pc]::Windows() | Where-Object { $_.Title.Contains($brand) } | Select-Object -First 1; $null -ne $script:found } 40)
+  [void](Wait-For { $script:found = [Pc]::Windows() | Where-Object { $_.Title.Contains($brand) -and ($Browser -eq 'dia' -or -not $before.ContainsKey($_.Hwnd)) } | Select-Object -First 1; $null -ne $script:found } 40)
   if (-not $found) { throw 'no window shows the pages' }
   $window = $found.Hwnd
   $ownWindow = -not $before.ContainsKey($window)
@@ -216,7 +221,7 @@ try {
   $n = 0
   foreach ($request in $requests) { $n++
     if ($n -gt 1) { Start-Sleep -Seconds 5 }
-    $stop = if ($n -eq 1) { $StopAfterSaves } else { 0 }
+    $stop = if ($n -eq 1 + [int][bool]$Fresh) { $StopAfterSaves } else { 0 }
     if (-not (Invoke-Request $n $request $stop)) { Say 'the requests after this one were left out'; break } }
   Say "---- $Name, everything ----"
   Say (Get-Page ('/report?' + (($Also | ForEach-Object { 'also=' + [Uri]::EscapeDataString($_) }) -join '&')))
