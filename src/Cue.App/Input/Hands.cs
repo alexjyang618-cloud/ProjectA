@@ -257,6 +257,8 @@ public sealed partial class Hands(Eyes eyes) : IHands
             ClickAt(at.X, at.Y, step.Kind, front, ct);
             return StepResult.Did($"{did} {Quote(control)}");
         }
+        if (cover == "out of view" && !front.IsDesktop && Choose.Meet(node.Box, Bounds(front.Hwnd)) is { W: >= 3, H: >= 3 })
+            throw new MissedException($"{Quote(control)} is beyond the edge of the screen, because its window hangs over it. snap 1 full, then look");
         throw new MissedException(cover == "out of view" ? $"{Quote(control)} is out of view. Scroll to it first" : $"{Quote(control)} is covered by {cover ?? "something"}");
     }
 
@@ -703,6 +705,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
         var frame = Choose.Meet(area, VirtualDesktop);
         if (frame.Empty) throw new MissedException($"{front.App} is not visible");
         eyes.BeforeActing();
+        if (step.ToEnd && !down) eyes.ShowAll();
         if (step.Page) return Page(down, seen, front, area, ct);
 
         if (step.ToEnd && eyes.Uia.Scrollable(front.Hwnd, area) is { } part && Uia.Pattern<IUIAutomationScrollPattern>(part.Element, UIA_PatternIds.UIA_ScrollPatternId) is { } pattern)

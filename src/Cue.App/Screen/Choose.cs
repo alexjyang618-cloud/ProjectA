@@ -14,8 +14,13 @@ internal static partial class Choose
 {
     public const int Most = 220, LabelMax = 100, ValueMax = 80;
 
-    /// <param name="From">From this height on, controls were left out because there were too many. The lowest rows of a list go first.</param>
-    public sealed record Picked(IReadOnlyList<Control> Controls, IReadOnlyList<Node> Nodes, bool Cut, double? From = null);
+    /// <param name="Rest">What was left out because there were too many. Null: nothing that matters.</param>
+    public sealed record Picked(IReadOnlyList<Control> Controls, IReadOnlyList<Node> Nodes, bool Cut, Rest? Rest = null);
+
+    /// <summary>Controls that did not fit on the list, in the part that scrolls. The lowest rows of a list go first.</summary>
+    /// <param name="From">The height of the first of them.</param>
+    /// <param name="Next">Where the next list has to begin: with the last row that this one shows whole.</param>
+    public sealed record Rest(double From, double Next, IReadOnlyList<string> Labels);
 
     private sealed class Candidate(Node node, string role, string label, IReadOnlyList<Node>? parts = null)
     {
@@ -215,8 +220,9 @@ internal static partial class Choose
 
     /// <param name="frame">The front window. Only what shows inside it counts, apart from menus.</param>
     /// <param name="covers">Other apps' windows on top of it.</param>
-    public static Picked Pick(IReadOnlyList<Node> nodes, Box frame, IReadOnlyList<Box> covers, double scale, int most = Most)
+    public static Picked Pick(IReadOnlyList<Node> nodes, Box frame, IReadOnlyList<Box> covers, double scale, int most = Most, Box? part = null, double? after = null)
     {
+        bool InPart(Candidate c) => !c.Front && (part is not { } p || c.Node.Box.MidX > p.X && c.Node.Box.MidX < p.Right && c.Node.Box.MidY > p.Y && c.Node.Box.MidY < p.Bottom);
         var all = new List<Candidate>();
         // A see-through layer over everything (a dimmer, a game overlay) hides nothing.
         var hiding = covers.Where(c => Overlap(c, frame) < 0.8 * Area(frame)).ToList();
@@ -237,6 +243,8 @@ internal static partial class Choose
         Layers(nodes, all, frame);
         Repeats(all);
         all.RemoveAll(c => c.Dropped);
+        // The rest of a crowded screen: what the list before showed makes room.
+        if (after is { } begin) all.RemoveAll(c => InPart(c) && !c.Focused && c.Node.Box.Y < begin);
 
         Score(all, scale);
         var cut = all.Count > most;
@@ -246,8 +254,16 @@ internal static partial class Choose
         foreach (var c in ordered)
             controls.Add(new Control(controls.Count + 1, c.Role, c.Label, c.Node.Box, State(c.Node, c.Role), c.Parts is null ? ValueOf(c.Node, c.Role) : When(c.Parts), c.Focused));
         // What has no name or is tiny is left out anywhere, and is no loss.
-        var lost = cut ? all.Except(kept).Where(c => !c.Front && c.Label.Length > 0 && Math.Min(c.Node.Box.W, c.Node.Box.H) >= 8 * scale).Select(c => c.Node.Box.Y).ToList() : [];
-        return new Picked(controls, ordered.Select(c => c.Node).ToList(), cut, lost.Count > 0 ? lost.Min() : null);
+        var lost = cut ? all.Except(kept).Where(c => InPart(c) && c.Label.Length > 0 && Math.Min(c.Node.Box.W, c.Node.Box.H) >= 8 * scale).ToList() : [];
+        Rest? rest = null;
+        if (lost.Count > 0)
+        {
+            var from = lost.Min(c => c.Node.Box.Y);
+            var whole = kept.Where(c => InPart(c) && c.Node.Box.Y < from).Select(c => c.Node.Box.Y).DefaultIfEmpty(from).Max();
+            // The controls of one row do not all begin at the same height.
+            rest = new(from, whole - 8 * scale, [.. lost.Select(c => c.Label)]);
+        }
+        return new Picked(controls, ordered.Select(c => c.Node).ToList(), cut, rest);
     }
 
     /// <summary>

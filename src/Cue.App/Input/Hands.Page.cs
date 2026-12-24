@@ -23,13 +23,16 @@ public sealed partial class Hands
         var way = down ? "down" : "up";
         var end = StepResult.Did($"nothing was scrolled: this is the {(down ? "end" : "beginning")}");
         var reading = front.Hwnd == (nint)seen.Handle ? eyes.ReadingOf(seen) : null;
-        var (edges, cut) = (reading?.Edges, reading?.CutFrom);
+        // A crowded screen first: what did not fit on the list is on the next one, and nothing has to move.
+        if (down ? reading is not null && eyes.ShowRest(front.Hwnd, reading) : eyes.ShowAll())
+            return StepResult.Did(down ? "went on one page: the rest of this screen, which did not fit on the list" : "went back one page: the beginning of this screen");
+        var (edges, cut) = (reading?.Edges, down ? null : reading?.Rest?.From);
         if (edges is { Sheet: true }) return PageSheet(down, front, area, cut, end, ct);
 
         var element = edges?.Element ?? eyes.Uia.Scrollable(front.Hwnd, area)?.Element;
         if (element is not null && eyes.Uia.Measure(element) is { } was && Extent.Of(was) is { } at)
         {
-            if (!(down ? at.Below : at.Above)) return down && cut is not null ? StepResult.Did(end.Fact + ". There are too many controls for the list: read shows the rest of them") : end;
+            if (!(down ? at.Below : at.Above)) return down && reading?.Rest is not null ? StepResult.Did("nothing was scrolled: the page ends here, but not all of its controls fit on the list") : end;
             area = Choose.Meet(was.Box, Bounds(front.Hwnd)) is { Empty: false } inside ? inside : area;
             var overlap = Extent.Overlap(was.Box, ScaleOf(front.Hwnd), cut);
             if (PageTo(element, was, was, down, overlap, ct) is { } now)
@@ -70,7 +73,7 @@ public sealed partial class Hands
     /// The scroll bar of a sheet is as long as the sheet and not as its list, and Page Down would move the chosen cell. So the wheel is
     /// turned, and the numbers of the rows say how far that was.
     /// </summary>
-    /// <param name="cut">Rows from this height on were not shown to Claude: they come with the next page.</param>
+    /// <param name="cut">Going up: rows from this height on did not fit on the list, and will not on the next screen.</param>
     private StepResult PageSheet(bool down, AppWindow front, Box area, double? cut, StepResult end, CancellationToken ct)
     {
         var clock = Stopwatch.StartNew();

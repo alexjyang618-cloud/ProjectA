@@ -115,6 +115,22 @@ public class RotationTests
     }
 
     [Fact]
+    public void The_rest_of_a_crowded_screen_joins_its_beginning()
+    {
+        // Eyes gives the second half of a screen a place a hair further down.
+        ScreenState Part(int from, int to, double at) => new()
+        {
+            App = "Shop", Handle = 1, ScrolledTo = at, MoreAbove = from > 1, MoreBelow = to < 90,
+            Controls = [.. Enumerable.Range(from, to - from + 1).Select((n, i) => new Control(i + 1, "row", $"Person {n}", default))],
+        };
+        var run = new Run(1, "x", false);
+        run.Read(Part(1, 40, 0)); run.Read(Part(40, 60, 0.005)); run.Read(Part(52, 75, 100)); run.Read(Part(75, 90, 100.006));
+        var page = Assert.Single(run.Pages);
+        Assert.Equal(Enumerable.Range(1, 90).Select(n => $"Person {n}"), Run.TextOf(page).Split('\n'));
+        Assert.Equal((false, false), (page.MoreAbove, page.MoreBelow));
+    }
+
+    [Fact]
     public void The_list_stays_when_the_form_has_an_address_for_every_item()
     {
         static ScreenState Tab(string path, string text) => new() { App = "Google Chrome", Handle = 2, Url = "https://people.example/" + path, Text = text };

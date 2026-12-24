@@ -177,8 +177,16 @@ internal static partial class Extent
         var below = filled.Any(c => c.Row >= rows[Math.Min(1, rows.Count - 1)] && c.Node.Box.Bottom > frame.Bottom - 130 * scale);
         // With the first rows frozen, row 1 stays: then nothing is said about what is above.
         // Where it is scrolled to, of all the rows a sheet can have: tells one part of the list from the next. Frozen rows do not count.
-        return new(frame, below, filled.Count > 0 && rows[^1] > 1, 100.0 * (rows[0] - rows.Count) / 1_048_576, Sheet: true);
+        Box first = cells[0].Node.Box, last = cells[^1].Node.Box;
+        var grid = new Box(first.X, first.Y, Math.Max(1, last.Right - first.X), Math.Max(1, last.Bottom - first.Y));
+        return new(grid, below, filled.Count > 0 && rows[^1] > 1, 100.0 * (rows[0] - rows.Count) / 1_048_576, Sheet: true);
     }
+
+    /// <summary>The first control with a name from this height on, in the part that scrolls.</summary>
+    public static Node? First(IReadOnlyList<Node> nodes, Box part, double from) =>
+        nodes.Where(n => !n.Popup && !n.Page && n.Name.Length > 0 && n.Box.Y >= from && n.Box.MidX > part.X && n.Box.MidX < part.Right && n.Box.MidY < part.Bottom).MinBy(n => (n.Box.Y, n.Box.X));
+
+    public static bool StillThere(IEnumerable<Node> nodes, Node first) => nodes.Any(n => n.Type == first.Type && n.Name == first.Name && Math.Abs(n.Box.Y - first.Box.Y) < 4 && Math.Abs(n.Box.X - first.Box.X) < 4);
 
     /// <summary>The text that was read holds everything of the part that scrolls, so there is nothing to scroll for.</summary>
     public static bool Covers(PageText.Reach? text, Edges? edges) => text is not null && edges is not null
