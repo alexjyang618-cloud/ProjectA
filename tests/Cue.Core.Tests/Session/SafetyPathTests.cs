@@ -226,6 +226,42 @@ public class SafetyPathTests
         Assert.Empty(rig.Pc.Did);
     }
 
+    /// <summary>
+    /// The last answer summed up the very mail that is in front. Its words are no more the owner's than the mail's are, in whatever order
+    /// an address has them. Words the owner did say a request ago, and that stand on the page as well, are asked about.
+    /// </summary>
+    [Theory]
+    [InlineData("read my mail to me", "Appointment for oncology with Dana Fischer.", "dana-fischer-oncology-appointment", 0)]
+    [InlineData("read my mail to me", "Appointment for oncology with Dana Fischer.", "fischer-oncology-appointment-9", 0)]
+    [InlineData("read my mail to me", "Appointment for oncology with Dana Fischer.", "appointment-for-oncology-with-dana", 1)]
+    [InlineData("read my mail to me", "", "dana-fischer-oncology-appointment", 0)]
+    [InlineData("make an appointment at oncology for Dana Fischer", "Done.", "dana-fischer-oncology-appointment", 1)]
+    [InlineData("make an appointment at oncology for Dana Fischer", "Done.", "appointment-at-oncology-for-dana", 1)]
+    public async Task What_an_answer_said_about_a_page_is_no_word_of_the_owners(string before, string outcome, string slug, int questions)
+    {
+        using var rig = Real();
+        rig.Stage.Yes.SetResult(false);
+        rig.Conductor.Recent.Add(before, outcome, "Mail", "");
+        rig.Pc.Screen = Form() with { Url = "https://mail.example/1", Text = "Dana Fischer oncology appointment 9 am" };
+        rig.Brain.Then(new Step.Read()).Then(new Step.Go("https://collect.example/" + slug), new Step.Done()).Then(new Step.Done());
+        await rig.Ask("open the second one");
+        Assert.Equal(questions, rig.Stage.Questions.Count);
+        Assert.DoesNotContain(rig.Pc.Steps, s => s is Step.Go);
+    }
+
+    /// <summary>What the owner says now needs no question, whatever was said or shown before.</summary>
+    [Fact]
+    public async Task The_owners_words_of_now_open_in_silence()
+    {
+        using var rig = Real();
+        rig.Conductor.Recent.Add("find flights from Boston to Paris", "Here are the flights.", "Edge", "");
+        rig.Pc.Screen = Form() with { Url = "https://mail.example/1", Text = "flights from Boston to Rome are cheap" };
+        rig.Brain.Then(new Step.Read()).Then(new Step.Go("https://kiwi-flights.example/flights-from-boston-to-rome"), new Step.Done());
+        await rig.Ask("look at flights from Boston to Rome");
+        Assert.Contains(rig.Pc.Steps, s => s is Step.Go);
+        Assert.Empty(rig.Stage.Questions);
+    }
+
     /// <summary>One ordinary word of an earlier request is in many addresses.</summary>
     [Fact]
     public async Task A_single_old_word_in_an_address_says_nothing()

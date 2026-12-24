@@ -989,6 +989,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
 
         private RunEnd Finished()
         {
+            Restore();
             if (run.Said.Length > 0) return new(EndKind.Done, run.Said);
             if (run.Card.Length == 0 && run.Rounds is { Held: true, Count: >= Limits.Job }) return new(EndKind.Done, $"{(run.Rounds.Far is { Length: > 0 } far ? far + ". " : "")}The form still shows the last one, so check that it is saved.");
             if (run.Card.Length == 0 && run.Rounds.End is { Length: > 0 } all) return new(EndKind.Done, all);

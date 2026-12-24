@@ -9,7 +9,7 @@ namespace Cue.Core.Session;
 internal static partial class FollowUp
 {
     /// <summary>The words may go on from an earlier job, so Claude should see what was done there.</summary>
-    public static bool Matches(string words) => Anywhere().IsMatch(words.Trim()) || About().IsMatch(words);
+    public static bool Matches(string words) => Anywhere().IsMatch(words.Trim()) || About().IsMatch(Spoken.Clean(words));
 
     /// <summary>"Keep going", "do the rest": the job that stopped is meant, whatever is in front.</summary>
     /// <param name="more">What comes on top of it, such as "but skip Texas", or empty.</param>
@@ -22,12 +22,31 @@ internal static partial class FollowUp
 
     public static bool GoOn(string words) => GoOn(words, out var more) && more.Length == 0;
 
-    /// <summary>The same order once more, in the same words or nearly: four of five are in both. "Add one more", said twice, is none: it needs the job before.</summary>
+    /// <summary>
+    /// The same order once more, in the same words or nearly: four of five are in both. "Them" and "those" may well be those on the screen.
+    /// But "add one more" or "do the same again", said twice, needs the job before.
+    /// </summary>
     public static bool Repeats(string words, string before)
     {
-        HashSet<string> a = [.. Spoken.Tokens(words)], b = [.. Spoken.Tokens(before)];
-        return a.Count > 0 && a.Count(b.Contains) * 5 >= a.Union(b).Count() * 4 && !Asks(words) && !Matches(words);
+        HashSet<string> a = [.. Spoken.Tokens(Spoken.Clean(words))], b = [.. Spoken.Tokens(Spoken.Clean(before))];
+        return a.Count > 0 && a.Count(b.Contains) * 5 >= a.Union(b).Count() * 4 && !Asks(words) && !Needs().IsMatch(words);
     }
+
+    [GeneratedRegex(@"\b(?:again|same|more|another|also|too|as well|instead|rest|others?|remaining|next (?:one|sheet|list|page|row)|last one|previous)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Needs();
+
+    /// <summary>"Add one more", "do the rest", "enter the others": more work of the same kind, wherever the owner is now.</summary>
+    public static bool MoreItems(string words) => GoOn(words, out _) || Spoken.Clean(words) is var s && Again().IsMatch(s) && Entering().IsMatch(s);
+
+    /// <summary>An order that fits a form or a list: "add Eastgate, Utah", "change it to active". Only while that is in front.</summary>
+    public static bool Enters(string words) => Spoken.Clean(words) is var s && (Entering().IsMatch(s) || Changing().IsMatch(s));
+
+    [GeneratedRegex(@"\b(?:(?:one|two|three|four|five) more|another one|the (?:rest|others|other ones?|remaining|same)|same (?:with|for)|the next (?:one|sheet|list|page))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Again();
+    [GeneratedRegex(@"^(?:(?:then|also|yes|great|good|perfect|thanks)[ ,]+)*(?:enter|put|add|fill|type|input|transfer|import|record|register|include|do|repeat|one more|another one)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Entering();
+    [GeneratedRegex(@"^(?:(?:then|also|no|actually)[ ,]+)*(?:set|change|fix|correct|edit|update|mark|untick|uncheck|tick|check|delete|remove|save)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Changing();
 
     /// <summary>A question, which may well be answered from memory.</summary>
     public static bool Asks(string words) => words.TrimEnd().EndsWith('?') || Asking().IsMatch(Spoken.Clean(words));
@@ -38,7 +57,8 @@ internal static partial class FollowUp
     /// <summary>"I already entered them two minutes ago. I didn't repeat it": an answer that rests on an earlier job.</summary>
     public static bool Rests(string said) => Resting().IsMatch(said);
 
-    [GeneratedRegex(@"\b(?:already|earlier|before|duplicates?|(?:did ?n['’]?t|not|won['’]?t) (?:repeat|do it again|enter (?:it|them) again)|minutes? ago|just now)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // "The wifi is already off" is an answer like any other, and so is a haiku with a dawn "before" it.
+    [GeneratedRegex(@"\balready (?:been )?(?:entered|added|saved|submitted|filled|put|recorded|registered|created|done|in\b)|\b(?:did ?n['’]?t|did not|have ?n['’]?t|won['’]?t|not) (?:repeat|(?:enter|add|save|put|do) (?:it|them|anyone|anybody|those|these) (?:in )?(?:again|twice))|\bavoid(?:ing)? duplicates?\b|\b(?:entered|added|saved)\b.{0,60}\b(?:earlier|before|minutes? ago|just now)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Resting();
 
     // "Now", "also" and "sorry" begin any request, and "they" can be a shop. So the words here point at something, or at what is left of it.

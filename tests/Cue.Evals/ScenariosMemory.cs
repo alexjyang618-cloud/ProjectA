@@ -40,6 +40,20 @@ internal static partial class Scenarios
         // Boxes that are ticked in an empty form, and nobody named them.
         M("mem-one-more-boxes", "memory", ["add one more: Zoe Park, zoe@northwind.example, Design, Berlin, full-time, laptop, monitor and phone, starting March 3 2027"], w => Hired(w, new PeopleSite(w.Pc), Roster.Of(12), Everyone), w => Records(w, [Zoe]), Entering([Zoe])) with { Minutes = 30 },
 
+        // And one that was on for everybody, so it is no leftover.
+        M("mem-one-more-active", "memory", ["add one more: Dana Cole, laptop"], w =>
+            {
+                var club = new MembersApp(w.Pc);
+                string[] names = ["Nora Lindqvist", "Omar Haddad", "Grace Okafor", "Tomasz Zielinski", "Renée Dubois"];
+                w.Pc.Show(club);
+                Remembered(w, "put everyone on this list into the form", "typed 12 characters into \"Name\"; clicked Save; said: All five are in.", club, x => x with
+                {
+                    Tier = Tier.Smart, Clicked = [("Save", 5)], Lines = [.. names.Select((n, i) => $"{i + 1}. {n}, Laptop{(i % 2 == 0 ? "" : " off")}, Active -> Save")],
+                    Put = [("Name", names, 5), ("Laptop", ["on", "off", "on", "off", "on"], 5), ("Active", ["on", "on", "on", "on", "on"], 5)],
+                }, "All five are in.");
+            }, w => w.Pc.Windows.OfType<MembersApp>().Single().All is [("Dana Cole", true, true)] ? null : "saved: " + string.Join("; ", w.Pc.Windows.OfType<MembersApp>().Single().All),
+            [T(i => [i.Type("Name", "Dana Cole"), i.Check("Laptop"), i.Click("Save"), new Done()])]),
+
         // ---- the same words again: what is on screen now counts, and not that it was done before ----
         M("mem-again-new-list", "memory", [NextTab], w => HiredFive(w, new PeopleSite(w.Pc, Roster.Of(8))), w => Records(w, Roster.Of(8)), [.. FromTab, .. Entering(Roster.Of(8))]) with { Minutes = 30 },
         M("mem-again-other-list", "memory", [NextTab], w => HiredFive(w, new PeopleSite(w.Pc, [.. Roster.Of(14).Skip(6)])), w => Records(w, [.. Roster.Of(14).Skip(6)]), [.. FromTab, .. Entering([.. Roster.Of(14).Skip(6)])]) with { Minutes = 30 },

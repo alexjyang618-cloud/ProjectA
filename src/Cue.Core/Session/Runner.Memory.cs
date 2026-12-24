@@ -64,9 +64,10 @@ internal sealed partial class Runner
             foreach (var w in run.Works) if (w.Id != run.From?.Id && !repeated.Contains(w.Id)) Carry(w);
             if (Rest().IsMatch(run.Request) && run.Works.Any(w => Claude.TierPolicy.ListJob(Claude.TierPolicy.Folded(w.Request)))) t.Safety.Several();
             // The one line about each earlier request. What the block tells in its place is given above.
-            string[] told = [.. lines.Where(e => !repeated.Contains(e.Id) && run.Works.All(w => w.Id != e.Id)).SelectMany(e => (string[])[e.Request, e.Outcome])];
-            Judge(told);
-            Tell(told, line: true);
+            var told = lines.Where(e => !repeated.Contains(e.Id) && run.Works.All(w => w.Id != e.Id)).ToList();
+            Judge(told.SelectMany(e => (string[])[e.Request, e.Outcome]));
+            Tell(told.Select(e => e.Request), line: true, owners: true);
+            Tell(told.Select(e => e.Outcome), line: true);
             if (run.Works.Count > 0) Log.Info("run", $"memory: {run.Works.Count} earlier jobs");
         }
 
@@ -85,16 +86,16 @@ internal sealed partial class Runner
             if (w.Places.Any(p => p.Url.Length > 0)) t.Safety.Gave(string.Join('\n', w.Places.Select(p => p.Url)));
             // "Now open that one": an address is judged by what else was known, and not by the words around it, which are often its own.
             Judge(owners);
-            Tell(owners, line: true);
+            Tell(owners, line: true, owners: true);
             Tell(written.Select(AddressRules.WithoutLinks));
             Judge([.. written, w.Said]);
             Tell([.. written, w.Said]);
         }
 
-        private void Tell(IEnumerable<string> texts, bool line = false)
+        private void Tell(IEnumerable<string> texts, bool line = false, bool owners = false)
         {
             var text = string.Join('\n', texts.Where(x => !string.IsNullOrWhiteSpace(x) && x != Rounds.Kept));
-            if (text.Length > 0) t.Safety.Told(text, line);
+            if (text.Length > 0) t.Safety.Told(text, line, owners);
         }
 
         private void Judge(IEnumerable<string> texts)
@@ -121,11 +122,14 @@ internal sealed partial class Runner
         }
 
         /// <summary>
-        /// An order about this job: its words say so, or its window is in front, or its site. "Tell Mia I'm on my way" a minute after a long
-        /// list is told of the list as well, and would cost thirteen times as much for nothing.
+        /// An order that belongs to this job: it asks for more of the same, or repeats it, or it fits the job's form and that is in front. "Tell
+        /// Mia I'm on my way" or "translate this page" a minute after a long list is told of the list as well, and would cost thirteen times
+        /// as much for nothing.
         /// </summary>
-        private bool About(Work job) => !FollowUp.Asks(run.Request) && (FollowUp.Matches(run.Request) || repeated.Contains(job.Id)
-            || job.Places.Any(p => p.Url.Length > 0 || planned.Url is { Length: > 0 } ? Words.Host(p.Url).Length > 0 && Words.Host(p.Url) == Words.Host(planned.Url ?? "") : p.Handle != 0 && p.Handle == planned.Handle));
+        private bool About(Work job) => !FollowUp.Asks(run.Request) && (repeated.Contains(job.Id) || FollowUp.MoreItems(run.Request) || FollowUp.Enters(run.Request) && InFront(job));
+
+        private bool InFront(Work job) => job.Places.Any(p => p.Url.Length > 0 || planned.Url is { Length: > 0 }
+            ? Words.Host(p.Url).Length > 0 && Words.Host(p.Url) == Words.Host(planned.Url ?? "") : p.Handle != 0 && p.Handle == planned.Handle);
 
         /// <summary>A question was open for minutes and nobody came. The job waits for a "keep going" instead of taking it for a no.</summary>
         private RunEnd? Nobody()
@@ -149,23 +153,28 @@ internal sealed partial class Runner
             if (run.From is not null || doubted || run.DidSomething || sought || run.Works is not { Count: > 0 } || FollowUp.Asks(run.Request)) return false;
             if (repeated.Count == 0 && !FollowUp.Rests(run.Said)) return false;
             doubted = true;
+            remembered = run.Said;
             run.Said = run.Line = "";
             run.Hint("nothing was done yet in this request. It is asked now, so look at what is on screen now and do it there. The earlier job is listed only so that nothing goes into the same place twice");
             return true;
         }
+
+        /// <summary>What it said before that extra turn. When the turn brings nothing, that was the answer after all.</summary>
+        private string remembered = "";
+        private void Restore() { if (run.Said.Length + run.Card.Length == 0 && !run.DidSomething) run.Said = remembered; }
 
         private bool leftOn;
 
         /// <summary>
         /// "Add one more: ..., laptop and monitor", and the form of the list has Lunch card ticked from the start. In a list every row says which
         /// boxes it has; here the owner named theirs, and both models leave the others as they are. Told once, and only when the owner
-        /// named a box at all: otherwise the usual ones may well be meant.
+        /// named a box at all: otherwise the usual ones may well be meant. A box that was on for everybody on the list, such as "Active", stays.
         /// </summary>
         private void LeftOn()
         {
             if (leftOn || run.From is not null || run.Works?.LastOrDefault(w => w.Big) is not { } big || repeated.Contains(big.Id) || FollowUp.Asks(run.Request)) return;
             var words = AddressRules.Words(run.OwnersWords);
-            var boxes = planned.Controls.Where(c => c.Role is "checkbox" or "switch" && big.Put.Any(p => p.Into == c.Label)).ToLookup(c => AddressRules.Own(c.Label, words));
+            var boxes = planned.Controls.Where(c => c.Role is "checkbox" or "switch" && big.Put.Any(p => p.Into == c.Label && (p.Values.Contains("off") || AddressRules.Own(c.Label, words)))).ToLookup(c => AddressRules.Own(c.Label, words));
             var on = boxes[false].Where(c => c.On == true).ToList();
             if (!boxes[true].Any() || on.Count == 0) return;
             leftOn = true;

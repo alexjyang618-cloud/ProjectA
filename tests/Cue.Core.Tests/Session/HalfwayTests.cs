@@ -167,6 +167,23 @@ public class HalfwayTests
         Assert.DoesNotContain("already", rig.Stage.Now.Line);
     }
 
+    /// <summary>The extra turn brought nothing, so the first answer was the answer. And an answer that rests on no job gets no extra turn.</summary>
+    [Theory]
+    [InlineData("put these folks in there", "I already entered them, so I didn't add them again.", 2)]
+    [InlineData(Hire, "This list is empty.", 2)]
+    [InlineData("turn off the wifi", "The wifi is already off.", 1)]
+    [InlineData("write a haiku about winter", "Snow before the dawn.", 1)]
+    public async Task An_answer_is_not_lost_when_a_second_look_brings_nothing(string words, string said, int turns)
+    {
+        using var rig = new Rig();
+        Hired(rig);
+        rig.Brain.Then(new Step.Say(said), new Step.Done()).Then(new Step.Done());
+        await rig.Ask(words);
+        Assert.Equal(turns, rig.Prompt.Turns.Count);
+        Assert.Equal(said, rig.Stage.Now.Line);
+        Assert.Equal(said, rig.Conductor.Recent.All[^1].Answer);
+    }
+
     [Fact]
     public async Task It_is_asked_once_and_not_after_a_look()
     {
