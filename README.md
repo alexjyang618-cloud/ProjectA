@@ -38,6 +38,8 @@ Things to say:
 - While it works: "and open my calendar" is done as well, "no, tell Mia instead" corrects it, "wait" stops it. "Copy that" puts the last answer on the clipboard.
 - When it is done: "also set them all to active", "add one more: Eastgate, Utah", "send the same to Mia". When it stopped halfway: "keep going".
 
+If you switch on **Keep listening after an answer** (Settings, Talking), Cue listens for about six seconds after it has answered, and a follow-up such as "and send it to Mia too" or "make it shorter" needs no key. The answer stays, the orb swells slowly, and "Still listening" stands under it. If you say nothing, the microphone closes without a word. It listens for a voice that begins in those seconds and is about as loud as yours was just before, so a television across the room or quiet music does not count. But it knows how loud you are, not who you are: somebody who sits beside you, or a loud video, can be taken for you. Cue still asks before anything risky. It does not listen after a plain command such as "volume 30", after a typed request, or after you stopped it. Esc closes it, and Windows shows its microphone sign as long as it is open.
+
 While you talk, Cue turns the sound of other programs down, and back up when you are done. With a Bluetooth headset it listens through the laptop's own microphone, which is ready at once; to use the headset's, choose it in Settings.
 
 ### Long lists

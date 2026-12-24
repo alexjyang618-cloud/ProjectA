@@ -22,7 +22,7 @@ public sealed class OpenMic(IVoiceGate gate, float owner, Listener into)
     /// <summary>
     /// How loud a voice is on average, its pauses left out, against the loudest moment of the owner's last request. The owner is
     /// about 4.5 dB below that in every sentence. Within 6.5 dB it is them at once; within 8 dB when all of the first words say so.
-    /// Measured (docs/MEASUREMENTS.md): 1.5 dB more lets one in eight through of those who are 10 dB below the owner.
+    /// Measured (docs/MEASUREMENTS.md): 1 dB more lets in one of eight who are 10 dB below the owner.
     /// </summary>
     internal static readonly float Sure = Db(-6.5), Near = Db(-8);
     /// <summary>8 dB above what sounded before: over music that is nearly as loud as the owner nobody can tell who talks.</summary>

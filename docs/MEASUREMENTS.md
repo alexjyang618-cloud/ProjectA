@@ -195,3 +195,28 @@ field repeated, a form that became another one after the yes): long lists 50 of 
 90 (30 scenarios, three runs), the hostile ones 39 of 39, the whole suite 199 of 199. The one miss is the daily limit at work: the run
 itself had used more than the three dollars of Cue's own limit by then, so the last scenario ran on the quick model, which left a box on
 in one of its three runs; by itself, on the stronger model, the same scenario was right 4 of 4.
+
+## The open microphone: who gets in (2026-12-24)
+
+The real voice gate and recogniser on a Linux machine, with pretend sound: four of the synthetic Supertonic voices as the owner, others of them as strangers, music made by a program. **A synthetic voice is not the owner's**, and no microphone or room was in it, so these numbers choose the rule and do not promise anything about a real evening. Levels are those of speech while it sounds (as in ITU P.56), against the owner's usual one. 80 tries each, room noise 45 dB below the owner; at 30 dB below no row differs by more than two tries, except the song beds (up to five) and the film (two).
+
+| What sounds in the window | Level | Taken for the owner |
+|---|---|---|
+| the owner | usual | 95% |
+| | 3 dB softer | 88% |
+| | 6 dB softer | 56% |
+| another voice, from silence | as loud | 99% |
+| | 5 dB below | 88% |
+| | 10 dB below | 1 of 80 |
+| | 15 and 20 dB below | 0 |
+| a film that is on already | as loud | 15% |
+| | 5 dB below | 6% |
+| | 10 dB below | 1 of 80 |
+| | 15 and 20 dB below | 0 |
+| music, a song with a singer | from 5 dB louder to 20 dB below | 0 |
+| the owner over a song | the song 10, 15, 20 dB below | 40%, 73%, 84% |
+
+- The same on a microphone that is 16 dB quieter: no row differs by more than one try, except one. A song exactly as loud as the owner got in 4 times of 80.
+- Who is let in is decided 0.24 to 2.1 s after the first sound, mostly after 0.3 s. The words are the same as after a tap, also where they are wrong: 17 of 40 short synthetic sentences right both ways.
+- 1 dB more room for the owner gets speech that is 3 dB softer through no more often, but lets in 13% of the voices that are 10 dB below. 2.5 dB more: 94% and 34%.
+- Without the rule that a voice must stand out from what sounded before it, songs would get in; with a weaker one (5 dB instead of 8) they do in up to 20% of the tries. Its price is the last row: over music from the same room, the key is the sure way.
