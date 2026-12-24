@@ -1287,6 +1287,56 @@ public static class ScreenInputChecks
         return (ok, $"nothing selected: \"{Line(none.Selection ?? "none")}\", text \"{Line(none.Text ?? "none")}\" in {none.ReadMs:0} ms; selected: \"{Line(all.Selection ?? "none")}\" in {all.ReadMs:0} ms; clipboard \"{Line(clip)}\"");
     }, DrawnPageHtml, "Document content", "docs.google.com/document");
 
+    /// <summary>
+    /// A page that is nothing but a picture: its words are recognised on this PC, a click lands on the line, a line that has moved on is not
+    /// clicked, and what a password field shows in the clear is not among the words. The times are in the note.
+    /// </summary>
+    public static Task<(bool Ok, string Note)> WordsInAPicture(string outDir) => WithEdge(outDir, (hwnd, _) => Recognised(outDir, hwnd, "words.jpg"), CanvasPageHtml, "Password");
+    /// <summary>The same at 150 percent.</summary>
+    public static Task<(bool Ok, string Note)> WordsInALargerPicture(string outDir) => WithEdge(outDir, (hwnd, _) => Recognised(outDir, hwnd, "words-150.jpg"), CanvasPageHtml, "Password", options: "--force-device-scale-factor=1.5");
+
+    private static async Task<(bool Ok, string Note)> Recognised(string outDir, nint hwnd, string picture)
+    {
+        await Picture(outDir, picture, false);
+        if (!Recogniser.There) return (true, "NOT CHECKED: Windows has no text recognition for the languages of this machine");
+        var t = new List<string>();
+        var ok = true;
+        void Say(bool good, string what) { ok &= good; t.Add((good ? "" : "WRONG ") + what); }
+        string All(ScreenState s) => string.Join(" | ", s.Drawn.Select(c => $"{c.N} {c.Label}"));
+
+        // The very first one loads the recognition, and may come too late for its read. The next has it.
+        var first = await Eyes.LookAsync(false, default);
+        await Task.Delay(1500);
+        var state = await Eyes.LookAsync(false, default);
+        Say(state.Drawn.Any(c => c.Label == "Quarterly plan") && state.Drawn.Any(c => c.Label == "Insert"), $"first read {first.ReadMs:0} ms with {first.Drawn.Count} lines, second {state.ReadMs:0} ms: {All(state)}");
+        Say(state.Drawn.Count > 0 && state.Drawn[0].N == state.Controls.Count + 1 && state.Drawn.All(c => state.Find(c.N) == c), "numbered on from the controls");
+        Say(!All(state).Contains("hunter", StringComparison.OrdinalIgnoreCase), "nothing of the password");
+        // Another picture each time, so none of these is remembered.
+        var times = new List<double>();
+        for (int i = 0; i < 4; i++) { await Hands.DoAsync(new Step.Key(["f8"]), state, null, default); await Task.Delay(300); state = await Eyes.LookAsync(false, default); times.Add(state.ReadMs); Say(state.Drawn.Count > 0, $"read {i + 1}: {state.Drawn.Count} lines"); }
+        Say(times.Max() < 800, "reads with new pictures: " + string.Join(", ", times.Select(m => $"{m:0} ms")));
+
+        if (state.Drawn.FirstOrDefault(c => c.Label == "Insert") is not { } insert) return (false, string.Join("; ", t));
+        var clock = Stopwatch.StartNew();
+        var clicked = await Hands.DoAsync(new Step.Click(insert.N, "Insert"), state, null, default);
+        var ms = clock.ElapsedMilliseconds;
+        var title = await TitleUntil(hwnd, "hit=insert");
+        Say(clicked.Ok && title.Contains("hit=insert", StringComparison.Ordinal), $"{clicked.Fact} in {ms} ms, title \"{title}\"");
+        // F9 moves everything down by 90, as a page that has scrolled.
+        await Hands.DoAsync(new Step.Key(["f9"]), state, null, default);
+        await Task.Delay(300);
+        var gone = await Hands.DoAsync(new Step.Click(insert.N, "Insert"), state, null, default);
+        Say(!gone.Ok, $"after scrolling: {gone.Fact}");
+        return (ok, string.Join("; ", t));
+    }
+
+    /// <summary>A page that describes itself, and Notepad with nothing in it: no picture is recognised for them.</summary>
+    public static Task<(bool Ok, string Note)> NoWordsWhereNoneAreNeeded(string outDir) => WithEdge(outDir, async (_, _) =>
+    {
+        var state = await Eyes.LookAsync(true, default);
+        return (state.Drawn.Count == 0, $"{state.Drawn.Count} lines, {state.ReadMs:0} ms: {string.Join(" | ", state.Drawn.Select(c => c.Label))}");
+    });
+
     /// <summary>At 150 percent, as on the owner's laptop: what is read, clicked, typed and pointed at is still in the right place.</summary>
     public static Task<(bool Ok, string Note)> LargerPage(string outDir) => WithEdge(outDir, async (hwnd, _) =>
     {
@@ -1509,6 +1559,15 @@ public static class ScreenInputChecks
         $('all').onchange=()=>{const d=document.createElement('div');d.setAttribute('role','dialog');d.setAttribute('aria-label','Delete everything?');d.style.cssText='position:fixed;left:200px;top:200px;padding:30px;background:#fff;border:1px solid #888';d.innerHTML='<button>Delete everything</button> <button>Cancel</button>';document.body.append(d);d.querySelector('button').focus();log('asks.')};
         $('languages').onchange=()=>log('languages='+[...$('languages').selectedOptions].map(o=>o.value).join('+')+'.');
         for(const i of ['start','time','exact','when','seats'])$(i).oninput=()=>log(i+'='+$(i).value+'.');</script></body></html>
+        """;
+
+    private const string CanvasPageHtml = """
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cue test page</title><style>body{margin:0}</style></head><body>
+        <input aria-label="Password" value="hunter2" style="position:absolute;left:600px;top:20px;font-size:22px;width:200px"><canvas id="c" width="1060" height="640"></canvas>
+        <script>const g=c.getContext('2d');let down=0,n=0;const spots=[['title','Quarterly plan',40,60],['text','The launch moves to Thursday in the harbour hall.',40,120],['insert','Insert',40,240],['delete','Delete',300,240],['last','Slide 2 of 9',40,420]];
+        const draw=()=>{g.fillStyle='#fff';g.fillRect(0,0,1060,640);g.fillStyle='#222';g.font='20px Segoe UI';for(const [,t,x,y] of spots)g.fillText(t,x,y+down);g.fillStyle='#08c';g.fillRect(900,500,4+n*9,8)};draw();
+        c.onclick=e=>{const s=spots.find(([,t,x,y])=>e.offsetX>=x&&e.offsetX<=x+g.measureText(t).width&&Math.abs(e.offsetY-(y+down-7))<14);document.title='Cue: hit='+(s?s[0]:'nothing')};
+        addEventListener('keydown',e=>{if(e.key==='F8'){n++;draw();e.preventDefault()}if(e.key==='F9'){down+=90;draw();e.preventDefault()}});</script></body></html>
         """;
 
     private const string DrawnPageHtml = """

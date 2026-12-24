@@ -49,6 +49,13 @@ internal sealed partial class Given
 
     public void Add(ScreenState s)
     {
+        // Words from a picture can be misread by a letter, so an address among them counts as private but not as one that a page shows.
+        if (s.Drawn.Count > 0 && known.Add(s.Drawn))
+        {
+            if (pieces.Count(p => !p.Pinned) == MostScreens) DropScreen();
+            var drawn = string.Join('\n', s.Drawn.Select(c => c.Label));
+            pieces.Add(new(s.Drawn, true, false, Surface.Host(s), s.App, s.Exe, new(() => ""), new(() => Fold([drawn])), raw => Has(drawn, raw), shown: false));
+        }
         // The same read may come many times, and with its text later on.
         object read = s.Text is null ? s.Controls : s.Text;
         if (!known.Add(read)) return;

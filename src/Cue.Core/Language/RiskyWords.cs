@@ -99,6 +99,15 @@ internal static class RiskyWords
         return all;
     }
 
+    private static readonly Lazy<Dictionary<string, string>> Misread = new(() =>
+    {
+        var all = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var p in Phrases.Keys) all.TryAdd(Sight.Recognised.Key(p), p);
+        return all;
+    });
+    /// <summary>The phrase that a line from a picture may be: "De1ete", "lnstall". Null: none.</summary>
+    public static string? MeantBy(string label) => Misread.Value.GetValueOrDefault(Sight.Recognised.Key(label));
+
     /// <summary>Allowed without a question when the owner's words name it.</summary>
     public static bool Soft(Risk risk) => risk is Risk.Grant or Risk.Share or Risk.Call;
 

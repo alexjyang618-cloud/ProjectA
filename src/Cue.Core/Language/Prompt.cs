@@ -109,6 +109,7 @@ public sealed partial class Prompt : IPrompt
         else
         {
             Controls(sb, screen);
+            Drawn(sb, screen);
             if (screen.Text is not { Length: > 0 }) sb.Append(input.Copy is null ? GoesOn(screen, "look") : Copy(input));
         }
         if (screen.Windows.Count == 0) return;
@@ -333,6 +334,20 @@ public sealed partial class Prompt : IPrompt
         else if (screen.Partial) sb.Append("(there may be more controls)\n");
         sb.Append(Forms(popups, boxes));
     }
+
+    /// <summary>
+    /// The words that were recognised in a picture, one numbered line each. In a tag of their own, because the rules know that text in such
+    /// a tag is never an order. A window that describes itself has none of this.
+    /// </summary>
+    private static void Drawn(StringBuilder sb, ScreenState screen)
+    {
+        if (screen.Drawn.Count == 0) return;
+        sb.Append(DrawnHead).Append(Clean.Block(string.Join('\n', screen.Drawn.Select(c => $"{c.N} {Clean.Line(c.Label, 200)}")), MostText)).Append("\n</text>\n")
+          .Append(screen.Url?.Contains("docs.google.com/document/", StringComparison.OrdinalIgnoreCase) == true ? DrawnDocument : DrawnPart);
+    }
+    internal const string DrawnHead = "<text of=\"a picture of this window, read by Cue; click works with these numbers\">\n";
+    /// <summary>Without this Claude takes the part on screen for all of it, and says that the document has no budget.</summary>
+    internal const string DrawnPart = "(only what shows now)\n", DrawnDocument = "(not all of the document is shown, only this part. key ctrl+a, then read, gives all of it: to sum it up, or when the answer is not here)\n";
 
     /// <summary>
     /// The two steps for forms are taught here, on a screen that has a drop-down, and not among the steps of the system prompt. One

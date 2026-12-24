@@ -25,6 +25,59 @@ public class SafetyPathTests
         Assert.NotEmpty(rig.Prompt.Turns[^1].Screen.Controls);
     }
 
+    private static ScreenState Drawn(params string[] lines) => Screens.Of("Board", "board.exe", 9, "Plan", ("button", "Share")) with { Drawn = [.. lines.Select((l, i) => new Control(2 + i, Control.Words, l, new Box(200, 300 + 40 * i, 10 * l.Length, 20)))] };
+
+    [Fact]
+    public async Task Words_in_a_picture_of_a_password_app_are_not_shown_either()
+    {
+        using var rig = Real();
+        rig.Pc.Screen = Drawn("hunter2") with { Exe = "exodus.exe", App = "Exodus" };
+        rig.Brain.Then(new Step.Say("I cannot look in there."));
+        await rig.Ask(Long);
+        Assert.Empty(rig.Prompt.Turns[0].Screen.Drawn);
+    }
+
+    [Fact]
+    public async Task Words_in_a_picture_can_be_clicked_and_nothing_else()
+    {
+        using var rig = Real();
+        rig.Pc.Screen = Drawn("Launch plan", "Insert");
+        rig.Brain.Then(new Step.Click(3, "Insert")).Then(new Step.Type(2, "hello")).Then(new Step.Check(3, "Insert")).Then(new Step.Done());
+        await rig.Ask(Long);
+        Assert.Equal([new Step.Click(3, "Insert")], rig.Pc.Steps);
+        Assert.Contains(rig.Prompt.Turns.SelectMany(t => t.Done), f => f.Contains("click it, then type without a number"));
+    }
+
+    [Fact]
+    public async Task A_risky_line_in_a_picture_asks_and_must_still_be_there_after_the_yes()
+    {
+        using var rig = Real();
+        rig.Pc.Screen = Drawn("Launch plan", "Delete");
+        rig.Brain.Then(new Step.Click(3, "Delete")).Then(new Step.Done());
+        rig.Speak(Long);
+        await rig.Until(() => rig.Stage.Questions.Count == 1);
+        // While the owner reads, the page scrolls on.
+        rig.Pc.Screen = Drawn("Launch plan", "Send");
+        rig.Stage.Yes.SetResult(true);
+        await rig.Until(() => !rig.Conductor.Busy);
+        Assert.Empty(rig.Pc.Steps);
+    }
+
+    [Fact]
+    public async Task A_line_that_is_read_a_little_differently_is_the_same_line()
+    {
+        using var rig = Real();
+        rig.Pc.Screen = Drawn("Launch plan", "De1ete");
+        // Claude writes the word that it takes it for.
+        rig.Brain.Then(new Step.Click(3, "Delete")).Then(new Step.Done());
+        rig.Speak(Long);
+        await rig.Until(() => rig.Stage.Questions.Count == 1);
+        rig.Pc.Screen = Drawn("Launch pian", "Delete");
+        rig.Stage.Yes.SetResult(true);
+        await rig.Until(() => !rig.Conductor.Busy);
+        Assert.Single(rig.Pc.Steps);
+    }
+
     [Fact]
     public async Task A_yes_is_good_for_one_time()
     {

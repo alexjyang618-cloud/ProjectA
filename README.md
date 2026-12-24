@@ -79,7 +79,7 @@ Cue keeps no sound of you. One switch changes that, for finding out why it mishe
 - Names in a drop-down are matched exactly: "Canada" does not choose "Canada (CA)". Cue then tells Claude what the list holds, which costs a turn.
 - Windows does not let Cue control programs that run as administrator.
 - Cue is not signed. On a PC with **Smart App Control** switched on, Windows refuses to start it, without a "Run anyway".
-- Apps that draw their own content (the page inside Google Docs, for example) show Cue little text. It can read what is selected there, or take a picture, which is slower.
+- Apps that draw their own content (the page inside Google Docs, for example) say little about it. There Cue recognises the words that show with the text recognition of Windows, on this PC, and can read and click them. It can misread a letter, it does not see icons or what is further down, and a small or fancy font may be missed. In a Google document it copies the whole text when it needs more than what shows. For the rest it can take a picture for Claude, which is slower. If Windows has no text recognition for your languages, or you have switched off pictures in Settings, Cue does without.
 - Cue keeps the speech model in memory: expect about 1 GB while it runs.
 
 ## Build it

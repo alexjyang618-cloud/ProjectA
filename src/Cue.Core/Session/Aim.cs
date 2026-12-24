@@ -13,6 +13,10 @@ internal static partial class Aim
     {
         if (ReferenceEquals(then, now)) return was;
         if (!SamePage(then, now)) return null;
+        // Two pictures of one line can be read a little differently, and what stands twice has no number that lasts.
+        if (was.Role == Control.Words)
+            return then.Drawn.Count(c => Sight.Recognised.Same(c.Label, was.Label)) == 1 && now.Drawn.Where(c => Sight.Recognised.Same(c.Label, was.Label)).Take(2).ToList() is [var line] ? line
+                : now.Drawn.FirstOrDefault(c => Sight.Recognised.Same(c.Label, was.Label) && Near(c.Box, now.Bounds, was.Box, then.Bounds));
         var same = now.Controls.Where(c => c.Role == was.Role && c.Label == was.Label).ToList();
         if (was.Label.Length == 0) return same.Where(c => c.N == was.N && Near(c.Box, now.Bounds, was.Box, then.Bounds)).FirstOrDefault();
         var before = then.Controls.Count(c => c.Role == was.Role && c.Label == was.Label);
@@ -46,8 +50,10 @@ internal static partial class Aim
         var wanted = Spoken.Compact(label ?? "");
         if (wanted.Length == 0) return at is null ? (null, $"control {n} is not on the list") : (at, null);
         if (at is not null && Spoken.Compact(at.Label) == wanted) return (at, null);
+        // "lnsert" in the picture, and Claude writes the word that was meant.
+        if (at is { Role: Control.Words } && Sight.Recognised.Same(at.Label, label!)) return (at, null);
         if (Rival(n, label, seen) is { } rival) return (null, $"control {n} is \"{Words.Cut(at!.Label, 60)}\" and control {rival.N} is \"{Words.Cut(rival.Label, 60)}\", so nothing was clicked: write the whole name of the one you mean");
-        var exact = seen.Controls.Where(c => Spoken.Compact(c.Label) == wanted).Take(2).ToList();
+        var exact = seen.Controls.Concat(seen.Drawn).Where(c => Spoken.Compact(c.Label) == wanted).Take(2).ToList();
         if (exact.Count == 1) return (exact[0], null);
         if (at is null) return (null, $"control {n} is not on the list");
         var has = Spoken.Compact(at.Label);
@@ -128,7 +134,7 @@ internal static partial class Aim
     /// <summary>Claude would be told the very same list again.</summary>
     public static bool Same(ScreenState a, ScreenState b) =>
         ReferenceEquals(a, b) || a.Handle == b.Handle && a.App == b.App && a.Title == b.Title && a.Url == b.Url && a.Selection == b.Selection && a.Blocked == b.Blocked && a.Partial == b.Partial
-        && a.Controls.SequenceEqual(b.Controls) && a.Windows.SequenceEqual(b.Windows) && Told(a.MoreBelow, b.MoreBelow) && Told(a.MoreAbove, b.MoreAbove) && Told(a.MoreRight, b.MoreRight) && Told(a.MoreLeft, b.MoreLeft);
+        && a.Controls.SequenceEqual(b.Controls) && a.Drawn.SequenceEqual(b.Drawn) && a.Windows.SequenceEqual(b.Windows) && Told(a.MoreBelow, b.MoreBelow) && Told(a.MoreAbove, b.MoreAbove) && Told(a.MoreRight, b.MoreRight) && Told(a.MoreLeft, b.MoreLeft);
 
     /// <summary>A read that did not find out has nothing new to say.</summary>
     private static bool Told(bool? before, bool? now) => now is null || (before ?? false) == now;
@@ -151,7 +157,15 @@ internal static partial class Aim
         }
         h.Add(at is { } place ? (int)Math.Round(place * 10) : -1);
         foreach (var c in s.Controls) { h.Add(c.Role); h.Add(c.Label); h.Add(c.Value); h.Add(c.On); h.Add(c.Focused); h.Add((int)c.Box.Y); }
+        foreach (var c in s.Drawn) h.Add(c.Label);
         return h.ToHashCode();
+    }
+
+    /// <summary>Words in a picture can be clicked and nothing else. Null: the step names no such line.</summary>
+    public static string? OnlyWords(Step step, ScreenState seen)
+    {
+        var n = step switch { Step.Type t => t.N, Step.Pick p => p.N, Step.Check k => k.N, Step.Drag d => seen.Find(d.From) is { Role: Control.Words } ? d.From : d.To, _ => null };
+        return n is { } number && seen.Find(number) is { Role: Control.Words } ? $"{number} is a line of text in a picture, and can only be clicked{(step is Step.Type ? ": click it, then type without a number" : "")}" : null;
     }
 }
 
