@@ -108,16 +108,22 @@ internal sealed partial class Runner
         }
 
         /// <summary>
-        /// A job that goes on starts where it was, not with the quick model that had given up on it. And an order after a long list, such as
-        /// "add one more: ...", is one more item of that list, however small it sounds: the quick model left the boxes of the form as they
-        /// were. A question about it stays quick. The policy still has the last word.
+        /// A job that goes on starts where it was, not with the quick model that had given up on it. And one more item of a long list, however
+        /// small "add one more: ..." sounds, starts with the model of that list. The policy still has the last word.
         /// </summary>
         private Tier Began(Tier first)
         {
-            var had = run.From?.Tier ?? (FollowUp.Asks(run.Request) || run.Works?.LastOrDefault(w => w.Big) is not { } big ? Tier.Quick : big.Tier < Tier.Smart ? big.Tier : Tier.Smart);
+            var had = run.From?.Tier ?? (run.Works?.LastOrDefault(w => w.Big) is { } big && About(big) ? big.Tier < Tier.Smart ? big.Tier : Tier.Smart : Tier.Quick);
             while (had > first && t.Policy.Escalate(first) is { } next && next > first) first = next;
             return first;
         }
+
+        /// <summary>
+        /// An order about this job: its words say so, or its window is in front, or its site. "Tell Mia I'm on my way" a minute after a long
+        /// list is told of the list as well, and would cost thirteen times as much for nothing.
+        /// </summary>
+        private bool About(Work job) => !FollowUp.Asks(run.Request) && (FollowUp.Matches(run.Request) || repeated.Contains(job.Id)
+            || job.Places.Any(p => p.Url.Length > 0 || planned.Url is { Length: > 0 } ? Words.Host(p.Url).Length > 0 && Words.Host(p.Url) == Words.Host(planned.Url ?? "") : p.Handle != 0 && p.Handle == planned.Handle));
 
         /// <summary>A question was open for minutes and nobody came. The job waits for a "keep going" instead of taking it for a no.</summary>
         private RunEnd? Nobody()

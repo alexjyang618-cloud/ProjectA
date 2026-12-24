@@ -927,20 +927,31 @@ public class ConductorTests
         Assert.Equal([Tier.Deep, Tier.Smart, Tier.Smart], rig.Brain.Begun);
     }
 
+    /// <summary>What belongs to a long list starts with its model. An order that has nothing to do with it starts as if there had been none.</summary>
     [Theory]
-    [InlineData("now do the rest", 5, Tier.Smart)]
-    [InlineData("do the same with the second sheet", 5, Tier.Smart)]
-    [InlineData("now do the rest", 1, Tier.Quick)]
-    [InlineData("add one more for me", 5, Tier.Smart)]
-    [InlineData("add Eastgate, Utah", 5, Tier.Smart)]
-    [InlineData("add one more for me", 1, Tier.Quick)]
-    [InlineData("how many did you enter", 5, Tier.Quick)]
-    [InlineData("which one was the last", 5, Tier.Quick)]
-    public async Task An_order_after_a_long_list_is_as_much_work_as_the_list(string words, int entered, Tier starts)
+    [InlineData("now do the rest", 5, "chat", Tier.Smart)]
+    [InlineData("do the same with the second sheet", 5, "chat", Tier.Smart)]
+    [InlineData("add one more: Zoe Park", 5, "chat", Tier.Smart)]
+    [InlineData("add one more: Zoe Park", 1, "form", Tier.Quick)]
+    [InlineData("enter every vendor from my notes please", 5, "chat", Tier.Smart)]
+    [InlineData("add Eastgate, Utah", 5, "form", Tier.Smart)]
+    [InlineData("add Eastgate, Utah", 5, "site", Tier.Smart)]
+    [InlineData("add Eastgate, Utah", 5, "other site", Tier.Quick)]
+    [InlineData("add Eastgate, Utah", 5, "chat", Tier.Quick)]
+    [InlineData("tell Mia I'm on my way", 5, "chat", Tier.Quick)]
+    [InlineData("how many did you enter", 5, "form", Tier.Quick)]
+    [InlineData("which one was the last", 5, "form", Tier.Quick)]
+    public async Task What_belongs_to_a_long_list_starts_with_its_model(string words, int entered, string front, Tier starts)
     {
         using var rig = new Rig();
+        rig.Pc.Screen = front switch
+        {
+            "form" => Screens.Of("Desk", "desk.exe", 5, "Vendors", ("field", "Name")), "chat" => Screens.Of("Slack", "slack.exe", 6, "Slack", ("textarea", "Message")),
+            // A new window of the same site counts, and another site in the same window does not.
+            "site" => Screens.Of("Google Chrome", "chrome.exe", 8, "New", ("field", "Name")) with { Url = "https://www.desk.example/new?id=9" }, _ => Screens.Of("Google Chrome", "chrome.exe", 7, "News", ("link", "News")) with { Url = "https://news.example/" },
+        };
         var e = rig.Conductor.Recent.Add(Vendors, "x", "", "");
-        rig.Conductor.Recent.Keep(new(e.Id, rig.Time.Now, Vendors) { Tier = Tier.Deep, Put = [("Name", ["a"], entered)] });
+        rig.Conductor.Recent.Keep(new(e.Id, rig.Time.Now, Vendors) { Tier = Tier.Deep, Put = [("Name", ["a"], entered)], Places = [("Desk", "Vendors", "", 5), ("Google Chrome", "List", "https://desk.example/list", 7)] });
         await rig.Ask(words);
         Assert.Equal([starts], rig.Brain.Begun);
     }
