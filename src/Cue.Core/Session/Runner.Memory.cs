@@ -42,7 +42,9 @@ internal sealed partial class Runner
             var typed = w.Put.SelectMany(p => p.Values).Where(v => v != Tally.Masked).ToLookup(v => AddressRules.Own(v, own));
             // The owner said these words for exactly this use.
             Give(typed[true], facts: true);
-            Give([.. typed[false], .. w.Notes, .. w.Missed, w.Said, .. w.Answers.Select(a => a.Question), .. w.Places.Select(p => p.Title)]);
+            Give([.. typed[false], .. w.Notes, .. w.Missed, w.Said, .. w.Answers.Select(a => a.Question), .. w.Places.Select(p => p.Title),
+                // A row or a file can say a lot. "Save" and "opened Word" say nothing, and would only make an ordinary address look like a leak.
+                .. w.Clicked.Select(c => c.What).Concat(w.Other).Where(x => x.Count(c => c == ' ') > 2)]);
             if (w.Data is { } data) t.Safety.Gave(data.Text);
             foreach (var p in w.Places) if (p.Url.Length > 0) t.Safety.Gave(p.Url);
         }
@@ -71,7 +73,9 @@ internal sealed partial class Runner
         /// <summary>"Keep going", a look at the list, done: the quick model takes what is there for all there is. It is asked once.</summary>
         private bool DidNothing()
         {
-            if (run.From is null || doubted || !finished || acted) return false;
+            if (run.From is not { } before || doubted || !finished || acted) return false;
+            // "What does she want from me", stopped and then answered: there was never anything to do.
+            if (before.Put.Count + before.Clicked.Count == 0 && run.Said.Length + run.Card.Length > 0) return false;
             doubted = true;
             run.Hint("you have done nothing yet since the owner said keep going: read where the values come from, compare it with what is done, and do what is missing. Only when nothing is missing, say so");
             return true;

@@ -89,10 +89,14 @@ public class HalfwayTests
         Left();
         rig.Brain.Then(new Step.Click(1, "Save"), new Step.Done());
         await GoOn(4);
+        // A question that was only answered had nothing to do in the first place.
+        Left();
+        rig.Brain.Then(new Step.Say("Until May."), new Step.Done());
+        await GoOn(5);
         // Any other request may well have nothing to do.
         rig.Brain.Then(new Step.Done());
         await rig.Ask("is there anything to do here for you");
-        Assert.Equal(5, rig.Prompt.Turns.Count);
+        Assert.Equal(6, rig.Prompt.Turns.Count);
     }
 
     [Fact]
