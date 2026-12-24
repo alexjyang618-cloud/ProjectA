@@ -720,6 +720,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             else if (aimed is not (Step.Stage or Step.Put)) run.Did(Words.Did(aimed, on));
             if (result.Data is { } data) { results.Add((Words.Did(aimed, on), data, false)); t.Safety.Gave(data); run.Got(Words.Did(aimed, on), data); if (aimed is Step.Clipboard && Copying && Language.Tables.Is(data)) await CompareAsync(on, data).ConfigureAwait(false); }
             Note(aimed, effect, before);
+            if (aimed is Step.Type or Step.Write) run.Sheets.Typed(on, aimed is Step.Type typing ? typing.Text : ((Step.Write)aimed).Text);
             Remember(aimed, target, hands);
             Advance(aimed, target, effect, on, aimed is Step.Pick or Step.Check && result.Fact.Contains(" is already ", StringComparison.Ordinal));
             // Only now: Esc in between would leave neither the step nor that it may be half done, and "keep going" would do it again.
@@ -1006,10 +1007,10 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             Restore();
             var last = Last();
             // The count is true, and half of the list was never copied. Nobody else would tell the owner.
-            if (run.Rounds.Count < Limits.Job || last.Line.Length == 0 || run.Sheets.Doubt([.. run.Rounds.Ledger, .. run.Rounds.Entered.Fields.SelectMany(f => f.Values)]) is not { Length: > 0 } doubt) return last;
+            if (last.Line.Length == 0 || LeftOut() is not { Length: > 0 } doubt) return last;
             Log.Info("run", "rows of a sheet were seen and not copied");
-            if (run.Said.Length > 0) { run.Said = $"{run.Said} {doubt}"; host.Speak(run, doubt); }
-            return last with { Line = $"{last.Line} {doubt}" };
+            if (run.Said.Length > 0) { run.Said += doubt; host.Speak(run, doubt.Trim()); }
+            return last with { Line = last.Line + doubt };
         }
 
         private RunEnd Last()

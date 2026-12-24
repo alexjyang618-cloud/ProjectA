@@ -86,7 +86,10 @@ internal sealed partial class Runner
 
         private RunEnd OutOfTime() => budget.AllUsed ? Ceiling("this took an hour") : run.Rounds.Far.Length > 0 ? Stopped() : RunEnd.Fail(TooLong);
 
-        private RunEnd Ceiling(string why) => RunEnd.Pause((run.Rounds.Far is { Length: > 0 } far ? $"{far} and stopped, because {why}." : $"I stopped, because {why}.") + Going);
+        private RunEnd Ceiling(string why) => RunEnd.Pause((run.Rounds.Far is { Length: > 0 } far ? $"{far} and stopped, because {why}." : $"I stopped, because {why}.") + LeftOut() + Going);
+
+        /// <summary>For the end of a job, also of one that pauses: rows of the sheet that were seen and neither copied nor entered. Empty, or a sentence with a space before it.</summary>
+        private string LeftOut() => run.Rounds.Count >= Limits.Job && run.Sheets.Doubt([.. run.Rounds.Ledger, .. run.Rounds.Entered.Fields.SelectMany(f => f.Values)]) is { Length: > 0 } doubt ? " " + doubt : "";
 
         // ---- was it saved? ------------------------------------------------------------------------------------------
 
@@ -207,9 +210,9 @@ internal sealed partial class Runner
         {
             var state = (e as BrainException)?.State;
             if (state is BrainState.LimitReached && tier != Tier.Quick) { tier = Tier.Quick; capped = limited = true; return null; }
-            if (state is BrainState.LimitReached or BrainState.SignedOut or BrainState.NotInstalled) return RunEnd.Pause(Stopped(e.Message) + GoingThen);
+            if (state is BrainState.LimitReached or BrainState.SignedOut or BrainState.NotInstalled) return RunEnd.Pause(Stopped(e.Message) + LeftOut() + GoingThen);
             if (e is not (BrainException or TimeoutException)) Log.Error("run", e);
-            if (retries == Limits.Again.Length) return RunEnd.Pause(Stopped(e is BrainException ? e.Message : e is TimeoutException ? TooSlow : TookWrong) + GoingThen);
+            if (retries == Limits.Again.Length) return RunEnd.Pause(Stopped(e is BrainException ? e.Message : e is TimeoutException ? TooSlow : TookWrong) + LeftOut() + GoingThen);
             // Perhaps only this model is overloaded. The next new conversation may have it back.
             if (retries > 0 && turnSteps.Count == 0 && tier != Tier.Quick) { tier = Tier.Quick; capped = true; }
             run.Hint("your last answer broke off");
