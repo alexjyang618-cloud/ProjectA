@@ -277,7 +277,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 screen = screen with { Controls = [], Text = null, Selection = null };
                 if (!run.Facts.Contains(secret)) run.Know(secret);
             }
-            else { run.At(planned); if (run.Read(planned)) GotOn(); }
+            else { run.At(planned); run.Sheets.Saw(planned); if (run.Read(planned)) GotOn(); }
             visited.Add(planned.Handle);
             LeftOn();
             var facts = run.Facts;
@@ -292,7 +292,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             else done = [.. done.Select(f => f.Length > 300 && f.StartsWith(Run.NoteMark, StringComparison.Ordinal) ? "your note is kept" : f)];
             var input = new TurnInput
             {
-                Request = run.Request, First = first, Screen = screen, SameScreen = same, Done = done, Pages = first ? PagesRead() : [], Results = [.. results], Entered = first ? run.Rounds.Ledger : [], Answers = first ? run.Answers : [],
+                Request = run.Request, First = first, Screen = screen, SameScreen = same, Copy = run.Sheets.Note(planned), Done = done, Pages = first ? PagesRead() : [], Results = [.. results], Entered = first ? run.Rounds.Ledger : [], Answers = first ? run.Answers : [],
                 Recent = first ? t.Recent.Now() : [], Works = first ? [.. (run.Works ?? []).Where(w => !bare.Contains(w.Id))] : [], Repeats = first ? repeated : [], Facts = first ? Known() : [], SceneNames = first ? t.Scenes?.Names ?? [] : [], CurrentScene = t.Scenes?.Current,
                 Picture = show, Now = t.Clock.Now, FromUtc = TimeZoneInfo.Local.GetUtcOffset(t.Clock.Now),
             };
@@ -718,7 +718,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             var but = aimed is Step.Scene or Step.Curtain ? result.Fact.IndexOf(", but ", StringComparison.Ordinal) : -1;
             if (aimed is Step.Timer or Step.Remind or Step.Cancel or Step.Remember or Step.Forget or Step.Scene { Act: SceneAct.Save or SceneAct.Wrap } || but > 0) run.Did(Spoken.Upper(result.Fact));
             else if (aimed is not (Step.Stage or Step.Put)) run.Did(Words.Did(aimed, on));
-            if (result.Data is { } data) { results.Add((Words.Did(aimed, on), data, false)); t.Safety.Gave(data); run.Got(Words.Did(aimed, on), data); if (aimed is Step.Clipboard && Copying && Language.Tables.Is(data) && run.Copied(on, data)) GotOn(); }
+            if (result.Data is { } data) { results.Add((Words.Did(aimed, on), data, false)); t.Safety.Gave(data); run.Got(Words.Did(aimed, on), data); if (aimed is Step.Clipboard && Copying && Language.Tables.Is(data)) await CompareAsync(on, data).ConfigureAwait(false); }
             Note(aimed, effect, before);
             Remember(aimed, target, hands);
             Advance(aimed, target, effect, on, aimed is Step.Pick or Step.Check && result.Fact.Contains(" is already ", StringComparison.Ordinal));
@@ -1004,6 +1004,16 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         {
             run.Rounds.Close();
             Restore();
+            var last = Last();
+            // The count is true, and half of the list was never copied. Nobody else would tell the owner.
+            if (run.Rounds.Count < Limits.Job || last.Line.Length == 0 || run.Sheets.Doubt([.. run.Rounds.Ledger, .. run.Rounds.Entered.Fields.SelectMany(f => f.Values)]) is not { Length: > 0 } doubt) return last;
+            Log.Info("run", "rows of a sheet were seen and not copied");
+            if (run.Said.Length > 0) { run.Said = $"{run.Said} {doubt}"; host.Speak(run, doubt); }
+            return last with { Line = $"{last.Line} {doubt}" };
+        }
+
+        private RunEnd Last()
+        {
             if (run.Said.Length > 0) return new(EndKind.Done, run.Said);
             if (run.Card.Length == 0 && run.Rounds is { Held: true, Count: >= Limits.Job }) return new(EndKind.Done, $"{(run.Rounds.Far is { Length: > 0 } far ? far + ". " : "")}The form still shows the last one, so check that it is saved.");
             if (run.Card.Length == 0 && run.Rounds.End is { Length: > 0 } all) return new(EndKind.Done, all);
