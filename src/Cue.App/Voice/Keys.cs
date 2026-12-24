@@ -26,12 +26,13 @@ public sealed class Keys : IKeys, IDisposable
     private readonly Thread thread;
     private readonly ManualResetEventSlim started = new();
     private volatile uint threadId;
-    private volatile bool acting, disposed;
+    private volatile bool acting, guiding, disposed;
 
     // Only the hook thread touches these.
     private readonly KeyWatch watch;
     private readonly List<KeySignal> signals = [];
     private nint keyboard, mouse;
+    private Touch touch;        // the last thing the owner pressed, for whoever waits for it
     // Kept in fields: the garbage collector must not free a callback that Windows still calls.
     private readonly HookProc keyProc, mouseProc;
     private nuint timer;
@@ -52,6 +53,7 @@ public sealed class Keys : IKeys, IDisposable
     public event Action? TypeBox;
     public event Action? Escape;
     public event Action? TookOver;
+    public event Action<Touch>? Touched;
     /// <summary>The keys stopped working or work again: see <see cref="Problem"/>. On the UI thread.</summary>
     public event Action? HealthChanged;
 
@@ -90,6 +92,17 @@ public sealed class Keys : IKeys, IDisposable
         {
             if (acting == value) return;
             acting = value;
+            Send(WM_SETTLE);
+        }
+    }
+
+    public bool Guiding
+    {
+        get => guiding;
+        set
+        {
+            if (guiding == value) return;
+            guiding = value;
             Send(WM_SETTLE);
         }
     }
@@ -265,7 +278,7 @@ public sealed class Keys : IKeys, IDisposable
     /// </summary>
     private void Settle()
     {
-        var want = acting || watch.Holding || stop is not null || owed != 0 || Environment.TickCount64 - spentAt < DoubleClickMs;
+        var want = acting || guiding || watch.Holding || stop is not null || owed != 0 || Environment.TickCount64 - spentAt < DoubleClickMs;
         if (want && mouse == 0)
         {
             mouse = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, GetModuleHandleW(null), 0);
@@ -320,8 +333,8 @@ public sealed class Keys : IKeys, IDisposable
             var now = lastKeyAt = Environment.TickCount64;
             var down = (int)wParam is WM_KEYDOWN or WM_SYSKEYDOWN;
             // Typing into Cue's own box or settings is not a takeover.
-            keep = watch.Key(k->VkCode, k->ScanCode, down, now, acting && Pid(GetForegroundWindow()) != Environment.ProcessId, signals);
-            if (signals.Count > 0) { Raise(); Send(WM_SETTLE); }
+            keep = watch.Key(k->VkCode, k->ScanCode, down, now, (acting || guiding) && Pid(GetForegroundWindow()) != Environment.ProcessId, signals);
+            if (signals.Count > 0) { touch = new(TouchKind.Key); Raise(); Send(WM_SETTLE); }
         }
         catch (Exception e) { Log.Error("keys", e); }       // an exception out of a hook ends the program
         return keep ? 1 : CallNextHookEx(keyboard, code, wParam, lParam);
@@ -360,7 +373,11 @@ public sealed class Keys : IKeys, IDisposable
                 // A click on Cue's own windows (Yes, No, the settings) is not a takeover.
                 if (m->ExtraInfo != OwnInput && Pid(GetAncestor(WindowFromPoint(m->Pt), GA_ROOT)) != Environment.ProcessId)
                 {
-                    watch.Mouse((int)wParam == WM_MOUSEWHEEL, Environment.TickCount64, acting, signals);
+                    var wheel = (int)wParam == WM_MOUSEWHEEL;
+                    watch.Mouse(wheel, Environment.TickCount64, acting || guiding, signals);
+                    touch = new(wheel ? TouchKind.Wheel : TouchKind.Click, m->Pt.X, m->Pt.Y);
+                    // The wheel takes nothing over, but whoever turns it is still there.
+                    if (wheel && guiding && signals.Count == 0) signals.Add(KeySignal.TookOver);
                     if (signals.Count > 0) { Raise(); Send(WM_SETTLE); }
                 }
             }
@@ -383,6 +400,7 @@ public sealed class Keys : IKeys, IDisposable
                 case KeySignal.TalkAborted: Tell(TalkAborted); break;
                 case KeySignal.TypeBox: Tell(TypeBox); break;
                 case KeySignal.Escape: Tell(Escape); break;
+                case KeySignal.TookOver when guiding: var what = touch; Tell(() => Touched?.Invoke(what)); break;
                 case KeySignal.TookOver: Tell(TookOver); break;
                 // Input sent from inside a hook would come back into it, so it goes out from another thread.
                 case KeySignal.Mask: ThreadPool.UnsafeQueueUserWorkItem(_ => MeaninglessKey(), null); break;

@@ -36,6 +36,7 @@ internal sealed class CueApp : IDisposable
     private readonly Mouth mouth;
     private readonly Keys keys;
     private readonly Stage stage;
+    private readonly Ring ring;
     private readonly SceneStore scenes;
     private readonly SceneHost host;
     private readonly SceneDirector director;
@@ -77,7 +78,8 @@ internal sealed class CueApp : IDisposable
         host = new SceneHost(folders);
         director = new SceneDirector(scenes, host, new Backstage(this), clock, Now, BriefAsync);
         conductor = new Conductor(keys, ears, eyes, new Hands(eyes), shell, brain, prompt, new StepReader(), new Safety(), new TierPolicy(Now, ledger),
-            director, mouth, stage, stage, clock, Now, folders);
+            director, mouth, stage, stage, clock, Now, folders) { Ring = ring = new Ring(ui, eyes, Now) };
+        ring.Placed += stage.MakeRoom;
 
         stage.Submitted += text => _ = conductor.SubmitAsync(text);
         stage.Left += conductor.WentDark;
@@ -312,7 +314,7 @@ internal sealed class CueApp : IDisposable
         SystemEvents.PowerModeChanged -= OnPower;
         void Try(Action a) { try { a(); } catch (Exception e) { Log.Error("close", e); } }
         // What the owner notices first: keys, sound and windows.
-        Try(tray.Dispose); Try(conductor.Dispose); Try(keys.Dispose); Try(mouth.Dispose); Try(stage.Dispose); Try(others.Dispose);
+        Try(tray.Dispose); Try(conductor.Dispose); Try(keys.Dispose); Try(mouth.Dispose); Try(ring.Dispose); Try(stage.Dispose); Try(others.Dispose);
         Try(Flush);
         // A driver or a hung program must not keep Cue from leaving.
         var rest = Task.Run(() => { Try(meter.Dispose); Try(ears.Dispose); Try(models.Dispose); Try(brain.Dispose); Try(director.Dispose); Try(host.Dispose); Try(shell.Dispose); Try(eyes.Dispose); });

@@ -617,6 +617,9 @@ internal sealed class Uia
         return 0;
     }
 
+    /// <summary>Scrolled out of its list, or on a page that is not in front. An app that does not say so is believed.</summary>
+    public static bool Hidden(Node node) { try { return ((IUIAutomationElement)node.Element!).CurrentIsOffscreen != 0; } catch (Exception e) when (Known(e)) { return false; } }
+
     /// <summary>The window of its own that a control of an old program has. 0: it is drawn by a page or a newer program.</summary>
     public static nint Window(Node node) { try { return ((IUIAutomationElement)node.Element!).CurrentNativeWindowHandle; } catch (Exception e) when (Known(e)) { return 0; } }
 
