@@ -128,7 +128,7 @@ internal static partial class Aim
     /// <summary>Claude would be told the very same list again.</summary>
     public static bool Same(ScreenState a, ScreenState b) =>
         ReferenceEquals(a, b) || a.Handle == b.Handle && a.App == b.App && a.Title == b.Title && a.Url == b.Url && a.Selection == b.Selection && a.Blocked == b.Blocked && a.Partial == b.Partial
-        && a.Controls.SequenceEqual(b.Controls) && a.Windows.SequenceEqual(b.Windows) && Told(a.MoreBelow, b.MoreBelow) && Told(a.MoreAbove, b.MoreAbove);
+        && a.Controls.SequenceEqual(b.Controls) && a.Windows.SequenceEqual(b.Windows) && Told(a.MoreBelow, b.MoreBelow) && Told(a.MoreAbove, b.MoreAbove) && Told(a.MoreRight, b.MoreRight) && Told(a.MoreLeft, b.MoreLeft);
 
     /// <summary>A read that did not find out has nothing new to say.</summary>
     private static bool Told(bool? before, bool? now) => now is null || (before ?? false) == now;

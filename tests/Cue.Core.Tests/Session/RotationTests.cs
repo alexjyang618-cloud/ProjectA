@@ -131,6 +131,58 @@ public class RotationTests
     }
 
     [Fact]
+    public void A_copied_sheet_is_kept_whole_beside_what_its_window_shows()
+    {
+        static string Table(int from, int to) => string.Join('\n', Enumerable.Range(from, to - from + 1).Select(n => $"Person {n}\tSales\tLaptop"));
+        static ScreenState Part(int from, int to) => new()
+        {
+            App = "Excel", Title = "roster.xlsx - Excel", Handle = 1, ScrolledTo = from, MoreAbove = from > 1, MoreBelow = to < 60, MoreRight = true,
+            Controls = [.. Enumerable.Range(from, to - from + 1).Select((n, i) => new Control(i + 1, "row", "A" + n, default, null, "Person " + n))],
+        };
+        var run = new Run(1, "x", false);
+        run.Read(Part(1, 14));
+        Assert.True(run.Copied(Part(1, 14), Table(1, 60)));
+        Assert.False(run.Copied(Part(1, 14), Table(1, 60)));
+        run.Read(Part(14, 27)); run.Read(new() { App = "Edge", Handle = 2, Text = "form" });
+        Assert.Equal(3, run.Pages.Count);
+        var copy = Assert.Single(run.Pages, p => p.Handle < 0);
+        Assert.Equal((Table(1, 60), true), (Run.TextOf(copy), copy.TextWhole));
+        Assert.True(run.Keeps(Table(1, 60)));
+        Assert.False(run.Keeps("something else"));
+        // The sheet was changed, and copied once more.
+        run.Copied(Part(1, 14), Table(2, 60));
+        Assert.Equal(Table(2, 60), Run.TextOf(Assert.Single(run.Pages, p => p.Handle < 0)));
+        // One that is too long is copied in two parts, which meet at a row.
+        var wide = new Run(2, "x", false);
+        var many = string.Join('\n', Enumerable.Range(1, 500).Select(n => $"Person {n}\t{new string('x', 60)}"));
+        wide.Copied(Part(1, 14), many);
+        var first = Assert.Single(wide.Pages);
+        Assert.Equal((false, true), (first.TextWhole, first.MoreBelow));
+        var last = Run.TextOf(first).Split('\n').Length;
+        wide.Copied(Part(1, 14), string.Join('\n', many.Split('\n').Skip(last - 1)));
+        Assert.Equal((many, true), (Run.TextOf(Assert.Single(wide.Pages)), wide.Pages[0].TextWhole));
+    }
+
+    /// <summary>The list was copied once, at the start. Forty items later, in the fourth conversation, it still has every column.</summary>
+    [Fact]
+    public async Task A_copied_sheet_is_given_to_every_new_conversation_once()
+    {
+        using var rig = new Rig();
+        var form = new FormPc(rig, 40);
+        var table = string.Join('\n', form.Names.Select((n, i) => $"{n}\tp{i}@x.org\tLaptop, Phone"));
+        var inner = rig.Pc.OnStep!;
+        rig.Pc.OnStep = (s, on) => s is Step.Clipboard ? StepResult.Did("read the clipboard", table) : inner(s, on);
+        rig.Brain.Size = k => 6_000 * k;
+        var (n, i) = (0, 0);
+        rig.Brain.Always = _ => ++n == 1 ? [new Step.Key(["ctrl", "a"]), new Step.Key(["ctrl", "c"]), new Step.Note("everyone goes into the form"), new Step.Clipboard()] : i < 40 ? form.Enter(i++) : [new Step.Done()];
+        await rig.Ask(FormPc.Ask);
+        var starts = rig.Prompt.Turns.Where(t => t.First).Skip(1).ToList();
+        Assert.InRange(starts.Count, 2, 8);
+        Assert.All(starts, t => Assert.Equal(2, new Prompt().Turn(t).Split(table).Length));
+        Assert.Equal(40, form.Saved.Count);
+    }
+
+    [Fact]
     public void The_list_stays_when_the_form_has_an_address_for_every_item()
     {
         static ScreenState Tab(string path, string text) => new() { App = "Google Chrome", Handle = 2, Url = "https://people.example/" + path, Text = text };

@@ -48,6 +48,9 @@ public sealed record ScreenState
     public bool? MoreBelow { get; init; }
     /// <summary>The same above.</summary>
     public bool? MoreAbove { get; init; }
+    /// <summary>A table or a sheet has columns to the right of the edge, or to the left of it. Null: not known, or nothing that has columns.</summary>
+    public bool? MoreRight { get; init; }
+    public bool? MoreLeft { get; init; }
     /// <summary>How far that part is scrolled, from 0 to 100. Null: not known.</summary>
     public double? ScrolledTo { get; init; }
     /// <summary>Text holds all of the part that scrolls, also what is not on screen.</summary>

@@ -424,6 +424,53 @@ public class PromptTests
     }
 
     [Fact]
+    public void ATableWiderThanItsWindowSaysSo()
+    {
+        var list = Screen(C(1, "row", "A1")) with { MoreRight = true, MoreLeft = false, MoreBelow = false, MoreAbove = false };
+        const string copy = ". key ctrl+a, key ctrl+c, then clipboard gives all of it)\n";
+        Assert.Contains("1 row A1\n(not all of it is shown: it goes on to the right" + copy, Turn(list));
+        // One line for all that is hidden: copying brings the rows too, so nothing is said about scrolling.
+        var both = Turn(list with { MoreBelow = true });
+        Assert.Contains("(not all of it is shown: it goes on to the right and below" + copy, both);
+        Assert.DoesNotContain("scroll down page", both);
+        Assert.Equal(2, both.Split("not all of it").Length);
+        Assert.Contains("goes on to the right, to the left, above and below" + copy, Turn(list with { MoreLeft = true, MoreAbove = true, MoreBelow = true }));
+        Assert.Contains("goes on to the left" + copy, Turn(list with { MoreLeft = true, MoreRight = false }));
+        // The text of a page has the rows as they stand on screen, also when it has all of them.
+        Assert.Contains("</text>\n(not all of it is shown: it goes on to the right" + copy, Turn(list with { Text = "rows", TextWhole = true }));
+        foreach (var step in new[] { "key ctrl+a", "key ctrl+c", "clipboard" }) Assert.NotNull(StepParser.Parse(step));
+        // A sheet that fits its window, and one that nobody is sure about, read as they always did.
+        var plain = Screen(C(1, "row", "A1"));
+        foreach (bool? no in new bool?[] { false, null })
+        {
+            Assert.Equal(Turn(plain), Turn(plain with { MoreRight = no, MoreLeft = no }));
+            Assert.Equal(Turn(plain with { MoreBelow = true, Text = "rows" }), Turn(plain with { MoreBelow = true, Text = "rows", MoreRight = no, MoreLeft = no }));
+        }
+    }
+
+    [Fact]
+    public void ACopiedTableIsNeverHollowed()
+    {
+        static string Rows(int n) => "Name\tEmail\tDepartment\tNotes\n" + string.Join('\n', Enumerable.Range(1, n).Select(i => $"Person {i}\tp{i}@example.com\tSales\t{new string('x', 60)}"));
+        string Result(string data) => Turn(Screen(C(1, "row", "A1")), with: i => i with { Results = [("Read the clipboard", data, false)] });
+        // Three times as long as another result may be.
+        var whole = Result(Rows(250));
+        Assert.Contains(Rows(250) + "\n</result>\n", whole);
+        Assert.DoesNotContain("rows are missing", whole);
+        // Too long even so: the first rows without a gap, and a line outside of the block that says it.
+        var cut = Result(Rows(900));
+        var shown = cut.Split('\n').Where(l => l.StartsWith("Person ", StringComparison.Ordinal)).ToList();
+        Assert.InRange(shown.Count, 250, 899);
+        Assert.Equal(Rows(900).Split('\n').Skip(1).Take(shown.Count), shown);
+        Assert.Contains($"\n</result>\n(rows are missing here: only the first {shown.Count + 1} are above. Copy the rest in parts", cut);
+        Assert.DoesNotContain("characters left out", cut);
+        // Any other long text keeps its beginning and its end.
+        var text = Result(string.Join('\n', Enumerable.Repeat("some words on a line", 2_000)));
+        Assert.Contains("characters left out", text);
+        Assert.DoesNotContain("rows are missing", text);
+    }
+
+    [Fact]
     public void LongThingsAreCut()
     {
         var many = Enumerable.Range(1, 900).Select(i => C(i, "row", $"Row {i} " + new string('x', 400))).ToArray();
