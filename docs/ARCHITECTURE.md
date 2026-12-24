@@ -128,7 +128,7 @@ of the line above. When no later copy brought those rows and they were not enter
 - Where a take begins, ends and is cut follows from the sound alone, never from how far the decoding is. So the final words come from one clip, the same on a fast and a slow PC.
 - That clip goes from the key press (after a tap from 0.64 s before the first voice) to 128 ms after the last voice, with 0.5 s of silence in front and 0.32 s behind. Without the run-in "Close" became "Pose"; without the silence behind, last words bend.
 - Each pause is decoded at once with that same clip. When the key comes up later in the pause, the words are there already, and a cut in a long take uses them too.
-- After a tap, a faint voice that was there before the owner can have begun is background. A softer owner counts from a sixth of last time's loudness on.
+- After a tap, a faint voice that was there before the owner can have begun is background. A softer owner counts from a seventh of last time's loudness on.
 - A microphone that was slow to open once stays prepared: opened, not recording.
 
 ## Projects and folders
