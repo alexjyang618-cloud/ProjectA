@@ -11,9 +11,9 @@ namespace Cue.App.Screen;
 
 /// <summary>What one read knows beyond the ScreenState: the live elements behind the numbers, for Hands.</summary>
 /// <param name="Edges">The part that scrolls, when it was found.</param>
-/// <param name="CutFrom">Below this height there are controls that did not fit on the list.</param>
+/// <param name="Rest">The controls that did not fit on the list and do not stand in the text either.</param>
 /// <param name="Vaults">Where a password manager's extension was open over the page.</param>
-internal sealed record Reading(AppWindow? Front, Box Frame, IReadOnlyList<Node> Nodes, Node? Page, Node? Reload, IReadOnlyList<Box> Vaults, Edges? Edges, double? CutFrom);
+internal sealed record Reading(AppWindow? Front, Box Frame, IReadOnlyList<Node> Nodes, Node? Page, Node? Reload, IReadOnlyList<Box> Vaults, Edges? Edges, Choose.Rest? Rest);
 
 /// <summary>
 /// Reads the front window through UI Automation and takes pictures of the screen. Safe from any thread. Every read runs
@@ -150,30 +150,64 @@ public sealed class Eyes : IEyes, IDisposable
         var nodes = d.Copy();
         var secret = AppNames.IsSecret(front.Exe);
         Focused(nodes, d.Focus);
-        var picked = Choose.Pick(nodes, Choose.Meet(d.Frame, VirtualDesktop), d.Covers, d.Scale);
+        // The whole window, also what hangs over the edge of the screen: a list that is scrolled to its end shows its last rows there, and
+        // without them nobody would know that they are missing. A click on them says that they are out of view.
+        var edges = d.Edges;
+        var later = Later((nint)front.Hwnd, edges, nodes);
+        var picked = Choose.Pick(nodes, d.Frame, d.Covers, d.Scale, part: edges?.Box, after: later?.Next);
         var controls = picked.Controls;
         if (secret) controls = [.. controls.Select(c => c with { Value = null })];
         var page = MainPage(nodes, d.Frame);
         var url = secret || !AppNames.IsBrowser(front.Exe) ? null : Address(nodes, page, d);
         if (AppNames.IsSecretPage(front.Exe, front.Title, url)) { secret = true; controls = [.. controls.Select(c => c with { Value = null })]; }
-        var (words, edges) = (secret || string.IsNullOrEmpty(d.Text) ? null : d.Text, d.Edges);
+        var words = secret || string.IsNullOrEmpty(d.Text) ? null : d.Text;
+        var rest = edges is not null && picked.Rest is { } lost && (words is null || lost.Labels.Any(l => !words.Contains(l, StringComparison.Ordinal))) ? picked.Rest : null;
         var state = new ScreenState
         {
             App = front.App, Exe = front.Exe, Title = Choose.Clean(front.Title, 200), Url = url, Handle = front.Hwnd, Bounds = d.Frame,
             Controls = controls, Windows = d.Windows, Text = words, Selection = secret ? null : d.Selection,
-            // Rows that did not fit on the list were not shown either. The text has them.
-            MoreBelow = edges is not null && picked.From is not null && words is null ? true : edges?.Below, MoreAbove = edges?.Above, ScrolledTo = edges?.At, TextWhole = words is not null && Extent.Covers(d.Reach, edges),
+            // What did not fit on the list was not shown either.
+            MoreBelow = rest is not null ? true : edges?.Below, MoreAbove = later is not null ? true : edges?.Above,
+            // The rest of a screen stands a hair further down than its beginning, so that the two are told apart and put together.
+            ScrolledTo = edges?.At + (later is { } l2 ? 0.01 * Math.Clamp((l2.Next - edges!.Box.Y) / Math.Max(1, edges.Box.H), 0.01, 1) : 0),
+            TextWhole = words is not null && rest is null && Extent.Covers(d.Reach, edges),
             Blocked = d.Blocked, Partial = d.Partial || picked.Cut, ReadMs = d.Clock.Elapsed.TotalMilliseconds,
         };
         var reload = nodes.FirstOrDefault(n => n.Type == Kind.Button && n.Web && n.Box.Y < d.Frame.Y + 130 * d.Scale
             && (n.Name.StartsWith("Reload", StringComparison.OrdinalIgnoreCase) || n.Name.StartsWith("Refresh", StringComparison.OrdinalIgnoreCase) || n.Name.StartsWith("Stop", StringComparison.OrdinalIgnoreCase)));
-        var reading = new Reading(front, d.Frame, picked.Nodes, page, reload, d.Vaults, edges, picked.From);
+        var reading = new Reading(front, d.Frame, picked.Nodes, page, reload, d.Vaults, edges, rest);
         readings.AddOrUpdate(controls, reading);
         newest = reading;
         // The pieces of text were elements too, about one for every 30 characters.
         Sweep(nodes.Count + (d.Text?.Length ?? 0) / 30);
         Log.Info("eyes", $"read {front.Exe}: {controls.Count} of {nodes.Count}, {d.Way}, {state.ReadMs:0} ms{(state.Blocked ? ", blocked" : "")}{(d.Partial ? ", partial" : "")}{(edges is { Below: true } ? ", goes on below" : "")}{(state.Text is { } t ? $", {t.Length} characters" : "")}");
         return state;
+    }
+
+    /// <summary>The next list of this window begins at this height, for as long as it stands where it stood.</summary>
+    /// <param name="First">The control it begins with. On another page, or when the list was filled anew, it is not there, and the list begins at the top again.</param>
+    private sealed record Shown(nint Hwnd, double At, double Next, Node First, long Until);
+    private volatile Shown? shown;
+
+    /// <summary>For Hands: "scroll down page" on a screen that holds more than one list. False: this rest was shown already.</summary>
+    internal bool ShowRest(nint hwnd, Reading r)
+    {
+        if (r is not { Edges.At: { } at, Rest.Next: var next } || shown is { } s && s.Hwnd == hwnd && s.At == at && next <= s.Next) return false;
+        if (Extent.First(r.Nodes, r.Edges.Box, next) is not { } first) return false;
+        shown = new(hwnd, at, next, first, Environment.TickCount64 + 120_000);
+        return true;
+    }
+
+    /// <summary>The list begins at the top of the screen again. False: it did anyway.</summary>
+    internal bool ShowAll() => Interlocked.Exchange(ref shown, null) is not null;
+
+    private Shown? Later(nint hwnd, Edges? edges, List<Node> nodes)
+    {
+        // Not known where it is scrolled to, this once.
+        if (shown is not { } s || s.Hwnd == hwnd && edges?.At is null) return null;
+        if (s.Hwnd == hwnd && s.At == edges!.At && Environment.TickCount64 < s.Until && Extent.StillThere(nodes, s.First)) return s;
+        shown = null;
+        return null;
     }
 
     private int met;

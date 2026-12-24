@@ -55,7 +55,34 @@ public static class ScreenInputChecks
         var b = Pick(100, many);
         Is("crowd", b.Cut && b.Controls.Count == 100 && b.Controls.Count(c => c.Role == "button") == 40 && b.Controls.Any(c => c.Label == "Row 0"));
         // The rows that were left out are the last ones, and from where on is known.
-        Is("cut from", b.From is { } y && b.Controls.Where(c => c.Role == "listitem").All(c => c.Box.Y < y) && b.Controls.Count(c => c.Role == "listitem") == 60 && a.From is null);
+        Is("cut from", b.Rest is { From: var y } && b.Controls.Where(c => c.Role == "listitem").All(c => c.Box.Y < y) && b.Controls.Count(c => c.Role == "listitem") == 60 && a.Rest is null);
+
+        // A screen that holds more than one list: page by page all of it, with one row twice, and the toolbar on every list.
+        foreach (var (tall, columns, high) in new[] { (38, 12, 20.0), (58, 7, 13), (10, 60, 60), (300, 1, 2.5) })
+        {
+            order = 0;
+            var pane = new Box(0, 40, 1000, 760);
+            Node[] crowd = [N(Kind.Button, "Compose", 5, 5), .. Enumerable.Range(0, tall).SelectMany(r => Enumerable.Range(0, columns).Select(k => N(k % 3 == 2 ? Kind.Link : k % 3 == 1 ? Kind.CheckBox : Kind.Button, $"Cell {r}-{k}", k * 990.0 / columns, 42 + r * high + k % 3, 900.0 / columns, 12)))];
+            var there = new HashSet<string>();
+            double? after = null;
+            var (lists, seam, toolbar) = (0, true, true);
+            for (; lists < 12; )
+            {
+                var one = Choose.Pick(crowd, frame, [], 1, part: pane, after: after);
+                var labels = one.Controls.Select(c => c.Label).ToList();
+                seam &= lists == 0 || labels.Any(there.Contains) && labels.Any(l => l != "Compose" && there.Contains(l));
+                toolbar &= labels.Contains("Compose");
+                there.UnionWith(labels);
+                lists++;
+                if (one.Rest is null) break;
+                if (one.Rest.Next <= (after ?? 0)) { lists = 99; break; }
+                after = one.Rest.Next;
+                // The next list begins with a control of this one, and another page has none like it.
+                var begins = Extent.First(one.Nodes, pane, one.Rest.Next);
+                seam &= begins is not null && Extent.StillThere(crowd, begins) && !Extent.StillThere(crowd.Select(n => N(n.Type, n.Name + " new", n.Box.X, n.Box.Y, n.Box.W, n.Box.H)), begins);
+            }
+            Is($"crowded {tall} by {columns}: {there.Count - 1} of {tall * columns} on {lists} lists, seam {seam}, toolbar {toolbar}", there.Count == tall * columns + 1 && lists <= 2 + tall * columns / 100 && seam && toolbar);
+        }
 
         // A dialog drawn in the page: first in the list, and what it covers is gone.
         order = 0;
@@ -454,7 +481,7 @@ public static class ScreenInputChecks
         var top = await LookAwake(hwnd);
         await Hands.DoAsync(new Step.Scroll(1, true), top, null, default);
         var end = await Eyes.SettleAsync(false, TimeSpan.FromSeconds(2), default);
-        return (top is { MoreBelow: true, MoreAbove: false } && end is { MoreBelow: false, MoreAbove: true }, $"top: {Edge(top)}; end: {Edge(end)}, last: {end.Controls.LastOrDefault()?.Label}");
+        return (top is { MoreBelow: true, MoreAbove: false } && end is { MoreBelow: false, MoreAbove: true } && end.Controls.LastOrDefault()?.Label == "Person 80", $"top: {Edge(top)}; end: {Edge(end)}, last: {end.Controls.LastOrDefault()?.Label}; the window is at {end.Bounds.Y:0} to {end.Bounds.Bottom:0} on a screen of {ScreenNative.VirtualDesktop.H:0}");
     }, ListPage);
 
     /// <summary>A long text in Notepad, too long to be read at once.</summary>
@@ -511,7 +538,10 @@ public static class ScreenInputChecks
         return (missing.Count == 0 && ended && stops < 15, note);
     });
 
-    /// <summary>The list in a page that stands still: every row, and at the end it says so.</summary>
+    /// <summary>
+    /// The list in a page that stands still: every row, and at the end it says so. On a small screen, as on the servers, the window hangs over
+    /// the lower edge, and the last rows of the list are below it.
+    /// </summary>
     public static Task<(bool Ok, string Note)> PagesOfAListInAPage(string outDir) => WithEdge(outDir, async (_, _) =>
     {
         var (missing, stops, ended, note) = await PageThrough(80, false, s => Named(s, "Person"));
@@ -536,15 +566,18 @@ public static class ScreenInputChecks
         return (missing.Count == 0 && ended && stops > 5 && met.Count == 80 && first.Fact.Contains("this is the beginning", StringComparison.Ordinal), $"down: {note}; up: {met.Count} of 80, {first.Fact}");
     }, ListPage, "Press me", "", "--window-size=700,420");
 
-    /// <summary>More buttons on one screen than the list has room for: those that did not fit come with the next page.</summary>
+    /// <summary>More buttons on one screen than one list has room for: the next page is the rest of that screen, and only then it is scrolled. Every one is on some list.</summary>
     [Limit(180)]
     public static Task<(bool Ok, string Note)> PagesOfACrowdedPage(string outDir) => WithEdge(outDir, async (_, _) =>
     {
         var first = await Eyes.LookAsync(false, default);
-        var (missing, _, _, note) = await PageThrough(1200, false, s => Named(s, "Box"));
-        // The last screen itself holds more than fits, and then Cue has to say how the rest can be had.
-        var last = missing.Count == 0 || missing[0] > 900 && missing[^1] == 1200 && note.Contains("read shows the rest", StringComparison.Ordinal);
-        return (first.Partial && last, $"the first list {(first.Partial ? "ended early" : "HAD ROOM FOR ALL")}; {note}");
+        var (missing, stops, ended, note) = await PageThrough(1200, false, s => Named(s, "Box"));
+        // Back at the top the list begins at the beginning.
+        await Hands.DoAsync(new Step.Scroll(-1, true), await Eyes.LookAsync(false, default), null, default);
+        var top = await Eyes.SettleAsync(false, TimeSpan.FromSeconds(2), default);
+        var again = Named(top, "Box").Order().FirstOrDefault();
+        return (first is { Partial: true, MoreBelow: true } && missing.Count == 0 && ended && stops < 25 && note.Contains("the rest of this screen", StringComparison.Ordinal) && again == 1,
+            $"the first list {(first.Partial ? "ended early" : "HAD ROOM FOR ALL")}; {note}; at the top again it begins with {again}");
     }, CrowdedPage);
 
     /// <summary>Six hundred lines in Notepad.</summary>
