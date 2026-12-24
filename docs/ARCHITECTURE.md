@@ -52,6 +52,18 @@ screen or lies under the taskbar is listed too, because a list that is scrolled 
 page such a window is pulled onto its screen. Where a list is known to go on, notches that Claude asks for become a page, and after one
 scroll Claude looks before the next. The owner's own "scroll down" goes as far as ever.
 
+## Words that only a picture has
+
+Google Docs, a remote desktop or a program that draws itself tells UI Automation about its toolbar and nothing about its page. Between the
+controls and a picture for Claude there is a step that costs no turn: the text recognition of Windows, on this PC.
+
+- `Thin` decides. A window is thin when it is large, one empty rectangle takes 30 % of it, and there is little to read elsewhere. The first half needs only the controls, so most windows cost nothing more; then the app is asked for its text once. A place to write in speaks for itself, also when it is empty. A window that is not thin gives the same prompt to the letter as before there was this.
+- `Eyes.Drawn` takes the picture beside the rest of the read and waits for the words 400 ms at most. Later ones are there for the next read, because an equal picture is not recognised twice. The picture is never encoded, kept or sent, and there is one at a time. Not measured on a Windows PC yet; the log says the times ("recognise").
+- `Recognised.Keep` leaves out what the app has told already, splits a line at wide gaps (two buttons), and stops at 120 lines and 5,000 letters.
+- The lines are `ScreenState.Drawn`, numbered on from the controls and apart from them, so no rule about controls, forms or lists sees them. `click 41 "Insert"` is the only step they know. The prompt shows them in a `<text>` block of their own, with a line that this is only the part on screen: without it Claude said of a document that it has no budget, because the budget stood further down.
+- `Hands` look at the spot once more right before the click. Not there, or no answer: no click.
+- `Settings.Pictures` covers this too. The switch is about pictures for Claude, but whoever has turned it off does not expect Cue to take any.
+
 ## Forms
 
 - `pick` and `check` say which state is wanted, not where to click, so all fields of a form fit in one answer: nothing opens that Claude would have to see first, and a box that is right already stays right.
@@ -131,6 +143,7 @@ of the line above. When no later copy brought those rows and they were not enter
 | `src/Cue.Core/Language` | `Cue.Core.Language` | `StepParser`, `StepReader : IStepReader`, `KeyNames`, `Prompt : IPrompt`, `Safety : ISafety` |
 | `src/Cue.Core/Claude` | `Cue.Core.Claude` | `ClaudeBrain : IBrain`, `ClaudeProcess`, `ClaudeLocator`, `UsageLedger`, `TierPolicy : ITierPolicy` |
 | `src/Cue.Core/Session` | `Cue.Core.Session` | `Conductor`, `Runner`, `Rounds`, `Router`, `Timers`, `FactBook`, `RecentTalk`, `FollowUp` |
+| `src/Cue.Core/Sight` | `Cue.Core.Sight` | Text recognition without Windows: `Thin` (which window needs it), `Recognised` (which lines count, and is one still there) |
 | `src/Cue.Core/Voice` | `Cue.Core.Voice` | What needs no Windows: `KeyWatch` (what a key press means), `Listener` (a take, decoded while it comes in), `NameRepair` (misheard app names), `SpokenText` (what a voice should say) |
 | `src/Cue.Core/Scenes` | `Cue.Core.Scenes` | `SceneStore`, `SceneDirector`, `SlotMath` |
 | `src/Cue.Core/Look` | `Cue.Core.Look` | The orb without WPF: `OrbField` (240 dots and where they go), `OrbPaint` (dots to pixels). Equal to the approved drawing, which `tests/Cue.Core.Tests/Look` keeps |
@@ -169,6 +182,8 @@ of the line above. When no later copy brought those rows and they were not enter
 - A button called "Yes", "OK" or "Continue" says nothing, so the words of its window decide. `Safety.NeedsText` tells the runner when they have to be read (about a tenth of a second).
 - `Safety` keeps what Claude was given for the request (windows, files, command output, the clipboard, facts). An address, or text typed into an unknown page, that repeats some of it is refused or asked about.
 - PowerShell runs without a question only when `ShellReader` can read every part of it and every command in it only looks.
+- Words that were recognised in a picture are screen text like any other. Nobody knows which of them is a button, so `Safety.Drawn.cs` judges a click on one as a button of that name and as a place in a picture of that name, also by what it may be a misreading of ("De1ete"), and takes the stricter answer. An earlier yes never covers it. What the lines say counts as the text of the page for every other step ("Your card will be charged"). An address among them does not count as one that the page shows, because a letter may be wrong.
+- No picture is recognised of a password manager, the browser's list of passwords, or a browser that does not say where it is. Fields for passwords, PINs and card numbers are painted over first, and in a window that draws its own fields everything beside or right below the word "Password" is left out.
 - A password manager in front, or the browser's own list of passwords, is never shown to Claude. A bank's page is: the owner asks about it, and "Confirm" there is always a question.
 - The two long lists in `SafetyTableTests` are the balance: daily steps that must pass in silence, and risky ones that must not. A new rule needs a row in each.
 

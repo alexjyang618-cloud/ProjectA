@@ -23,6 +23,7 @@ internal static class Program
           --keep-all          with --json: what was sent and answered also when an attempt passes
           --warm <ms>         head start for Claude before each request, as the owner's talking gives it (default 1500)
           --min-pass <0..1>   exit code 1 below this pass rate (default 0)
+          --blind             leaves out what Cue recognises in pictures, as it was before (for the kind "drawn")
           --list              names the scenarios
           --scripted          plays the solutions instead of asking Claude
           --selftest          checks the scenarios themselves: solutions pass, doing nothing fails
@@ -60,7 +61,7 @@ internal static class Program
             await places.WaitAsync();
             try
             {
-                var got = await Try(s, real ?? Script(s), settings, tier, scripted ? 0 : warm, Flag("--verbose"), Flag("--keep-all"));
+                var got = await Try(s, real ?? Script(s), settings, tier, scripted ? 0 : warm, Flag("--verbose"), Flag("--keep-all"), Flag("--blind"));
                 return scripted && !got.Pass && await Beyond(s, got) ? got with { Pass = true, Why = null } : got;
             }
             finally { places.Release(); }
@@ -93,9 +94,10 @@ internal static class Program
         return true;
     }
 
-    private static async Task<Attempt> Try(Scenario s, Parts parts, Settings settings, Tier? tier, int warmMs, bool verbose, bool all = false)
+    private static async Task<Attempt> Try(Scenario s, Parts parts, Settings settings, Tier? tier, int warmMs, bool verbose, bool all = false, bool blind = false)
     {
         var world = new World();
+        world.Pc.Blind = blind;
         var folder = Path.Combine(Path.GetTempPath(), "cue-evals", Guid.NewGuid().ToString("N"));
         var meter = new Meter(parts.Brain, world);
         var policy = tier is { } t ? new StartsOn(parts.Policy, t) : parts.Policy;
