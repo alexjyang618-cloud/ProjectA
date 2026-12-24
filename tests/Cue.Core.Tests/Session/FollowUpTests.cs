@@ -141,6 +141,22 @@ public class FollowUpTests
     public void The_same_order_once_more(string words, string before, bool same) => Assert.Equal(same, FollowUp.Repeats(words, before));
 
     [Theory]
+    [InlineData("put everyone on this list into the new hire form in the next tab", true)]
+    [InlineData("take the people on this list and put them into the form", true)]
+    [InlineData("can you enter every vendor from my notes into the tracker", true)]
+    [InlineData("add all the names from this sheet to the form", true)]
+    [InlineData("put everyone else on this list into the form as well", false)]
+    [InlineData("put them all into the form", false)]
+    [InlineData("add all the missing ones to the form", false)]
+    [InlineData("also put everyone on this list into the form", false)]
+    [InlineData("put the others on this list into the form", false)]
+    [InlineData("add one more to the form: Zoe Park", false)]
+    [InlineData("now do the rest", false)]
+    [InlineData("add milk to the list", false)]
+    [InlineData("did everyone on this list get into the form", false)]
+    public void A_complete_order_for_a_list_is_a_new_one(string words, bool list) => Assert.Equal(list, FollowUp.NewList(words));
+
+    [Theory]
     [InlineData("add one more: Zoe Park", true)]
     [InlineData("one more: Zoe Park", true)]
     [InlineData("could you add another one: Zoe Park", true)]

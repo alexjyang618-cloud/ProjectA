@@ -112,7 +112,10 @@ public sealed record TurnInput
     public IReadOnlyList<Exchange> Recent { get; init; } = [];
     /// <summary>Jobs this request may go on from, oldest first. Empty for a request that stands on its own.</summary>
     public IReadOnlyList<Work> Works { get; init; } = [];
-    /// <summary>Jobs that were asked for in the same words and are done, by their Id. This is a new order, for what is on the screen now.</summary>
+    /// <summary>
+    /// Earlier jobs that this request does not go on with, by their Id: it is a new order, for the list on the screen now. Of those that
+    /// are among <see cref="Works"/> Claude is told what they entered, and of the others only that they are done.
+    /// </summary>
     public IReadOnlyList<int> Repeats { get; init; } = [];
     public IReadOnlyList<string> Facts { get; init; } = [];
     public IReadOnlyList<string> SceneNames { get; init; } = [];

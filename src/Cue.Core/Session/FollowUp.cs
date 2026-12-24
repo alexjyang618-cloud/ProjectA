@@ -32,8 +32,19 @@ internal static partial class FollowUp
         return a.Count > 0 && a.Count(b.Contains) * 5 >= a.Union(b).Count() * 4 && !Asks(words) && !Needs().IsMatch(words);
     }
 
-    [GeneratedRegex(@"\b(?:again|same|more|another|also|too|as well|instead|rest|others?|remaining|next (?:one|sheet|list|page|row)|last one|previous)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:again|same|more|another|also|too|as well|instead|rest|others?|remaining|missing|skipped|left (?:over|out)|next (?:one|sheet|list|page|row)|last one|previous)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Needs();
+
+    /// <summary>
+    /// A complete order to enter a list: "put everyone on this list into the new hire form in the next tab". Whatever was done before, this is for
+    /// the list in front, and not the rest of that. With "again" or "the others" it is not, nor with a "them" that nothing in it explains.
+    /// </summary>
+    public static bool NewList(string words) => Claude.TierPolicy.ListJob(Claude.TierPolicy.Folded(words)) && !Asks(words) && !Needs().IsMatch(words) && (!Pointing().IsMatch(words) || Named().IsMatch(words));
+
+    [GeneratedRegex(@"\b(?:them|those|these|that|it|both)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Pointing();
+    [GeneratedRegex(@"\b(?:list|sheet|spreadsheet|table|roster|notes|everyone|everybody|every \w+|people|persons|names|rows|entries|contacts|records|vendors|customers|members|items)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Named();
 
     /// <summary>"Add one more", "do the rest", "enter the others": more work of the same kind, wherever the owner is now.</summary>
     public static bool MoreItems(string words) => GoOn(words, out _) || Spoken.Clean(words) is var s && Again().IsMatch(s) && Entering().IsMatch(s);

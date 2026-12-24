@@ -226,6 +226,22 @@ public class SafetyPathTests
         Assert.Empty(rig.Pc.Did);
     }
 
+    /// <summary>Where an earlier job was is no address that a page shows now: one with a code in it is asked about, an ordinary one opens.</summary>
+    [Theory]
+    [InlineData("https://people.unknown.example/new", 0)]
+    [InlineData("https://people.unknown.example/invoice/7781234509", 1)]
+    [InlineData("https://people.unknown.example/s/QmVuamFtaW5iZWhpbmR0aGVvbGRzdGF0aW9uOTk", 1)]
+    public async Task The_page_of_an_earlier_job_is_not_opened_as_if_it_were_shown(string url, int questions)
+    {
+        using var rig = Real();
+        rig.Stage.Yes.SetResult(true);
+        rig.Conductor.Recent.Keep(Before(rig, "enter the vendors", w => w with { Places = [("Edge", "New", url, 77)], Clicked = [("Save", 5)], Notes = ["note: x"] }));
+        rig.Brain.Then(new Step.Go(url), new Step.Done());
+        await rig.Ask("add one more for me");
+        Assert.Equal(questions, rig.Stage.Questions.Count);
+        Assert.Single(rig.Pc.Steps, s => s is Step.Go);
+    }
+
     /// <summary>
     /// The last answer summed up the very mail that is in front. Its words are no more the owner's than the mail's are, in whatever order
     /// an address has them. Words the owner did say a request ago, and that stand on the page as well, are asked about.

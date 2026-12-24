@@ -60,7 +60,21 @@ internal sealed partial class Runner
             var lines = t.Recent.Now().TakeLast(4).ToList();
             run.Works ??= [.. t.Recent.For(run.Request).Where(w => Prompt.Adds(w, lines.FirstOrDefault(e => e.Id == w.Id)))];
             if (run.From is null)
-                repeated = [.. t.Recent.Of([.. lines.Select(e => e.Id)]).UnionBy(run.Works, w => w.Id).Where(w => w is { Ending: Ending.Done } && w.Put.Count + w.Clicked.Count > 0 && FollowUp.Repeats(run.Request, w.Request)).Select(w => w.Id)];
+            {
+                var list = FollowUp.NewList(run.Request);
+                bool Same(Work w) => FollowUp.Repeats(run.Request, w.Request);
+                // The same words after a job that is done: the next list. A complete order for a list: that list, whatever was done or stopped before.
+                var before = t.Recent.Of([.. lines.Select(e => e.Id)]).UnionBy(run.Works, w => w.Id)
+                    .Where(w => w.Put.Count + w.Clicked.Count > 0 && (list || Same(w) && (w.Ending == Ending.Done || w.Lines.Count > 0))).ToList();
+                repeated = [.. before.Select(w => w.Id)];
+                bare = [.. before.Where(w => w.Ending == Ending.Done && Same(w)).Select(w => w.Id)];
+                run.Works = [.. run.Works.UnionBy(before, w => w.Id).OrderBy(w => w.Id)];
+                foreach (var w in before.Where(w => !bare.Contains(w.Id)))
+                {
+                    Tell([w.Request], line: true, owners: true);
+                    Tell(Prompt.Entered(w).Append(w.Why));
+                }
+            }
             foreach (var w in run.Works) if (w.Id != run.From?.Id && !repeated.Contains(w.Id)) Carry(w);
             if (Rest().IsMatch(run.Request) && run.Works.Any(w => Claude.TierPolicy.ListJob(Claude.TierPolicy.Folded(w.Request)))) t.Safety.Several();
             // The one line about each earlier request. What the block tells in its place is given above.
@@ -83,11 +97,14 @@ internal sealed partial class Runner
                 // A row or a file can say a lot. "Save" and "opened Word" say nothing, and would only make an ordinary address look like a leak.
                 .. w.Clicked.Select(c => c.What).Concat(w.Other).Where(x => x.Count(c => c == ' ') > 2)];
             if (w.Data is { } data) t.Safety.Gave(data.Text);
-            if (w.Places.Any(p => p.Url.Length > 0)) t.Safety.Gave(string.Join('\n', w.Places.Select(p => p.Url)));
+            // Where it was is not what a page shows now. Such an address is judged like one that nobody named, and asked about at the most.
+            var places = w.Places.Select(p => p.Url).Where(u => u.Length > 0).Distinct().ToList();
+            Judge(places);
+            foreach (var key in places.Select(AddressRules.Plain)) if (links.TryGetValue(key, out var was) && was.Ruling == Ruling.Refuse) links[key] = new(Ruling.Ask, "Open the page of the job before?", key);
             // "Now open that one": an address is judged by what else was known, and not by the words around it, which are often its own.
             Judge(owners);
             Tell(owners, line: true, owners: true);
-            Tell(written.Select(AddressRules.WithoutLinks));
+            Tell(written.Select(AddressRules.WithoutLinks).Concat(places));
             Judge([.. written, w.Said]);
             Tell([.. written, w.Said]);
         }
@@ -139,8 +156,11 @@ internal sealed partial class Runner
             return new(EndKind.Paused, "Nobody answered, so I stopped there. Say “keep going” and I ask again.");
         }
 
-        /// <summary>Jobs that were asked for in the same words and are done, by Id. Claude is not told what they entered: this is the next list.</summary>
-        private IReadOnlyList<int> repeated = [];
+        /// <summary>
+        /// Earlier jobs that this order does not go on with, by Id. Bare: asked for in the same words and done. Claude is not even told what
+        /// those entered, because then it leaves out who is on both lists.
+        /// </summary>
+        private IReadOnlyList<int> repeated = [], bare = [];
         /// <summary>Claude wanted to see, find or ask something before it ended.</summary>
         private bool sought;
 
