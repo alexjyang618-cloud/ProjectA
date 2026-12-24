@@ -17,6 +17,20 @@ public sealed record Settings
     public string? Microphone { get; init; }
     /// <summary>After a tap: this much silence ends the request.</summary>
     public int SilenceMs { get; init; } = 900;
+    /// <summary>
+    /// How Windows prepares the microphone's sound: "default" (as for any program), "speech" (Windows' own setting for speech
+    /// recognition) or "raw" (no effects of the laptop's maker at all). Which one the recogniser hears best differs per laptop.
+    /// </summary>
+    public string MicMode { get; init; } = "default";
+    /// <summary>
+    /// Keeps the sound of the last 20 requests, and what was heard in each, in a folder on this PC, so that hearing can be
+    /// tried again on the owner's own voice. Off: Cue keeps no sound anywhere, and what was kept is deleted.
+    /// </summary>
+    public bool KeepTakes { get; init; }
+    /// <summary>Words and names the owner uses and the recogniser may not know, spelled as they should be written: "Anki", "Priya", "Eastgate".</summary>
+    public IReadOnlyList<string> Words { get; init; } = [];
+    /// <summary>After an answer Cue listens for a few seconds more, so that a follow-up needs no key.</summary>
+    public bool OpenMic { get; init; }
 
     /// <summary>Spoken answers: "always", "tapped" (only after hands-free) or "never".</summary>
     public string Speak { get; init; } = "always";
