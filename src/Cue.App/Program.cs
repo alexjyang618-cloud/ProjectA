@@ -17,6 +17,7 @@ internal static class Program
     private static int Main(string[] args)
     {
         if (args is ["--outline", var program, var file]) return Outline.Write(program, file);
+        if (args is ["--replay", .. var rest]) return ReplayStart.Run(rest);
         var quiet = args.Contains(Autostart.Switch);
         using var one = new Mutex(false, Single);
         using var knock = new EventWaitHandle(false, EventResetMode.AutoReset, Knock);

@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 
 namespace Cue.Core.Voice;
 
-/// <summary>Reads the wave files that Windows voices make.</summary>
+/// <summary>Reads the wave files that Windows voices make, and writes those of kept takes.</summary>
 public static class Wav
 {
     /// <summary>Mono samples in -1..1 and their rate, or null when it is not a wave file with PCM or float samples.</summary>
@@ -38,6 +38,26 @@ public static class Wav
             at += 8 + body.Length + (body.Length & 1);
         }
         return null;
+    }
+
+    /// <summary>A mono file with 16 bits per sample. <see cref="Read"/> gives the same samples back to within one step of 32768.</summary>
+    public static byte[] Write(ReadOnlySpan<float> samples, int rate)
+    {
+        var file = new byte[44 + samples.Length * 2];
+        var b = file.AsSpan();
+        "RIFF"u8.CopyTo(b); "WAVEfmt "u8.CopyTo(b[8..]); "data"u8.CopyTo(b[36..]);
+        BinaryPrimitives.WriteInt32LittleEndian(b[4..], file.Length - 8);
+        BinaryPrimitives.WriteInt32LittleEndian(b[16..], 16);
+        BinaryPrimitives.WriteInt16LittleEndian(b[20..], 1);            // PCM
+        BinaryPrimitives.WriteInt16LittleEndian(b[22..], 1);            // mono
+        BinaryPrimitives.WriteInt32LittleEndian(b[24..], rate);
+        BinaryPrimitives.WriteInt32LittleEndian(b[28..], rate * 2);
+        BinaryPrimitives.WriteInt16LittleEndian(b[32..], 2);
+        BinaryPrimitives.WriteInt16LittleEndian(b[34..], 16);
+        BinaryPrimitives.WriteInt32LittleEndian(b[40..], samples.Length * 2);
+        for (var i = 0; i < samples.Length; i++)
+            BinaryPrimitives.WriteInt16LittleEndian(b[(44 + i * 2)..], (short)Math.Clamp(MathF.Round(samples[i] * 32768f), short.MinValue, short.MaxValue));
+        return file;
     }
 
     /// <summary>Cuts the silence at both ends down to what sounds natural, so a voice starts at once.</summary>

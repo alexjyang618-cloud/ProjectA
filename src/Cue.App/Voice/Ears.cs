@@ -8,7 +8,7 @@ namespace Cue.App.Voice;
 
 /// <summary>
 /// Hears the owner: microphone, voice detection and speech recognition, all on this PC. Sound lives in memory for the
-/// length of one request and is never written to disk.
+/// length of one request. It is written to disk only while the owner keeps takes (<see cref="Takes"/>), and never leaves the PC.
 /// The recogniser loads in the background (about 2 seconds). A request that starts before it is ready is recorded and
 /// understood as soon as it is.
 /// </summary>
@@ -29,6 +29,8 @@ public sealed class Ears : IEars, IDisposable
         /// <summary>True for the first one who asks: the words of a take are given once, by StopAsync or by Finished.</summary>
         public bool Claim() => Interlocked.Exchange(ref given, 1) == 0;
         public string? Failure;
+        /// <summary>Only while takes are kept.</summary>
+        public TakeTape? Tape { get; init; }
     }
 
     private readonly Func<Settings> settings;
@@ -55,6 +57,8 @@ public sealed class Ears : IEars, IDisposable
     /// <summary>Names the owner is likely to say after "open": apps and scenes. A misheard one is put right.</summary>
     internal Func<IReadOnlyList<string>> Apps { get; init; } = () => [];
     internal Func<IReadOnlyList<string>> Scenes { get; init; } = () => [];
+    /// <summary>Where the last takes are kept while the owner has that switched on.</summary>
+    internal TakeStore? Takes { get; init; }
 
     internal Ears(Func<Settings> settings, SpeechModels models, OtherSound? others = null, IMic? mic = null)
     {
@@ -114,17 +118,19 @@ public sealed class Ears : IEars, IDisposable
         if (disposed) return;
         lock (gate)
         {
-            if (handsFree && current is { Failure: null, Listener.HandsFree: false } running) { running.Listener.HandsFree = true; return; }
+            if (handsFree && current is { Failure: null, Listener.HandsFree: false } running) { running.Listener.HandsFree = true; running.Tape?.WentHandsFree(); return; }
             current?.Listener.Cancel();
+            Drop(current);
             takeProblem = null;
             Reload();
             var take = New(handsFree);
             current = take;
-            mic.Start(take.Listener.Hear, why =>
+            mic.Start(take.Tape is { } tape ? sound => { tape.Hear(sound); take.Listener.Hear(sound); } : take.Listener.Hear, why =>
             {
                 // Under the lock: a tap may be turning this very take into a hands-free one.
                 bool alone;
                 lock (gate) { take.Failure = why; alone = take.Listener.HandsFree; }
+                take.Tape?.Ended(TakeEnd.Failed);
                 take.Listener.Cancel();
                 if (alone) _ = Task.Run(() => EndByItself(take, ListenEnd.Failed));
             });
@@ -155,9 +161,11 @@ public sealed class Ears : IEars, IDisposable
 
     private Take New(bool handsFree)
     {
+        var s = settings();
         var voice = voices is { } model ? new DoubleGate(model, ownerLevel) : null;
-        var listener = new Listener(Decode, voice is null ? new EnergyGate() : voice, settings().SilenceMs, handsFree);
-        var take = new Take(listener, voice);
+        var listener = new Listener(Decode, voice is null ? new EnergyGate() : voice, s.SilenceMs, handsFree);
+        var take = new Take(listener, voice) { Tape = s.KeepTakes && Takes is not null ? new(handsFree, s.SilenceMs, s.MicMode, voice is null ? 0 : ownerLevel, voice is null) : null };
+        if (take.Tape is { } tape) { listener.Partial += tape.Showed; listener.Ended += tape.Ended; }
         listener.Partial += words => { if (IsCurrent(take)) Partial?.Invoke(words); };
         listener.Level += level => { if (IsCurrent(take)) Level?.Invoke(level); };
         listener.Ended += why => { if (listener.HandsFree || why == ListenEnd.TooLong) _ = Task.Run(() => EndByItself(take, why)); };
@@ -168,7 +176,9 @@ public sealed class Ears : IEars, IDisposable
     {
         Take? take;
         lock (gate) take = current;
-        return take is null || !take.Claim() ? "" : await End(take) ?? "";
+        if (take is null || !take.Claim()) return "";
+        take.Tape?.KeyUp();
+        return await End(take) ?? "";
     }
 
     public void Cancel()
@@ -177,6 +187,7 @@ public sealed class Ears : IEars, IDisposable
         {
             current?.Claim();
             current?.Listener.Cancel();
+            Drop(current);
             current = null;
             StopMic();
         }
@@ -213,7 +224,7 @@ public sealed class Ears : IEars, IDisposable
         // The microphone goes off as soon as the last word can have come in, also when the recogniser needs longer.
         _ = Task.Delay(Listener.TailMs + 200).ContinueWith(_ => StopMic(take), TaskScheduler.Default);
         try { words = await take.Listener.FinishAsync().WaitAsync(TimeSpan.FromSeconds(take.Listener.Length.TotalSeconds + 25)); }
-        catch (TimeoutException) { Log.Info("ears", "the recogniser did not answer"); take.Listener.Cancel(); }
+        catch (TimeoutException) { Log.Info("ears", "the recogniser did not answer"); take.Tape?.Ended(TakeEnd.Failed); take.Listener.Cancel(); }
         lock (gate)
         {
             if (!ReferenceEquals(current, take)) return null;
@@ -224,8 +235,23 @@ public sealed class Ears : IEars, IDisposable
             StopMic();
         }
         if (takeProblem is not null) Tell();
-        try { return NameRepair.Fix(words, Apps(), Scenes()); }
-        catch (Exception e) { Log.Error("ears", e); return words; }
+        var given = words;
+        try { given = NameRepair.Fix(words, Apps(), Scenes()); }
+        catch (Exception e) { Log.Error("ears", e); }
+        Keep(take, words, given);
+        return given;
+    }
+
+    private void Drop(Take? take)
+    {
+        take?.Tape?.Ended(TakeEnd.Cancelled);
+        Keep(take, "", "");
+    }
+
+    /// <summary>The take is over: its sound goes to the disk in the background, if it was kept at all.</summary>
+    private void Keep(Take? take, string heard, string given)
+    {
+        if (take?.Tape is { } tape && tape.Close(heard, given, mic.Facts) is { } about) _ = Takes?.KeepAsync(tape, about);
     }
 
     /// <summary>On the listener's thread. Waits for the recogniser when the owner was faster than its loading.</summary>

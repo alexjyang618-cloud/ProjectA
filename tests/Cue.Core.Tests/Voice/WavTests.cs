@@ -38,6 +38,15 @@ public class WavTests
     }
 
     [Fact]
+    public void Writes_what_it_reads()
+    {
+        var (samples, rate) = Wav.Read(Wav.Write([0, 0.5f, -1, 1, 3, 0.1f], 16000))!.Value;
+        Assert.Equal(16000, rate);
+        Assert.Equal([0, 0.5f, -1, 32767 / 32768f, 32767 / 32768f, 3277 / 32768f], samples);
+        Assert.Empty(Wav.Read(Wav.Write([], 16000))!.Value.Samples);
+    }
+
+    [Fact]
     public void Trims_silence_but_keeps_a_breath()
     {
         float[] x = [.. new float[1000], .. Enumerable.Repeat(0.5f, 500), .. new float[4000]];
