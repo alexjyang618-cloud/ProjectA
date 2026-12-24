@@ -51,9 +51,13 @@ public sealed record Work(int Id, DateTime At, string Request, Ending Ending = E
     public IReadOnlyList<(string Question, string Answer)> Answers { get; init; } = [];
     /// <summary>The windows it worked in. The last one is the newest.</summary>
     public IReadOnlyList<(string App, string Title, string Url, long Handle)> Places { get; init; } = [];
-    /// <summary>What was typed, by field. A long list keeps its beginning and its end, so Count can be more than there are values. No name: at the cursor.</summary>
+    /// <summary>What was typed, by field. A long list keeps its beginning and its end, so Count can be more than there are values. Card numbers and keys stand as "(filled in)". No name: at the cursor.</summary>
     public IReadOnlyList<(string Into, IReadOnlyList<string> Values, int Count)> Put { get; init; } = [];
     public IReadOnlyList<(string What, int Count)> Clicked { get; init; } = [];
+    /// <summary>One line for each finished item of a list, in order: "12. Ann Lee, ann@x.org, Germany -> Save".</summary>
+    public IReadOnlyList<string> Lines { get; init; } = [];
+    /// <summary>All of that as the runner knows it, for a job that goes on.</summary>
+    internal Session.Rounds? Rounds { get; init; }
     /// <summary>Whatever else was done: opened, found, run.</summary>
     public IReadOnlyList<string> Other { get; init; } = [];
     public IReadOnlyList<string> Missed { get; init; } = [];
@@ -67,7 +71,7 @@ public sealed record Work(int Id, DateTime At, string Request, Ending Ending = E
     public Tier Tier { get; init; }
 
     /// <summary>Enough was done that somebody may come back to it after a few other things.</summary>
-    public bool Big => Put.Sum(p => p.Count) + Clicked.Sum(c => c.Count) >= 4;
+    public bool Big => Lines.Count > 1 || Put.Sum(p => p.Count) + Clicked.Sum(c => c.Count) >= 4;
     public bool Unfinished => Ending is Ending.Failed or Ending.Stopped or Ending.Paused;
 }
 
@@ -81,6 +85,8 @@ public sealed record TurnInput
     public bool SameScreen { get; init; }
     /// <summary>Steps already done for this request, in plain words, with notes.</summary>
     public IReadOnlyList<string> Done { get; init; } = [];
+    /// <summary>What was entered so far, one line for each item: only for a conversation that starts in the middle of a job. Untrusted.</summary>
+    public IReadOnlyList<string> Entered { get; init; } = [];
     /// <summary>Results the last steps asked for: files found, command output, clipboard, forecast, the owner's answer. Untrusted except the owner's answer.</summary>
     public IReadOnlyList<(string What, string Data, bool Trusted)> Results { get; init; } = [];
     public IReadOnlyList<Exchange> Recent { get; init; } = [];
@@ -108,6 +114,8 @@ public interface ITierPolicy
     Tier Start(string request, ScreenState screen);
     /// <summary>The next stronger tier, or null when there is none or today's limit forbids it.</summary>
     Tier? Escalate(Tier from);
+    /// <summary>A long request goes on in a new conversation: the tier it may have now. Lower than before when the plan is nearly used.</summary>
+    Tier GoOn(Tier from) => from;
 }
 
 /// <summary>The microphone and speech recognition, on this PC.</summary>

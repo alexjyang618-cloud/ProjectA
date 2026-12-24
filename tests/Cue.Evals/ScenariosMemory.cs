@@ -88,6 +88,7 @@ internal static partial class Scenarios
         {
             Ending = ending, Why = why, Places = [(from.App, from.Title, "", from.Handle), .. x.Places], Clicked = [("New vendor", n), ("Save vendor", n)],
             Put = [("Vendor name", [.. done.Select(v => v.Name)], n), ("State", [.. done.Select(v => v.State)], n), ("Payment terms", [.. done.Select(v => v.Terms)], n)],
+            Lines = [.. done.Select((v, i) => $"{i + 1}. {v.Name}, {v.State}, {v.Terms} -> Save vendor")],
             Facts = [.. Enumerable.Repeat(each, n).SelectMany(e => e)],
         }));
     }

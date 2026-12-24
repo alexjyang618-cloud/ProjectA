@@ -57,39 +57,28 @@ public class MemoryTests
         Assert.Equal(["Card number x1: (filled in)", "Name x1: Alex Kim", "Comment x1: (filled in)"], Put(Last(rig)));
     }
 
+    /// <summary>What <see cref="Rounds"/> knows of a sheet, a choice and a message, as a later request gets it.</summary>
     [Fact]
-    public void A_long_list_keeps_its_beginning_and_its_end()
+    public void Cells_are_told_by_column_and_the_enter_that_sent_a_message_is_kept()
     {
-        var on = Screens.Editor();
-        var tally = new Tally();
-        for (var i = 1; i <= 85; i++) tally = tally.With(new Step.Type(2, $"v{i} " + new string('x', 700)), on.Find(2), on).With(new Step.Click(1), on.Find(1), on).With(new Step.Click(1), new Control(9, "row", "Row " + i, default), on);
-        var (_, values, count) = Assert.Single(tally.Put);
-        Assert.Equal((85, 30), (count, values.Count));
-        Assert.Equal(["v1", "v5", "v61", "v85"], new[] { 0, 4, 5, 29 }.Select(i => values[i].Split(' ')[0]));
-        Assert.All(values, v => Assert.InRange(v.Length, 1, 60));
-        // The rows are different ones each time. The button is still there.
-        Assert.Contains(("Save", 85), tally.Clicked);
-        Assert.Equal(20, tally.Clicked.Count);
-        // One letter in one field is kept nearly whole.
-        Assert.Equal(600, new Tally().With(new Step.Type(2, new string('x', 700)), on.Find(2), on).Put[0].Values[0].Length);
+        var sheet = Screens.Of("Excel", "excel.exe", 5, "a.xlsx", ("field", "A6"), ("field", "B6"), ("field", "A7"), ("popup", "Office"), ("checkbox", "Laptop"));
+        var rounds = new Rounds();
+        foreach (var step in (Step[])[new Step.Type(1, "Taxi"), new Step.Type(2, "120"), new Step.Type(3, "Bus"), new Step.Pick(4, "Berlin"), new Step.Check(5), new Step.Key(["ctrl", "a"]), new Step.Key(["enter"])])
+            rounds.Did(step, step switch { Step.Type t => sheet.Find(t.N ?? 0), Step.Pick p => sheet.Find(p.N), Step.Check c => sheet.Find(c.N), _ => null }, Effect.Small, sheet);
+        Assert.Equal(["column A: A6: Taxi | A7: Bus", "column B: B6: 120", "Office: Berlin", "Laptop: on"], rounds.Entered.Fields.Select(f => $"{f.Field}: {string.Join(" | ", f.Values)}"));
+        Assert.Equal([new("Enter key", 1)], rounds.Entered.Clicks);
     }
 
+    /// <summary>The first note is most often the list that is worked through.</summary>
     [Fact]
-    public void Cells_are_told_by_column_and_a_choice_belongs_to_its_list()
+    public async Task Of_many_notes_the_first_and_the_newest_are_kept()
     {
-        var sheet = Screens.Of("Excel", "excel.exe", 5, "a.xlsx", ("field", "A6"), ("field", "B6"), ("field", "A7"), ("popup", "Office"), ("listitem", "Boston"));
-        var tally = new Tally();
-        foreach (var (n, text) in new[] { (1, "Taxi"), (2, "120"), (3, "Bus") }) tally = tally.With(new Step.Type(n, text), sheet.Find(n), sheet);
-        foreach (var n in new[] { 4, 5, 5 }) tally = tally.With(new Step.Click(n), sheet.Find(n), sheet);
-        Assert.Equal(["column A: A6: Taxi | A7: Bus", "column B: B6: 120", "Office: Boston"], tally.Put.Select(p => $"{p.Into}: {string.Join(" | ", p.Values)}"));
-        // Without an open list it is a row that was clicked.
-        Assert.Equal([("Office", 1), ("Boston", 1)], tally.Clicked);
-        tally = tally.With(new Step.Pick(4, "Berlin"), sheet.Find(4), sheet).With(new Step.Check(9, "Laptop"), null, sheet).With(new Step.Check(9, "Laptop", false), null, sheet).With(new Step.Check(9, "Laptop", false), null, sheet);
-        Assert.Equal(["Boston", "Berlin"], tally.Put[^1].Values);
-        Assert.Equal([("Laptop on", 1), ("Laptop off", 2)], tally.Clicked.Skip(2));
-        // A message that was typed is only sent once Enter was pressed, and that must not get lost.
-        tally = tally.With(new Step.Key(["ctrl", "a"]), null, sheet).With(new Step.Key(["enter"]), null, sheet);
-        Assert.Equal(("Enter key", 1), tally.Clicked[^1]);
+        using var rig = new Rig();
+        rig.Brain.Then([.. Enumerable.Range(1, 40).Select(i => new Step.Note("n" + i + new string('x', i == 1 ? 2_000 : 0))), new Step.Click(1, "Save"), new Step.Done()]);
+        await rig.Ask(Long);
+        Assert.Equal(["n1x", "n34", "n40"], new[] { 0, 1, 7 }.Select(i => Last(rig).Notes[i][6..].TrimEnd('…')).Select(n => n.Length > 9 ? n[..3] : n));
+        Assert.True(Last(rig).Facts[0].Length > 2_000);
+        Assert.All(Last(rig).Notes, n => Assert.InRange(n.Length, 1, 300));
     }
 
     /// <summary>"Keep going" and "and also ..." both take over what was entered, so the record is that of the whole job.</summary>
@@ -105,9 +94,14 @@ public class MemoryTests
         if (more == "keep going") { rig.Keys.Esc(); await rig.Until(() => !rig.Conductor.Busy); }
         rig.Brain.Then(new Step.Type(2, "Borealis"), new Step.Click(1, "Save"), new Step.Done());
         rig.Speak(more);
+        await rig.Until(() => rig.Prompt.Turns.Count == 2);
+        // What is entered is told once: as the ledger of this request, and not in the record of the first half as well.
+        Assert.Equal(["1. Acme -> Save"], rig.Prompt.Turns[1].Entered);
+        Assert.All(rig.Prompt.Turns[1].Works, w => Assert.Empty(w.Lines));
         await rig.Until(() => rig.Pc.Did.Count == 4 && !rig.Conductor.Busy);
         Assert.Equal(["Name x2: Acme | Borealis"], Put(Last(rig)));
         Assert.Equal([("Save", 2)], Last(rig).Clicked);
+        Assert.Equal(["1. Acme -> Save", "2. Borealis -> Save"], Last(rig).Lines);
         Assert.Equal(Ending.Done, Last(rig).Ending);
         Assert.Single(rig.Conductor.Recent.For("and again", ScreenState.None));
         Assert.Null(rig.Conductor.Recent.Unfinished());

@@ -104,10 +104,17 @@ public sealed class UsageAndTierTests : IDisposable
         Assert.Null(policy.Escalate(Tier.Smart));
         ledger.NotePlan([new("five_hour", 0.95, later)]);
         Assert.Equal(Tier.Quick, policy.Start(hard, ScreenState.None));
+        // A job that is already running asks again when its conversation starts over.
+        Assert.Equal(Tier.Quick, policy.GoOn(Tier.Smart));
+        settings = settings with { Power = "best" };
+        Assert.Equal((Tier.Smart, Tier.Smart), (policy.GoOn(Tier.Smart), policy.GoOn(Tier.Deep)));
+        settings = settings with { Power = "auto" };
         clock.Now = clock.Now.AddHours(3);
         Assert.Empty(ledger.Plan);
+        Assert.Equal((Tier.Quick, Tier.Smart, Tier.Deep), (policy.GoOn(Tier.Quick), policy.GoOn(Tier.Smart), policy.GoOn(Tier.Deep)));
         Assert.Equal(Tier.Deep, policy.Start(most, ScreenState.None));
         ledger.NotePlan([], paysExtra: true);
+        Assert.Equal(Tier.Quick, policy.GoOn(Tier.Deep));
         Assert.Equal(Tier.Quick, policy.Start(most, ScreenState.None));
         Assert.Null(policy.Escalate(Tier.Quick));
     }

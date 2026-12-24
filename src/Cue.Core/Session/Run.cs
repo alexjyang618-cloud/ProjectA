@@ -1,11 +1,13 @@
 namespace Cue.Core.Session;
 
+/// <summary>Paused: nothing is wrong, only the most that one request may take is reached, or Claude cannot be asked for now. It can go on later.</summary>
 internal enum EndKind { Done, Failed, Declined, Stopped, Paused }
 
 /// <summary>How a request ended. Line is the last thing the owner reads.</summary>
 internal sealed record RunEnd(EndKind Kind, string Line)
 {
     public static RunEnd Fail(string line) => new(EndKind.Failed, line);
+    public static RunEnd Pause(string line) => new(EndKind.Paused, line);
 }
 
 /// <summary>
@@ -20,8 +22,9 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     private volatile IReadOnlyList<(string App, string Title, string Url, long Handle)> places = [];
     private volatile IReadOnlyList<(string What, string Text)> results = [];
     private volatile string line = "", card = "", said = "", under = "";
+    private volatile IReadOnlyList<ScreenState> pages = [];
+    private volatile Rounds rounds = new();
     private volatile ScreenState screen = ScreenState.None;
-    private volatile Tally tally = new();
     private int recorded;
 
     public int Id { get; } = id;
@@ -55,7 +58,10 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     public string OwnersWords => answers.Count == 0 ? Request : Request + "\n" + string.Join('\n', answers.Select(a => a.Answer));
 
     public void Did(string what) => trail = [.. trail.TakeLast(39), what];
-    public void Know(string fact) => facts = [.. facts, Words.Cut(fact, 700)];
+    /// <summary>A note is Claude's own memory of the job, such as the whole list it copies. Everything else is one step.</summary>
+    public const string NoteMark = "note: ";
+    public const int MostNote = 4_000;
+    public void Know(string fact) => facts = [.. facts, Words.Cut(fact, fact.StartsWith(NoteMark, StringComparison.Ordinal) ? MostNote + NoteMark.Length : 700)];
     /// <summary>A fact about this conversation, not about the PC: later requests have no use for it.</summary>
     public void Hint(string fact) { Know(fact); hints = [.. hints, facts[^1]]; }
     public void Answered(string question, string answer) => answers = [.. answers, (question, answer)];
@@ -85,10 +91,9 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         places = [.. places.Where(p => p.Handle != here.Handle || p.Url != here.Url).TakeLast(5), here];
     }
 
-    /// <summary>A step worked. The fact counts for what is neither typed nor clicked: opened, found, run.</summary>
-    public void Worked(Step step, Control? target, ScreenState on, string fact)
+    /// <summary>A step worked. What was typed and clicked is in <see cref="Rounds"/>; this is the rest: opened, found, run.</summary>
+    public void Worked(Step step, string fact)
     {
-        tally = tally.With(step, target, on);
         if (step is not (Step.Type or Step.Write or Step.Pick or Step.Check or Step.Click or Step.Point or Step.Drag or Step.Key or Step.Scroll or Step.Focus)) other = [.. other.TakeLast(5), Words.Cut(fact, 100)];
     }
 
@@ -98,19 +103,66 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         var (all, asides, cut) = (facts, hints, under);
         List<string> real = [.. all.Where(f => !asides.Contains(f))];
         if (cut.Length > 0) real.Add(Halfway(cut));
-        bool Note(string f) => f.StartsWith("note: ", StringComparison.Ordinal);
+        bool Note(string f) => f.StartsWith(NoteMark, StringComparison.Ordinal);
+        // The first note may be the list that is worked through, the newest say where it stands.
+        static IEnumerable<string> Few(IReadOnlyList<string> notes) => notes.Count > 8 ? [notes[0], .. notes.TakeLast(7)] : notes;
+        var entered = Entered;
         return new(id, at, Words.Cut(Request, 4_000), ending, Words.Cut(why, 300))
         {
-            Answers = [.. answers.TakeLast(6).Select(a => (Words.Cut(a.Question, 300), Words.Cut(a.Answer, 300)))], Places = places, Other = other, Put = tally.Put, Clicked = tally.Clicked,
-            Missed = [.. real.Where(f => Trouble.Any(t => f.StartsWith(t, StringComparison.Ordinal))).TakeLast(5).Select(f => Words.Cut(f, 120))], Notes = [.. real.Where(Note).TakeLast(8).Select(f => Words.Cut(f, 300))],
+            Answers = [.. answers.TakeLast(6).Select(a => (Words.Cut(a.Question, 300), Words.Cut(a.Answer, 300)))], Places = places, Other = other, 
+            Put = [.. entered.Fields.Select(f => (f.Field, f.Values, f.Count))], Clicked = [.. entered.Clicks.Select(c => (c.Label, c.Count))], Lines = entered.Lines, Rounds = new(rounds),
+            Missed = [.. real.Where(f => Trouble.Any(t => f.StartsWith(t, StringComparison.Ordinal))).TakeLast(5).Select(f => Words.Cut(f, 120))], Notes = [.. Few([.. real.Where(Note)]).Select(f => Words.Cut(f, 300))],
             Said = Words.Cut(Card.Length > 0 ? Card : Said, 2_000), Data = results is [.., var last] && !Language.AddressRules.SecretLike(last.Text) ? (last.What, Words.Cut(last.Text, 2_000)) : null,
-            // All notes, because the first may be the list that is worked through.
-            Facts = [.. real.SkipLast(25).Where(Note).TakeLast(8), .. real.TakeLast(25)], Tier = Tier ?? default,
+            Facts = [.. Few([.. real.SkipLast(25).Where(Note)]), .. real.TakeLast(25)], Tier = Tier ?? default,
         };
     }
 
     private static readonly string[] Trouble = ["did not work", "not allowed", "the owner said no", "stopped in the middle"];
     private static string Halfway(string step) => $"stopped in the middle of: {step}, so that may be half done";
+
+    /// <summary>How far the request got, item by item. Only the runner writes it.</summary>
+    public Rounds Rounds => rounds;
+    /// <summary>What was entered and clicked so far, as it is now: a copy that never changes, for any thread.</summary>
+    public Entered Entered => rounds.Entered;
+    /// <summary>The pages that were read, the oldest first: the last two, most often the list and the form, and the longest before them.</summary>
+    public IReadOnlyList<ScreenState> Pages => pages;
+
+    /// <summary>
+    /// Claude was shown this. A page with its text is kept, and so are the rows of a list or a sheet, which Claude often copies
+    /// without reading the text. A text is worth more than the rows of the same window.
+    /// </summary>
+    public void Read(ScreenState page)
+    {
+        var before = pages.FirstOrDefault(p => Same(p, page));
+        // The next part of a list. Without its first part a new conversation would have to go back for it.
+        if (before is not null && before.ScrolledTo is { } was && page.ScrolledTo is { } at && was != at && TextOf(page) is { Length: > 0 } more)
+            page = page with
+            {
+                Text = Words.Cut(string.Join('\n', (TextOf(before) + "\n" + more).ReplaceLineEndings("\n").Split('\n').Distinct()), MostPage),
+                MoreAbove = before.MoreAbove != false && page.MoreAbove != false && (before.MoreAbove ?? page.MoreAbove) == true,
+                MoreBelow = before.MoreBelow != false && page.MoreBelow != false && (before.MoreBelow ?? page.MoreBelow) == true,
+            };
+        else if (page.Text is not { Length: > 0 } && (Rows(page).Length == 0 || before?.Text is { Length: > 0 })) return;
+        List<ScreenState> others = [.. pages.Where(p => !Same(p, page))];
+        // A form may have a new address for every item, and must not push out the list it is filled in from.
+        if (others.Count > 2) others.Remove(TextOf(others[0]).Length < TextOf(others[1]).Length ? others[0] : others[1]);
+        pages = [.. others, page];
+    }
+
+    /// <summary>The tabs of a browser are one window. What comes after the question mark is most often about one item.</summary>
+    private static bool Same(ScreenState a, ScreenState b) => a.Handle == b.Handle && a.Url?.Split('?', '#')[0] == b.Url?.Split('?', '#')[0];
+
+    private const int MostPage = 20_000;
+
+    /// <summary>The words of a page that was kept.</summary>
+    public static string TextOf(ScreenState page) => page.Text is { Length: > 0 } text ? text : Rows(page);
+
+    /// <summary>A few entries may be a menu, and beside a drop-down they are its choices: neither is a list to work through.</summary>
+    private static string Rows(ScreenState page)
+    {
+        var rows = page.Controls.Where(c => c.Role is "row" or "listitem" or "treeitem" && c.Label.Length > 0).ToList();
+        return rows.Count < 4 || page.Controls.Any(c => c.Role == "popup") ? "" : string.Join('\n', rows.Select(c => c.Value is { Length: > 0 } value && value != c.Label ? $"{c.Label}: {value}" : c.Label));
+    }
 
     /// <summary>All is done that Claude had to do; only its last word is missing.</summary>
     public bool Settled { get; set; }
@@ -124,7 +176,9 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         screen = before.screen;
         // Chosen by its first words. "And open my calendar" on top of them is no follow-up to an older job.
         Works = before.Works;
-        (tally, other, places, results, Claude, From) = (before.tally, before.other, before.places, before.results, before.Claude, before.From);
+        (other, places, results, Claude, From) = (before.other, before.places, before.results, before.Claude, before.From);
+        pages = before.pages;
+        rounds = new(before.rounds);
         if (before.under is { Length: > 0 } cut) Know(Halfway(cut));
     }
 
@@ -132,9 +186,10 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     public void Continue(Work before)
     {
         From = before;
-        Works = [before];
+        // The ledger, and the facts with every note, are told on their own. Once is enough.
+        Works = [before with { Lines = [], Put = before.Lines.Count > 1 ? [] : before.Put, Clicked = before.Lines.Count > 1 ? [] : before.Clicked, Notes = [], Missed = [] }];
         (facts, answers, places, other) = (before.Facts, before.Answers, before.Places, before.Other);
-        tally = new() { Put = before.Put, Clicked = before.Clicked };
+        rounds = before.Rounds is { } had ? new(had) : new(before);
         if (before.Data is { } data) results = [data];
         Hint($"this job had stopped ({Words.Cut(before.Why, 160)}) and the owner says: keep going. What is done is listed above. See where it stands, then do only what is left");
     }

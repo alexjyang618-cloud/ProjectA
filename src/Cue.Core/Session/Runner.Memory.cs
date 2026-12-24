@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Cue.Core.Language;
 
 namespace Cue.Core.Session;
@@ -15,8 +16,15 @@ internal sealed partial class Runner
         {
             if (run.From is null && run.Facts.Count == 0) return;
             foreach (var (_, text) in run.Results) t.Safety.Gave(text);
-            Carry(run.Kept(0, default, Ending.Stopped, ""));
-            if (run.From is { } before) Carry(before);
+            // As the screens they are and not as a loose text: what stands on the form itself is no news to the form.
+            foreach (var page in run.Pages) t.Safety.Showing(page);
+            // The notes whole, and not as they are cut for a later request.
+            var kept = run.Kept(0, default, Ending.Stopped, "");
+            Carry(kept with
+            {
+                Said = run.From?.Said ?? "", Data = null, Missed = [.. kept.Missed, .. run.From?.Missed ?? []],
+                Notes = [.. run.Facts.Where(f => f.StartsWith(Run.NoteMark, StringComparison.Ordinal)), .. run.From?.Notes ?? []],
+            });
         }
 
         /// <summary>The jobs before, when these words go on from them.</summary>
@@ -39,7 +47,7 @@ internal sealed partial class Runner
         private void Carry(Work w)
         {
             var own = AddressRules.Words(string.Join('\n', [w.Request, .. w.Answers.Select(a => a.Answer)]));
-            var typed = w.Put.SelectMany(p => p.Values).Where(v => v != Tally.Masked).ToLookup(v => AddressRules.Own(v, own));
+            var typed = w.Put.SelectMany(p => p.Values).Concat(w.Lines.Select(l => Frame().Replace(l, ""))).Where(v => v != Rounds.Kept).ToLookup(v => AddressRules.Own(v, own));
             // The owner said these words for exactly this use.
             Give(typed[true], facts: true);
             Give([.. typed[false], .. w.Notes, .. w.Missed, w.Said, .. w.Answers.Select(a => a.Question), .. w.Places.Select(p => p.Title),
@@ -84,5 +92,8 @@ internal sealed partial class Runner
             run.Hint("you have done nothing yet since the owner said keep going: read where the values come from, compare it with what is done, and do what is missing. Only when nothing is missing, say so");
             return true;
         }
+
+        /// <summary>What the ledger adds to the words that were entered.</summary>
+        [GeneratedRegex(@"^\d+\. | -> [^>]*$|^begun, not saved yet: ")] private static partial Regex Frame();
     }
 }

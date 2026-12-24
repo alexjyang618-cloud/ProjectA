@@ -9,10 +9,19 @@ namespace Cue.Core.Language;
 /// </summary>
 internal sealed partial class Given
 {
-    private const int Most = 24;
+    /// <summary>Screens, results and facts have room of their own, so that none of them pushes out another kind. The prompt shows 40 facts.</summary>
+    private const int MostScreens = 24, MostResults = 24, MostFacts = 40;
 
-    private sealed class Piece(string place, string app, string exe, Lazy<string> own, Lazy<string> all, Func<string, bool> has, bool facts = false)
+    private sealed class Piece(object read, bool text, bool pinned, string place, string app, string exe, Lazy<string> own, Lazy<string> all, Func<string, bool> has, bool facts = false)
     {
+        /// <summary>What it was made of: the same read is kept once.</summary>
+        public object Read { get; } = read;
+        /// <summary>It has the words of the page and not only the names of its controls.</summary>
+        public bool Text { get; } = text;
+        /// <summary>A result or a fact. No screen takes its place: an account number from a command is as private after two hundred of them.</summary>
+        public bool Pinned { get; } = pinned;
+        /// <summary>Pieces from one page or app are the same source.</summary>
+        public string Source { get; } = place.Length > 0 ? place : exe;
         public string Place { get; } = place;
         public string App { get; } = app;
         public string Exe { get; } = exe;
@@ -34,9 +43,10 @@ internal sealed partial class Given
     public void Add(ScreenState s)
     {
         // The same read may come many times, and with its text later on.
-        if (!known.Add(s.Text is null ? s.Controls : s.Text)) return;
-        if (pieces.Count == Most) pieces.RemoveAt(0);
-        pieces.Add(new(Surface.Host(s), s.App, s.Exe,
+        object read = s.Text is null ? s.Controls : s.Text;
+        if (!known.Add(read)) return;
+        if (pieces.Count(p => !p.Pinned) == MostScreens) DropScreen();
+        pieces.Add(new(read, s.Text is not null, false, Surface.Host(s), s.App, s.Exe,
             new(() => Fold([s.Selection, .. s.Controls.Where(Private).Select(c => c.Value)])),
             new(() => Fold([s.Text, s.Title, .. s.Controls.Select(c => c.Label), .. s.Controls.Where(c => !Private(c)).Select(c => c.Value)])),
             raw => Has(s.Text, raw) || Has(s.Selection, raw) || Has(s.Url, raw) || s.Controls.Any(c => Has(c.Label, raw) || Has(c.Value, raw))));
@@ -48,10 +58,27 @@ internal sealed partial class Given
     /// <summary>A result: files, command output, the clipboard. Or what the owner asked Cue to remember.</summary>
     public void Add(string text, bool facts = false)
     {
-        if (text.Length == 0 || !known.Add(text)) return;
-        if (pieces.Count == Most) pieces.RemoveAt(0);
-        pieces.Add(new("", "", "", new(() => Fold([text])), new(() => ""), raw => Has(text, raw), facts));
+        // The same facts come again with every new conversation.
+        if (text.Length == 0 || pieces.Any(p => p.Pinned && p.Facts == facts && text.Equals(p.Read))) return;
+        var mine = pieces.Where(p => p.Pinned && p.Facts == facts).ToList();
+        if (mine.Count == (facts ? MostFacts : MostResults)) Drop(mine[0]);
+        pieces.Add(new(text, true, true, "", "", "", new(() => Fold([text])), new(() => ""), raw => Has(text, raw), facts));
     }
+
+    /// <summary>
+    /// Makes room for a screen, and only screens go. The source that has the most gives up its oldest piece, first one without the
+    /// words of the page: a list that was read once at the start has to be known as long as the form is filled in, and that can be two
+    /// hundred screens.
+    /// </summary>
+    private void DropScreen()
+    {
+        var most = pieces.Where(p => !p.Pinned).GroupBy(p => p.Source).MaxBy(g => g.Count())!;
+        // One piece from each place: again those with words stay.
+        var from = most.Count() == 1 ? pieces.Where(p => !p.Pinned) : most;
+        Drop(from.FirstOrDefault(p => !p.Text) ?? from.First());
+    }
+
+    private void Drop(Piece old) { pieces.Remove(old); known.Remove(old.Read); }
 
     public void Wrote(string text) => wrote = wrote.Length > 20_000 ? text : wrote + text;
 

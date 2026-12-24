@@ -83,6 +83,29 @@ public sealed class ClaudeBrainTests : IDisposable
         Assert.Equal((4, 4), (ledger.Today.Requests, ledger.Today.Turns));
     }
 
+    /// <summary>A long job starts over in the middle: that must not cost the three seconds of a new process.</summary>
+    [Fact]
+    public async Task A_talk_that_is_given_back_first_leaves_its_process_to_the_next_one()
+    {
+        var b = Brain();
+        world.Context = 70_000;
+        for (var i = 0; i < 5; i++)
+        {
+            var talk = b.Begin(Tier.Quick);
+            await Ask(talk, "one");
+            Assert.InRange(talk.LastUsage!.Input + talk.LastUsage.CacheRead, 1, 100_000);
+            await talk.DisposeAsync();
+        }
+        // The process is worn after so long a conversation, so a fresh one may come in between. Nobody had to wait for it.
+        Assert.InRange(world.Started.Count, 1, 6);
+        var next = b.Begin(Tier.Quick);
+        var clock = Stopwatch.StartNew();
+        world.LoadMs = 3_000;
+        await Ask(next, "two");
+        Assert.True(clock.ElapsedMilliseconds < 2_000, $"it took {clock.ElapsedMilliseconds} ms");
+        await next.DisposeAsync();
+    }
+
     [Fact]
     public async Task Turns_of_one_request_stay_in_one_conversation()
     {

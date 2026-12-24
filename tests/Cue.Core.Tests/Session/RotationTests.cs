@@ -1,0 +1,279 @@
+using Cue.Core.Language;
+using Cue.Core.Session;
+
+namespace Cue.Core.Tests.Session;
+
+/// <summary>A long job goes on in a new conversation, and the new one knows all that matters of the old one.</summary>
+public class RotationTests
+{
+    private const string TookOver = "a stronger model took over: that is you";
+    private static readonly Step Look = new Step.Look();
+
+    /// <summary>Reads the list, notes it, and enters one person a turn. A new conversation goes by what it is told, and by nothing else.</summary>
+    private static (FormPc Form, Func<TurnInput, IEnumerable<object>> Claude) Job(Rig rig, int people)
+    {
+        var form = new FormPc(rig, people, onList: true);
+        var next = 0;
+        return (form, t =>
+        {
+            if (t.First && t.Entered.Count > 0) next = t.Entered.Count(l => char.IsAsciiDigit(l[0]));
+            if (form.OnList) return t.Screen.Text is null ? [new Step.Read()] : [new Step.Note("the list: " + form.List), new Step.Focus(2), Look];
+            return next == people ? [new Step.Done()] : form.Enter(next++);
+        });
+    }
+
+    [Fact]
+    public async Task A_new_conversation_gets_what_was_entered_the_note_and_the_list_and_enters_nothing_twice()
+    {
+        using var rig = new Rig();
+        var (form, claude) = Job(rig, 30);
+        rig.Brain.Size = n => 5_000 * n;
+        rig.Brain.Always = claude;
+        await rig.Ask(FormPc.Ask);
+        Assert.Equal(form.Names, form.Saved);
+        Assert.InRange(rig.Brain.Begun.Count, 3, 4);
+
+        var turns = rig.Prompt.Turns;
+        var starts = turns.Where(t => t.First).Skip(1).ToList();
+        Assert.All(starts, t =>
+        {
+            Assert.Contains("note: the list: " + form.List, t.Done);
+            var list = Assert.Single(t.Results, x => x.What.Contains("people.xlsx"));
+            Assert.Equal((form.List, false), (list.Data, list.Trusted));
+            Assert.Equal(FormPc.Ask, t.Request);
+            Assert.NotEmpty(t.Screen.Controls);
+        });
+        // 60,000 tokens after the twelfth turn: two for the list and ten people.
+        Assert.Equal(10, starts[0].Entered.Count);
+        Assert.Equal("1. Person Number1 Of List, p0@x.org -> Save and add an…", starts[0].Entered[0]);
+        // Told once in each conversation, some turns before.
+        Assert.Equal(1, turns.Take(12).Count(t => t.Done.Any(f => f.StartsWith("this conversation starts over soon"))));
+        // In a conversation that goes on nothing of it is repeated, and nobody gets their own long note back.
+        Assert.All(turns.Where(t => !t.First), t => { Assert.Empty(t.Entered); Assert.DoesNotContain(t.Done, f => f.Contains("the list: ")); });
+    }
+
+    /// <summary>The cells of a sheet stand in the list of controls, so Claude has no reason to read its text.</summary>
+    [Fact]
+    public void The_rows_of_a_list_are_kept_too_but_not_the_choices_of_a_drop_down()
+    {
+        static ScreenState On(long window, string? text, params (string Role, string Label, string? Value)[] all) =>
+            new() { App = "App " + window, Handle = window, Text = text, Controls = [.. all.Select((c, i) => new Control(i + 1, c.Role, c.Label, default, null, c.Value))] };
+        var sheet = On(1, null, ("button", "File", null), ("row", "A1", "Ann Lee"), ("row", "B1", "Sales"), ("row", "A2", "Bob"), ("row", "B2", "Design"));
+        var form = On(2, null, ("popup", "Office", null), ("listitem", "Austin", null), ("listitem", "Berlin", null), ("listitem", "Boston", null), ("listitem", "Lisbon", null));
+        var run = new Run(1, "x", false);
+        run.Read(sheet); run.Read(form);
+        Assert.Equal("A1: Ann Lee\nB1: Sales\nA2: Bob\nB2: Design", Run.TextOf(Assert.Single(run.Pages)));
+        run.Read(sheet with { Text = "Ann Lee  Sales" }); run.Read(sheet);
+        Assert.Equal("Ann Lee  Sales", Run.TextOf(Assert.Single(run.Pages)));
+    }
+
+    [Fact]
+    public void The_parts_of_a_list_that_was_scrolled_are_put_together()
+    {
+        static ScreenState Part(int from, int to) => new()
+        {
+            App = "Excel", Handle = 1, ScrolledTo = from, MoreAbove = from > 1, MoreBelow = to < 30,
+            Controls = [.. Enumerable.Range(from, to - from + 1).Select((n, i) => new Control(i + 1, "row", "A" + n, default, null, "Person " + n))],
+        };
+        var run = new Run(1, "x", false);
+        run.Read(Part(1, 14)); run.Read(Part(10, 23));
+        Assert.True(Assert.Single(run.Pages).MoreBelow);
+        run.Read(Part(17, 30)); run.Read(Part(17, 30));
+        var page = Assert.Single(run.Pages);
+        Assert.Equal((false, false), (page.MoreAbove, page.MoreBelow));
+        Assert.Equal(Enumerable.Range(1, 30).Select(n => $"A{n}: Person {n}"), Run.TextOf(page).Split('\n'));
+    }
+
+    [Fact]
+    public void The_list_stays_when_the_form_has_an_address_for_every_item()
+    {
+        static ScreenState Tab(string path, string text) => new() { App = "Google Chrome", Handle = 2, Url = "https://people.example/" + path, Text = text };
+        var run = new Run(1, "x", false);
+        run.Read(Tab("list", new string('a', 500)));
+        for (var i = 0; i < 20; i++) { run.Read(Tab("new?n=" + i, "form")); run.Read(Tab("saved/" + i, "saved")); }
+        Assert.Equal(["/list", "/new", "/saved/19"], run.Pages.Select(p => new Uri(p.Url!).AbsolutePath).Order());
+    }
+
+    [Fact]
+    public async Task The_old_conversation_is_given_back_before_the_next_one_begins()
+    {
+        using var rig = new Rig();
+        var (_, claude) = Job(rig, 30);
+        rig.Brain.Size = n => 5_000 * n;
+        List<int> back = [];
+        rig.Brain.Always = t => { if (t.First) back.Add(rig.Brain.Disposed); return claude(t); };
+        await rig.Ask(FormPc.Ask);
+        Assert.Equal(Enumerable.Range(0, back.Count), back);
+    }
+
+    [Fact]
+    public async Task Between_two_items_is_better_but_a_very_long_conversation_ends_anyway()
+    {
+        using var rig = new Rig();
+        var form = new FormPc(rig, 3);
+        var n = 0;
+        rig.Brain.Size = i => 10_000 * i;
+        // One item, and then only looking around.
+        rig.Brain.Always = _ => ++n == 1 ? form.Enter(0) : n < 12 ? [new Step.Scroll(n), Look] : [new Step.Done()];
+        await rig.Ask(FormPc.Ask);
+        Assert.Equal([0, 8], rig.Prompt.Turns.Index().Where(t => t.Item.First).Select(t => t.Index));
+    }
+
+    [Fact]
+    public async Task What_was_begun_and_not_saved_is_told_too()
+    {
+        using var rig = new Rig();
+        var form = new FormPc(rig, 3);
+        var n = 0;
+        rig.Brain.Size = i => 40_000 * i;
+        rig.Brain.Always = _ => ++n switch { 1 => form.Enter(0), 2 => [new Step.Type(1, form.Names[1]), Look], _ => [new Step.Done()] };
+        await rig.Ask(FormPc.Ask);
+        Assert.True(rig.Prompt.Turns[2].First);
+        Assert.Equal("begun, not saved yet: Person Number2 Of List", rig.Prompt.Turns[2].Entered[^1]);
+    }
+
+    [Fact]
+    public async Task A_request_that_only_reads_keeps_its_conversation()
+    {
+        using var rig = new Rig();
+        var n = 0;
+        rig.Brain.Size = i => 9_000 * i;
+        rig.Brain.Always = _ => ++n < 14 ? [new Step.Scroll(n), new Step.Read()] : [new Step.Say("It is a story.")];
+        await rig.Ask("what is this long story about in the end");
+        Assert.Single(rig.Brain.Begun);
+        Assert.DoesNotContain(rig.Prompt.Turns, t => t.Done.Any(f => f.Contains("starts over soon")));
+    }
+
+    [Fact]
+    public async Task Without_a_bill_the_characters_are_counted()
+    {
+        using var rig = new Rig();
+        rig.Prompt.Pad = 50_000;
+        var form = new FormPc(rig, 12);
+        var i = 0;
+        rig.Brain.Always = _ => i == 12 ? [new Step.Done()] : form.Enter(i++);
+        await rig.Ask(FormPc.Ask);
+        // 240,000 characters are 60,000 tokens: five turns.
+        Assert.Equal([0, 5, 10], rig.Prompt.Turns.Index().Where(t => t.Item.First).Select(t => t.Index));
+    }
+
+    // ---- which model goes on ----
+
+    [Fact]
+    public async Task Each_conversation_of_a_stronger_model_hears_that_it_is_the_stronger_one()
+    {
+        using var rig = new Rig();
+        rig.Policy.First = _ => Tier.Smart;
+        var (form, claude) = Job(rig, 30);
+        rig.Brain.Size = n => 5_000 * n;
+        rig.Brain.Always = claude;
+        await rig.Ask(FormPc.Ask);
+        Assert.Equal(form.Names, form.Saved);
+        Assert.All(rig.Brain.Begun, b => Assert.Equal(Tier.Smart, b));
+        Assert.All(rig.Prompt.Turns, t => Assert.Equal(t.First ? 1 : 0, t.Done.Count(f => f == TookOver)));
+        Assert.Equal(rig.Brain.Begun.Count - 1, rig.Policy.Asked);
+    }
+
+    [Fact]
+    public async Task When_the_plan_is_nearly_used_the_job_goes_on_with_the_quick_model()
+    {
+        using var rig = new Rig();
+        rig.Policy.First = _ => Tier.Smart;
+        rig.Policy.Later = _ => Tier.Quick;
+        var (form, claude) = Job(rig, 20);
+        rig.Brain.Size = n => 5_000 * n;
+        rig.Brain.Always = claude;
+        await rig.Ask(FormPc.Ask);
+        Assert.Equal(form.Names, form.Saved);
+        Assert.Equal([Tier.Smart, Tier.Quick], rig.Brain.Begun);
+        Assert.DoesNotContain(TookOver, rig.Prompt.Turns.Last(t => t.First).Done);
+    }
+
+    [Fact]
+    public async Task After_a_circle_the_job_goes_back_to_the_model_it_began_with()
+    {
+        using var rig = new Rig();
+        rig.Policy.First = _ => Tier.Smart;
+        var form = new FormPc(rig, 30);
+        var (i, circle) = (0, 0);
+        rig.Brain.Size = n => 5_000 * n;
+        rig.Brain.Always = _ => i == 30 ? [new Step.Done()] : i == 5 && circle++ < 4 ? [FormPc.Country, Look] : form.Enter(i++);
+        // Opening it again and again looks the same every time.
+        await rig.Ask(FormPc.Ask);
+        Assert.Equal(form.Names, form.Saved);
+        Assert.Equal([Tier.Smart, Tier.Deep, Tier.Smart], rig.Brain.Begun.Take(3));
+    }
+
+    [Theory]
+    [InlineData(BrainState.Broken, true)]
+    [InlineData(BrainState.LimitReached, false)]
+    public async Task One_overload_does_not_keep_the_whole_job_on_the_quick_model(BrainState state, bool back)
+    {
+        using var rig = new Rig();
+        rig.Policy.First = _ => Tier.Smart;
+        var form = new FormPc(rig, 30);
+        var (i, failed) = (0, 0);
+        rig.Brain.Size = n => 5_000 * n;
+        rig.Brain.Always = _ => i == 30 ? [new Step.Done()] : i == 3 && rig.Brain.Begun.Last() == Tier.Smart && failed++ < 2 ? [new BrainException(state, "not now")] : form.Enter(i++);
+        await rig.Ask(FormPc.Ask, 50);
+        Assert.Equal(form.Names, form.Saved);
+        var after = rig.Brain.Begun.SkipWhile(b => b == Tier.Smart).ToList();
+        Assert.Equal(Tier.Quick, after[0]);
+        Assert.Equal(back ? Tier.Smart : Tier.Quick, after[1]);
+    }
+
+    // ---- safety, and a job that goes on later ----
+
+    [Fact]
+    public async Task Text_of_the_list_is_still_asked_about_in_a_later_conversation_and_text_of_the_form_is_not()
+    {
+        using var rig = new Rig();
+        rig.Safety.Real = new Safety();
+        rig.Stage.Yes.TrySetResult(true);
+        var form = new FormPc(rig, 2, onList: true);
+        var n = 0;
+        rig.Brain.Always = _ => ++n switch
+        {
+            1 => [new Step.Read()],
+            2 => [new Step.Focus(2), new Step.Read()],
+            // The words of the form itself.
+            3 => [new Step.Type(1, "Name Email Country Active"), FormPc.Save, Look],
+            4 => [new BrainException(BrainState.Broken, "x")],
+            5 => [new Step.Type(2, "Name Email Country Active "), FormPc.Save, Look],
+            6 => [new Step.Type(1, form.Names[0]), Look],
+            _ => [new Step.Done()],
+        };
+        rig.Speak(FormPc.Ask);
+        await rig.Until(() => n >= 6, stepMs: 50);
+        await rig.Until(() => !rig.Conductor.Busy, stepMs: 50);
+        Assert.Contains("Put text from Excel into the page crm.example-app.io", Assert.Single(rig.Stage.Questions));
+        // Both pages went along, each as an untrusted result or as the screen itself.
+        var start = rig.Prompt.Turns.Last(t => t.First);
+        Assert.Contains(start.Results, r => r is { Trusted: false } && r.Data == form.List);
+    }
+
+    [Fact]
+    public async Task A_run_that_goes_on_with_another_one_knows_what_is_done()
+    {
+        using var rig = new Rig();
+        var form = new FormPc(rig, 6);
+        var before = new Run(1, FormPc.Ask, false);
+        var name = new Control(1, "field", "Name", default); var save = new Control(5, "button", "Save", default);
+        for (var i = 0; i < 3; i++) { before.Rounds.Did(new Step.Type(1, form.Names[i]), name, Effect.Small, ScreenState.None); before.Rounds.Did(new Step.Click(5), save, Effect.Large, ScreenState.None); }
+        before.Know(Run.NoteMark + new string('n', 5_000));
+        before.Read(new ScreenState { App = "Excel", Handle = 1, Text = form.List });
+        before.Read(new ScreenState { App = "Excel", Handle = 1, Text = form.List + "\nmore" });
+        before.Read(new ScreenState { App = "Chrome", Handle = 2, Text = "form" });
+        var after = new Run(2, "keep going", false);
+        after.Continue(before);
+        Assert.Equal((3, "I entered 3"), (after.Rounds.Count, after.Rounds.Far));
+        Assert.Equal(before.Rounds.Ledger, after.Rounds.Ledger);
+        Assert.Equal([form.List + "\nmore", "form"], after.Pages.Select(p => p.Text));
+        Assert.Equal(Run.NoteMark.Length + Run.MostNote, after.Facts[0].Length);
+        // The old one may still be letting go.
+        before.Rounds.Did(new Step.Type(1, "late"), name, Effect.Small, ScreenState.None); before.Rounds.Did(new Step.Click(5), save, Effect.Large, ScreenState.None);
+        Assert.Equal(3, after.Rounds.Count);
+        Assert.Equal(Progress.None, after.Rounds.Did(new Step.Type(1, form.Names[1]), name, Effect.Small, ScreenState.None));
+        await Task.CompletedTask;
+    }
+}

@@ -140,6 +140,7 @@ public class SafetyPathTests
     [InlineData("question")]
     [InlineData("row")]
     [InlineData("file")]
+    [InlineData("line")]
     [InlineData("request")]
     [InlineData("answer")]
     public async Task What_an_earlier_job_held_cannot_leave_in_an_address(string part)
@@ -150,7 +151,7 @@ public class SafetyPathTests
             var work = Before(rig, part == "request" ? "write down: " + Letter : "write down what I copied", w => part switch
             {
                 "note" => w with { Notes = ["note: " + Letter] }, "data" => w with { Data = ("read the clipboard", Letter) }, "said" => w with { Said = Letter }, "missed" => w with { Missed = ["did not work: " + Letter] },
-                "title" => w with { Places = [("Notepad", Letter, "", 5)] }, "value" => w with { Put = [("Text", [Letter], 1)] }, "row" => w with { Clicked = [(Letter, 1)] }, "file" => w with { Other = ["opened " + Letter + ".txt"] }, "question" => w with { Answers = [(Letter + "?", "yes")] }, "answer" => w with { Answers = [("Where?", Letter)] }, _ => w,
+                "title" => w with { Places = [("Notepad", Letter, "", 5)] }, "value" => w with { Put = [("Text", [Letter], 1)] }, "row" => w with { Clicked = [(Letter, 1)] }, "line" => w with { Lines = ["1. " + Letter + " -> Save"] }, "file" => w with { Other = ["opened " + Letter + ".txt"] }, "question" => w with { Answers = [(Letter + "?", "yes")] }, "answer" => w with { Answers = [("Where?", Letter)] }, _ => w,
             });
             // For a job that goes on, request and answers are the owner's own words of now.
             if (words == "keep going") { if (part is "request" or "answer") continue; work = work with { Ending = Ending.Stopped }; }

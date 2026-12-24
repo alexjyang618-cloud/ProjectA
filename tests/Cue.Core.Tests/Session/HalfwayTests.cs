@@ -48,6 +48,31 @@ public class HalfwayTests
     }
 
     [Fact]
+    public async Task In_a_job_with_many_items_every_item_may_end_without_look()
+    {
+        using var rig = new Rig();
+        var form = new FormPc(rig, 10);
+        var i = 0;
+        rig.Brain.Always = _ => i == 10 ? [new Step.Done()] : [.. form.Fill(i++), FormPc.Save];
+        await rig.Ask(FormPc.Ask);
+        Assert.Equal(form.Names, form.Saved);
+        Assert.Equal(11, rig.Prompt.Turns.Count);
+    }
+
+    [Fact]
+    public async Task A_word_about_how_far_it_is_does_not_end_the_job()
+    {
+        using var rig = new Rig();
+        var form = new FormPc(rig, 10);
+        var i = 0;
+        rig.Brain.Always = _ => i == 10 ? [new Step.Done()] : ++i == 5 ? [.. form.Fill(4), FormPc.Save, new Step.Say("Five are in, five to go.")] : form.Enter(i - 1);
+        await rig.Ask(FormPc.Ask);
+        Assert.Equal(form.Names, form.Saved);
+        Assert.Contains(rig.FactsOf(5), f => f.StartsWith("your last answer did not end with done"));
+        Assert.DoesNotContain("to go", rig.Stage.Now.Line);
+    }
+
+    [Fact]
     public async Task Done_after_a_click_that_only_selects_is_doubted_once()
     {
         using var rig = new Rig();
