@@ -9,3 +9,4 @@ Cue is a personal project. These projects are used or adapted in it.
 - **Parakeet TDT 0.6B v2** by NVIDIA (CC-BY-4.0): the speech model, downloaded on first use.
 - **Silero VAD** (MIT): notices when someone speaks; downloaded with the speech model.
 - **Supertonic** (MIT licence in the download): the natural voice, downloaded on first use.
+- **SCOWL** (http://wordlist.aspell.net), Copyright 2000-2016 by Kevin Atkinson, from the npm package `wordlist-english` 1.2.1: its common words (levels 10 to 35), small letters only, are `src/Cue.Core/Voice/ordinary.txt`; its licence is in `ordinary.LICENSE.txt` beside it.

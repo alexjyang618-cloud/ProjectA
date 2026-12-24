@@ -224,7 +224,7 @@ public sealed class Ears : IEars, IDisposable
             StopMic();
         }
         if (takeProblem is not null) Tell();
-        try { return NameRepair.Fix(words, Apps(), Scenes()); }
+        try { return NameRepair.Fix(words, Apps(), Scenes(), settings().Words); }
         catch (Exception e) { Log.Error("ears", e); return words; }
     }
 
@@ -289,7 +289,7 @@ public sealed class Ears : IEars, IDisposable
                 var gateModel = new SileroGate(Path.Combine(models.HearingFolder, ModelFiles.Gate));
                 // A pretend request, so that the first real one finds everything compiled and warm.
                 using (var rehearsal = new Listener(made.Decode, new DoubleGate(gateModel))) rehearsal.Hear(new float[Sound.Rate / 2]);
-                NameRepair.Fix("Open cloud. Open my scene scene.", ["Claude"], ["Scene"]);
+                NameRepair.Fix("Open cloud. Open my scene scene.", ["Claude"], ["Scene"], settings().Words);
                 voices = gateModel;
             }
             catch (Exception e) when (!Native.Missing(e)) { Log.Error("ears", e); }      // loudness alone does as well

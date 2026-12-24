@@ -6,6 +6,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Cue.Core.Tests" />
     <ProjectReference Include="../../src/Cue.Core/Cue.Core.csproj" />
   </ItemGroup>
 </Project>

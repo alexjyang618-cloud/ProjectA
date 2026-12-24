@@ -4,6 +4,7 @@
     <RootNamespace>Cue.Core</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Voice/ordinary.txt" LogicalName="Cue.ordinary.txt" />
     <InternalsVisibleTo Include="Cue.Core.Tests" />
     <InternalsVisibleTo Include="Cue.WindowsCheck" />
   </ItemGroup>
