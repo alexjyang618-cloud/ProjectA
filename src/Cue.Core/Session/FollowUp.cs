@@ -33,7 +33,7 @@ internal static partial class FollowUp
     }
 
     // Also what speaks of a part: "starting from number 9", "everyone after Omar", "who is not in yet". Claude's own note says which are left.
-    [GeneratedRegex(@"\b(?:again|same|more|another|also|too|as well|instead|rest|others?|remaining|missing|skipped|half|not (?:yet in|in yet|yet)|(?:who|that|which|ones) (?:have )?(?:failed|missed)|starting (?:from|at|with)|from (?:number|row|line)|just told|(?:everyone|everybody|people|names|rows|all) after (?!that|this|the other|each)\w+|for (?:all|each|every\w*)\b.*\bin the|left (?:over|out)|next (?:one|sheet|list|page|row)|last one|previous)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:again|same|more|(?<!\bafter )another|also|too|as well|instead|rest|(?<!\bafter the )others?|remaining|missing|skipped|half|not (?:yet in|in yet|yet)|(?:who|that|which|ones) (?:have )?(?:failed|missed)|starting (?:from|at|with)|from (?:number|row|line)|just told|(?:everyone|everybody|people|names|rows|all) after (?!that|this|the other|each)\w+|for (?:all|each|every\w*)\b.*\bin the|left (?:over|out)|next (?:one|sheet|list|page|row)|last one|previous)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Needs();
 
     /// <summary>
