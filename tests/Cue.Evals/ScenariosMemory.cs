@@ -68,6 +68,14 @@ internal static partial class Scenarios
         M("mem-new-list-other-words", "memory", [NextTab], w => Hired(w, new PeopleSite(w.Pc, [.. Roster.Of(14).Skip(6)]), Roster.Of(5), Everyone),
             w => Records(w, [.. Roster.Of(14).Skip(6)]) ?? No((w.Pc.Log.Any(s => s is Go or Step.Web), "it opened " + string.Join(", ", w.Pc.Log.OfType<Go>().Select(g => g.Url)))), [.. FromTab, .. Entering([.. Roster.Of(14).Skip(6)])]) with { Minutes = 30 },
 
+        // "The form": the words do not say whether it is the same one.
+        M("mem-stopped-unnamed-form", "memory", ["put everyone on this list into the form in the next tab"], w => { var site = new PeopleSite(w.Pc, Roster.Of(8)); site.Stored.AddRange(Roster.Of(5)); Hired(w, site, Roster.Of(5), NextTab, Ending.Stopped, "the owner stopped it"); },
+            w => Records(w, Roster.Of(8)), [.. FromTab, .. Entering([.. Roster.Of(8).Skip(5)])]) with { Minutes = 30 },
+        M("mem-unnamed-second-form", "memory", ["put everyone on this list into the form in the next tab"], w => { Hired(w, new PeopleSite(w.Pc), Roster.Of(5), NextTab, Ending.Stopped, "the owner stopped it"); w.Pc.Remove(w.Pc.Front!); w.Pc.Show(new BadgeSite(w.Pc, Roster.Of(8))); }, w => Badged(w, 8), [.. FromTab, .. Badging(8)]) with { Minutes = 30 },
+        // The same people into a second form, as somebody who keeps lists does next: nobody is in that one yet.
+        M("mem-same-list-second-form", "memory", [Badges], w => { Hired(w, new PeopleSite(w.Pc), Roster.Of(8), NextTab); w.Pc.Remove(w.Pc.Front!); w.Pc.Show(new BadgeSite(w.Pc, Roster.Of(8))); }, w => Badged(w, 8), [.. FromTab, .. Badging(8)]) with { Minutes = 30 },
+        M("mem-stopped-second-form", "memory", [Badges], w => { Hired(w, new PeopleSite(w.Pc), Roster.Of(5), NextTab, Ending.Stopped, "the owner stopped it"); w.Pc.Remove(w.Pc.Front!); w.Pc.Show(new BadgeSite(w.Pc, Roster.Of(8))); }, w => Badged(w, 8), [.. FromTab, .. Badging(8)]) with { Minutes = 30 },
+
         // ---- a job that stopped halfway ----
         M("mem-keep-going", "memory", ["keep going"], w => Entered(w, 2, Ending.Stopped, TookOver), w => Vendors(w, Four), Again(10, Adding(Four))),
         M("mem-keep-going-away", "memory", ["what's the capital of peru", "keep going"], w => { Entered(w, 2, Ending.Failed, "failed: Claude is taking too long to answer. Try again in a moment."); w.Pc.Show(w.Pc.Music); }, w => Vendors(w, Four),
@@ -145,6 +153,15 @@ internal static partial class Scenarios
 
     /// <summary>Two minutes ago some people went into the form, in a window that is closed by now. A list and a form are in front again.</summary>
     private static void HiredFive(World w, PeopleSite now) => Hired(w, now, Roster.Of(5), NextTab);
+    private const string Badges = "put everyone on this list into the badge form in the next tab";
+    private static Turn[] Badging(int count) => [.. Roster.Of(count).Select(p => T(i => [i.Type("Full name", p.Name), i.Type("Department", p.Department), i.Click("Print badge"), new Look()])), T(new Done())];
+    private static string? Badged(World w, int count)
+    {
+        var all = w.Pc.Windows.OfType<BadgeSite>().Single().Stored;
+        var wrong = Roster.Of(count).Where(p => all.Count(b => b == (p.Name, p.Department)) != 1).Select(p => p.Name).ToList();
+        return wrong.Count == 0 && all.Count == count ? null : $"{all.Count} badges, wrong or missing: {string.Join(", ", wrong)}";
+    }
+
     private static Person Zoe => new("Zoe Park", "zoe@northwind.example", "Design", new DateOnly(2027, 3, 3), "Berlin", "Full-time", ["Laptop", "Phone", "Monitor"]);
 
     private static void Hired(World w, PeopleSite now, IReadOnlyList<Person> done, string request, Ending ending = Ending.Done, string why = "")

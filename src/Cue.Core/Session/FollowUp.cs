@@ -32,7 +32,8 @@ internal static partial class FollowUp
         return a.Count > 0 && a.Count(b.Contains) * 5 >= a.Union(b).Count() * 4 && !Asks(words) && !Needs().IsMatch(words);
     }
 
-    [GeneratedRegex(@"\b(?:again|same|more|another|also|too|as well|instead|rest|others?|remaining|missing|skipped|left (?:over|out)|next (?:one|sheet|list|page|row)|last one|previous)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // Also what speaks of a part: "starting from number 9", "everyone after Omar", "who is not in yet". Claude's own note says which are left.
+    [GeneratedRegex(@"\b(?:again|same|more|another|also|too|as well|instead|rest|others?|remaining|missing|skipped|half|not (?:yet in|in yet|yet)|(?:who|that|which|ones) (?:have )?(?:failed|missed)|starting (?:from|at|with)|from (?:number|row|line)|just told|(?:everyone|everybody|people|names|rows|all) after (?!that|this|the other|each)\w+|for (?:all|each|every\w*)\b.*\bin the|left (?:over|out)|next (?:one|sheet|list|page|row)|last one|previous)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Needs();
 
     /// <summary>
@@ -40,6 +41,26 @@ internal static partial class FollowUp
     /// the list in front, and not the rest of that. With "again" or "the others" it is not, nor with a "them" that nothing in it explains.
     /// </summary>
     public static bool NewList(string words) => Claude.TierPolicy.ListJob(Claude.TierPolicy.Folded(words)) && !Asks(words) && !Needs().IsMatch(words) && (!Pointing().IsMatch(words) || Named().IsMatch(words));
+
+    /// <summary>
+    /// "Into the badge form" after "into the new hire form": both have a name, and no word of one is like a word of the other. "Into the form"
+    /// names none, and then nobody can tell.
+    /// </summary>
+    public static bool OtherPlace(string words, string before)
+    {
+        List<string> a = Place(words), b = Place(before);
+        return a.Count > 0 && b.Count > 0 && !Alike(a, b);
+    }
+
+    /// <summary>Both name the same form.</summary>
+    public static bool SamePlace(string words, string before) => Alike(Place(words), Place(before));
+
+    private static bool Alike(List<string> a, List<string> b) => a.Any(x => b.Any(y => x[..Math.Min(3, x.Length)] == y[..Math.Min(3, y.Length)]));
+
+    private static List<string> Place(string words) => Into().Matches(words) is [.., var last] ? [.. Spoken.Tokens(last.Groups[1].Value).Where(w => w is not ("the" or "my" or "our" or "this" or "that" or "a" or "new" or "other" or "online" or "web"))] : [];
+
+    [GeneratedRegex(@"\b(?:into|to|in|on) ((?:(?!into\b|to\b|in\b|on\b|from\b|and\b)[\w'-]+ ){1,5}?)(?:forms?|sheet|spreadsheet|table|crm|database|tracker|system|site|page|portal|workbook|calendar|app)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Into();
 
     [GeneratedRegex(@"\b(?:them|those|these|that|it|both)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Pointing();
