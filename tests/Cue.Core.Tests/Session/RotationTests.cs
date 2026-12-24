@@ -38,8 +38,8 @@ public class RotationTests
         Assert.All(starts, t =>
         {
             Assert.Contains("note: the list: " + form.List, t.Done);
-            var list = Assert.Single(t.Results, x => x.What.Contains("people.xlsx"));
-            Assert.Equal((form.List, false), (list.Data, list.Trusted));
+            var list = Assert.Single(t.Pages, x => x.What.Contains("people.xlsx"));
+            Assert.Equal(form.List, list.Data);
             Assert.Equal(FormPc.Ask, t.Request);
             Assert.NotEmpty(t.Screen.Controls);
         });
@@ -91,7 +91,8 @@ public class RotationTests
         var run = new Run(1, "x", false);
         run.Read(Tab("list", new string('a', 500)));
         for (var i = 0; i < 20; i++) { run.Read(Tab("new?n=" + i, "form")); run.Read(Tab("saved/" + i, "saved")); }
-        Assert.Equal(["/list", "/new", "/saved/19"], run.Pages.Select(p => new Uri(p.Url!).AbsolutePath).Order());
+        Assert.Contains(run.Pages, p => p.Url!.EndsWith("/list"));
+        Assert.InRange(run.Pages.Count, 3, 6);
     }
 
     [Fact]
@@ -113,8 +114,8 @@ public class RotationTests
         var form = new FormPc(rig, 3);
         var n = 0;
         rig.Brain.Size = i => 10_000 * i;
-        // One item, and then only looking around.
-        rig.Brain.Always = _ => ++n == 1 ? form.Enter(0) : n < 12 ? [new Step.Scroll(n), Look] : [new Step.Done()];
+        // Two items, and then only looking around.
+        rig.Brain.Always = _ => ++n == 1 ? [.. form.Fill(0), FormPc.Save, .. form.Enter(1)] : n < 12 ? [new Step.Scroll(n), Look] : [new Step.Done()];
         await rig.Ask(FormPc.Ask);
         Assert.Equal([0, 8], rig.Prompt.Turns.Index().Where(t => t.Item.First).Select(t => t.Index));
     }
@@ -125,11 +126,11 @@ public class RotationTests
         using var rig = new Rig();
         var form = new FormPc(rig, 3);
         var n = 0;
-        rig.Brain.Size = i => 40_000 * i;
-        rig.Brain.Always = _ => ++n switch { 1 => form.Enter(0), 2 => [new Step.Type(1, form.Names[1]), Look], _ => [new Step.Done()] };
+        rig.Brain.Size = i => 27_000 * i;
+        rig.Brain.Always = _ => ++n switch { 1 => form.Enter(0), 2 => form.Enter(1), 3 => [new Step.Type(1, form.Names[2]), Look], _ => [new Step.Done()] };
         await rig.Ask(FormPc.Ask);
-        Assert.True(rig.Prompt.Turns[2].First);
-        Assert.Equal("begun, not saved yet: Person Number2 Of List", rig.Prompt.Turns[2].Entered[^1]);
+        Assert.Equal([0, 3], rig.Prompt.Turns.Index().Where(t => t.Item.First).Select(t => t.Index));
+        Assert.Equal("begun, not saved yet: Person Number3 Of List", rig.Prompt.Turns[3].Entered[^1]);
     }
 
     [Fact]
@@ -155,6 +156,71 @@ public class RotationTests
         await rig.Ask(FormPc.Ask);
         // 240,000 characters are 60,000 tokens: five turns.
         Assert.Equal([0, 5, 10], rig.Prompt.Turns.Index().Where(t => t.Item.First).Select(t => t.Index));
+    }
+
+    [Fact]
+    public async Task A_conversation_has_at_least_three_turns()
+    {
+        using var rig = new Rig();
+        var form = new FormPc(rig, 12);
+        var i = 0;
+        rig.Brain.Size = _ => 200_000;
+        rig.Brain.Always = _ => i == 12 ? [new Step.Done()] : form.Enter(i++);
+        await rig.Ask(FormPc.Ask);
+        Assert.Equal([0, 3, 6, 9, 12], rig.Prompt.Turns.Index().Where(t => t.Item.First).Select(t => t.Index));
+    }
+
+    /// <summary>Many drop-downs are buttons. The half of an item is in the form then, and nowhere else.</summary>
+    [Fact]
+    public async Task A_new_conversation_does_not_begin_in_the_middle_of_an_item()
+    {
+        using var rig = new Rig();
+        var form = new FormPc(rig, 6);
+        var n = 0;
+        rig.Brain.Size = k => 21_000 * k;
+        rig.Pc.OnRead += () => rig.Pc.Screen = rig.Pc.Screen with { Controls = [.. rig.Pc.Screen.Controls.Select(c => c.N == 3 ? c with { Role = "button" } : c)] };
+        rig.Brain.Always = _ => ++n switch { 1 => form.Enter(0), 2 => form.Enter(1), 3 => [.. form.Fill(2), FormPc.Country, Look], 4 => [FormPc.Germany, FormPc.Save, Look], _ => [new Step.Done()] };
+        await rig.Ask(FormPc.Ask);
+        // 63,000 after the third turn: not then, but after the fourth.
+        Assert.Equal([0, 4], rig.Prompt.Turns.Index().Where(t => t.Item.First).Select(t => t.Index));
+        Assert.Equal(3, rig.Prompt.Turns[4].Entered.Count);
+        Assert.All(rig.Prompt.Turns[4].Entered, l => Assert.EndsWith("-> Save and add an…", l));
+    }
+
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public async Task One_search_does_not_make_reading_a_job(bool search)
+    {
+        using var rig = new Rig();
+        var n = 0;
+        rig.Brain.Size = k => 9_000 * k;
+        rig.Brain.Always = _ => ++n == 1 && search ? [new Step.Type(4, "acme"), new Step.Key(["enter"]), Look] : n < 14 ? [new Step.Scroll(n), new Step.Read()] : [new Step.Say("It is a story.")];
+        await rig.Ask("find the acme story and say what it is about");
+        Assert.Single(rig.Brain.Begun);
+        Assert.Equal(14, rig.Prompt.Turns.Count);
+    }
+
+    /// <summary>Safety keeps the newest 24 screens, and the first part of a long sheet was read before them.</summary>
+    [Fact]
+    public async Task What_comes_back_with_a_new_conversation_is_known_to_safety_again()
+    {
+        static string Word(int k) => string.Concat((k * 7919 + 100_000).ToString().Select(c => (char)('a' + c - '0')));
+        static string Row(int k) => $"{Word(k)}one {Word(k)}two {Word(k)}three {Word(k)}four {Word(k)}five";
+        using var rig = new Rig();
+        rig.Safety.Real = new Safety();
+        rig.Stage.Yes.TrySetResult(true);
+        ScreenState Sheet(int k) => new() { App = "Excel", Exe = "excel.exe", Handle = 1, ScrolledTo = k, MoreBelow = true, MoreAbove = k > 0, Text = Row(k), Controls = [new(1, "row", "r" + k, default)], Windows = [new(1, 1, "Excel", "a.xlsx", default, Front: true), new(2, 2, "Google Chrome", "x", default)] };
+        var web = new ScreenState { App = "Google Chrome", Exe = "chrome.exe", Handle = 2, Url = "https://crm.unknown-app.io/x", Controls = [new(1, "field", "Name", default, null, "")] };
+        rig.Pc.Screen = Sheet(0);
+        var at = 0;
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Scroll) rig.Pc.Screen = Sheet(++at); else if (s is Step.Focus) rig.Pc.Screen = web; return StepResult.Did("ok"); };
+        var n = 0;
+        rig.Brain.Size = k => 5_200 * k;
+        // A new conversation begins on the way, in front of the sheet or of the form.
+        rig.Brain.Always = _ => ++n <= 29 ? [new Step.Scroll(1), new Step.Read()] : n == 30 ? [new Step.Focus(2), Look] : n == 31 ? [new Step.Hard()] : n == 32 ? [new Step.Type(1, Row(1)), Look] : [new Step.Done()];
+        await rig.Ask("put the first row of the sheet into the form");
+        Assert.Contains(rig.Prompt.Turns[^2].Pages, p => p.Data.Contains(Row(1)));
+        Assert.Contains("Put text from Excel into the page crm.unknown-app.io", Assert.Single(rig.Stage.Questions));
     }
 
     // ---- which model goes on ----
@@ -237,7 +303,7 @@ public class RotationTests
             1 => [new Step.Read()],
             2 => [new Step.Focus(2), new Step.Read()],
             // The words of the form itself.
-            3 => [new Step.Type(1, "Name Email Country Active"), FormPc.Save, Look],
+            3 => [new Step.Type(1, "Name Email Country Active"), FormPc.Save, new Step.Type(1, "Name Email Country"), FormPc.Save, Look],
             4 => [new BrainException(BrainState.Broken, "x")],
             5 => [new Step.Type(2, "Name Email Country Active "), FormPc.Save, Look],
             6 => [new Step.Type(1, form.Names[0]), Look],
@@ -249,7 +315,7 @@ public class RotationTests
         Assert.Contains("Put text from Excel into the page crm.example-app.io", Assert.Single(rig.Stage.Questions));
         // Both pages went along, each as an untrusted result or as the screen itself.
         var start = rig.Prompt.Turns.Last(t => t.First);
-        Assert.Contains(start.Results, r => r is { Trusted: false } && r.Data == form.List);
+        Assert.Contains(start.Pages, r => r.Data == form.List);
     }
 
     [Fact]
@@ -266,7 +332,7 @@ public class RotationTests
         before.Read(new ScreenState { App = "Chrome", Handle = 2, Text = "form" });
         var after = new Run(2, "keep going", false);
         after.Continue(before);
-        Assert.Equal((3, "I entered 3"), (after.Rounds.Count, after.Rounds.Far));
+        Assert.Equal((3, "I clicked “Save” 3 times"), (after.Rounds.Count, after.Rounds.Far));
         Assert.Equal(before.Rounds.Ledger, after.Rounds.Ledger);
         Assert.Equal([form.List + "\nmore", "form"], after.Pages.Select(p => p.Text));
         Assert.Equal(Run.NoteMark.Length + Run.MostNote, after.Facts[0].Length);

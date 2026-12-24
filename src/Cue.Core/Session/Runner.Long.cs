@@ -12,7 +12,13 @@ internal sealed partial class Runner
         private const string TookOver = "a stronger model took over: that is you";
 
         /// <summary>The turn and the step of the last progress, and the rounds of this run (the run before it may have had some).</summary>
-        private int progressTurn, progressStep, rounds;
+        private int progressTurn, progressStep, rounds, aloneFrom;
+        /// <summary>The turn whose answer clicked Save last, and whether the screen was settled after that.</summary>
+        private int sentTurn = -1, heldTold = -1;
+        private bool settled;
+        /// <summary>How many times "done" was doubted because the form still shows the last item.</summary>
+        private int doubts;
+        private int talkTurns;
         /// <summary>This turn ended an item. The turn that said something to the owner last.</summary>
         private bool roundNow;
         private int saidTurn;
@@ -32,9 +38,16 @@ internal sealed partial class Runner
         private void Advance(Step step, Control? target, Effect effect, ScreenState on, bool already)
         {
             var progress = run.Rounds.Did(step, target, effect, on, already);
+            if (run.Rounds.Waiting) sentTurn = turns;
+            Forward(progress);
+        }
+
+        private void Forward(Progress progress)
+        {
             if (progress == Progress.None) return;
-            (progressTurn, progressStep) = (turns, steps);
-            budget.Extend();
+            // The same single field over and over, and a screen that never changes: the turns count from where that began.
+            if (run.Rounds.Alone == 0) aloneFrom = turns;
+            if (run.Rounds.Alone < Rounds.SameField) { (progressTurn, progressStep) = (turns, steps); budget.Extend(); } else progressTurn = aloneFrom;
             if (progress != Progress.Round) return;
             rounds++; roundNow = true;
             // The next item may look exactly like this one, and what went wrong with this one is over.
@@ -62,6 +75,58 @@ internal sealed partial class Runner
         private RunEnd OutOfTime() => budget.AllUsed ? Ceiling("this took an hour") : run.Rounds.Far.Length > 0 ? Stopped() : RunEnd.Fail(TooLong);
 
         private RunEnd Ceiling(string why) => RunEnd.Pause((run.Rounds.Far is { Length: > 0 } far ? $"{far} and stopped, because {why}." : $"I stopped, because {why}.") + Going);
+
+        // ---- was it saved? ------------------------------------------------------------------------------------------
+
+        /// <summary>
+        /// Save was the last thing done to a form. In a job the runner looks at once what became of it, because the next turn, and a new
+        /// conversation even more, go by what is in.
+        /// </summary>
+        private async Task SavedAsync()
+        {
+            if (run.Rounds.Count == 0) return;
+            if (run.Rounds.Waiting && changed) { await SettleAsync(wantText).ConfigureAwait(false); settled = true; }
+            if (sentTurn != turns || heldTold == turns || !run.Rounds.Held || await ResetAsync().ConfigureAwait(false)) return;
+            heldTold = turns;
+            wantText = true;
+            run.Hint("the form still shows the last item, so it may not be saved: see why before the next one");
+        }
+
+        /// <summary>A slow page empties its form a moment later. True: it did, or it is another page now.</summary>
+        private async Task<bool> ResetAsync()
+        {
+            for (var waitedFor = TimeSpan.Zero; waitedFor < Limits.Reset; waitedFor += Limits.Peek)
+            {
+                await Task.Delay(Limits.Peek, t.Time, Token).ConfigureAwait(false);
+                now = await ReadAsync(() => t.Eyes.LookAsync(false, Token), TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+                Forward(run.Rounds.Look(now));
+                if (!run.Rounds.Holds) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Nobody is told that this went wrong, because nobody knows. Claude sees the page and its words, and decides.</summary>
+        private Flow NotTaken()
+        {
+            run.Rounds.Refused();
+            heldTold = turns;
+            run.Know("not done: the form still shows the last item, so it may not be saved: look before the next one");
+            wantText = true;
+            return Flow.Again;
+        }
+
+        /// <summary>"Save, done", and the form did not take the last one of twelve. Claude hears of it before the owner is told that all is in.</summary>
+        private async Task<bool> LastOneAsync(Feed last)
+        {
+            if (run.Rounds.Count == 0 || doubts >= 3) return false;
+            await SavedAsync().ConfigureAwait(false);
+            if (sentTurn != turns || !run.Rounds.Held) return false;
+            doubts++;
+            wantText = true;
+            if (!await last.FinishAsync(TimeSpan.FromSeconds(4)).WaitAsync(Token).ConfigureAwait(false)) Retire();
+            await LookAgainAsync().ConfigureAwait(false);
+            return true;
+        }
 
         // ---- Claude does not answer -----------------------------------------------------------------------------------
 
@@ -96,8 +161,9 @@ internal sealed partial class Runner
             if (talk is not { } old) return;
             // Without its bill, about four characters are one token.
             size = old.LastUsage is { } used ? used.Input + used.CacheRead + used.CacheWrite : Math.Max(size, characters / 4);
-            var room = run.Rounds.Count == 0 ? Limits.Reading : 0;
-            if (size >= Limits.Must + room || size >= Limits.Turn && roundNow)
+            var room = run.Rounds.Count < Limits.Job ? Limits.Reading : 0;
+            // Not in the middle of an item: a drop-down can be a button, and what is in the form then is not saved.
+            if (talkTurns >= Limits.Shortest && (size >= Limits.Must + room || size >= Limits.Turn + room && roundNow && run.Rounds.Clean))
             {
                 Log.Info("run", $"a new conversation after {size} tokens");
                 // Given back before the next one is taken: that is the same process then, warm and empty. The last answer was read to its end.
@@ -121,7 +187,12 @@ internal sealed partial class Runner
         }
 
         /// <summary>The pages that were read, for a conversation that has not seen them. The one in front is there anyway, with its rows, and mostly with its text.</summary>
-        private IEnumerable<(string What, string Data, bool Trusted)> PagesRead() =>
-            run.Pages.Where(p => p.Handle != planned.Handle || p.Url != planned.Url || planned.Text is null && p.Text is { Length: > 0 }).Select(p => ($"read earlier: {Words.Cut(p.Title.Length > 0 ? p.Title : p.App, 60)}", Run.TextOf(p) + (!p.TextWhole && (p.MoreBelow == true || p.MoreAbove == true) ? "\n(not all of it was read)" : ""), false));
+        private List<(string What, string Data)> PagesRead()
+        {
+            List<ScreenState> pages = [.. run.Pages.Where(p => p.Handle != planned.Handle || p.Url != planned.Url || planned.Text is null && p.Text is { Length: > 0 })];
+            // It may have forgotten one since: it keeps the newest screens, and this one was read at the start.
+            foreach (var p in pages) t.Safety.Showing(p);
+            return [.. pages.Select(p => ($"read earlier: {Words.Cut(p.Title.Length > 0 ? p.Title : p.App, 60)}", Run.TextOf(p) + (!p.TextWhole && (p.MoreBelow == true || p.MoreAbove == true) ? "\n(not all of it was read)" : "")))];
+        }
     }
 }

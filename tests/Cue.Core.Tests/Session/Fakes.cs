@@ -44,6 +44,8 @@ internal sealed class FakePc : IEyes, IHands, IShell
     public volatile TaskCompletionSource? Hold;
     public bool Deaf, EyesHang;
     public int Looks, Settles, Pictures;
+    /// <summary>Before every read: what a page does by itself meanwhile.</summary>
+    public Action? OnRead;
     /// <summary>Actions that were told to stop while they were held.</summary>
     public int Stopped;
     public readonly ConcurrentQueue<(Step Step, ScreenState Seen)> Did = new();
@@ -54,6 +56,7 @@ internal sealed class FakePc : IEyes, IHands, IShell
     public Task<ScreenState> SettleAsync(bool withText, TimeSpan atMost, CancellationToken ct) { Interlocked.Increment(ref Settles); return Read(withText, ct); }
     private async Task<ScreenState> Read(bool text, CancellationToken ct)
     {
+        OnRead?.Invoke();
         if (EyesHang) await new TaskCompletionSource().Task.WaitAsync(ct);
         return Screen with { Text = text ? Screen.Text ?? "the words of the page" : null };
     }

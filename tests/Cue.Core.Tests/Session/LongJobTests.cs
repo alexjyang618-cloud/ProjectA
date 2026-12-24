@@ -235,7 +235,7 @@ public class LongJobTests
         // The page looks a little different every time, so it is no circle either.
         rig.Brain.Always = _ => { form.Clock++; form.Draw(); return form.Enter(Math.Min(i++, 11)); };
         await rig.Ask(FormPc.Ask);
-        Assert.Equal("I entered 12, then got stuck, so I stopped.", rig.Stage.Now.Line);
+        Assert.Equal("I entered 12 (some more than once), then got stuck, so I stopped.", rig.Stage.Now.Line);
         Assert.Equal(12 + Limits.Turns, rig.Prompt.Turns.Count);
         Assert.StartsWith("failed: ", rig.Conductor.Recent.All.Single().Outcome.Split("; ")[^1]);
     }
@@ -249,18 +249,20 @@ public class LongJobTests
         var i = 0;
         rig.Brain.Always = _ => form.Enter(Math.Min(i++, 4));
         await rig.Ask(FormPc.Ask);
-        Assert.Equal("I entered 5, then got stuck, so I stopped.", rig.Stage.Now.Line);
+        Assert.Equal("I entered 5 (some more than once), then got stuck, so I stopped.", rig.Stage.Now.Line);
         Assert.Equal(9, rig.Prompt.Turns.Count);
     }
 
     [Fact]
-    public async Task Ever_new_nonsense_ends_after_eight_hundred_turns()
+    public async Task Ever_new_items_end_after_eight_hundred_turns()
     {
         using var rig = new Rig();
+        var form = new FormPc(rig, 900);
         var n = 0;
-        rig.Brain.Always = _ => [new Step.Type(2, "a" + ++n), Look];
+        rig.Brain.Always = _ => form.Enter(n++);
         await rig.Ask(FormPc.Ask, realSeconds: 60);
         Assert.Equal(Limits.AllTurns, rig.Prompt.Turns.Count);
+        Assert.StartsWith("I entered 800 and stopped", rig.Stage.Now.Line);
         Assert.EndsWith("because this took very many steps. Say “keep going” and I go on.", rig.Stage.Now.Line);
         Assert.StartsWith("paused: ", rig.Conductor.Recent.All.Single().Outcome.Split("; ")[^1]);
     }
@@ -313,6 +315,163 @@ public class LongJobTests
         rig.Stage.Answer.SetResult("the first");
         await rig.Until(() => !rig.Conductor.Busy);
         AllIn(form);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Ever_another_text_in_one_field_is_no_job(bool save)
+    {
+        using var rig = new Rig();
+        var n = 0;
+        rig.Brain.Always = _ => save ? [new Step.Type(2, "ref " + ++n), new Step.Click(1, "Save"), Look] : [new Step.Type(2, "10:0" + ++n), new Step.Click(99, "Nothing")];
+        await rig.Ask("put the time in and save it once");
+        Assert.InRange(rig.Prompt.Turns.Count, 2, Limits.Turns + 2);
+        Assert.Equal(Mode.Error, rig.Stage.Now.Mode);
+        // Failing every time, it gets a stronger model as soon as any other request.
+        if (!save) { Assert.Contains(Tier.Smart, rig.Brain.Begun); Assert.InRange(rig.Prompt.Turns.Count, 2, 10); }
+    }
+
+    // ---- items without a name of their own ----
+
+    /// <summary>Four people, five days, three shifts: no value is new after the tenth item, and every item is.</summary>
+    [Theory]
+    [InlineData(1, 0)] [InlineData(2, 0)] [InlineData(1, 5_000)] [InlineData(2, 5_000)]
+    public async Task A_roster_of_shifts_is_entered_whole_and_nothing_twice(int turnsForOne, int size)
+    {
+        using var rig = new Rig();
+        var values = new string[4];
+        List<string> saved = [];
+        ScreenState Draw() => Screens.Of("Google Chrome", "chrome.exe", 5, "Shifts", ("field", "Person"), ("field", "Day"), ("field", "Shift"), ("button", "Save")) is var s ? s with { Controls = [.. s.Controls.Select(c => c.IsField ? c with { Value = values[c.N] ?? "" } : c)] } : s;
+        rig.Pc.Screen = Draw();
+        rig.Pc.OnStep = (step, _) =>
+        {
+            if (step is Step.Type { N: { } n } t) values[n] = t.Text;
+            // The day stays for the next one, as many forms do it.
+            if (step is Step.Click) { saved.Add(string.Join(",", values)); values[1] = values[3] = ""; }
+            rig.Pc.Screen = Draw();
+            return StepResult.Did("ok");
+        };
+        if (size > 0) rig.Brain.Size = k => k * size;
+        var (i, half) = (0, false);
+        rig.Brain.Always = t =>
+        {
+            if (t.First && t.Entered.Count > 0) (i, half) = (t.Entered.Count(l => char.IsAsciiDigit(l[0])), false);
+            if (i == 60) return [new Step.Done()];
+            Step[] fill = [new Step.Type(1, "P" + i % 4), new Step.Type(2, "D" + i / 4 % 5), new Step.Type(3, "S" + i / 20)], save = [new Step.Click(4, "Save"), Look];
+            if (turnsForOne == 2 && !half) { half = true; return [.. fill, Look]; }
+            (i, half) = (i + 1, false);
+            return turnsForOne == 2 ? save : [.. fill, .. save];
+        };
+        await rig.Ask("enter all shifts");
+        Assert.Equal((60, 60), (saved.Count, saved.Distinct().Count()));
+        Assert.Equal("Done. 60 entered.", rig.Stage.Now.Line);
+        Assert.Equal(size > 0, rig.Brain.Begun.Count > 2);
+        Assert.All(rig.Brain.Begun, b => Assert.Equal(Tier.Quick, b));
+    }
+
+    // ---- is it saved? ----
+
+    /// <summary>Five records in one answer, on a page that empties its form after a second.</summary>
+    [Theory]
+    [InlineData(0)] [InlineData(300)] [InlineData(1_200)]
+    public async Task A_form_that_is_emptied_late_is_waited_for(int ms)
+    {
+        using var rig = new Rig();
+        var form = new FormPc(rig, 20) { Late = TimeSpan.FromMilliseconds(ms) };
+        var i = 0;
+        rig.Brain.Always = _ => i == 20 ? [new Step.Done()] : [.. Enumerable.Range(0, 5).SelectMany(_ => (Step[])[.. form.Fill(i++), FormPc.Save]), Look];
+        await rig.Ask(FormPc.Ask, 20);
+        Assert.Equal(Enumerable.Range(0, 20).Select(n => $"{form.Names[n]},p{n}@x.org"), form.Full);
+        Assert.Equal(5, rig.Prompt.Turns.Count);
+        Assert.Equal("Done. 20 entered.", rig.Stage.Now.Line);
+    }
+
+    [Theory]
+    [InlineData(0)] [InlineData(3)]
+    public async Task What_the_form_does_not_take_is_not_written_over_and_not_counted(int bad)
+    {
+        using var rig = new Rig();
+        var form = new FormPc(rig, 6);
+        form.Refuses = v => v.GetValueOrDefault(2, "").StartsWith($"p{bad}@");
+        var (i, corrected) = (0, false);
+        rig.Brain.Always = t =>
+        {
+            if (t.Done.Any(f => f.Contains("still shows the last item"))) { corrected = true; i = bad + 1; return [new Step.Type(2, "right@x.org"), FormPc.Save, Look]; }
+            return i == 6 ? [new Step.Done()] : [.. Enumerable.Range(0, Math.Min(3, 6 - i)).SelectMany(_ => (Step[])[.. form.Fill(i++), FormPc.Save]), Look];
+        };
+        await rig.Ask(FormPc.Ask, 50);
+        Assert.True(corrected);
+        Assert.Equal(form.Names, form.Saved);
+        Assert.Contains(form.Names[bad] + ",right@x.org", form.Full);
+        Assert.Equal([Tier.Quick], rig.Brain.Begun);
+        Assert.Equal("Done. 6 entered.", rig.Stage.Now.Line);
+        // The words of the page came along: they say what is wrong.
+        Assert.NotNull(rig.Prompt.Turns.First(t => t.Done.Any(f => f.Contains("still shows the last item"))).Screen.Text);
+    }
+
+    [Fact]
+    public async Task Done_with_the_last_one_still_in_the_form_is_doubted_and_then_told()
+    {
+        using var rig = new Rig();
+        var form = new FormPc(rig, 5);
+        form.Refuses = v => v.GetValueOrDefault(1, "") == form.Names[4];
+        var i = 0;
+        rig.Brain.Always = _ => i < 4 ? form.Enter(i++) : [.. form.Fill(4), FormPc.Save, new Step.Done()];
+        await rig.Ask(FormPc.Ask, 50);
+        Assert.Contains(rig.Prompt.Turns, t => t.Done.Any(f => f.StartsWith("the form still shows the last item")));
+        Assert.Equal("I entered 4. The form still shows the last one, so check that it is saved.", rig.Stage.Now.Line);
+    }
+
+    // ---- ordinary requests ----
+
+    [Theory]
+    [InlineData(1)] [InlineData(2)] [InlineData(3)]
+    public async Task An_answer_after_searches_needs_no_further_turn(int searches)
+    {
+        using var rig = new Rig();
+        var n = 0;
+        rig.Brain.Always = _ => ++n <= searches ? [new Step.Type(4, "acme " + n), new Step.Key(["enter"]), Look] : [new Step.Say("There is no mail from Acme.")];
+        await rig.Ask("is there a mail from acme");
+        Assert.Equal(searches + 1, rig.Prompt.Turns.Count);
+        Assert.Equal("There is no mail from Acme.", rig.Stage.Now.Line);
+    }
+
+    [Theory]
+    [InlineData("search")] [InlineData("message")]
+    public async Task When_claude_fails_after_one_text_the_owner_hears_it_at_once(string what)
+    {
+        using var rig = new Rig();
+        var n = 0;
+        var start = rig.Time.Now;
+        rig.Brain.Always = _ => ++n == 1 ? [new Step.Type(what == "search" ? 4 : 2, "acme"), new Step.Key(["enter"]), Look] : [Busy];
+        await rig.Ask("find the acme mail", 50);
+        Assert.InRange((rig.Time.Now - start).TotalSeconds, 0, 4);
+        Assert.Equal("Claude is overloaded right now.", rig.Stage.Now.Line);
+    }
+
+    [Theory]
+    [InlineData(Tier.Quick, 3)] [InlineData(Tier.Deep, 4)]
+    public async Task The_same_click_that_changes_nothing_ends_as_soon_as_ever(Tier top, int clicks)
+    {
+        using var rig = new Rig();
+        rig.Policy.Top = top;
+        rig.Brain.Always = _ => [new Step.Click(5, "Send"), Look];
+        await rig.Ask("press it");
+        Assert.Equal(clicks, rig.Pc.Steps.Count);
+        Assert.Equal(top == Tier.Quick ? [Tier.Quick] : [Tier.Quick, Tier.Smart, Tier.Deep], rig.Brain.Begun);
+        Assert.Equal("I was going in circles, so I stopped.", rig.Stage.Now.Line);
+    }
+
+    [Fact]
+    public async Task One_form_is_read_no_more_often_than_it_was()
+    {
+        using var rig = new Rig();
+        var form = new FormPc(rig, 1);
+        rig.Brain.Then([.. form.Fill(0), FormPc.Save, Look]).Then(new Step.Done());
+        await rig.Ask("put this person into the form");
+        Assert.Equal((1, 0), (rig.Pc.Settles, rig.Pc.Looks - 1));
+        Assert.DoesNotContain("entered", rig.Stage.Now.Line);
     }
 
     // ---- words that must stay here ----
