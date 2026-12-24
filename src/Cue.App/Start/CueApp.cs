@@ -104,10 +104,12 @@ internal sealed class CueApp : IDisposable
         models.Progress += OnProgress;
         // At the very first start the list comes a second after Claude's first process, which was told of no apps.
         shell.AppsChanged += () => brain.Warm(Tier.Quick);
+        brain.Doubted += words => stage.Toast("Claude Code", words);
         SystemEvents.SessionSwitch += OnSession;
         SystemEvents.PowerModeChanged += OnPower;
 
         Show();
+        brain.WatchVersions();
         brain.Warm(Tier.Quick);
         if (home.Now.StartWithWindows) _ = Task.Run(Autostart.Refresh);
         if (!home.Now.Onboarded) ShowWelcome();
@@ -171,6 +173,7 @@ internal sealed class CueApp : IDisposable
         else if (brain.Health.State is not (BrainState.Ready or BrainState.Starting)) ShowSettings(thisPc);
         else if (keys.Problem is not null) ShowSettings(talking);
         else if (!models.Installed || ears.Damaged) ShowWelcome(speech);
+        else if (Problem() == brain.Health.Message) ShowSettings(thisPc);
         else ShowWelcome(microphone);
     }
 
@@ -287,7 +290,9 @@ internal sealed class CueApp : IDisposable
         if (keys.Problem is { } k) return k;
         if (!models.Installed && (models.Running(ModelKind.Hearing)?.Text ?? models.Problem(ModelKind.Hearing)) is { } r) return r;
         // Loading takes two seconds at every start and is no problem.
-        return ears is { Ready: false, Starting: false, Problem: { } e } ? e : null;
+        if (ears is { Ready: false, Starting: false, Problem: { } e }) return e;
+        // Last, because Cue still works: Claude is ready, but something about it is new.
+        return brain.Health.Message is { Length: > 0 } doubt ? doubt : null;
     }
 
     /// <summary>Asks the quick model for the "where you left off" note of a scene.</summary>

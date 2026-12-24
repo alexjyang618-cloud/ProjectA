@@ -460,7 +460,7 @@ public sealed class SettingsWindow : Window
         var trouble = Parts.Note("");
         trouble.Foreground = Theme.Now.Trouble;
         trouble.Visibility = Visibility.Collapsed;
-        void Fill() => claude.Child = Parts.Marked(ClaudeWords(model.Claude), model.Claude.State switch { BrainState.Ready => true, BrainState.Starting => null, _ => false });
+        void Fill() => claude.Child = Parts.Marked(ClaudeWords(model.Claude), model.Claude.State switch { BrainState.Ready => model.Claude.Message.Length == 0, BrainState.Starting => null, _ => false });
         Fill();
         refresh = Fill;
         var check = Parts.Button("Check again", () => Parts.Run(model.CheckClaudeAsync));

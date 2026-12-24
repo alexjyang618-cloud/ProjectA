@@ -85,6 +85,9 @@ text, so a web page or an email could have pulled in the owner's files. Two sepa
 real program: the switch `CLAUDE_CODE_DISABLE_ATTACHMENTS`, and rules that deny reading (`--settings`). A message that starts with
 `/` would run as a command; the brain puts a word in front of it.
 
+The self-test (`docs/ARCHITECTURE.md`, "When Claude Code changes") lays out such a file. Claude Code 2.1.358 on 2026-12-24: with Cue's locks its first turn
+is 5,014 tokens; without both 19,151, because the file came along. A file three times as long is only mentioned to Claude, not read: 189 tokens more.
+
 ## When things go wrong
 
 Recorded from the real program against a pretend server on this machine; the recordings are the test data in

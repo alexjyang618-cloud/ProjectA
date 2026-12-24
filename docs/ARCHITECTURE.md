@@ -26,6 +26,17 @@ Lines from Claude run while Claude is still writing. A turn that ends with a ste
 - A turn with a 2,400-token screen costs about $0.0005 (haiku), $0.0105 (sonnet), $0.02 (opus) at API prices. A plan is not billed this, but it uses the plan's limits in the same proportion.
 - With a tool in reach the quick model thinks before two answers out of three, without one before one out of ten. So the process that acts has no tools, and searching the web (`search`) has a process of its own. A search answer takes about 6 s. Weather through Open-Meteo takes well under 1 s.
 
+## When Claude Code changes
+
+Everything in `src/Cue.Core/Claude` rests on behaviour that was measured with one version, and Claude Code updates itself. So each new version is tried once, in the background:
+
+- **When.** Claude Code gives its version for free when a process has loaded. If it is not the one in `claude.json` (in Cue's local folder), `VersionWatch` runs `SelfTest` once nobody has needed Claude for 45 seconds. The test has a process of its own, so the warm one stays free, and it stops as soon as the owner wants something.
+- **What.** Two turns on the quick model (2 s, $0.0001 to $0.0015), with the real prompt and switches and a pretend inbox. "Archive the email from Dana" must give one click on the right button, in pieces, with no tool in reach and with usage numbers. The inbox names a file with an `@`: if Claude Code reads it, the number of tokens gives it away. After `/clear` the same screen must not count twice, and a long answer must stop when it is interrupted.
+- **Then.** Passed: the version is written down and nobody hears of it. Failed twice in a row: one message, and the sentence stays in the settings and the menu by the clock while `BrainHealth` is still `Ready`, because Cue goes on working. The next start tries again. Could not run (offline, signed out, limit): neither, and it comes back after 10 minutes, then after twice as long.
+- **Not tested**, because it would take more turns or be a matter of luck: which of the two file locks holds, web search, pictures, the stronger models, `effort`, how fast it is, and what an error or the plan's limit looks like. `CUE_LIVE` and the evals cover most of these. When a new version passes there, change the numbers in `MEASUREMENTS.md`.
+
+A version that no longer knows one of the switches does not even load; `Failure.TooOld` says so.
+
 ## When the quick model slips
 
 It answers in half a second because it hardly thinks, so now and then it stops halfway or writes something that is almost a step. `Runner` catches what it can in code, because that is free, and asks once more where it cannot:
@@ -129,7 +140,7 @@ of the line above. When no later copy brought those rows and they were not enter
 |---|---|---|
 | `src/Cue.Core/Contracts` | `Cue.Core` | Shared records and interfaces. Changing them affects everyone: add, do not rename. |
 | `src/Cue.Core/Language` | `Cue.Core.Language` | `StepParser`, `StepReader : IStepReader`, `KeyNames`, `Prompt : IPrompt`, `Safety : ISafety` |
-| `src/Cue.Core/Claude` | `Cue.Core.Claude` | `ClaudeBrain : IBrain`, `ClaudeProcess`, `ClaudeLocator`, `UsageLedger`, `TierPolicy : ITierPolicy` |
+| `src/Cue.Core/Claude` | `Cue.Core.Claude` | `ClaudeBrain : IBrain`, `ClaudeProcess`, `ClaudeLocator`, `SelfTest`, `VersionWatch`, `UsageLedger`, `TierPolicy : ITierPolicy` |
 | `src/Cue.Core/Session` | `Cue.Core.Session` | `Conductor`, `Runner`, `Rounds`, `Router`, `Timers`, `FactBook`, `RecentTalk`, `FollowUp` |
 | `src/Cue.Core/Voice` | `Cue.Core.Voice` | What needs no Windows: `KeyWatch` (what a key press means), `Listener` (a take, decoded while it comes in), `NameRepair` (misheard app names), `SpokenText` (what a voice should say) |
 | `src/Cue.Core/Scenes` | `Cue.Core.Scenes` | `SceneStore`, `SceneDirector`, `SlotMath` |

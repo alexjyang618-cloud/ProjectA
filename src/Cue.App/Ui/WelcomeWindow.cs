@@ -177,7 +177,7 @@ public sealed class WelcomeWindow : Window
             // "Claude Code is not installed. Open PowerShell, run ...": the first half is enough here, the steps stand below.
             var words = SettingsWindow.ClaudeWords(h);
             if (h.State is BrainState.NotInstalled or BrainState.SignedOut && words.IndexOf(" Open ", StringComparison.Ordinal) is > 0 and var cut) words = words[..cut];
-            body.Children.Add(Parts.Marked(words, h.State switch { BrainState.Ready => true, BrainState.Starting => null, _ => false }));
+            body.Children.Add(Parts.Marked(words, h.State switch { BrainState.Ready => h.Message.Length == 0, BrainState.Starting => null, _ => false }));
             void Add(FrameworkElement e, double above) { e.Margin = new(27, above, 0, 0); body.Children.Add(e); }
             if (h.State is BrainState.NotInstalled)
             {
