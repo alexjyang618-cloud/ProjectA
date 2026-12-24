@@ -29,9 +29,9 @@ internal sealed partial class Runner
         private bool limited;
 
         /// <summary>A step worked: did it bring the job forward?</summary>
-        private void Advance(Step step, Control? target, Effect effect, ScreenState on)
+        private void Advance(Step step, Control? target, Effect effect, ScreenState on, bool already)
         {
-            var progress = run.Rounds.Did(step, target, effect, on);
+            var progress = run.Rounds.Did(step, target, effect, on, already);
             if (progress == Progress.None) return;
             (progressTurn, progressStep) = (turns, steps);
             budget.Extend();

@@ -14,6 +14,10 @@ public abstract record Step
     public sealed record Click(int N, string? Label = null, ClickKind Kind = ClickKind.Single) : Step;
     /// <summary>type 4 "text" (into control 4) | type "text" (where the cursor is). \n in quotes is a line break.</summary>
     public sealed record Type(int? N, string Text) : Step;
+    /// <summary>pick 7 "Canada" | pick 7 "Country" "Canada": chooses an entry of a drop-down, or a suggestion of a field, without a click before it.</summary>
+    public sealed record Pick(int N, string Option, string? Label = null) : Step;
+    /// <summary>check 9 "Events" | uncheck 9 "Events": a box, switch, radio button or entry of a list gets this state, whatever it has now.</summary>
+    public sealed record Check(int N, string? Label = null, bool On = true) : Step;
     /// <summary>key ctrl+shift+t. Keys are lower-case names from KeyNames.</summary>
     public sealed record Key(IReadOnlyList<string> Keys) : Step
     {

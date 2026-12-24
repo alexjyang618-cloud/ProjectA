@@ -22,8 +22,8 @@ internal sealed class Uia
     public const int CallMs = 750, ConnectMs = 300;
 
     private readonly IUIAutomation2 uia;
-    private readonly IUIAutomationCacheRequest full, alone, brief, piece, extent;
-    private readonly IUIAutomationCondition visible, shown, controls, webControls, texts, anything, scrolls;
+    private readonly IUIAutomationCacheRequest full, alone, brief, piece, extent, entry, entryAlone, mark;
+    private readonly IUIAutomationCondition visible, shown, controls, webControls, texts, anything, scrolls, entries, spinners;
     private readonly IUIAutomationTreeWalker walker, scrollers;
 
     public Uia(int callMs = CallMs)
@@ -46,6 +46,9 @@ internal sealed class Uia
         // With its children, whose text names what has no name of its own. A browser puts names together itself, and a page is big: there the element alone will do.
         full = Request(TreeScope.TreeScope_Element | TreeScope.TreeScope_Children, everything);
         alone = Request(TreeScope.TreeScope_Element, everything);
+        entry = Request(TreeScope.TreeScope_Element | TreeScope.TreeScope_Children, [.. everything, UIA_RuntimeIdPropertyId]);
+        entryAlone = Request(TreeScope.TreeScope_Element, [.. everything, UIA_RuntimeIdPropertyId]);
+        mark = Request(TreeScope.TreeScope_Element, UIA_RuntimeIdPropertyId);
         brief = Request(TreeScope.TreeScope_Element | TreeScope.TreeScope_Children, UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_BoundingRectanglePropertyId);
         piece = Request(TreeScope.TreeScope_Element, UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_BoundingRectanglePropertyId,
             UIA_AutomationIdPropertyId, UIA_ValueValuePropertyId, UIA_IsPasswordPropertyId);
@@ -74,6 +77,9 @@ internal sealed class Uia
         webControls = Try(() => uia.CreateAndCondition(visible, WebControls()), "uia web question") ?? controls;
         texts = uia.CreateAndCondition(visible, uia.CreateOrConditionFromArray(Types(Kind.Text, Kind.ListItem, Kind.DataItem, Kind.TreeItem, Kind.Edit, Kind.HeaderItem)));
         anything = uia.CreateAndCondition(visible, uia.CreateOrConditionFromArray(Types(Kind.Text)));
+        // Not only the visible ones: most of a long list is scrolled away.
+        entries = uia.CreateOrConditionFromArray(Types(Kind.ListItem, Kind.MenuItem));
+        spinners = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, Kind.Spinner);
         scrolls = uia.CreateAndCondition(visible, uia.CreatePropertyCondition(UIA_ScrollVerticallyScrollablePropertyId, true));
     }
 
@@ -409,16 +415,114 @@ internal sealed class Uia
     public Node? Find(nint hwnd, Node like)
     {
         if (like.Name.Length == 0 || Root(hwnd) is not { } root) return null;
-        var condition = uia.CreateAndConditionFromArray([visible, uia.CreatePropertyCondition(UIA_ControlTypePropertyId, like.Type), uia.CreatePropertyCondition(UIA_NamePropertyId, like.Name)]);
+        // What a drop-down shows can be a part of its name, and that changes.
+        var list = like.Type == Kind.ComboBox;
+        var type = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, like.Type);
+        var condition = list ? uia.CreateAndCondition(visible, type) : uia.CreateAndConditionFromArray([visible, type, uia.CreatePropertyCondition(UIA_NamePropertyId, like.Name)]);
         var found = Try(() => root.FindAllBuildCache(TreeScope.TreeScope_Subtree, condition, full), "uia find");
         Node? best = null;
         double near = double.MaxValue;
         for (int i = 0, n = Math.Min(found?.Length ?? 0, 40); i < n; i++)
         {
             if (Try(() => found!.GetElement(i)) is not { } el || ToNode(el, like.Popup) is not { Box.Empty: false } node) continue;
+            if (list && Choose.Label(node, "popup") != Choose.Label(like, "popup")) continue;
             var far = Math.Abs(node.Box.MidX - like.Box.MidX) + Math.Abs(node.Box.MidY - like.Box.MidY);
             if (far < near) { near = far; best = node; }
         }
         return best;
+    }
+
+    // ---- lists that open -------------------------------------------------------------------------------------------
+
+    /// <summary>The entries of lists and menus somewhere inside an element, also those that are scrolled away. The id tells one from another across calls.</summary>
+    public List<(Node Node, string Id)> Entries(object root, bool web, bool popup)
+    {
+        var output = new List<(Node, string)>();
+        var found = Try(() => ((IUIAutomationElement)root).FindAllBuildCache(TreeScope.TreeScope_Descendants, entries, web ? entryAlone : entry));
+        for (int i = 0, n = Math.Min(found?.Length ?? 0, 2000); i < n; i++)
+            if (Try(() => found!.GetElement(i)) is { } el && ToNode(el, popup) is { } node) output.Add((node, Id(el)));
+        return output;
+    }
+
+    /// <summary>Which entries are there already, before a list is opened. Null when the app did not say.</summary>
+    public HashSet<string>? EntryIds(object root)
+    {
+        if (Try(() => ((IUIAutomationElement)root).FindAllBuildCache(TreeScope.TreeScope_Descendants, entries, mark)) is not { } found) return null;
+        var ids = new HashSet<string>();
+        for (int i = 0, n = Math.Min(found.Length, 4000); i < n; i++) if (Try(() => found.GetElement(i)) is { } el) ids.Add(Id(el));
+        return ids;
+    }
+
+    private static string Id(IUIAutomationElement el) => Get(el, UIA_RuntimeIdPropertyId) is int[] id ? string.Join('.', id) : Guid.NewGuid().ToString();
+
+    /// <summary>The parts that an element says it controls: a page names the list of its drop-down like that, wherever it stands.</summary>
+    public List<object> Controlled(Node node)
+    {
+        var output = new List<object>();
+        var found = Try(() => ((IUIAutomationElement)node.Element!).CurrentControllerFor);
+        for (int i = 0, n = Math.Min(found?.Length ?? 0, 4); i < n; i++) if (Try(() => found!.GetElement(i)) is { } el) output.Add(el);
+        return output;
+    }
+
+    /// <summary>An entry that a long list has not built yet, because nobody has scrolled there. Null: there is none with just this name.</summary>
+    public Node? Stored(Node owner, string name)
+    {
+        if (Pattern<IUIAutomationItemContainerPattern>(owner.Element, UIA_PatternIds.UIA_ItemContainerPatternId) is not { } store) return null;
+        return Try(() => store.FindItemByProperty(null!, UIA_NamePropertyId, name)) is { } el ? Built(el) : null;
+    }
+
+    /// <summary>All entries of such a list, one after the other, for as long as there is time.</summary>
+    public List<Node> AllStored(Node owner, int most, Func<bool> stop)
+    {
+        var output = new List<Node>();
+        if (Pattern<IUIAutomationItemContainerPattern>(owner.Element, UIA_PatternIds.UIA_ItemContainerPatternId) is not { } store) return output;
+        IUIAutomationElement? last = null;
+        while (output.Count < most && !stop() && Try(() => store.FindItemByProperty(last!, 0, null!)) is { } el)
+        {
+            if (Built(el) is { } node) output.Add(node);
+            last = el;
+        }
+        return output;
+    }
+
+    private Node? Built(IUIAutomationElement el)
+    {
+        if (Pattern<IUIAutomationVirtualizedItemPattern>(el, UIA_PatternIds.UIA_VirtualizedItemPatternId) is { } hidden) try { hidden.Realize(); } catch (Exception e) when (Known(e)) { }
+        return Try(() => el.BuildUpdatedCache(full)) is { } now ? ToNode(now, false) : null;
+    }
+
+    /// <summary>The chosen entry of a list or drop-down, by name. Empty when there is none or it does not say.</summary>
+    public string Chosen(Node node)
+    {
+        if (Pattern<IUIAutomationSelectionPattern>(node.Element, UIA_PatternIds.UIA_SelectionPatternId) is not { } pattern) return "";
+        if (Try(() => pattern.GetCurrentSelection()) is not { } chosen || chosen.Length != 1) return "";
+        return Try(() => chosen.GetElement(0).BuildUpdatedCache(full)) is { } el && ToNode(el, false) is { } entry ? Choose.Label(entry, "listitem") : "";
+    }
+
+    /// <summary>What drop-downs show that have no value of their own, as those of WPF.</summary>
+    public void NameTheChosen(List<Node> nodes, Func<bool> stop, int most = 16)
+    {
+        foreach (var node in nodes)
+        {
+            if (most <= 0 || stop()) return;
+            if (node is not { Type: Kind.ComboBox, Web: false, Password: false } || node.Value.Length > 0) continue;
+            most--;
+            node.Value = Chosen(node);
+        }
+    }
+
+    /// <summary>The parts of a date or time field on a web page, in their order, each with the largest number it takes.</summary>
+    public List<(Node Node, double Most)> Spinners(Node field)
+    {
+        var output = new List<(Node, double)>();
+        var found = Try(() => ((IUIAutomationElement)field.Element!).FindAllBuildCache(TreeScope.TreeScope_Descendants, spinners, alone));
+        for (int i = 0, n = Math.Min(found?.Length ?? 0, 8); i < n; i++)
+        {
+            if (Try(() => found!.GetElement(i)) is not { } el || ToNode(el, false) is not { } node) continue;
+            var most = 0.0;
+            try { most = Pattern<IUIAutomationRangeValuePattern>(el, UIA_PatternIds.UIA_RangeValuePatternId)?.CurrentMaximum ?? 0; } catch (Exception e) when (Known(e)) { }
+            output.Add((node, most));
+        }
+        return output;
     }
 }

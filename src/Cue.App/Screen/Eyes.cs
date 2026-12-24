@@ -255,6 +255,7 @@ public sealed class Eyes : IEyes, IDisposable
             d.Reach = drawn ? null : reach;
             d.Text = (drawn && d.Selection is null ? PageText.OnlyDrawn : "") + words;
         }
+        ui.NameTheChosen(nodes, () => Late(Math.Min(limitMs - 150, 620)));
         // The nodes are shared with the state made at the time limit, and a name that comes too late does no harm.
         ui.NameTheNameless(nodes, () => Late(Math.Min(limitMs - 150, 620)));
         if (extent is not null && Task.WhenAny(extent).Wait(Extent.WaitMs) && extent.IsCompletedSuccessfully) d.Edges = extent.Result;

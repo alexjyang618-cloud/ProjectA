@@ -103,6 +103,13 @@ internal sealed partial class Runner
                 case Step.Focus when TabMeant(step) is { } tab: return tab;
                 // "Put my notes on the left" is about a window that is open, not about a new scene.
                 case Step.Put { Kind: PutKind.App } put when !staging && AppMatch.Window(put.What, planned.Windows, true) is { } window: return new Step.Snap(window.N, put.Slot);
+                // A drop-down takes no text. The list it would open is what the name is for.
+                case Step.Type { N: { } n } type when planned.Find(n) is { Role: "popup" } && type.Text.Trim() is { Length: > 0 } wanted: return new Step.Pick(n, wanted);
+                // The number of the entry itself, in a list that is open or among radio buttons.
+                case Step.Pick p when planned.Find(p.N) is not { Role: "popup" or "field" or "search" } && Aim.Named(p.N, p.Option, planned).Control is { Role: "listitem" or "menuitem" or "radio" } entry && Spoken.Compact(entry.Label) == Spoken.Compact(p.Option):
+                    return new Step.Click(entry.N, entry.Label);
+                // Suggestions of these run something or open a page, so there it is only typed.
+                case Step.Pick p when planned.Find(p.N) is { IsField: true } bar && Language.Surface.Of(planned, bar) is Language.Place.Shell or Language.Place.Starter or Language.Place.AddressBar: return new Step.Type(p.N, p.Option);
                 case Step.Click { Label: { Length: > 0 } label } c when Aim.Named(c.N, label, planned).Control is null && Aim.Rival(c.N, label, planned) is null:
                     // click 15 "=SUM(B2:B5)" on an empty cell called B6: that is what should stand in it.
                     if (planned.Find(c.N) is { IsField: true } cell && Cell().IsMatch(cell.Label)) return new Step.Type(c.N, label);

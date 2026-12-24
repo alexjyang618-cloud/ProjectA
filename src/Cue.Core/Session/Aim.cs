@@ -149,7 +149,7 @@ internal enum Effect
 {
     /// <summary>The window in front is as it was.</summary>
     None,
-    /// <summary>Text in a field or a box ticked: the controls stay where they are.</summary>
+    /// <summary>Text in a field, a box ticked or an entry chosen: the controls stay where they are.</summary>
     Small,
     /// <summary>The window may look different now, or another one is in front.</summary>
     Large,
@@ -161,6 +161,9 @@ internal static class Effects
     {
         Step.Type t => t.Text.Contains('\n') ? Effect.Large : Effect.Small,
         Step.Write => Effect.Small,
+        // The list is closed again afterwards. A suggestion taken in a search box starts the search.
+        Step.Pick => target?.Role == "search" ? Effect.Large : Effect.Small,
+        Step.Check => Effect.Small,
         Step.Click { Kind: ClickKind.Single } when target is not null && (target.IsField || target.Role is "checkbox" or "radio" or "switch") => Effect.Small,
         Step.Key k when Harmless(k.Keys) => Effect.Small,
         Step.Volume or Step.Media or Step.Brightness or Step.Copy or Step.Clipboard or Step.Find or Step.Search or Step.Calc or Step.Weather or Step.Timer or Step.Remind or Step.Cancel
@@ -171,7 +174,7 @@ internal static class Effects
     private static bool Harmless(IReadOnlyList<string> keys) => string.Join('+', keys) is "ctrl+a" or "ctrl+c" or "home" or "end" or "shift+home" or "shift+end" or "ctrl+home" or "ctrl+end" or "backspace" or "delete" or "left" or "right";
 
     /// <summary>Steps that take over the owner's desktop, so touching the mouse or keyboard means "let me".</summary>
-    public static bool Hands(Step step) => step is Step.Click or Step.Type or Step.Key or Step.Scroll or Step.Drag or Step.Point or Step.Write
+    public static bool Hands(Step step) => step is Step.Click or Step.Type or Step.Pick or Step.Check or Step.Key or Step.Scroll or Step.Drag or Step.Point or Step.Write
         or Step.Open or Step.Focus or Step.Close or Step.Snap or Step.Minimize or Step.Web or Step.Go or Step.Curtain
         or Step.Scene { Act: SceneAct.Open or SceneAct.Wrap } or Step.System { What: "showdesktop" };
 }

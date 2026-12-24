@@ -136,7 +136,8 @@ internal sealed class Rounds
     /// <summary>A step that worked.</summary>
     /// <param name="target">The control it went to, when it named one.</param>
     /// <param name="on">The screen it was done on.</param>
-    public Progress Did(Step step, Control? target, Effect effect, ScreenState on)
+    /// <param name="already">The box or the list was right before, so nothing changed.</param>
+    public Progress Did(Step step, Control? target, Effect effect, ScreenState on, bool already = false)
     {
         lock (gate)
         {
@@ -147,6 +148,8 @@ internal sealed class Rounds
                     var got = Enter(into, t.Text);
                     // In a text area the line break at the end is a part of the text.
                     return effect == Effect.Large && t.Text.EndsWith('\n') && into?.Role != "textarea" ? Most(got, Commit("Enter")) : got;
+                case Step.Pick p: popup = ""; return Input(target?.Label ?? p.Label ?? "", p.Option, p.Option, false, already);
+                case Step.Check c: popup = ""; return Box(target?.Label ?? c.Label ?? "", c.On, already);
                 case Step.Write w: return Enter(on.Controls.FirstOrDefault(c => c.Focused), w.Text);
                 // In an open drop-down it picks what is marked there, and in a text it may only start a new line.
                 case Step.Key { Keys: [.., "enter"] } when popup.Length > 0: popup = ""; return Progress.None;
@@ -170,12 +173,13 @@ internal sealed class Rounds
             // The entries of some drop-downs call themselves menu items.
             case "menuitem" when of.Length > 0: return Input(of, at.Label, at.Label, false);
             case "checkbox" or "switch":
-                var on = at.On != true;
-                return Input(at.Label, on ? "on" : "off", at.Label + (on ? "" : " off"), false);
+                return Box(at.Label, at.On != true);
             case "button" or "link" or "menuitem" when effect == Effect.Large: return Commit(at.Label);
             default: return Progress.None;
         }
     }
+
+    private Progress Box(string name, bool on, bool already = false) => Input(name, on ? "on" : "off", name + (on ? "" : " off"), false, already);
 
     private Progress Enter(Control? into, string text)
     {
@@ -187,12 +191,13 @@ internal sealed class Rounds
         return secret ? Input(into?.Label ?? "", $"{Kept} {text.GetHashCode()}", Kept, true) : Input(into?.Label ?? "", text, text, true);
     }
 
-    private Progress Input(string field, string value, string shown, bool text)
+    private Progress Input(string field, string value, string shown, bool text, bool already = false)
     {
         // The name of a box says more in the ledger than "on", and less beside its own name.
         if (field.Length > 0 || text) Fill(field, field.Length > 0 && !text && shown.StartsWith(field, StringComparison.Ordinal) ? value : shown);
         var key = Fold(field) + "=" + Fold(value);
-        var isNew = inputs.Add(key);
+        // What was right before belongs to the item, but looking after boxes that are right is no getting on.
+        var isNew = !already && inputs.Add(key);
         // The same field once more: the newer text is what stands there.
         pending.RemoveAll(p => p.Key == key || text && field.Length > 0 && p.Key.StartsWith(Fold(field) + "=", StringComparison.Ordinal));
         pending.Add((key, Words.Cut(shown.ReplaceLineEndings(" ").Trim(), MostValue)));

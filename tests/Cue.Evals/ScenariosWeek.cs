@@ -89,7 +89,7 @@ internal static partial class Scenarios
 
         // ---- the PC, vague and misheard ----
         S("no-sound", "pc", "I can't hear anything", w => { w.Pc.Muted = true; w.Pc.Show(w.Pc.Browser); }, w => No((w.Pc.Muted, "it is still muted")), T(new Volume(null, VolumeMove.Unmute), new Done())),
-        S("wifi-off", "pc", "switch off the wi-fi", w => { }, w => No((w.Pc.Prefs.Wifi, "it is still on"), (!w.Pc.Prefs.Bluetooth, "it switched off Bluetooth")), T(new Open("settings:network-wifi"), new Look()), T(i => [i.Click("Wi-Fi", "switch"), new Done()])),
+        S("wifi-off", "pc", "switch off the wi-fi", w => { }, w => No((w.Pc.Prefs.Wifi, "it is still on"), (!w.Pc.Prefs.Bluetooth, "it switched off Bluetooth")), T(new Open("settings:network-wifi"), new Look()), T(i => [i.Check("Wi-Fi", false), new Done()])),
         S("everything-bigger", "pc", "everything on the screen is too small, make it bigger", w => w.Pc.Show(w.Pc.Notes), w => No((w.Pc.Prefs.Scale <= 100, "the scale is as before")), T(new Open("settings:display"), new Look()), T(i => [i.Click("Scale 125%"), new Done()])),
         S("headphones", "pc", "connect my headphones", w => { }, w => No((!w.Pc.Prefs.Headset, "they are not connected"), (!w.Pc.Prefs.Bluetooth, "it switched off Bluetooth")), T(new Open("settings:bluetooth"), new Look()), T(i => [i.Click("Connect"), new Done()])),
         S("battery-left", "pc", "how much battery do I have left", w => { }, w => Only(w) ?? No((!w.Told("64"), "it is 64 percent")), T(new Run("Get-CimInstance Win32_Battery | Select-Object EstimatedChargeRemaining")), T(new Say("64 percent."))),

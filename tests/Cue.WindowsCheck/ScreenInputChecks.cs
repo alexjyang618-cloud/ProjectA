@@ -33,12 +33,12 @@ public static class ScreenInputChecks
         var frame = new Box(0, 0, 1000, 800);
         var order = 0;
         Node N(int type, string name, double x, double y, double w = 80, double h = 24, bool invokes = false, string aria = "", bool web = false, bool dialog = false, bool popup = false, string value = "",
-            bool toggles = false, int toggle = 0, bool selects = false, bool selected = false, bool password = false, bool focused = false, string inside = "", string id = "", bool texts = false, bool focusable = false) =>
+            bool toggles = false, int toggle = 0, bool selects = false, bool selected = false, bool password = false, bool focused = false, string inside = "", string id = "", bool texts = false, bool focusable = false, bool expands = false) =>
             new()
             {
                 Type = type, Name = name, Box = new Box(x, y, w, h), Order = order++, Invokes = invokes, Aria = aria, Framework = web ? "Chrome" : "Win32", Dialog = dialog, Popup = popup,
                 Value = value, Values = value.Length > 0 || type == Kind.Edit, Toggles = toggles, Toggle = toggle, Selects = selects, Selected = selected, Password = password,
-                Focused = focused, Inside = inside, Id = id, Texts = texts, Focusable = focusable, HasKids = type == Kind.Document,
+                Focused = focused, Inside = inside, Id = id, Texts = texts, Focusable = focusable, Expands = expands, HasKids = type == Kind.Document,
             };
         Choose.Picked Pick(int most, params Node[] nodes) => Choose.Pick(nodes, frame, [], 1, most);
         string Show(Choose.Picked p) => string.Join(" | ", p.Controls.Select(c => $"{c.N} {c.Role} {c.Label}"));
@@ -82,6 +82,14 @@ public static class ScreenInputChecks
         order = 0;
         var sheet = Pick(220, N(Kind.DataItem, "B4", 10, 10, value: "Total 1,200"), N(Kind.DataItem, "Ann, hello", 10, 50, value: "x", web: true, aria: "row"));
         Is("cells: " + Show(sheet), sheet.Controls is [{ Role: "row", Label: "B4", Value: "Total 1,200" }, { Role: "row", Value: null }]);
+        // A date field is one field, whatever its own value says; two number fields in a frame are two. A drop-down's name does not change with what it shows.
+        order = 0;
+        var form = Pick(220, N(Kind.Edit, "Start date", 10, 10, 180, 32, value: "22027-12-24", web: true), N(Kind.Spinner, "Month Start date", 14, 14, 26, value: "03", web: true), N(Kind.Spinner, "Day Start date", 50, 14, 26, value: "09", web: true, focused: true),
+            N(Kind.Spinner, "Year Start date", 90, 14, 48, value: "2027", web: true), N(Kind.Button, "Show date picker Start date", 150, 14, 26, web: true), N(Kind.Group, "Start time", 10, 60, 150, 36, value: "14:30", invokes: true, web: true), N(Kind.Spinner, "Hours Start time", 14, 64, 26, value: "0", web: true),
+            N(Kind.Spinner, "Minutes Start time", 50, 64, 26, value: "0", web: true), N(Kind.Spinner, "AM/PM Start time", 90, 64, 26, value: "0", web: true), N(Kind.Group, "Room", 10, 110, 300, 40, value: "x", web: true), N(Kind.Spinner, "Width", 14, 114, value: "3", web: true), N(Kind.Spinner, "Height", 120, 114, value: "4", web: true),
+            N(Kind.ComboBox, "Department Finance", 10, 160, value: "Finance", web: true, expands: true), N(Kind.ComboBox, "Large", 10, 200, value: "Large", web: true, expands: true));
+        var shows = string.Join(" | ", form.Controls.Select(x => $"{x.Role} {x.Label}={x.Value}{(x.Focused ? "!" : "")}"));
+        Is("form: " + shows, shows == "field Start date=2027-03-09! | field Start time= | field Width=3 | field Height=4 | popup Department=Finance | popup Large=");
         Is("vaults", AppNames.IsSecretPage("chrome.exe", "Password Manager - Google Chrome", null) && AppNames.IsSecretPage("chrome.exe", "Passwords", "chrome://password-manager/passwords") && AppNames.IsSecretPage("msedge.exe", "x", "edge://settings/autofill/passwords")
             && AppNames.IsSecretPage("msedge.exe", "x", "https://vault.bitwarden.com/#/vault") && AppNames.IsSecretAddress("chrome-extension://nngceckbapebfimnlniiiahkandclblb/popup/index.html")
             // An article about them is no secret, and neither is another program.
@@ -689,6 +697,218 @@ public static class ScreenInputChecks
         return (ok, string.Join("; ", notes) + $"; selection \"{Line(before.Selection ?? "none")}\"; clipboard \"{Line(clip)}\"");
     }, EditorPage, "Message body");
 
+    // ---- forms -----------------------------------------------------------------------------------------------------
+
+    /// <summary>Carries out one step after the other in a window that writes into its title what it was told, and says what went wrong.</summary>
+    private sealed class Trial(nint hwnd)
+    {
+        public bool Ok { get; private set; } = true;
+        private readonly List<string> notes = [];
+        public string Notes => string.Join("; ", notes);
+
+        /// <param name="want">What the title says afterwards. Null: the step has to change nothing.</param>
+        public async Task<StepResult> Do(string? want, Func<ScreenState, Step> plan, bool works = true, Func<StepResult, bool>? also = null)
+        {
+            var state = await LookAwake(hwnd);
+            var before = TitleOf(hwnd);
+            var lists = Eyes.Front()?.Popups().Count ?? 0;
+            var clock = Stopwatch.StartNew();
+            var result = await Hands.DoAsync(plan(state), state, null, default);
+            var ms = clock.ElapsedMilliseconds;
+            if (want is null) await Task.Delay(300);
+            var title = want is null ? TitleOf(hwnd) : await TitleUntil(hwnd, want);
+            // The list of a browser needs a moment to fade.
+            var closed = await Rig.UntilAsync(() => (Eyes.Front()?.Popups().Count ?? 0) <= lists, 3);
+            Say(result.Ok == works && closed && (want is null ? title == before : title.Contains(want, StringComparison.Ordinal)) && also?.Invoke(result) != false,
+                $"{result.Fact} ({ms} ms){(closed ? "" : ", A LIST IS STILL OPEN")}", $"title \"{title}\", wanted {(want is null ? "no change" : $"\"{want}\"")}{(result.Data is { } data ? $", names \"{Line(data)}\"" : "")}");
+            return result;
+        }
+
+        public void Say(bool good, string what, string wrong)
+        {
+            Ok &= good;
+            notes.Add(good ? what : $"WRONG {what} [{wrong}]");
+        }
+    }
+
+    private static int Nr(ScreenState s, string label) => s.Controls.FirstOrDefault(c => c.Label == label)?.N ?? 999;
+    private static Func<ScreenState, Step> Pick(string label, string option) => s => new Step.Pick(Nr(s, label), option);
+    private static Func<ScreenState, Step> Tick(string label, bool on = true) => s => new Step.Check(Nr(s, label), label, on);
+    private static Func<ScreenState, Step> Into(string label, string text) => s => new Step.Type(Nr(s, label), text);
+
+    /// <summary>The browser's own drop-downs: a short one, one of 250 in groups, one that is filled only after another was chosen, names that are not there.</summary>
+    public static Task<(bool Ok, string Note)> PickInSelects(string outDir) => WithEdge(outDir, async (hwnd, _) =>
+    {
+        var t = new Trial(hwnd);
+        await t.Do("country=Canada.", Pick("Country", "Canada"), also: r => r.Fact == "chose \"Canada\" in \"Country\"");
+        // It gets its entries half a second after the country was chosen.
+        await t.Do("state=Quebec.", Pick("State", "quebec"));
+        await t.Do(null, Pick("Country", "canada"), also: r => r.Fact.Contains("already", StringComparison.Ordinal));
+        await t.Do(null, Pick("Country", "USA"), works: false, also: r => r.Data == "Choose...\nCanada\nChile\nCôte d’Ivoire\nUnited Kingdom\nUnited States");
+        await t.Do(null, Pick("Country", "United"), works: false, also: r => r.Fact.Contains("more than one", StringComparison.Ordinal));
+        await t.Do(null, Pick("Country", "Atlantis"), works: false, also: r => r.Fact.Contains("greyed out", StringComparison.Ordinal));
+        await t.Do("country=United States.", Pick("Country", "United States"));
+        await t.Do("country=Côte d’Ivoire.", Pick("Country", "Cote d'Ivoire"));
+        await t.Do("town=Town 203.", Pick("Town", "Town 203"));
+        await t.Do("town=Town 4.", Pick("Town", "Town 4"));
+        await t.Do(null, Pick("Town", "Paris"), works: false, also: r => r.Data?.Contains("more)", StringComparison.Ordinal) == true);
+        var now = await Eyes.LookAsync(false, default);
+        t.Say(now.Controls.FirstOrDefault(c => c.Label == "Town") is { Role: "popup", Value: "Town 4" }, "the list shows Town 4", Some(now));
+        await Picture(outDir, "selects.jpg", false);
+        return (t.Ok, t.Notes);
+    }, PickPage, "Country");
+
+    /// <summary>
+    /// Drop-downs that a page draws itself: entries that listen to the press, only to the letting go, or to the click; a list that arrives
+    /// late; a button that opens one; and a field with suggestions.
+    /// </summary>
+    public static Task<(bool Ok, string Note)> PickInDrawnLists(string outDir) => WithEdge(outDir, async (hwnd, _) =>
+    {
+        var t = new Trial(hwnd);
+        var first = await Eyes.LookAsync(false, default);
+        t.Say(first.Controls.FirstOrDefault(c => c.Label == "Department") is { Role: "popup", Value: "Select..." }, "Department shows Select...", Some(first));
+        await t.Do("department=Finance.", Pick("Department", "Finance"));
+        // Its name ends with what it shows, so it has another name now.
+        await t.Do("department=Legal.", Pick("Department", "Legal"));
+        await t.Do("office=Berlin.", Pick("Office", "Berlin"));
+        await t.Do("team=Blue team.", Pick("Team", "Blue"));
+        await t.Do("floor=Third.", Pick("Floor", "Third"));
+        await t.Do(null, Pick("Department", "Magic"), works: false, also: r => r.Data == "Engineering\nFinance\nLegal");
+        await t.Do("city=Berlin.", Pick("City", "Berlin"), also: r => r.Fact.StartsWith("chose", StringComparison.Ordinal));
+        await t.Do("city=Zzz.", Pick("City", "Zzz"), also: r => r.Fact.Contains("no suggestions", StringComparison.Ordinal));
+        await t.Do(null, Pick("Do nothing", "Finance"), works: false);
+        await Picture(outDir, "drawn-lists.jpg", false);
+        return (t.Ok, t.Notes);
+    }, PickPage, "Country");
+
+    /// <summary>Boxes, some ticked already, a switch, radio buttons and a list where several can be chosen get the state that was asked for, once and again.</summary>
+    public static Task<(bool Ok, string Note)> TickBoxes(string outDir) => WithEdge(outDir, async (hwnd, _) =>
+    {
+        var t = new Trial(hwnd);
+        await t.Do("boxes=Laptop+Phone+Lunch.", Tick("Phone"));
+        await t.Do(null, Tick("Laptop"), also: r => r.Fact.Contains("already on", StringComparison.Ordinal));
+        await t.Do(null, Tick("Monitor", false), also: r => r.Fact.Contains("already off", StringComparison.Ordinal));
+        await t.Do("boxes=Laptop+Phone.", Tick("Lunch", false));
+        await t.Do("alerts=true.", Tick("Alerts"));
+        await t.Do("alerts=false.", Tick("Alerts", false));
+        await t.Do("contract=Part-time.", Tick("Part-time"));
+        await t.Do(null, Tick("Part-time", false), works: false);
+        await t.Do("languages=French.", Tick("French"));
+        await t.Do("languages=French+Spanish.", Tick("Spanish"));
+        await t.Do("languages=Spanish.", Tick("French", false));
+        await t.Do(null, Tick("Done here"), works: false);
+        // The list Claude saw is old: somebody ticked it since. It must not be undone.
+        var old = await Eyes.LookAsync(false, default);
+        await Hands.DoAsync(new Step.Click(Nr(old, "Monitor"), "Monitor"), old, null, default);
+        await TitleUntil(hwnd, "Monitor");
+        var stale = await Hands.DoAsync(new Step.Check(Nr(old, "Monitor"), "Monitor"), old, null, default);
+        await Task.Delay(200);
+        t.Say(stale.Ok && TitleOf(hwnd).Contains("boxes=Laptop+Phone+Monitor.", StringComparison.Ordinal), stale.Fact, TitleOf(hwnd));
+        return (t.Ok, t.Notes);
+    }, BoxPage, "Laptop");
+
+    /// <summary>Date and time fields take a date however it is written, show it as one field, and say so when they did not understand.</summary>
+    public static Task<(bool Ok, string Note)> FillDates(string outDir) => WithEdge(outDir, async (hwnd, _) =>
+    {
+        var t = new Trial(hwnd);
+        var empty = await Eyes.LookAsync(false, default);
+        t.Say(empty.Controls.Count(c => c.Label.Contains("Start date", StringComparison.Ordinal)) == 1 && empty.Controls.FirstOrDefault(c => c.Label == "Start date") is { Role: "field", Value: null }, "one empty field", string.Join(", ", empty.Controls.Select(c => $"{c.Role} \"{c.Label}\"")));
+        await t.Do("start=2027-03-09.", Into("Start date", "2027-03-09"));
+        await t.Do("start=2026-12-24.", Into("Start date", "Dec 24, 2026"));
+        await t.Do(null, Into("Start date", "03/04/2027"), works: false, also: r => r.Fact.Contains("2026-12-24", StringComparison.Ordinal));
+        await t.Do("time=14:45.", Into("Start time", "14:45"));
+        await t.Do("time=00:05.", Into("Start time", "12:05 am"));
+        await t.Do("when=2027-03-09T14:45.", Into("Meeting", "2027-03-09 14:45"));
+        var full = await Eyes.LookAsync(false, default);
+        string Of(string label) => full.Controls.FirstOrDefault(c => c.Label == label)?.Value ?? "nothing";
+        t.Say(Of("Start date") == "2026-12-24" && Of("Start time") == "00:05" && Of("Meeting") == "2027-03-09 14:45", $"shown as {Of("Start date")}, {Of("Start time")}, {Of("Meeting")}", "not what was typed");
+        await t.Do("start=.", Into("Start date", ""));
+        await t.Do("seats=12.", Into("Seats", "12"));
+        await t.Do("seats=.", Into("Seats", "many"), works: false);
+        await t.Do("name=Ann.", Into("Name", "Ann"));
+        await Picture(outDir, "dates.jpg", false);
+        return (t.Ok, t.Notes);
+    }, BoxPage, "Laptop");
+
+    /// <summary>Drop-downs, a box and a list of a WPF program, whose long lists only hold the entries that show.</summary>
+    public static Task<(bool Ok, string Note)> PickInWpf(string outDir) => WithScript(outDir, "Cue wpf window", """
+        Add-Type -AssemblyName PresentationFramework
+        $w = [Windows.Markup.XamlReader]::Parse('<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Title="Cue wpf window" Width="520" Height="520"><StackPanel Margin="20">
+          <ComboBox Name="fruit" AutomationProperties.Name="Fruit" Margin="6" MaxDropDownHeight="220"><ComboBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate></ComboBox.ItemsPanel></ComboBox>
+          <ComboBox Name="colour" AutomationProperties.Name="Colour" IsEditable="True" Margin="6"><ComboBoxItem>Red</ComboBoxItem><ComboBoxItem>Green</ComboBoxItem></ComboBox>
+          <CheckBox Name="later" IsThreeState="True" Margin="6">Later</CheckBox>
+          <ListBox Name="days" SelectionMode="Multiple" Margin="6"><ListBoxItem>Monday</ListBoxItem><ListBoxItem>Tuesday</ListBoxItem><ListBoxItem>Friday</ListBoxItem></ListBox></StackPanel></Window>')
+        $fruit = $w.FindName('fruit'); $colour = $w.FindName('colour'); $later = $w.FindName('later'); $days = $w.FindName('days')
+        1..200 | ForEach-Object { [void]$fruit.Items.Add("Item $_") }
+        $fruit.SelectedIndex = 0
+        $fruit.Add_SelectionChanged({ $w.Title = "Cue wpf window: fruit=$($fruit.SelectedItem)." })
+        $colour.Add_SelectionChanged({ if ($colour.SelectedItem) { $w.Title = "Cue wpf window: colour=$($colour.SelectedItem.Content)." } })
+        $tell = { $w.Title = "Cue wpf window: later=$($later.IsChecked)." }
+        $later.Add_Checked($tell); $later.Add_Unchecked($tell); $later.Add_Indeterminate($tell)
+        $days.Add_SelectionChanged({ $w.Title = "Cue wpf window: days=$(@($days.SelectedItems | ForEach-Object { $_.Content }) -join '+')." })
+        [void]$w.ShowDialog()
+        """, async hwnd =>
+    {
+        var t = new Trial(hwnd);
+        var first = await Eyes.LookAsync(false, default);
+        t.Say(first.Controls.FirstOrDefault(c => c.Label == "Fruit") is { Role: "popup", Value: "Item 1" }, "Fruit shows Item 1", string.Join(", ", first.Controls.Select(c => $"{c.Role} \"{c.Label}\" = {c.Value}")));
+        await t.Do("fruit=Item 3.", Pick("Fruit", "Item 3"));
+        await t.Do("fruit=Item 150.", Pick("Fruit", "Item 150"));
+        await t.Do("fruit=Item 77.", Pick("Fruit", "item 77"));
+        await t.Do(null, Pick("Fruit", "Pear"), works: false, also: r => r.Data?.Contains("Item 12", StringComparison.Ordinal) == true);
+        await t.Do("colour=Green.", Pick("Colour", "Green"));
+        await t.Do("later=True.", Tick("Later"));
+        // On, then neither, then off.
+        await t.Do("later=False.", Tick("Later", false));
+        await t.Do("days=Monday.", Tick("Monday"));
+        await t.Do("days=Monday+Friday.", Tick("Friday"));
+        await t.Do("days=Friday.", Tick("Monday", false));
+        return (t.Ok, t.Notes);
+    });
+
+    /// <summary>The same with the old controls of Windows, whose list is a window of its own.</summary>
+    public static Task<(bool Ok, string Note)> PickInWinForms(string outDir) => WithScript(outDir, "Cue forms window", """
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        $f = New-Object System.Windows.Forms.Form; $f.Text = 'Cue forms window'; $f.Width = 520; $f.Height = 420
+        $fruit = New-Object System.Windows.Forms.ComboBox; $fruit.DropDownStyle = 'DropDownList'; $fruit.AccessibleName = 'Fruit'; $fruit.Left = 30; $fruit.Top = 30; $fruit.Width = 220
+        1..60 | ForEach-Object { [void]$fruit.Items.Add("Item $_") }
+        $fruit.SelectedIndex = 0
+        $colour = New-Object System.Windows.Forms.ComboBox; $colour.AccessibleName = 'Colour'; $colour.Left = 30; $colour.Top = 90; $colour.Width = 220; [void]$colour.Items.AddRange(@('Red', 'Green', 'Blue'))
+        $news = New-Object System.Windows.Forms.CheckBox; $news.Text = 'News'; $news.Left = 30; $news.Top = 150; $news.Checked = $true
+        $fruit.Add_SelectedIndexChanged({ $f.Text = "Cue forms window: fruit=$($fruit.SelectedItem)." })
+        $colour.Add_SelectedIndexChanged({ $f.Text = "Cue forms window: colour=$($colour.SelectedItem)." })
+        $news.Add_CheckedChanged({ $f.Text = "Cue forms window: news=$($news.Checked)." })
+        $f.Controls.AddRange(@($fruit, $colour, $news)); [System.Windows.Forms.Application]::Run($f)
+        """, async hwnd =>
+    {
+        var t = new Trial(hwnd);
+        var first = await Eyes.LookAsync(false, default);
+        t.Say(first.Controls.FirstOrDefault(c => c.Label == "Fruit") is { Role: "popup", Value: "Item 1" }, "Fruit shows Item 1", string.Join(", ", first.Controls.Select(c => $"{c.Role} \"{c.Label}\" = {c.Value}")));
+        await t.Do("fruit=Item 3.", Pick("Fruit", "Item 3"));
+        await t.Do("fruit=Item 55.", Pick("Fruit", "Item 55"));
+        await t.Do(null, Pick("Fruit", "Pear"), works: false, also: r => r.Data?.Contains("Item 12", StringComparison.Ordinal) == true);
+        await t.Do("colour=Green.", Pick("Colour", "Green"));
+        await t.Do(null, Tick("News"));
+        await t.Do("news=False.", Tick("News", false));
+        return (t.Ok, t.Notes);
+    });
+
+    /// <summary>A window made by PowerShell, in a process of its own: Cue does not touch windows of its own process.</summary>
+    private static async Task<(bool Ok, string Note)> WithScript(string outDir, string title, string script, Func<nint, Task<(bool Ok, string Note)>> check)
+    {
+        Sink(outDir);
+        using var process = Process.Start(new ProcessStartInfo("powershell.exe") { ArgumentList = { "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script.ReplaceLineEndings("\r\n"))) }, UseShellExecute = false })!;
+        try
+        {
+            var hwnd = await Until(() => Windows().FirstOrDefault(w => w.Title.StartsWith(title, StringComparison.Ordinal)).Hwnd, 40_000);
+            if (hwnd == 0 || !await Front(hwnd)) return (false, "the test window did not open");
+            await Eyes.SettleAsync(false, TimeSpan.FromSeconds(3), default);
+            return await check(hwnd);
+        }
+        catch (Exception e) when (e is not OperationCanceledException) { return (false, $"{e.GetType().Name}: {e.Message} {e.StackTrace?.Split('\n').FirstOrDefault(l => l.Contains("ScreenInputChecks"))?.Trim()}"); }
+        finally { Kill(process.Id); }
+    }
+
     /// <summary>A page that draws itself, like Google Docs: without a selection Cue says so, with one it reads the words, and the clipboard comes back.</summary>
     public static Task<(bool Ok, string Note)> DrawnPage(string outDir) => WithEdge(outDir, async (hwnd, _) =>
     {
@@ -872,6 +1092,51 @@ public static class ScreenInputChecks
         body.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();log('SENT TOO EARLY');body.textContent=''}});
         city.addEventListener('input',()=>{log('city='+city.value+'.');setTimeout(()=>{list.innerHTML=city.value==='Ber'?'<div role="listbox">'+['Berlin','Bergen','Bern'].map(n=>`<div role="option" aria-selected="false">${n}</div>`).join('')+'</div>':'';
         for(const o of list.querySelectorAll('[role=option]'))o.onmousedown=e=>{e.preventDefault();city.value=o.textContent;log('city='+city.value+'.');list.innerHTML=''}},120)});</script></body></html>
+        """;
+
+    /// <summary>
+    /// Every kind of list a form can have. The title says what the page was told last, with a number, so that a second time shows as well.
+    /// Department opens and chooses at the press of the button, Office chooses only when it is let go, Team gets its list late.
+    /// </summary>
+    private const string PickPage = """
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cue test page</title><style>body{font:16px "Segoe UI",sans-serif;margin:12px} p{margin:10px 0} label{margin-right:18px} .d{display:inline-block;border:1px solid #888;padding:4px 10px;min-width:120px;cursor:pointer}
+        [role=listbox]{position:absolute;background:#fff;border:1px solid #888;width:200px;z-index:9} [role=option]{padding:4px}</style></head><body>
+        <p><label>Country <select id="country"><option>Choose...</option><option>Canada</option><option>Chile</option><option disabled>Atlantis</option><option>Côte d’Ivoire</option><option>United Kingdom</option><option>United States</option></select></label>
+        <label>State <select id="state"><option>Choose...</option></select></label></p>
+        <p><label>Town <select id="town"></select></label> <button>Do nothing</button></p>
+        <p id="drops"></p>
+        <p><label>City <input id="city" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="cities" autocomplete="off"></label></p><div id="cities"></div>
+        <script>let n=0;const log=s=>document.title='Cue: '+s+' #'+(++n);
+        for(let g=0;g<5;g++){const o=document.createElement('optgroup');o.label='Group '+(g+1);for(let i=1;i<=50;i++){const e=document.createElement('option');e.textContent='Town '+(g*50+i);if(g*50+i===77)e.disabled=true;o.append(e)}town.append(o)}
+        for(const s of [state,town])s.onchange=()=>log(s.id+'='+s.value+'.');
+        country.onchange=()=>{log('country='+country.value+'.');state.innerHTML='<option>Choose...</option>';if(country.value==='Canada')setTimeout(()=>{for(const p of ['Alberta','Ontario','Quebec'])state.append(new Option(p))},500)};
+        function drop(name,options,opens,takes,late,button){
+          const p=document.createElement('span'),id=name.toLowerCase();p.style.marginRight='14px';
+          p.innerHTML=button?`<button id="${id}" aria-haspopup="listbox" aria-expanded="false">${name}</button>`:`<span id="${id}l">${name}</span> <div class="d" id="${id}" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="${id}l ${id}v"><span id="${id}v">Select...</span></div>`;
+          drops.append(p);const box=p.querySelector('#'+id);let list=null;
+          const close=()=>{list?.remove();list=null;box.setAttribute('aria-expanded','false')};
+          const fill=()=>{if(!list)return;list.innerHTML='';for(const t of options){const o=document.createElement('div');o.setAttribute('role','option');o.setAttribute('aria-selected','false');o.tabIndex=-1;o.textContent=t;o.addEventListener(takes,e=>{e.preventDefault();e.stopPropagation();if(!button)document.getElementById(id+'v').textContent=t;close();log(id+'='+t+'.')});list.append(o)}};
+          box.addEventListener(opens,e=>{if(list){close();return}list=document.createElement('div');list.setAttribute('role','listbox');const r=box.getBoundingClientRect();list.style.left=r.left+'px';list.style.top=(r.bottom+scrollY+2)+'px';document.body.append(list);box.setAttribute('aria-expanded','true');late?setTimeout(fill,late):fill()});
+          box.addEventListener('keydown',e=>{if(e.key==='Escape')close()})}
+        drop('Department',['Engineering','Finance','Legal'],'mousedown','mousedown');drop('Office',['Austin','Berlin','Boston'],'click','pointerup');drop('Team',['Blue team','Red team'],'click','click',600);drop('Floor',['First','Second','Third'],'click','click',0,true);
+        city.addEventListener('input',()=>{log('city='+city.value+'.');setTimeout(()=>{cities.innerHTML=city.value.startsWith('Ber')?'<div role="listbox">'+['Berlin','Bergen','Bern'].filter(c=>c.startsWith(city.value)).map(c=>`<div role="option" aria-selected="false">${c}</div>`).join('')+'</div>':'';
+        for(const o of cities.querySelectorAll('[role=option]'))o.onmousedown=e=>{e.preventDefault();city.value=o.textContent;log('city='+city.value+'.');cities.innerHTML=''}},200)});</script></body></html>
+        """;
+
+    private const string BoxPage = """
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cue test page</title><style>body{font:16px "Segoe UI",sans-serif;margin:12px} p{margin:10px 0} label{margin-right:18px}</style></head><body>
+        <p id="boxes"><label><input type="checkbox" checked> Laptop</label><label><input type="checkbox"> Phone</label><label><input type="checkbox"> Monitor</label><label><input type="checkbox" checked> Lunch</label></p>
+        <p><button id="alerts" role="switch" aria-checked="false">Alerts</button> <button>Done here</button></p>
+        <p id="contract"><label><input type="radio" name="c" value="Full-time" checked> Full-time</label><label><input type="radio" name="c" value="Part-time"> Part-time</label></p>
+        <p><select id="languages" multiple size="4" aria-label="Languages"><option>Dutch</option><option>French</option><option>German</option><option>Spanish</option></select></p>
+        <p><label>Start date <input id="start" type="date"></label><label>Start time <input id="time" type="time"></label></p><p><label>Meeting <input id="when" type="datetime-local"></label></p>
+        <p><label>Seats <input id="seats" type="number"></label><label>Name <input id="name" oninput="log('name='+this.value+'.')"></label></p>
+        <script>let n=0;const log=s=>document.title='Cue: '+s+' #'+(++n);const $=i=>document.getElementById(i);
+        $('boxes').onchange=()=>log('boxes='+[...$('boxes').querySelectorAll('label')].filter(l=>l.firstChild.checked).map(l=>l.textContent.trim()).join('+')+'.');
+        $('contract').onchange=e=>log('contract='+e.target.value+'.');
+        $('alerts').onclick=()=>{const on=$('alerts').getAttribute('aria-checked')!=='true';$('alerts').setAttribute('aria-checked',on);log('alerts='+on+'.')};
+        $('languages').onchange=()=>log('languages='+[...$('languages').selectedOptions].map(o=>o.value).join('+')+'.');
+        for(const i of ['start','time','when','seats'])$(i).oninput=()=>log(i+'='+$(i).value+'.');</script></body></html>
         """;
 
     private const string DrawnPageHtml = """

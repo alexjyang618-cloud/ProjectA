@@ -133,6 +133,30 @@ public class RoundsTests
     }
 
     [Fact]
+    public void Picks_and_checks_are_inputs_and_what_was_right_already_only_belongs_to_the_item()
+    {
+        var r = new Rounds();
+        Progress Pick(string option, bool already = false) => r.Did(new Step.Pick(4, option), Country, Effect.Small, ScreenState.None, already);
+        Progress Check(bool on, bool already = false) => r.Did(new Step.Check(6, "Active", on), Active, Effect.Small, ScreenState.None, already);
+        Type(r, Name, "Ann");
+        Assert.Equal(Progress.Input, Pick("Canada"));
+        Assert.Equal(Progress.None, Check(true, already: true));
+        Assert.Equal(Progress.Round, Click(r, Save));
+        Assert.Equal(["1. Ann, Canada, Active -> Save"], r.Ledger);
+        // It was right then, and has to be set now.
+        Assert.Equal(Progress.Input, Check(true));
+        Assert.Equal(("Canada", "on"), (r.Entered.Fields[1].Values[0], r.Entered.Fields[2].Values[0]));
+
+        var idle = new Rounds();
+        for (var i = 0; i < 50; i++)
+        {
+            Assert.Equal(Progress.None, idle.Did(new Step.Check(i, "Box " + i), new Control(i, "checkbox", "Box " + i, default, true), Effect.Small, ScreenState.None, already: true));
+            Assert.Equal(Progress.None, Click(idle, Save));
+        }
+        Assert.Equal(0, idle.Count);
+    }
+
+    [Fact]
     public void Card_numbers_and_passwords_are_not_kept()
     {
         var r = new Rounds();
