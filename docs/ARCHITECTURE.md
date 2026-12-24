@@ -42,6 +42,7 @@ Words said while a request runs: a plain command ("volume 20") is done beside it
 
 - The conductor decides what the stage shows. Scenes tell it how far they are and do not draw themselves, so nothing covers the owner's words or a question. The stage keeps its own clock only for answers that are finished (not `Show.More`).
 - A request holds still (`Gate`) while the owner talks or has the typing box open: a click would take the focus away.
+- The typing box needs about a tenth of a second until it has the keyboard, and more the first time after a start. What the owner types in that time waits in the keyboard hook (`KeyWait`) and goes into the box when `Stage.Settled` says it is there, so no letter lands in the app below. After 1.5 seconds without a box the keys go on to whatever is in front.
 - Cue opens the microphone by itself only after an open question to an owner who tapped, once its own voice was heard and is silent. A typed answer closes it again, and a tap at that moment means "listen", not "cancel".
 - "Volume 20" or "great" leaves a question before something risky open. A plain command beside a request has `Safety` rules of its own, because the rules start over at other words.
 - Cue lets go of Ctrl, Shift, Alt and Win before each input of its own. `KeyWatch.Lifted` keeps that from looking like the owner letting go of the talk key.
@@ -65,7 +66,7 @@ Words said while a request runs: a plain command ("volume 20") is done beside it
 | `src/Cue.Core/Language` | `Cue.Core.Language` | `StepParser`, `StepReader : IStepReader`, `KeyNames`, `Prompt : IPrompt`, `Safety : ISafety` |
 | `src/Cue.Core/Claude` | `Cue.Core.Claude` | `ClaudeBrain : IBrain`, `ClaudeProcess`, `ClaudeLocator`, `UsageLedger`, `TierPolicy : ITierPolicy` |
 | `src/Cue.Core/Session` | `Cue.Core.Session` | `Conductor`, `Runner`, `Router`, `Timers`, `FactBook`, `RecentTalk` |
-| `src/Cue.Core/Voice` | `Cue.Core.Voice` | What needs no Windows: `KeyWatch` (what a key press means), `Listener` (a take, decoded while it comes in), `NameRepair` (misheard app names), `SpokenText` (what a voice should say) |
+| `src/Cue.Core/Voice` | `Cue.Core.Voice` | What needs no Windows: `KeyWatch` (what a key press means), `KeyWait` (keys that wait for the typing box), `Listener` (a take, decoded while it comes in), `NameRepair` (misheard app names), `SpokenText` (what a voice should say) |
 | `src/Cue.Core/Scenes` | `Cue.Core.Scenes` | `SceneStore`, `SceneDirector`, `SlotMath` |
 | `src/Cue.Core/Look` | `Cue.Core.Look` | The orb without WPF: `OrbField` (240 dots and where they go), `OrbPaint` (dots to pixels). Equal to the approved drawing, which `tests/Cue.Core.Tests/Look` keeps |
 | `src/Cue.App/Screen` | `Cue.App.Screen` | `Eyes : IEyes` (UI Automation, capture) |

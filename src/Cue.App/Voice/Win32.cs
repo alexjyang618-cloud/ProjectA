@@ -7,13 +7,15 @@ internal static class Win32
 {
     /// <summary>Marks input that Cue sends (dwExtraInfo), so it never counts as the owner's.</summary>
     public const nuint OwnInput = 0x43554531;
+    /// <summary>Marks keys of the owner that waited for the typing box and are sent on to it, and the sign after the last of them. Still the owner's: only the hook that kept them knows them.</summary>
+    public const nuint KeptInput = 0x43554532, KeptEnd = 0x43554533;
 
     public const int WH_KEYBOARD_LL = 13, WH_MOUSE_LL = 14;
     public const int WM_QUIT = 0x12, WM_KEYDOWN = 0x100, WM_KEYUP = 0x101, WM_SYSKEYDOWN = 0x104, WM_SYSKEYUP = 0x105, WM_TIMER = 0x113, WM_HOTKEY = 0x312;
     public const int WM_LBUTTONDOWN = 0x201, WM_LBUTTONUP = 0x202, WM_RBUTTONDOWN = 0x204, WM_RBUTTONUP = 0x205, WM_MBUTTONDOWN = 0x207, WM_MOUSEWHEEL = 0x20A, WM_XBUTTONDOWN = 0x20B;
     public const int WM_APP = 0x8000;
     public const uint MOD_NOREPEAT = 0x4000;
-    public const uint GA_ROOT = 2, KEYEVENTF_KEYUP = 2;
+    public const uint GA_ROOT = 2, KEYEVENTF_EXTENDEDKEY = 1, KEYEVENTF_KEYUP = 2, LLKHF_EXTENDED = 1;
 
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] public struct MSG { public nint Hwnd; public uint Message; public nuint WParam; public nint LParam; public uint Time; public POINT Pt; public uint Private; }

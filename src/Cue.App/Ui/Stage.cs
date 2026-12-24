@@ -25,6 +25,11 @@ public sealed class Stage : IStage, IAsker, IDisposable
     public event Action? Closed;
     /// <summary>The owner opened the box for a request of their own, or put it away without sending. On the UI thread.</summary>
     public event Action<bool>? Typing;
+    /// <summary>
+    /// What the type key asked for is done: the box has the keyboard, or it was put away, or it could not come. The keys that the
+    /// owner pressed meanwhile can go where they belong now. On the UI thread.
+    /// </summary>
+    public event Action? Settled;
     /// <summary>The stop button was pressed by something that is not the mouse, such as a screen reader. On the UI thread.</summary>
     public event Action? Stopped;
     /// <summary>Where the stop button is on the screen: left, top, right, bottom in pixels, all 0 when there is none. On the UI thread.</summary>
@@ -151,10 +156,14 @@ public sealed class Stage : IStage, IAsker, IDisposable
     });
 
     /// <summary>Opens the typed box with the cursor in it. When it is open already, closes it.</summary>
-    public void ToggleTypeBox() => Post("type box", () => { if (typing is not null && question is null) CloseBox(true, "the type key again"); else OpenBox(); });
+    public void ToggleTypeBox() => Post("type box", () =>
+    {
+        try { if (typing is not null && question is null) CloseBox(true, "the type key again"); else OpenBox(); }
+        finally { Settled?.Invoke(); }
+    });
 
     /// <summary>Opens the typed box with the cursor in it.</summary>
-    public void OpenTypeBox() => Post("type box", OpenBox);
+    public void OpenTypeBox() => Post("type box", () => { try { OpenBox(); } finally { Settled?.Invoke(); } });
 
     /// <summary>Esc: what stays only because the pointer is on it goes too.</summary>
     public void Dismiss() => Post("dismiss", () => { dismissedAt = Stopwatch.GetTimestamp(); if (kept) Clear(); });
@@ -719,13 +728,14 @@ public sealed class Stage : IStage, IAsker, IDisposable
         if (gone || window.IsVisible || window.View.Up) return;
         var view = window.View;
         glow.Prepare(Area.OfFront());
-        foreach (var show in new Show[]
+        var shows = new Show[]
         {
             new() { Mode = Mode.Acting, Line = "warm", Trail = ["warm", "up"] }, new() { Mode = Mode.Error, Line = "warm" },
             new() { Mode = Mode.Answer, Line = "warm", Card = "# warm\n- **up** `now`\n\n|a|b|\n|-|-|\n|1|2|" }, new() { Mode = Mode.Asking, YesNo = true, Line = "warm", Detail = "warm" },
-        })
+        };
+        // The box for typing too: whoever presses its key types at once, and a text field is slow to make the first time.
+        foreach (var act in shows.Select(show => StageActs.For(show, view, null)).Append(new TypeAct("", "warm", ["up"], _ => { }, () => { })))
         {
-            var act = StageActs.For(show, view, null);
             act.Resources.MergedDictionaries.Add(view.Resources);
             act.Near(true);
             act.Want(400);

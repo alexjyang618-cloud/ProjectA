@@ -85,6 +85,7 @@ internal sealed class CueApp : IDisposable
         stage.Stopped += conductor.Cancel;
         stage.StopAt += keys.StopAt;
         stage.Typing += conductor.Typing;
+        stage.Settled += keys.PassOn;
         conductor.TypeBoxWanted += stage.ToggleTypeBox;
         mouth.Level += stage.Level;
         keys.Escape += stage.Dismiss;
