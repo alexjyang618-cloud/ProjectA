@@ -50,7 +50,7 @@ internal static class InputNative
     [DllImport("user32.dll")] public static extern int GetDlgCtrlID(nint hwnd);
     [DllImport("user32.dll")] public static extern nint GetParent(nint hwnd);
     public const int GWL_STYLE = -16;
-    public const uint CB_GETCOUNT = 0x146, CB_GETCURSEL = 0x147, CB_GETLBTEXT = 0x148, CB_GETLBTEXTLEN = 0x149, CB_SETCURSEL = 0x14E, CB_SHOWDROPDOWN = 0x14F, CB_GETDROPPEDSTATE = 0x157, WM_COMMAND = 0x111;
+    public const uint EM_SETSEL = 0xB1, CB_SETEDITSEL = 0x142, CB_GETCOUNT = 0x146, CB_GETCURSEL = 0x147, CB_GETLBTEXT = 0x148, CB_GETLBTEXTLEN = 0x149, CB_SETCURSEL = 0x14E, CB_SHOWDROPDOWN = 0x14F, CB_GETDROPPEDSTATE = 0x157, WM_COMMAND = 0x111;
     public const int CBN_SELCHANGE = 1, CBN_SELENDOK = 9;
     /// <summary>The program draws its entries itself, and unless the second one is set too it keeps their names to itself.</summary>
     public const long CBS_OWNERDRAW = 0x30, CBS_HASSTRINGS = 0x200;

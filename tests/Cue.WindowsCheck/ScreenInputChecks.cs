@@ -978,6 +978,8 @@ public static class ScreenInputChecks
         await t.Do("team=Blue team.", Pick("Team", "Blue team"));
         // A button does not show what was chosen at it, and then the hands do not claim it.
         await t.Do("floor=Third.", Pick("Floor", "Third"), also: r => r.Fact.StartsWith("pressed", StringComparison.Ordinal) && r.Moved);
+        await Task.Delay(300);
+        t.Say(TitleOf(hwnd).Contains("floor=Third. press 1 ", StringComparison.Ordinal), "one press", TitleOf(hwnd));
         // The entry of a menu does something, and the menu takes its time to go: one press, not two.
         await t.Do("copies=1.", Pick("Project", "Duplicate"), also: r => r.Moved);
         await Task.Delay(900);
@@ -1107,7 +1109,9 @@ public static class ScreenInputChecks
         $says = { $f.Text = "Cue forms window: colour=$($colour.SelectedItem). text=$($colour.Text)." }
         $colour.Add_SelectedIndexChanged($says); $colour.Add_TextChanged($says)
         $news.Add_CheckedChanged({ $f.Text = "Cue forms window: news=$($news.Checked)." })
-        $f.Controls.AddRange(@($fruit, $colour, $news)); [System.Windows.Forms.Application]::Run($f)
+        $note = New-Object System.Windows.Forms.TextBox; $note.AccessibleName = 'Note'; $note.Text = 'old words'; $note.Left = 30; $note.Top = 210; $note.Width = 220
+        $note.Add_TextChanged({ $f.Text = "Cue forms window: note=$($note.Text)." })
+        $f.Controls.AddRange(@($fruit, $colour, $news, $note)); [System.Windows.Forms.Application]::Run($f)
         """, async hwnd =>
     {
         var t = new Trial(hwnd);
@@ -1119,6 +1123,10 @@ public static class ScreenInputChecks
         await t.Do("colour=Green.", Pick("Colour", "green"), also: r => r.Took == "Green");
         await t.Shows("Colour", "Green", "field");
         await t.Do("text=Purple.", Into("Colour", "Purple"));
+        await t.Shows("Colour", "Purple", "field");
+        await t.Do("colour=Red.", Pick("Colour", "Red"));
+        await t.Do("text=.", Into("Colour", ""));
+        await t.Do("note=new ones.", Into("Note", "new ones"));
         await t.Do(null, Pick("Fruit", "item 55"), also: r => r.Fact.Contains("already", StringComparison.Ordinal));
         await t.Do(null, Tick("News"));
         await t.Do("news=False.", Tick("News", false));
@@ -1353,9 +1361,9 @@ public static class ScreenInputChecks
         function drop(name,options,opens,takes,late,button){
           const p=document.createElement('span'),id=name.toLowerCase();p.style.marginRight='14px';
           p.innerHTML=button?`<button id="${id}" aria-haspopup="listbox" aria-expanded="false">${name}</button>`:`<span id="${id}l">${name}</span> <div class="d" id="${id}" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="${id}l ${id}v"><span id="${id}v">Select...</span></div>`;
-          drops.append(p);const box=p.querySelector('#'+id);let list=null;
+          drops.append(p);const box=p.querySelector('#'+id);let list=null,presses=0;
           const close=()=>{list?.remove();list=null;box.setAttribute('aria-expanded','false')};
-          const fill=()=>{if(!list)return;list.innerHTML='';for(const t of options){const o=document.createElement('div');o.setAttribute('role','option');o.setAttribute('aria-selected','false');o.tabIndex=-1;o.textContent=t;o.addEventListener(takes,e=>{e.preventDefault();e.stopPropagation();if(!button)document.getElementById(id+'v').textContent=t;close();log(id+'='+t+'.')});list.append(o)}};
+          const fill=()=>{if(!list)return;list.innerHTML='';for(const t of options){const o=document.createElement('div');o.setAttribute('role','option');o.setAttribute('aria-selected','false');o.tabIndex=-1;o.textContent=t;o.addEventListener(takes,e=>{e.preventDefault();e.stopPropagation();if(!button)document.getElementById(id+'v').textContent=t;close();log(id+'='+t+'. press '+(++presses))});list.append(o)}};
           box.addEventListener(opens,e=>{if(list){close();return}list=document.createElement('div');list.setAttribute('role','listbox');const r=box.getBoundingClientRect();list.style.left=r.left+'px';list.style.top=(r.bottom+scrollY+2)+'px';document.body.append(list);box.setAttribute('aria-expanded','true');late?setTimeout(fill,late):fill()});
           box.addEventListener('keydown',e=>{if(e.key==='Escape')close()})}
         drop('Department',['Engineering','Finance','Legal'],'mousedown','mousedown');drop('Office',['Austin','Berlin','Boston'],'click','pointerup');drop('Team',['Blue team','Red team'],'click','click',600);drop('Floor',['First','Second','Third'],'click','click',0,true);

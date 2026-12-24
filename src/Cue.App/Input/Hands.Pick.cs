@@ -88,6 +88,11 @@ public sealed partial class Hands
         var used = Use(entry, ct);
         if (used && Took() is { } done) return done;
         if (used && acts) return entry.Type == Kind.MenuItem ? Pressed() : throw new MissedException($"{Quote(name)} in {Quote(control)} was pressed once and does not say that it is chosen. Look");
+        // Pressed without an error, and then it went away. A second press could do it twice, so the control has the last word: when that says
+        // nothing, the press is all there is to tell.
+        if (used && list.Gone(entry)) return eyes.Uia.Again(node) is { } still && Shows(still).Length > 0 ? throw new MissedException(NotTaken()) : Pressed();
+        if (used && !list.Has(entry)) throw new MissedException($"{front.App} did not answer after {Quote(name)} in {Quote(control)} was pressed. Look whether it was taken");
+        // Here it can still be seen, or it could not be pressed at all.
         if (!list.Has(entry))
         {
             list.Open();
@@ -156,9 +161,9 @@ public sealed partial class Hands
         {
             var field = eyes.Uia.Focus() is { } f && eyes.Uia.Same(f.Element, node.Element) ? node : IntoField(node, control, front, ct);
             list.Opened();
-            if (field.Value.Length > 0 || field.Type != Kind.Edit && node.Value.Length > 0) { Sender.Chord(KeyCodes.Ctrl, 'A'); Pause(25, ct); }
+            if (field.Value.Length > 0 || field.Type != Kind.Edit && node.Value.Length > 0) SelectAll(field, ct);
             eyes.BeforeActing();
-            Enter(wanted, field, front, PasteFrom, ct);
+            Enter(wanted, field, front, PasteFrom, ct, old: field.Value);
             // The first list is often one of earlier searches, so a name that is not in it gets the whole time.
             var found = list.Search(wanted, ListMs, patient: true);
             if (found.All.Count == 0) return StepResult.Did($"typed {Quote(wanted)} into {Quote(control)}; no suggestions came up") with { Took = wanted };
@@ -342,7 +347,7 @@ public sealed partial class Hands
         public bool Has(Node entry) => uia.Again(entry) is { Box: { W: > 1, H: > 1 } };
 
         /// <summary>The entry cannot be seen any more. An app that does not answer in time has not said so.</summary>
-        public bool Gone(Node entry) => uia.Again(entry, out var gone) is { } now ? now.Box is { W: <= 1 } or { H: <= 1 } || Own && !Expanded : gone;
+        public bool Gone(Node entry) => uia.Again(entry, out var gone) is { } now ? now.Box is { W: <= 1 } or { H: <= 1 } || Own && !Expanded : gone || Entries().Count == 0 && !Busy;
 
         /// <summary>The entry says of itself that it is the chosen one.</summary>
         public bool Chosen(Node entry) => uia.Again(entry) is { Selects: true, Selected: true };

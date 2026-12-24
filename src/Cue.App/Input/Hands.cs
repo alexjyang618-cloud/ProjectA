@@ -393,15 +393,13 @@ public sealed partial class Hands(Eyes eyes) : IHands
             if (text.Length == 0)
             {
                 eyes.BeforeActing();
-                Sender.Chord(KeyCodes.Ctrl, 'A');
-                Pause(25, ct);
+                SelectAll(field, ct);
                 Sender.Chord(0x2E);
                 return StepResult.Did($"emptied {Quote(control)}");
             }
             if (control.Role != "textarea" && (field.Value.Length > 0 || field.Type != Kind.Edit && node.Value.Length > 0))
             {
-                Sender.Chord(KeyCodes.Ctrl, 'A');
-                Pause(25, ct);
+                SelectAll(field, ct);
                 replaced = true;
             }
             // The click landed somewhere in the text. The end is where more text belongs.
@@ -413,9 +411,38 @@ public sealed partial class Hands(Eyes eyes) : IHands
             field = Cursor(front, ct);
         }
         eyes.BeforeActing();
-        Enter(text, field, front, PasteFrom, ct);
+        Enter(text, field, front, PasteFrom, ct, old: replaced ? field?.Value : null);
         var count = new System.Globalization.StringInfo(text.TrimEnd('\n')).LengthInTextElements;
         return StepResult.Did($"typed {count} character{(count == 1 ? "" : "s")}{where}{(replaced ? ", replacing what was there" : "")}{(text.EndsWith('\n') ? ", then Enter" : "")}");
+    }
+
+    /// <summary>
+    /// Selects all of a field, so that what is typed takes its place. The fields of old programs do not all know Ctrl+A, the one inside
+    /// a drop-down never did, but every one of them knows the message for it.
+    /// </summary>
+    private static void SelectAll(Node field, CancellationToken ct)
+    {
+        if (Uia.Window(field) is not 0 and var hwnd)
+        {
+            var kind = ClassName(hwnd);
+            if (kind.Contains("COMBOBOX", StringComparison.OrdinalIgnoreCase) && SendMessageTimeoutW(hwnd, InputNative.CB_SETEDITSEL, 0, unchecked((nint)(int)0xFFFF0000), SMTO_ABORTIFHUNG, 300, out _) != 0) return;
+            if (kind.Contains("EDIT", StringComparison.OrdinalIgnoreCase) && SendMessageTimeoutW(hwnd, InputNative.EM_SETSEL, 0, -1, SMTO_ABORTIFHUNG, 300, out _) != 0) return;
+        }
+        Sender.Chord(KeyCodes.Ctrl, 'A');
+        Pause(25, ct);
+    }
+
+    /// <summary>The old text still stands there with the new one before, behind or inside of it. Null: it does not, or the field does not say.</summary>
+    private string? Beside(Node field, string old, string typed, CancellationToken ct)
+    {
+        // The value may only be on its way, and look like this for a moment.
+        for (var clock = Stopwatch.StartNew(); ; Pause(30, ct))
+        {
+            if (eyes.Uia.Again(field) is not { Values: true, Value: var value }) return null;
+            var at = value.IndexOf(typed, StringComparison.Ordinal);
+            if (at < 0 || value.Remove(at, typed.Length) != old) return null;
+            if (clock.ElapsedMilliseconds > 200) return value;
+        }
     }
 
     /// <summary>A number typed into a slider moves it there. A click could only guess the place.</summary>
@@ -516,7 +543,8 @@ public sealed partial class Hands(Eyes eyes) : IHands
     }
 
     /// <summary>Line breaks at the end are the Enter key. Those inside the text are line breaks, never "send".</summary>
-    private void Enter(string text, Node? field, AppWindow front, int pasteFrom, CancellationToken ct, bool write = false)
+    /// <param name="old">What the field held and the text has to replace.</param>
+    private void Enter(string text, Node? field, AppWindow front, int pasteFrom, CancellationToken ct, bool write = false, string? old = null)
     {
         var body = text.TrimEnd('\n');
         var enters = Math.Min(text.Length - body.Length, 3);
@@ -540,6 +568,17 @@ public sealed partial class Hands(Eyes eyes) : IHands
             }
             if (!done) Keys(body, front, terminal, ct);
             if (!paste && Unchanged(field, before, body, front, ct)) throw new MissedException(field is { Type: Kind.Spinner } ? "I typed, but the field takes only numbers and did not take that" : "I typed, but the field still shows what it had before");
+        }
+        if (field is not null && old is { Length: > 0 } && body.Length > 0 && Beside(field, old, body, ct) is not null)
+        {
+            // Before anything is sent off with Enter: once more, with the keys that every field knows.
+            Log.Info("hands", "the old text was still there");
+            Sender.Chord(0x24);
+            Sender.Chord(KeyCodes.Shift, 0x23);
+            Pause(25, ct);
+            Keys(body, front, terminal, ct);
+            if (Beside(field, old, body, ct) is not null || eyes.Uia.Again(field) is { Values: true, Value: var now } && now.Contains(body + body, StringComparison.Ordinal))
+                throw new MissedException("I typed, but the old text did not go away. Empty the field first, then look");
         }
         for (int i = 0; i < enters; i++)
         {

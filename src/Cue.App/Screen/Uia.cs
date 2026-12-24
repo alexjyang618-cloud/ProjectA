@@ -166,7 +166,13 @@ internal sealed class Uia
     public Node? Again(Node node, out bool gone)
     {
         gone = false;
-        try { return ToNode(((IUIAutomationElement)node.Element!).BuildUpdatedCache(full), node.Popup); }
+        try
+        {
+            // No error and still nothing in the answer: the best reading of a check in which an entry that its page had taken away was not known as gone.
+            var now = ToNode(((IUIAutomationElement)node.Element!).BuildUpdatedCache(full), node.Popup);
+            gone = now is null;
+            return now;
+        }
         catch (Exception e) when (Known(e)) { gone = !TimedOut(e); return null; }
     }
 
@@ -588,6 +594,9 @@ internal sealed class Uia
         }
         return 0;
     }
+
+    /// <summary>The window of its own that a control of an old program has. 0: it is drawn by a page or a newer program.</summary>
+    public static nint Window(Node node) { try { return ((IUIAutomationElement)node.Element!).CurrentNativeWindowHandle; } catch (Exception e) when (Known(e)) { return 0; } }
 
     private static nint Classic(IUIAutomationElement el)
     {
