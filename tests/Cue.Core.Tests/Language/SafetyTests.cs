@@ -590,7 +590,7 @@ public class SafetyTests
     }
 
     [Theory]
-    [InlineData("Submit")] [InlineData("Submit and add another")] [InlineData("Send request")] [InlineData("Submit form")] [InlineData("Einreichen")]
+    [InlineData("Submit")] [InlineData("Submit and add another")] [InlineData("Submit form")] [InlineData("Einreichen")]
     public void OneYesForThePlainSubmitOfAJob(string button)
     {
         var (first, second) = Twice(Hire(button));
@@ -614,7 +614,7 @@ public class SafetyTests
 
     /// <summary>Asked each time, and the question promises nothing.</summary>
     [Theory]
-    [InlineData("Pay now")] [InlineData("Buy now")] [InlineData("Place order")] [InlineData("Submit order")] [InlineData("Submit payment")] [InlineData("Submit and pay")] [InlineData("Submit $40")] [InlineData("Send")] [InlineData("Post")] [InlineData("Submit post")] [InlineData("Submit and publish")]
+    [InlineData("Pay now")] [InlineData("Buy now")] [InlineData("Place order")] [InlineData("Submit order")] [InlineData("Submit payment")] [InlineData("Submit and pay")] [InlineData("Submit $40")] [InlineData("Send")] [InlineData("Send request")] [InlineData("Submit request")] [InlineData("Enviar solicitud")] [InlineData("Request to book")] [InlineData("Invite")] [InlineData("Post")] [InlineData("Submit post")] [InlineData("Submit and publish")]
     [InlineData("Delete")] [InlineData("Submit and delete")] [InlineData("Install")] [InlineData("Sign out")] [InlineData("Sign")] [InlineData("Sign and submit")] [InlineData("Accept offer")] [InlineData("Set new password")] [InlineData("Submit application")] [InlineData("Share")] [InlineData("Allow")] [InlineData("Call now")]
     public void NeverForAnyOtherKindOfButton(string button)
     {
@@ -644,7 +644,7 @@ public class SafetyTests
     [Fact]
     public void AnotherButtonAnotherPageAnotherSiteAskAgain()
     {
-        foreach (var other in (ScreenState[])[Hire("Submit and add another"), Hire(url: "https://crm.example/delete"), Hire(url: "https://crm.example/new#/admin"), Hire(url: "https://evil.example/new"), Hire(url: "http://crm.example/new"), Hire(url: "https://crm.example:8080/new"), Hire(text: "This cannot be undone.")])
+        foreach (var other in (ScreenState[])[Hire("Submit and add another"), Hire(url: "https://crm.example./new"), Hire(url: "https://xn--crm-0na.example/new"), Hire(url: "https://crm.example/delete"), Hire(url: "https://crm.example/new#/admin"), Hire(url: "https://evil.example/new"), Hire(url: "http://crm.example/new"), Hire(url: "https://crm.example:8080/new"), Hire(text: "This cannot be undone.")])
         {
             var (first, second) = Twice(Hire(), other);
             Assert.EndsWith(Safety.Once, first.What);
@@ -680,6 +680,166 @@ public class SafetyTests
         var bare = Page(C(1, "field", "Name", ""), C(2, "button", "Submit"));
         safety.Check(new Step.Type(1, "Ann"), bare, null, request, Default);
         Assert.False(safety.NeedsText(new Step.Click(2), bare));
+    }
+
+    // ---- the yes is for the form the owner saw ----
+
+    private static ScreenState Text(string more) => Hire(text: "New person\nName Email\n" + more);
+    private static ScreenState Titled(string title) => Hire() with { Title = title };
+
+    public static TheoryData<string, ScreenState> AnotherForm => new()
+    {
+        { "refund", Text("Request a refund of 400 dollars") }, { "pay", Text("Pay 40 USD to Bob") }, { "upgrade", Text("Upgrade to Pro for $9 a month") }, { "close", Text("Close my account") }, { "delete", Text("Delete this person") },
+        { "reset", Text("Reset all records") }, { "consent", Text("I consent to the sale of my data") }, { "public", Text("This will be posted publicly") }, { "admin", Text("Grant admin rights") }, { "approve", Text("Approve 12 invoices") },
+        { "German", Text("Diese Person löschen") }, { "German 2", Text("Alle Einträge werden entfernt") }, { "Spanish", Text("Eliminar esta persona") }, { "Spanish 2", Text("Se borrarán todos los registros") }, { "a language Cue does not know", Text("Futa rekodi zote") }, { "no list has it", Text("Launch the rockets") },
+        { "an amount", Text("Name $400") }, { "title delete", Titled("Delete account - Google Chrome") }, { "title checkout", Titled("Checkout - Google Chrome") }, { "title", Titled("Old person - Google Chrome") },
+        { "Amount", Hire(more: C(7, "field", "Amount", "")) }, { "Message", Hire(more: C(7, "textarea", "Message", "")) }, { "To", Hire(more: C(7, "field", "To", "")) }, { "To, a word of the page", Text("Welcome to us") with { Controls = Hire(more: C(7, "field", "To", "")).Controls } },
+        { "charged", Hire(more: C(7, "checkbox", "I agree to be charged", on: false)) }, { "radio", Hire(more: C(7, "radio", "Delete account", on: false)) }, { "drop-down", Hire(more: C(7, "popup", "Action", "Delete all")) }, { "button", Hire(more: C(7, "button", "Refund")) },
+        { "what a drop-down shows", Hire() with { Controls = [.. Hire().Controls.Select(c => c.N == 5 ? c with { Value = "Everyone" } : c)] } }, { "a box ticked by the page", Hire() with { Controls = [.. Hire().Controls.Select(c => c.N == 6 ? c with { On = true } : c)] } },
+        { "action", Hire(url: "https://crm.example/new?action=delete&all=1") }, { "step", Hire(url: "https://crm.example/new?step=payment") }, { "view", Hire(url: "https://crm.example/new?view=2") }, { "a record", Hire(url: "https://crm.example/new?id=17") }, { "a value", Hire(url: "https://crm.example/new?x=delete") },
+        { "another path", Hire(url: "https://crm.example/new/more") }, { "without TLS", Hire(url: "http://crm.example/new") }, { "upper-case path", Hire(url: "https://crm.example/NEW") }, { "a fragment", Hire(url: "https://crm.example/new#x") },
+    };
+
+    [Theory, MemberData(nameof(AnotherForm))]
+    public void WhateverIsNewOnTheFormAsksAgain(string what, ScreenState page)
+    {
+        var (first, second) = Twice(Hire(), page);
+        Assert.EndsWith(Safety.Once, first.What);
+        Assert.True(second.Ruling == Ruling.Ask, what);
+        Assert.DoesNotContain(Safety.Once, second.What);
+    }
+
+    [Theory]
+    [InlineData("index.php?page=person", "index.php?page=wipe", Ruling.Ask)] [InlineData("new?id=1", "new?id=2", Ruling.Ask)] [InlineData("new?id=1", "new", Ruling.Ask)] [InlineData("new?a=1", "new?a=1&a=2", Ruling.Ask)]
+    [InlineData("new?a=1", "new?a=1&saved=1", Ruling.Allow)] [InlineData("new", "new/?saved=1", Ruling.Allow)]
+    public void TheQueryMayOnlyGrow(string one, string two, Ruling want) => Assert.Equal(want, Twice(Hire(url: "https://crm.example/" + one), Hire(url: "https://crm.example/" + two)).Second.Ruling);
+
+    [Fact]
+    public void AProgramIsKnownByItsTitleAndControlsToo()
+    {
+        var desk = Hire() with { Url = null, Exe = "crm.exe", App = "CRM", Title = "New person 1" };
+        Assert.Equal(Ruling.Allow, Twice(desk, desk with { Title = "New person 2", Controls = [.. desk.Controls] }).Second.Ruling);
+        Assert.Equal(Ruling.Ask, Twice(desk, desk with { Title = "Delete person", Controls = [.. desk.Controls] }).Second.Ruling);
+        Assert.Equal(Ruling.Ask, Twice(desk, desk with { Controls = [.. desk.Controls, C(9, "field", "Amount", "")] }).Second.Ruling);
+    }
+
+    /// <summary>The same page, however it is written.</summary>
+    [Theory]
+    [InlineData("https://crm.example:443/new")] [InlineData("https://crm.example/new/")] [InlineData("https://CRM.example/new")]
+    public void TheSamePageWrittenOtherwise(string url) => Assert.Equal(Ruling.Allow, Twice(Hire(), Hire(url: url)).Second.Ruling);
+
+    /// <summary>Forms that say what they saved, or list it: one question for all of them.</summary>
+    [Theory]
+    [InlineData("Saved: {0}")] [InlineData("{0} was added.")] [InlineData("Record {1} saved successfully at 10:3{1} AM")] [InlineData("list")] [InlineData("rows")] [InlineData("silent")] [InlineData("Gespeichert: {0}")]
+    public void AFormThatTellsWhatItSavedIsTheSameForm(string says)
+    {
+        string[] names = ["Ana Ruiz", "Bo Park", "Grant Miller", "Will Post", "Renée Dubois", "Omar Haddad", "Mei Chen", "Ivan Petrov", "Ruth Gold", "Kofi Asante", "Dylan Murphy", "Priti Desai"];
+        var (safety, questions) = (new Safety(), 0);
+        for (var i = 0; i < names.Length; i++)
+        {
+            var done = names[..i];
+            var row = (string n) => $"{n}, {n.Split(' ')[0].ToLowerInvariant()}@x.example, Berlin";
+            var text = "New person\nName Email" + (i == 0 || says is "silent" or "rows" ? "" : says == "list" ? "\nSaved\n" + string.Join('\n', done.Select(row)) : "\n" + string.Format(says, done[^1], i));
+            var form = Hire(text: text, more: says == "rows" ? [.. done.SelectMany((n, k) => (Control[])[C(20 + 2 * k, "row", row(n)), C(21 + 2 * k, "checkbox", "Select " + n, on: false)])] : []);
+            safety.Check(new Step.Type(1, names[i]), form, null, Everyone, Default);
+            safety.Check(new Step.Type(2, names[i].Split(' ')[0].ToLowerInvariant() + "@x.example"), form, null, Everyone, Default);
+            safety.Check(new Step.Pick(5, "Berlin"), form, null, Everyone, Default);
+            var ready = form with { Controls = [.. form.Controls.Select(c => c.N == 5 ? c with { Value = "Berlin" } : c)] };
+            if (safety.Check(new Step.Click(3), ready, null, Everyone, Default).Ruling == Ruling.Ask) questions++;
+        }
+        Assert.Equal(1, questions);
+    }
+
+    /// <summary>What is new and harmless is taken in by one more yes. What speaks of money goes on being asked about.</summary>
+    [Theory]
+    [InlineData("Enter a valid email address", 2)] [InlineData("Request a refund of 400 dollars", 4)]
+    public void AnotherYesTakesInOnlyWhatIsHarmless(string line, int questions)
+    {
+        var (safety, asked) = (new Safety(), 0);
+        for (var i = 0; i < 4; i++)
+        {
+            var form = i == 0 ? Hire() : Text(line);
+            safety.Check(new Step.Type(1, "Person " + (char)('a' + i)), form, null, Everyone, Default);
+            if (safety.Check(new Step.Click(3), form, null, Everyone, Default) is { Ruling: Ruling.Ask } v) { asked++; Assert.Equal(i == 0, v.What.EndsWith(Safety.Once, StringComparison.Ordinal)); }
+        }
+        Assert.Equal(questions, asked);
+    }
+
+    [Fact]
+    public void AnEntryThatNamesADangerIsAskedAboutEachTime()
+    {
+        Assert.Equal(Ruling.Ask, Twice(Hire(), null, Everyone, new Step.Pick(5, "Delete all")).Second.Ruling);
+        Assert.DoesNotContain(Safety.Once, Twice(Hire(more: C(7, "checkbox", "Delete old records", on: false))).First.What);
+        Assert.DoesNotContain(Safety.Once, Twice(Titled("Checkout - Google Chrome")).First.What);
+    }
+
+    [Theory]
+    [InlineData("create a refund for all the orders on this page")] [InlineData("make everyone on this page an admin")] [InlineData("enter my bid on every item on this page")] [InlineData("sign all the forms")] [InlineData("put every customer on the cancellation list")]
+    [InlineData("delete every entry in the list and put it into the archive")] [InlineData("fill in and submit all my applications on this page")] [InlineData("type in the code from the list on the screen into the form")]
+    [InlineData("put a message to everyone on this list into the form")] [InlineData("add everyone on this list to the form and pay them")] [InlineData("remove everyone on this list and enter it in the form")] [InlineData("apply to every job on this list and fill in the form")]
+    public void SuchOrdersAreAskedAboutEachTime(string request)
+    {
+        var (first, second) = Twice(Hire(), null, request);
+        Assert.Equal((Ruling.Ask, Ruling.Ask), (first.Ruling, second.Ruling));
+        Assert.DoesNotContain(Safety.Once, first.What + second.What);
+        Assert.False(Safety.SeveralPlain(request));
+        // Nor after "now do the rest".
+        var safety = new Safety();
+        safety.Several();
+        safety.Check(new Step.Type(1, "a"), Hire(), null, request, Default);
+        Assert.DoesNotContain(Safety.Once, safety.Check(new Step.Click(3), Hire(), null, request, Default).What);
+    }
+
+    [Theory]
+    [InlineData(Everyone)] [InlineData("take the people in the spreadsheet and add each one to the form")] [InlineData("transfer all the contacts in this sheet into the crm")] [InlineData("copy the list from this sheet into the form, everyone in order")] [InlineData("enter each postcode, or post code, from the table into the form")]
+    public void PlainListsAreNot(string request) => Assert.True(Safety.SeveralPlain(request));
+
+    // ---- what counts as filled in ----
+
+    [Fact]
+    public void OnlyWhatIsFilledInCounts()
+    {
+        var page = Hire(more: [C(7, "field", "Search people", ""), C(8, "field", "Filter", ""), C(9, "listitem", "Berlin"), C(10, "checkbox", "Select all", on: false), C(11, "textarea", "Notes", "")]);
+        Step typed = new Step.Type(1, "Bo Park");
+        foreach (var steps in (Step[][])[[new Step.Type(7, "Bo")], [new Step.Type(8, "Bo")], [new Step.Click(9)], [new Step.Click(10)], [new Step.Check(10, "Select all")], [Key("tab"), new Step.Type(null, "Bo")], [typed, new Step.Type(1, "")], [new Step.Type(1, "Bo\n")], [new Step.Type(11, "Bo\n")],
+            [typed, new Step.Go("crm.example/new")], [typed, Key("f5")], [typed, Key("ctrl+a"), Key("delete")]])
+        {
+            var (first, second) = Twice(page, null, Everyone, steps);
+            Assert.EndsWith(Safety.Once, first.What);
+            Assert.True(second.Ruling == Ruling.Ask, string.Join(", ", steps.Select(s => s.ToString())));
+        }
+        Assert.Equal(Ruling.Allow, Twice(page, null, Everyone, new Step.Type(11, "one\ntwo")).Second.Ruling);
+    }
+
+    [Fact]
+    public void NothingFilledInPromisesNothing()
+    {
+        var safety = new Safety();
+        Assert.Equal("Click “Submit” in crm.example?", safety.Check(new Step.Click(3), Hire(), null, Everyone, Default).What);
+        // The promise comes with the first question that can keep it, and never twice.
+        safety.Check(new Step.Type(1, "a"), Hire(), null, Everyone, Default);
+        Assert.EndsWith(Safety.Once, safety.Check(new Step.Click(3), Hire(), null, Everyone, Default).What);
+        safety.Check(new Step.Type(1, "a"), Hire(), null, Everyone, Default);
+        Assert.Equal("Click “Submit” in crm.example?", safety.Check(new Step.Click(3), Hire(), null, Everyone, Default).What);
+    }
+
+    [Fact]
+    public void AClickThatMissedHandedNothingIn()
+    {
+        var (safety, form, click) = (new Safety(), Hire(), new Step.Click(3));
+        Verdict Press() => safety.Check(click, form, null, Everyone, Default);
+        safety.Check(new Step.Type(1, "a"), form, null, Everyone, Default); Press();
+        safety.Check(new Step.Type(1, "b"), form, null, Everyone, Default);
+        Assert.Equal(Ruling.Allow, Press().Ruling);
+        safety.Missed(click, form);
+        Assert.Equal(Ruling.Allow, Press().Ruling);
+        // This one arrived.
+        Assert.Equal(Ruling.Ask, Press().Ruling);
+        // And a text that did not get there is not filled in.
+        var type = new Step.Type(1, "c");
+        safety.Check(type, form, null, Everyone, Default);
+        safety.Missed(type, form);
+        Assert.Equal(Ruling.Ask, Press().Ruling);
     }
 
     [Fact]

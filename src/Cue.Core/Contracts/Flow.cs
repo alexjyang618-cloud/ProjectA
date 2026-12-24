@@ -33,6 +33,8 @@ public interface ISafety
     void Several() { }
     /// <summary>What a Pick on this screen really chose, as the entry itself is written. Questions show that name from now on.</summary>
     void Took(int control, string option, ScreenState seen) { }
+    /// <summary>The step that was checked last did not happen: a click that missed has submitted nothing.</summary>
+    void Missed(Step step, ScreenState seen) { }
     /// <summary>"Yes" to what? This step can only be judged on a screen that was read with its text.</summary>
     bool NeedsText(Step step, ScreenState seen) => false;
 }

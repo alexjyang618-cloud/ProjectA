@@ -76,7 +76,7 @@ internal sealed partial class Runner
                 }
             }
             foreach (var w in run.Works) if (w.Id != run.From?.Id && !repeated.Contains(w.Id)) Carry(w);
-            if (Rest().IsMatch(run.Request) && run.Works.Any(w => Claude.TierPolicy.ListJob(Claude.TierPolicy.Folded(w.Request)))) t.Safety.Several();
+            if (Rest().IsMatch(run.Request) && run.Works.Any(w => Language.Safety.SeveralPlain(w.Request))) t.Safety.Several();
             // The one line about each earlier request. What the block tells in its place is given above.
             var told = lines.Where(e => !repeated.Contains(e.Id) && run.Works.All(w => w.Id != e.Id)).ToList();
             Judge(told.SelectMany(e => (string[])[e.Request, e.Outcome]));
