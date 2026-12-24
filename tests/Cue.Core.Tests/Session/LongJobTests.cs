@@ -445,6 +445,28 @@ public class LongJobTests
         Assert.Equal((3, 2), (form.Saved.Count, rig.Stage.Questions.Count));
     }
 
+    /// <summary>Something covers the button for a moment, at the first record or in the middle: the promise holds. A click nobody answered may have arrived.</summary>
+    [Theory]
+    [InlineData(1, "something covers it", 1)] [InlineData(4, "something covers it", 1)] [InlineData(4, "Chrome did not react, so I stopped waiting for it", 2)]
+    public async Task A_submit_that_missed_is_no_second_question(int at, string why, int questions)
+    {
+        using var rig = new Rig();
+        var form = Submitting(rig, 12);
+        rig.Stage.Yes.TrySetResult(true);
+        var (i, clicks, again) = (0, 0, false);
+        var real = rig.Pc.OnStep!;
+        rig.Pc.OnStep = (step, on) => step is Step.Click { N: 5 } && ++clicks == at ? StepResult.Miss(why) : real(step, on);
+        rig.Brain.Always = _ =>
+        {
+            if (clicks == at && !again) { again = true; return [form.Press, Look]; }
+            return i == 12 ? [new Step.Done()] : [.. form.Fill(i++), form.Press, Look];
+        };
+        await rig.Ask(FormPc.Ask);
+        AllIn(form);
+        Assert.Equal(questions, rig.Stage.Questions.Count);
+        Assert.Single(rig.Stage.Questions, q => q.EndsWith(Cue.Core.Language.Safety.Once, StringComparison.Ordinal));
+    }
+
     // ---- items without a name of their own ----
 
     /// <summary>Four people, five days, three shifts: no value is new after the tenth item, and every item is.</summary>

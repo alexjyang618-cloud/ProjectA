@@ -62,7 +62,7 @@ internal sealed partial class Runner
             if (run.From is null)
                 repeated = [.. t.Recent.Of([.. lines.Select(e => e.Id)]).UnionBy(run.Works, w => w.Id).Where(w => w is { Ending: Ending.Done } && w.Put.Count + w.Clicked.Count > 0 && FollowUp.Repeats(run.Request, w.Request)).Select(w => w.Id)];
             foreach (var w in run.Works) if (w.Id != run.From?.Id && !repeated.Contains(w.Id)) Carry(w);
-            if (Rest().IsMatch(run.Request) && run.Works.Any(w => Claude.TierPolicy.ListJob(Claude.TierPolicy.Folded(w.Request)))) t.Safety.Several();
+            if (Rest().IsMatch(run.Request) && run.Works.Any(w => Language.Safety.SeveralPlain(w.Request))) t.Safety.Several();
             // The one line about each earlier request. What the block tells in its place is given above.
             string[] told = [.. lines.Where(e => !repeated.Contains(e.Id) && run.Works.All(w => w.Id != e.Id)).SelectMany(e => (string[])[e.Request, e.Outcome])];
             Judge(told);

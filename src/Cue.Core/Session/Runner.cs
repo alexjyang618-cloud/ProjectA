@@ -13,6 +13,8 @@ internal sealed record Tools(IEyes Eyes, IHands Hands, IShell Shell, IBrain Brai
 /// </summary>
 internal sealed partial class Runner(Tools tools, IRunHost host)
 {
+    /// <summary>What a step says that was given up on, and not one that found nothing to click.</summary>
+    [GeneratedRegex("did not react|went wrong|did not finish|did not work")] private static partial Regex Unanswered();
     [GeneratedRegex(@"\(https?://[^\s)]+\)|https?://[^\s)\]>""']+", RegexOptions.IgnoreCase)] private static partial Regex CardLink();
 
     internal const string TooLong = "That took more than six minutes, so I stopped.";
@@ -681,6 +683,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             if (aimed is Step.Key { Keys: [.., "delete"] } && on.Controls.FirstOrDefault(c => c.Focused) is not { IsField: true }) effect = Effect.Large;
             if (result.Moved && effect != Effect.None) effect = Effect.Large;
             if (effect != Effect.None) fresh = false;
+            // A click that the app never answered may have arrived all the same, and so it stays used up.
+            if (result is { Ok: false, Moved: false } && !(aimed is Step.Click && Unanswered().IsMatch(result.Fact))) t.Safety.Missed(aimed, on);
             // From here on it is called what the entry is called.
             if (aimed is Step.Pick wanted && result is { Ok: true, Took: { Length: > 0 } took })
             {

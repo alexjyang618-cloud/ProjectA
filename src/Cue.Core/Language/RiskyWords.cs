@@ -155,6 +155,16 @@ internal static class RiskyWords
         return default;
     }
 
+    /// <summary>One of these phrases stands anywhere in a folded text.</summary>
+    public static bool Names(string fold, Risk[] risks)
+    {
+        var words = fold.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 0; i < words.Length; i++)
+            for (var n = Math.Min(Longest, words.Length - i); n > 0; n--)
+                if (Phrases.TryGetValue(string.Join(' ', words, i, n), out var risk) && risks.Contains(risk)) return true;
+        return false;
+    }
+
     private static (Risk Risk, string Phrase) Match(string[] words, int at)
     {
         for (var n = Math.Min(Longest, words.Length - at); n > 0; n--)

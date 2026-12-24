@@ -73,6 +73,7 @@ public sealed partial class Safety : ISafety
         lock (gate)
         {
             for (var i = 0; i < chosen.Count; i++) if (chosen[i].N == control && Same(chosen[i].Seen, seen)) chosen[i] = chosen[i] with { Option = option };
+            own.Add(option);
             // A suggestion was typed first, and is the last thing that was.
             if (typed.Count > 0 && typed[^1] is var last && last.N == control && Same(last.Seen, seen) && OptionNames.Same(last.Text, option)) typed[^1] = last with { Text = option };
         }
@@ -121,8 +122,9 @@ public sealed partial class Safety : ISafety
             asking = Risk.None;
             offered = null;
             var verdict = Rule(step, seen, picture, settings);
+            KeepForUndo(seen);
             if (verdict.Ruling != Ruling.Refuse) Remember(step, seen);
-            if (offered is not null) agreed.Add(offered);
+            if (offered is { } o) (agreed.TryGetValue(o.Button, out var forms) ? forms : agreed[o.Button] = []).Add(o.Form);
             if (step is Step.Click or Step.Pick or Step.Check or Step.Point or Step.Key or Step.Drag or Step.Open or Step.Go or Step.Web or Step.Run) asked = verdict.Ruling == Ruling.Ask ? (asking, seen) : null;
             return verdict.Ruling == Ruling.Ask && !settings.AskFirst ? Verdict.Allow : verdict;
         }
@@ -681,8 +683,9 @@ public sealed partial class Safety : ISafety
             case Step.Click c:
                 if (asking is Risk.Send or Risk.Post) sent = true;
                 Submitted(c, seen);
-                if (seen.Find(c.N) is { Role: "checkbox" or "radio" or "switch" } ticked) Entry(seen, ticked.Label, ticked.On == true ? "off" : "on");
-                else if (seen.Find(c.N) is { Role: "listitem" } entry) Entry(seen, "(an entry)", entry.Label);
+                if (seen.Find(c.N) is { Role: "checkbox" or "radio" or "switch" } ticked) { own.Tick(ticked.Label); Entry(seen, ticked.Label, ticked.On == true ? "off" : "on", chosen: true); }
+                // An entry of an open list, or of any other: what it says is Cue's own choice, but it fills nothing in for sure.
+                else if (seen.Find(c.N) is { Role: "listitem" } entry) own.Add(entry.Label);
                 if (seen.Find(c.N) is { Role: "row" or "listitem" or "treeitem" or "checkbox" } item && item is not { Role: "checkbox", On: true })
                 {
                     if (item.Role != "checkbox") picked.Clear();
@@ -713,7 +716,8 @@ public sealed partial class Safety : ISafety
                 }
                 Unknown();
                 filled[seen.Handle] = seen;
-                Entry(seen, seen.Find(p.N)?.Label ?? "", p.Option);
+                Entry(seen, seen.Find(p.N)?.Label ?? "", p.Option, chosen: true);
+                own.Add(p.Option);
                 chosen.RemoveAll(x => x.N == p.N && Same(x.Seen, seen));
                 chosen.Add((p.N, p.Option, seen));
                 if (chosen.Count > 60) chosen.RemoveAt(0);
@@ -722,7 +726,8 @@ public sealed partial class Safety : ISafety
                 if (asking is Risk.Send or Risk.Post) sent = true;
                 Unknown();
                 filled[seen.Handle] = seen;
-                Entry(seen, box.Label, k.On ? "on" : "off");
+                own.Tick(box.Label);
+                Entry(seen, box.Label, k.On ? "on" : "off", chosen: true);
                 if (box.Role is not ("row" or "listitem" or "treeitem" or "checkbox")) break;
                 // Nothing else is let go: an entry joins those that are chosen, or leaves them.
                 if (picked.Count == 0 && box.Role != "checkbox") picked.AddRange(seen.Controls.Where(c => c is { On: true, Role: "listitem" or "row" or "treeitem" }));
@@ -730,6 +735,8 @@ public sealed partial class Safety : ISafety
                 if (k.On) picked.Add(box);
                 break;
             case Step.Copy c: board = c.Text; break;
+            // Another page, or this one anew.
+            case Step.Go or Step.Web or Step.Search: entries.Clear(); break;
             case Step.Key k when KeyNames.Combine(k.Keys) is { } keys:
                 var combo = string.Join('+', keys);
                 if (keys[^1] is "tab" or "esc") { focus = null; focusLost = true; moved = null; tabbed = keys[^1] == "tab"; }
@@ -740,8 +747,7 @@ public sealed partial class Safety : ISafety
                     else if (combo is "ctrl+a" or "esc" or "enter") { bar = ""; pasted = false; }
                 }
                 if (board is null && Stranger(Here(seen), seen) && combo is "ctrl+v" or "shift+insert" or "ctrl+shift+v" && copiedAt != Surface.Host(seen) && (copied || !ClipboardWords().IsMatch(request))) handed.Add(Surface.Host(seen));
-                // It may have handed the form in, so what stands there is no reason for a click on Submit any more.
-                if (keys[^1] is "enter" or "space" && PageOf(seen) is { } sentFrom) entries.Remove(sentFrom);
+                Pressed([.. keys], seen);
                 if (keys[^1] == "enter") { typed.Clear(); muddled = false; }
                 else if (keys[^1] is not ("shift" or "ctrl" or "alt") && Here(seen) == Place.Shell) muddled = true;
                 if (combo is "ctrl+c" or "ctrl+x") { copied = true; copiedAt = Surface.Host(seen); board = seen.Selection; }
@@ -762,7 +768,8 @@ public sealed partial class Safety : ISafety
             if (Stranger(place, seen) && given.From(text, Surface.Host(seen), AddressRules.Words(request)) is not null) handed.Add(Surface.Host(seen));
             if (sent) { typed.Clear(); sent = false; }
             var field = moved is null ? Focused(seen) : null;
-            if (field is not { Role: "search" } && text.Trim().Length > 0) { filled[seen.Handle] = seen; Entry(seen, field?.Label ?? "", text.Trim()); }
+            if (field is not { Role: "search" } && text.Trim().Length > 0) filled[seen.Handle] = seen;
+            Entry(seen, field, text);
             typed.Add((field?.N, text, seen, replacing, field?.Label ?? "")); replacing = false;
         }
     }
