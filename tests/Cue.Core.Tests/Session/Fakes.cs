@@ -109,7 +109,9 @@ internal sealed class FakePrompt : IPrompt
 {
     public readonly List<TurnInput> Turns = [];
     public string System(Settings settings, IReadOnlyList<string> apps) => "rules";
-    public string Turn(TurnInput input) { lock (Turns) { Turns.Add(input); return "turn " + (Turns.Count - 1); } }
+    /// <summary>So many characters more in every turn.</summary>
+    public int Pad;
+    public string Turn(TurnInput input) { lock (Turns) { Turns.Add(input); return $"turn {Turns.Count - 1} {new string('.', Pad)}"; } }
 }
 
 /// <summary>Plays a script: one entry per turn, of steps, plain text lines, exceptions, and tasks to wait for.</summary>
@@ -125,6 +127,8 @@ internal sealed class FakeBrain(FakePrompt prompt) : IBrain, IWebSearch
     public readonly ConcurrentQueue<Tier> Begun = new(), Warmed = new();
     public readonly ConcurrentQueue<Picture?> Pictures = new();
     public int Disposed;
+    /// <summary>How many tokens the conversation has after this many of its turns. Null: Claude does not tell.</summary>
+    public Func<int, int>? Size;
     public BrainHealth Health { get; } = new(BrainState.Ready);
     public event Action<BrainHealth>? HealthChanged { add { } remove { } }
     public event Action<TurnUsage>? Used { add { } remove { } }
@@ -141,13 +145,16 @@ internal sealed class FakeBrain(FakePrompt prompt) : IBrain, IWebSearch
         public event Action<BrainActivity>? Activity;
         public void Do(BrainActivity what) => Activity?.Invoke(what);
         public Tier Tier => tier;
-        public TurnUsage? LastUsage => null;
+        public TurnUsage? LastUsage { get; private set; }
+        private int sent;
         public ValueTask DisposeAsync() { Interlocked.Increment(ref brain.Disposed); return ValueTask.CompletedTask; }
         public async IAsyncEnumerable<string> SendAsync(BrainTurn turn, [EnumeratorCancellation] CancellationToken ct)
         {
             TurnInput input;
             lock (prompt.Turns) input = prompt.Turns[int.Parse(turn.Text.Split(' ')[1])];
             brain.Pictures.Enqueue(turn.Picture);
+            sent++;
+            LastUsage = brain.Size is { } size ? new TurnUsage("fake", 100, size(sent) - 200, 100, 10, 0, 1, 1) : null;
             var lines = brain.script.TryDequeue(out var next) ? next(input) : brain.Always?.Invoke(input) ?? [new Step.Done()];
             foreach (var line in lines)
             {
@@ -184,6 +191,9 @@ internal sealed class FakePolicy : ITierPolicy
     public Tier Top = Tier.Deep;
     public Tier Start(string request, ScreenState screen) => First(request);
     public Tier? Escalate(Tier from) => from < Top ? from + 1 : null;
+    public Func<Tier, Tier> Later = t => t;
+    public int Asked;
+    public Tier GoOn(Tier from) { Asked++; return Later(from); }
 }
 
 internal sealed class FakeScenes : ISceneRunner

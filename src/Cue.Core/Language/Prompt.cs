@@ -11,7 +11,7 @@ public sealed class Prompt : IPrompt
 {
     /// <summary>More app names than this only make every turn slower.</summary>
     public const int MostApps = 120;
-    internal const int MostControls = 320, MostWindows = 14, MostText = 14_000, MostSelection = 16_000, MostResult = 8_000;
+    internal const int MostControls = 320, MostWindows = 14, MostText = 14_000, MostSelection = 16_000, MostResult = 8_000, MostEntered = 20_000, MostNotes = 12_000;
 
     public string System(Settings settings, IReadOnlyList<string> apps)
     {
@@ -60,6 +60,10 @@ public sealed class Prompt : IPrompt
         var sb = new StringBuilder(4_000);
         var screen = input.Screen;
         if (input.First) Background(sb, input);
+        // It holds text from pages, so it stands in a block like every other result.
+        if (input.Entered.Count > 0)
+            sb.Append("already entered (kept by Cue; do not enter these again; check on screen whether the last one was saved):\n<result of=\"entering\">\n")
+              .Append(Clean.Block(string.Join('\n', input.Entered.Select(l => Clean.Line(l, 120))), MostEntered)).Append("\n</result>\n");
         foreach (var (what, data, trusted) in input.Results)
         {
             if (trusted) sb.Append("The owner answered: ").Append(Clean.Line(data, 1_000)).Append('\n');
@@ -76,7 +80,7 @@ public sealed class Prompt : IPrompt
         }
         if (input.Picture is { } picture)
             sb.Append("picture: ").Append(picture.Whole ? "the whole screen" : "the front window").Append($", {picture.Width} x {picture.Height}\n");
-        if (input.Done.Count > 0) sb.Append("what happened: ").AppendJoin("; ", Recent(input.Done).Select(d => Clean.Line(d, 300))).Append('\n');
+        if (input.Done.Count > 0) sb.Append("what happened: ").AppendJoin("; ", Recent(input.Done).Select(d => Clean.Line(d, IsNote(d) ? 4_100 : 300))).Append('\n');
         sb.Append(input.First ? "REQUEST: " : "Go on with the REQUEST: ").Append(Clean.Line(input.Request, 4_000));
         return sb.ToString();
     }
@@ -139,9 +143,14 @@ public sealed class Prompt : IPrompt
         const int keep = 25;
         if (done.Count <= keep) return done;
         var old = done.Take(done.Count - keep).ToList();
-        var notes = old.Where(d => d.StartsWith("note", StringComparison.OrdinalIgnoreCase)).ToList();
-        return [$"({old.Count - notes.Count} earlier steps)", .. notes, .. done.Skip(done.Count - keep)];
+        var notes = old.Where(IsNote).ToList();
+        var earlier = old.Count - notes.Count;
+        // A job of an hour writes many. The first one is the list or the plan, the newest say where it stands.
+        while (notes.Count > 2 && notes.Sum(n => n.Length) > MostNotes) notes.RemoveAt(1);
+        return [$"({earlier} earlier steps)", .. notes, .. done.Skip(done.Count - keep)];
     }
+
+    private static bool IsNote(string fact) => fact.StartsWith("note", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>A window title without the app name it ends with: the app is on the line already.</summary>
     private static string Title(string title, string app, int max)

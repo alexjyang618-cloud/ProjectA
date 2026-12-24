@@ -51,6 +51,17 @@ the text that was read holds the rest anyway.
 - An entry is judged by the name Claude gave it, before the list is open. So the hands take an entry with a longer name only when it is the only one that fits and does no more than that (`OptionNames`, `Safety.MoreThan`).
 - Measured in Chromium: a value set on a `<select>` or on a date field is ignored without an error, and the value of a date field can be an old one. Its parts take digits and tell the truth.
 
+## A job with many items
+
+"Put everyone on this list into the form" is right after sixty turns and wrong after forty circles. `Rounds` tells the two apart from the steps that worked, never from what Claude says:
+
+- An *input* is a text typed into a field or something picked, that was not entered before in this job. A *round* is a new input and then a click on something like Save (or Enter), or eight new inputs in a sheet. The same record again is neither.
+- `Limits` has two numbers for everything: since the last progress (40 turns, 6 minutes) and for the whole request (800 turns, an hour). A request without progress knows only the first. At the second the job ends as `EndKind.Paused`: nothing is wrong, it can go on.
+- A round also forgets circles, misses, refusals and broken answers, because the next item starts with the same empty form.
+- When Claude does not answer in the middle of a job, it is asked again after 5, 15 and 45 seconds.
+- After about 60,000 tokens a new conversation goes on after the next round. It gets the pages that were read, the notes, and one line for each item that was entered, so that nothing is entered twice. The policy is asked again which model may go on.
+- These lines and `Run.Entered` hold typed text. They stay in memory and never reach the log; passwords, card numbers and keys are not kept at all.
+
 ## When several things happen at once
 
 - The conductor decides what the stage shows. Scenes tell it how far they are and do not draw themselves, so nothing covers the owner's words or a question. The stage keeps its own clock only for answers that are finished (not `Show.More`).
@@ -77,7 +88,7 @@ the text that was read holds the rest anyway.
 | `src/Cue.Core/Contracts` | `Cue.Core` | Shared records and interfaces. Changing them affects everyone: add, do not rename. |
 | `src/Cue.Core/Language` | `Cue.Core.Language` | `StepParser`, `StepReader : IStepReader`, `KeyNames`, `Prompt : IPrompt`, `Safety : ISafety` |
 | `src/Cue.Core/Claude` | `Cue.Core.Claude` | `ClaudeBrain : IBrain`, `ClaudeProcess`, `ClaudeLocator`, `UsageLedger`, `TierPolicy : ITierPolicy` |
-| `src/Cue.Core/Session` | `Cue.Core.Session` | `Conductor`, `Runner`, `Router`, `Timers`, `FactBook`, `RecentTalk` |
+| `src/Cue.Core/Session` | `Cue.Core.Session` | `Conductor`, `Runner`, `Rounds`, `Router`, `Timers`, `FactBook`, `RecentTalk` |
 | `src/Cue.Core/Voice` | `Cue.Core.Voice` | What needs no Windows: `KeyWatch` (what a key press means), `Listener` (a take, decoded while it comes in), `NameRepair` (misheard app names), `SpokenText` (what a voice should say) |
 | `src/Cue.Core/Scenes` | `Cue.Core.Scenes` | `SceneStore`, `SceneDirector`, `SlotMath` |
 | `src/Cue.Core/Look` | `Cue.Core.Look` | The orb without WPF: `OrbField` (240 dots and where they go), `OrbPaint` (dots to pixels). Equal to the approved drawing, which `tests/Cue.Core.Tests/Look` keeps |
