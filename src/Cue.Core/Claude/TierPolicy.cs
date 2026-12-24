@@ -46,7 +46,7 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
 
         var judgement = Judgement().IsMatch(text) || Trouble().IsMatch(text);
         var writing = LongWriting().IsMatch(text) || words > 24 && Letter().IsMatch(text);
-        var steps = Actions().Count(text) >= 4 || words >= 60 || ManyItems().IsMatch(text);
+        var steps = Actions().Count(text) >= 4 || words >= 60 || ManyItems().IsMatch(text) || ListJob().IsMatch(text);
         var scene = NewScene().IsMatch(text);
         var vague = (screen.Controls.Count >= BigScreen || screen.Partial) && (Vague().IsMatch(text) || Picky().IsMatch(text));
         return judgement || writing || steps || scene || vague ? Tier.Smart : Tier.Quick;
@@ -79,6 +79,13 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
     /// <summary>The same thing to several items of a list: one missed or one too many is what the quick model gets wrong.</summary>
     [GeneratedRegex(@"\b(archive|delete|remove|move|mark|label|unsubscribe|rename|sort|reply to|answer|forward)\b.*\b(all|every|each|both|any)\b(?! (day|time|week|month))")]
     private static partial Regex ManyItems();
+
+    /// <summary>
+    /// A list that goes into a form, entry by entry. Measured on eight people with a form of boxes: the quick model saved a wrong box in
+    /// one run of three, the stronger one in none of six. "Add milk to my list" is one thing and stays quick.
+    /// </summary>
+    [GeneratedRegex(@"\b(enter|put|add|fill|copy|type|input|transfer|import|log|record|register|key)\b.*\b((all|every|everyone|everybody|each)\b(?! (day|time|week|month|morning|night))|(from|off) (this|that|the|my|our) [\w ]{0,20}?(list|sheet|spreadsheet|table|roster)\b|(people|names|rows|entries|items|contacts|records|ones) (on|in|from) (this|that|the|my|our) )")]
+    private static partial Regex ListJob();
 
     [GeneratedRegex(@"\b(set ?up|build|make|create|prepare|stage|get)\b.*\b(scene|work ?space|desk|desktop) (for|to|with|so|where)\b|\bnew scene\b")]
     private static partial Regex NewScene();
