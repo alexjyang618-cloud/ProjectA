@@ -18,6 +18,9 @@ internal sealed partial class Runner
         private bool settled;
         /// <summary>How many times "done" was doubted because the form still shows the last item.</summary>
         private int doubts;
+        /// <summary>Since the last item Claude has ended an answer with a remark and no "done", and was asked to go on.</summary>
+        private bool remarked;
+        private string lastSaid = "";
         private int talkTurns;
         /// <summary>This turn ended an item. The turn that said something to the owner last.</summary>
         private bool roundNow;
@@ -59,6 +62,7 @@ internal sealed partial class Runner
             // The next item may look exactly like this one, and what went wrong with this one is over.
             seen.Clear();
             strikes = troubles = halfway = refusals = retries = 0;
+            remarked = false;
             lastMiss = "";
             // "Five are in, 55 to go" is no last word once more are in.
             if (saidTurn < turns && run.Rounds.Far.Length > 0) run.Said = "";
@@ -103,10 +107,13 @@ internal sealed partial class Runner
         /// <summary>A slow page empties its form a moment later. True: it did, or it is another page now.</summary>
         private async Task<bool> ResetAsync()
         {
-            for (var waitedFor = TimeSpan.Zero; waitedFor < Limits.Reset; waitedFor += Limits.Peek)
+            // By the clock: in an app that hangs, the reads take longer than the pauses.
+            var from = t.Time.GetTimestamp();
+            while (Limits.Reset - t.Time.GetElapsedTime(from) is var left && left > TimeSpan.Zero)
             {
-                await Task.Delay(Limits.Peek, t.Time, Token).ConfigureAwait(false);
-                now = await ReadAsync(() => t.Eyes.LookAsync(false, Token), TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+                await Task.Delay(left < Limits.Peek ? left : Limits.Peek, t.Time, Token).ConfigureAwait(false);
+                var most = Limits.Reset + Limits.Peek - t.Time.GetElapsedTime(from);
+                now = await ReadAsync(() => t.Eyes.LookAsync(false, Token), most > Limits.Peek ? most : Limits.Peek).ConfigureAwait(false);
                 Forward(run.Rounds.Look(now));
                 if (!run.Rounds.Holds) return true;
             }
@@ -195,10 +202,10 @@ internal sealed partial class Runner
             tier = t.Policy.GoOn(tier);
         }
 
-        /// <summary>The pages that were read, for a conversation that has not seen them. The one in front is there anyway, with its rows, and mostly with its text.</summary>
+        /// <summary>The pages that were read, for a conversation that has not seen them. The one in front is on the screen anyway, but of a long list only the part that is shown now.</summary>
         private List<(string What, string Data)> PagesRead()
         {
-            List<ScreenState> pages = [.. run.Pages.Where(p => p.Handle != planned.Handle || p.Url != planned.Url || planned.Text is null && p.Text is { Length: > 0 })];
+            List<ScreenState> pages = [.. run.Pages.Where(p => p.Handle != planned.Handle || p.Url != planned.Url || p.Text is { } all && all.Length > (planned.Text?.Length ?? 0))];
             // It may have forgotten one since: it keeps the newest screens, and this one was read at the start.
             foreach (var p in pages) t.Safety.Showing(p);
             return [.. pages.Select(p => ($"read earlier: {Words.Cut(p.Title.Length > 0 ? p.Title : p.App, 60)}", Run.TextOf(p) + (!p.TextWhole && (p.MoreBelow == true || p.MoreAbove == true) ? "\n(not all of it was read)" : "")))];

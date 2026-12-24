@@ -213,10 +213,14 @@ public class RoundsTests
         Assert.False(r.Overwrites(new Step.Click(3), Form("Ann")));
         r.Look(Empty);
         Assert.False(r.Overwrites(new Step.Type(1, "Bob"), Empty));
-        // This button has saved before, so a form that is still full is waited for with any field.
-        Type(r, Name, "Bob"); Click(r, Save); r.Look(Form("Bob"));
-        Assert.True(r.Overwrites(new Step.Type(2, "c@x.org"), Form("Bob")));
-        Assert.True(r.Overwrites(new Step.Check(6), Form("Bob")));
+        // Also once this button has saved: only the fields of the item are held, and the search box of the page is free.
+        Type(r, Name, "Bob"); r.Did(new Step.Check(6), Active, Effect.Small, Empty); Click(r, Save);
+        var full = Form("Bob") with { Controls = [.. Form("Bob").Controls.Select(c => c.N == 6 ? c with { On = true } : c)] };
+        r.Look(full);
+        Assert.False(r.Overwrites(new Step.Type(7, "zebra"), full));
+        Assert.False(r.Overwrites(new Step.Check(6), full));
+        Assert.True(r.Overwrites(new Step.Check(6, On: false), full));
+        Assert.True(r.Overwrites(new Step.Type(null, "somewhere"), full));
     }
 
     [Fact]

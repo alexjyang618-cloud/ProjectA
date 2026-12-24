@@ -165,6 +165,12 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         var before = pages.FirstOrDefault(p => Same(p, page));
         var grew = false;
         // The next part of a list. Without its first part a new conversation would have to go back for it.
+        // The same part once more, for example for the model that takes over. What was read around it stays known.
+        if (before is not null && (page.MoreAbove == true || page.MoreBelow == true) && TextOf(page) is { Length: > 0 } again && again.Length < TextOf(before).Length && Parts.Holds(TextOf(before), again))
+        {
+            pages = [.. pages.Where(p => !ReferenceEquals(p, before)), before];
+            return false;
+        }
         // A slow app does not always say in time where it is scrolled to; its rows are put together all the same.
         if (before is not null && (before.ScrolledTo is not null || page.ScrolledTo is not null) && before.ScrolledTo != page.ScrolledTo && TextOf(page) is { Length: > 0 } more)
         {

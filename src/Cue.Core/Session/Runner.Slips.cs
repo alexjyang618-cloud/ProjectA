@@ -84,9 +84,10 @@ internal sealed partial class Runner
             var picked = finished && turnSteps.Count <= 3 && !halfDone && (searched || lastPick && !Picking.Any(w => run.Request.Contains(w, StringComparison.OrdinalIgnoreCase)));
             if (picked) { halfDone = true; run.Hint(searched ? "nothing plays yet: click what should play, or look for it" : "that click only selected or opened something: go on with what is still missing, or write only done"); }
             // "Five are in, 55 to go" is no end of a job with many items.
-            var open = !finished && !staging && run.Card.Length == 0 && (spoke ? run.Rounds.Count >= 2 : lastStep is Step.Note || opened);
+            var open = !finished && !staging && run.Card.Length == 0 && (spoke ? run.Rounds.Count >= Limits.Job && !remarked : lastStep is Step.Note || opened);
             if (halfway >= 3 || !open && !picked && last.Broken is null) return false;
             halfway++;
+            remarked |= spoke;
             // Most likely all is done. The owner may go on with their work without being told that they took over.
             host.Acting(run, false, false);
             run.Settled = open && !lastPick && lastDone is Step.Key or Step.Click;
@@ -106,8 +107,8 @@ internal sealed partial class Runner
                 // "Close everything but the browser", and minimize for the third of three windows.
                 case Step.Minimize { Window: { } n } when Spoken.Tokens(run.Request) is var words && words.Any(w => w is "close" or "quit" or "exit") && !words.Any(w => w is "hide" or "away" || w.StartsWith("minimi", StringComparison.Ordinal)):
                     return new Step.Close(n);
-                // Nine notches are more than what a small window shows, and what lies between is never seen. Where the owner says "scroll down", that is fine.
-                case Step.Scroll { ToEnd: false, Page: false } s when !instantly && (s.Notches < 0 ? planned.MoreAbove : planned.MoreBelow) == true: return new Step.Scroll(Math.Sign(s.Notches), Page: true);
+                // Nine notches are more than what a small window shows, and what lies between is never seen. Where the owner asks for scrolling, "three lines down" is three lines.
+                case Step.Scroll { ToEnd: false, Page: false } s when !instantly && !(Scrolls().IsMatch(run.OwnersWords) && Spoken.Tokens(run.OwnersWords).Count() <= 8) && (s.Notches < 0 ? planned.MoreAbove : planned.MoreBelow) == true: return new Step.Scroll(Math.Sign(s.Notches), Page: true);
                 case Step.Focus when TabMeant(step) is { } tab: return tab;
                 // "Put my notes on the left" is about a window that is open, not about a new scene.
                 case Step.Put { Kind: PutKind.App } put when !staging && AppMatch.Window(put.What, planned.Windows, true) is { } window: return new Step.Snap(window.N, put.Slot);
@@ -172,6 +173,7 @@ internal sealed partial class Runner
         [GeneratedRegex(@"\b(reply|respond|answer|tell|write|send|forward|e-?mail|message|text|let|invite|thank|wish)\b", RegexOptions.IgnoreCase)] private static partial Regex ToSomeone();
         [GeneratedRegex(@"\b(draft|prepare|(do ?n['’]?t|not|without|before) (send|sending|you send|yet)|but wait)\b", RegexOptions.IgnoreCase)] private static partial Regex OnlyDraft();
         [GeneratedRegex(@"^[A-Z]{1,3}\d{1,7}$")] private static partial Regex Cell();
+        [GeneratedRegex(@"\bscroll|\bpages? (?:up|down)\b", RegexOptions.IgnoreCase)] private static partial Regex Scrolls();
         [GeneratedRegex(@"\b(timer|reminder|alarm)s?\b", RegexOptions.IgnoreCase)] private static partial Regex AboutTimers();
         /// <summary>Buttons that open something to fill in.</summary>
         [GeneratedRegex(@"^(reply( all)?|forward|compose|new|new (mail|message|event|chat|note|contact|post)|edit)\b.{0,12}$", RegexOptions.IgnoreCase)] private static partial Regex Starting();
