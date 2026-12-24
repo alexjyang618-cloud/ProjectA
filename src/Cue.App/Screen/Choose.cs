@@ -14,7 +14,8 @@ internal static partial class Choose
 {
     public const int Most = 220, LabelMax = 100, ValueMax = 80;
 
-    public sealed record Picked(IReadOnlyList<Control> Controls, IReadOnlyList<Node> Nodes, bool Cut);
+    /// <param name="From">From this height on, controls were left out because there were too many. The lowest rows of a list go first.</param>
+    public sealed record Picked(IReadOnlyList<Control> Controls, IReadOnlyList<Node> Nodes, bool Cut, double? From = null);
 
     private sealed class Candidate(Node node, string role, string label, IReadOnlyList<Node>? parts = null)
     {
@@ -123,15 +124,15 @@ internal static partial class Choose
     /// <summary>What Chrome and Edge add to the name of a tab: "Inbox - Memory usage - 212 MB". It changes all the time, and a name that changes is not found again.</summary>
     [GeneratedRegex(@" [-–] [^-–]{3,40} [-–] [\d.,\s]+[KMGT]?[Bo]$")] private static partial Regex TabMemory();
 
-    public static string Label(Node n, string role)
+    public static string Label(Node n, string role, int most = LabelMax)
     {
-        var name = Clean(role == "tab" ? TabMemory().Replace(n.Name, "") : role == "popup" ? WithoutValue(n) : n.Name, LabelMax);
+        var name = Clean(role == "tab" ? TabMemory().Replace(n.Name, "") : role == "popup" ? WithoutValue(n) : n.Name, most);
         // Some apps name a row after the program class behind it ("Shop.Models.Order"); the text inside is what shows.
         if (name.Length > 0 && !(n.Inside.Length > 0 && !name.Contains(' ') && name.Count(c => c == '.') >= 2 && role is "listitem" or "row" or "treeitem" && LooksLikeType(name))) return name;
-        if (n.Help.Length > 0 && Clean(n.Help, LabelMax) is { Length: > 0 } help) return help;
+        if (n.Help.Length > 0 && Clean(n.Help, most) is { Length: > 0 } help) return help;
         // Never what is written in a field.
         if (role is "field" or "textarea" or "search" or "password") return FromId(n);
-        if (Clean(n.Inside, LabelMax) is { Length: > 0 } inside) return inside;
+        if (Clean(n.Inside, most) is { Length: > 0 } inside) return inside;
         return name.Length > 0 ? name : FromId(n);
     }
 
@@ -244,7 +245,9 @@ internal static partial class Choose
         var controls = new List<Control>(ordered.Count);
         foreach (var c in ordered)
             controls.Add(new Control(controls.Count + 1, c.Role, c.Label, c.Node.Box, State(c.Node, c.Role), c.Parts is null ? ValueOf(c.Node, c.Role) : When(c.Parts), c.Focused));
-        return new Picked(controls, ordered.Select(c => c.Node).ToList(), cut);
+        // What has no name or is tiny is left out anywhere, and is no loss.
+        var lost = cut ? all.Except(kept).Where(c => !c.Front && c.Label.Length > 0 && Math.Min(c.Node.Box.W, c.Node.Box.H) >= 8 * scale).Select(c => c.Node.Box.Y).ToList() : [];
+        return new Picked(controls, ordered.Select(c => c.Node).ToList(), cut, lost.Count > 0 ? lost.Min() : null);
     }
 
     /// <summary>

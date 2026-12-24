@@ -35,6 +35,7 @@ public sealed partial class Hands
         var timed = kinds.Contains(WhenText.Part.Hour);
         if (WhenText.Read(body, WhenText.MonthFirst(kinds)) is not { } when || dated && when.Date is null || timed && when.Time is null)
             throw new MissedException($"{Quote(control)} takes {(dated && timed ? "a date and a time" : dated ? "a date" : "a time")}, and {Quote(body)} is not clear: {WhenText.HowTo}");
+        if (timed && when.Time is { Second: > 0 } && !kinds.Contains(WhenText.Part.Second)) throw new MissedException($"{Quote(control)} takes hours and minutes and no seconds: {WhenText.HowTo}");
         var halves = kinds.Contains(WhenText.Part.HalfDay);
         var keys = kinds.Select(k => WhenText.Keys(k, when.Date ?? default, when.Time ?? default, halves)).ToList();
 
@@ -53,7 +54,7 @@ public sealed partial class Hands
             {
                 if (!Enumerable.Range(0, parts.Count).All(Holds)) continue;
                 for (int n = 0, enters = Math.Min(text.Length - text.TrimEnd('\n').Length, 3); n < enters; n++) { Pause(40, ct); Sender.Chord(KeyCodes.Enter); }
-                var said = string.Join(' ', ((string?[])[dated ? $"{when.Date:yyyy-MM-dd}" : null, timed ? $"{when.Time:HH:mm}" : null]).OfType<string>());
+                var said = string.Join(' ', ((string?[])[dated ? $"{when.Date:yyyy-MM-dd}" : null, timed ? kinds.Contains(WhenText.Part.Second) ? $"{when.Time:HH:mm:ss}" : $"{when.Time:HH:mm}" : null]).OfType<string>());
                 return StepResult.Did($"typed {said} into {Quote(control)}{(text.EndsWith('\n') ? ", then Enter" : "")}");
             }
         }

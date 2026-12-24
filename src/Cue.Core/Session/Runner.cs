@@ -83,6 +83,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         private bool wantText, wantLook, wantWhole, wantPicture;
         private int wantWait;
         private bool missed, stale, moved, waited, finished, looked;
+        /// <summary>The window was scrolled in this turn, and Claude has not seen it since.</summary>
+        private bool scrolled;
         /// <summary>Names that were not in a list, with the list, once Claude has been told what is in it.</summary>
         private readonly HashSet<string> offered = [];
         /// <summary>This turn clicked, typed or opened something.</summary>
@@ -95,6 +97,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         private bool acted;
         /// <summary>The windows Claude was shown.</summary>
         private readonly HashSet<long> visited = [];
+        /// <summary>For <see cref="Aim.Looks"/>.</summary>
+        private readonly Dictionary<(long, string), double> places = [];
 
         private bool staging, spoke, instantly;
         /// <summary>The last yes of the owner that has not been used up: what it was for, and the screen it was given on.</summary>
@@ -204,7 +208,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 if (Spent() is { } spent) return spent;
                 await RenewAsync().ConfigureAwait(false);
                 turns++;
-                missed = stale = moved = waited = finished = looked = spoke = opened = roundNow = false; turnSteps.Clear();
+                missed = stale = moved = waited = finished = looked = spoke = opened = roundNow = scrolled = false; turnSteps.Clear();
                 wantText = wantLook = wantWhole = wantPicture = false; wantWait = 0;
                 Flow flow;
                 try
@@ -269,7 +273,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 screen = screen with { Controls = [], Text = null, Selection = null };
                 if (!run.Facts.Contains(secret)) run.Know(secret);
             }
-            else { run.At(planned); run.Read(planned); }
+            else { run.At(planned); if (run.Read(planned)) GotOn(); }
             visited.Add(planned.Handle);
             var facts = run.Facts;
             List<string> done = [.. facts.Skip(told)];
@@ -373,7 +377,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             // In a job, a turn that finished an item is none, also when the next item has the same data.
             if (turnSteps.Count > 0 && !(job && roundNow))
             {
-                var key = string.Join('\n', turnSteps) + "@" + Aim.Looks(textForCircle ? planned with { Text = null } : planned);
+                var key = string.Join('\n', turnSteps) + "@" + Aim.Looks(textForCircle ? planned with { Text = null } : planned, places);
                 circle = seen[key] = seen.GetValueOrDefault(key) + 1;
             }
             textForCircle = false;
@@ -589,6 +593,12 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         {
             run.Settled = false;
             step = Meant(step);
+            if (step is Step.Scroll { Page: true } && scrolled)
+            {
+                // The rest of a list is needed as text when its beginning was read as text.
+                wantText = planned.Text is { Length: > 0 };
+                return Stale("only one scroll at a time, so that nothing is passed over. This is what the first one shows");
+            }
             // Some slips take more than one step to do as they were meant.
             if (step is Step.Close && TabMeant(step) is { } tab)
             {
@@ -661,13 +671,21 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             var effect = Effects.Of(aimed, target);
             // In a text it takes away a letter. Anywhere else it may delete a file or a message, and bring up a question.
             if (aimed is Step.Key { Keys: [.., "delete"] } && on.Controls.FirstOrDefault(c => c.Focused) is not { IsField: true }) effect = Effect.Large;
+            if (result.Moved && effect != Effect.None) effect = Effect.Large;
             if (effect != Effect.None) fresh = false;
+            // From here on it is called what the entry is called.
+            if (aimed is Step.Pick wanted && result is { Ok: true, Took: { Length: > 0 } took })
+            {
+                aimed = wanted with { Option = took };
+                t.Safety.Took(wanted.N, took, on);
+            }
             // A command that ran and then failed has used up its yes as well.
             if (aimed is Step.Run) approved = null;
             // The name was not in the list. What is there instead is news, as after a look, and no reason for a stronger model. The same name
             // once more is a miss like any other.
             if (aimed is Step.Pick pick && !result.Ok && result.Data is { } names && offered.Add($"{target?.Label}\n{Spoken.Compact(pick.Option)}"))
             {
+                changed |= effect == Effect.Large;
                 results.Add((Words.Doing(aimed, on), names, false));
                 // They stand on this very page: typing one of them there gives nothing away.
                 t.Safety.Showing(on with { Text = names });
@@ -681,6 +699,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             if (!result.Ok) { changed |= effect == Effect.Large; var miss = Miss(result.Fact); run.Under = ""; return miss; }
 
             if (hands) moved = opened = true;
+            scrolled |= aimed is Step.Scroll;
             // One yes, one time.
             approved = null;
             run.Know(result.Fact.Length > 0 ? result.Fact : Words.Did(aimed, on));
@@ -767,7 +786,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
 
                 // At the cursor: no number, but the right window has to be in front.
                 case Step.Type or Step.Key or Step.Scroll or Step.Write:
-                    if (!changed) return Crowded(step) ?? new(step, now);
+                    // Where the keyboard is after a choice or a tick is up to the program, and a question may have it.
+                    if (!changed && (step is Step.Scroll || fresh || lastDone is not (Step.Pick or Step.Check))) return Crowded(step) ?? new(step, now);
                     var (by, before) = arrival ?? (step, now);
                     await SettleAsync(false).ConfigureAwait(false);
                     if (Aim.Arrived(by, planned, before, now)) return Crowded(step) ?? new(step, now);

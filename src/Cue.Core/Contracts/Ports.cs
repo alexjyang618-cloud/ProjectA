@@ -1,7 +1,9 @@
 namespace Cue.Core;
 
 /// <summary>What a step did. Fact is one short past-tense line for the history Claude sees ("clicked Save"). Data goes into the next turn as untrusted text.</summary>
-public sealed record StepResult(bool Ok, string Fact, string? Data = null)
+/// <param name="Moved">The window may look different now, beyond what the step is known to change: a page or a question came up.</param>
+/// <param name="Took">What a Pick really chose, as the entry itself is written.</param>
+public sealed record StepResult(bool Ok, string Fact, string? Data = null, bool Moved = false, string? Took = null)
 {
     public static StepResult Did(string fact, string? data = null) => new(true, fact, data);
     public static StepResult Miss(string why) => new(false, why);

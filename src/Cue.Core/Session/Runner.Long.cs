@@ -42,12 +42,18 @@ internal sealed partial class Runner
             Forward(progress);
         }
 
+        /// <summary>
+        /// Turns, steps and time without progress start over. Also for a new part of a list: one with sixty screens is read in sixty turns.
+        /// That has an end, because what is kept of a page has one.
+        /// </summary>
+        private void GotOn() { (progressTurn, progressStep) = (turns, steps); budget.Extend(); }
+
         private void Forward(Progress progress)
         {
             if (progress == Progress.None) return;
             // The same single field over and over, and a screen that never changes: the turns count from where that began.
             if (run.Rounds.Alone == 0) aloneFrom = turns;
-            if (run.Rounds.Alone < Rounds.SameField) { (progressTurn, progressStep) = (turns, steps); budget.Extend(); } else progressTurn = aloneFrom;
+            if (run.Rounds.Alone < Rounds.SameField) GotOn(); else progressTurn = aloneFrom;
             if (progress != Progress.Round) return;
             rounds++; roundNow = true;
             // The next item may look exactly like this one, and what went wrong with this one is over.

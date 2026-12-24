@@ -516,4 +516,35 @@ public class SafetyTests
         safety.Check(new Step.Check(3, "c.jpg", false), list, null, "delete these", Default);
         Assert.Equal("a.jpg\nb.jpg", safety.Check(Key("delete"), list, null, "delete these", Default).Detail);
     }
+
+    [Theory]
+    [InlineData("Delete", "Everything", "Choose “Everything” in “Delete”?")]
+    [InlineData("Delete", "Old drafts", "Choose “Old drafts” in “Delete”?")]
+    [InlineData("Real-time protection", "Off", "Choose “Off” in “Real-time protection”? It protects this PC.")]
+    [InlineData("Remote Desktop", "On", "Choose “On” in “Remote Desktop”? It can let others into this PC.")]
+    [InlineData("Power", "Shut down this PC now", "Choose “Shut down this PC now” in “Power”? Everything open will close.")]
+    [InlineData("Plan", "Buy now", "Choose “Buy now” in “Plan”? This may cost money.")]
+    public void TheQuestionNamesTheEntryAndItsList(string list, string option, string question) =>
+        Assert.Equal(question, Check(new Step.Pick(1, option), Page(C(1, "popup", list))).What);
+
+    [Fact]
+    public void ALongNameIsShownInFull()
+    {
+        var one = "Delete the projects of this team that nobody has opened since the spring of 2024";
+        var (a, b) = (Check(new Step.Pick(1, one), Page(C(1, "popup", "Delete"))), Check(new Step.Pick(1, one + ", and all others"), Page(C(1, "popup", "Delete"))));
+        Assert.Contains(one, a.Detail);
+        Assert.NotEqual((a.What, a.Detail), (b.What, b.Detail));
+    }
+
+    [Fact]
+    public void LaterQuestionsShowTheEntryAsItIsWritten()
+    {
+        var form = Page(C(1, "popup", "Country", "Choose..."), C(2, "field", "City", ""), C(3, "button", "Submit"));
+        var safety = new Safety();
+        safety.Check(new Step.Pick(1, "cote d'ivoire"), form, null, "sign up", Default);
+        safety.Took(1, "Côte d’Ivoire", form);
+        safety.Check(new Step.Pick(2, "sao paulo"), form, null, "sign up", Default);
+        safety.Took(2, "São Paulo", form);
+        Assert.Contains("Country: Côte d’Ivoire\nCity: São Paulo", safety.Check(new Step.Click(3, "Submit"), form, null, "sign up", Default).Detail);
+    }
 }

@@ -86,6 +86,13 @@ internal sealed class RosterApp : FakeWindow
         return top != was;
     }
 
+    public override bool Paged(bool down)
+    {
+        var was = top;
+        top = Math.Clamp(top + (down ? Shown - 1 : 1 - Shown), 0, Math.Max(0, rows.Count - Shown));
+        return top != was;
+    }
+
     /// <summary>With everything selected, all rows are copied, also those that are not on screen.</summary>
     protected override string? Copied => all ? string.Join("\n", rows.Select(r => string.Join("\t", r))) : Focused?.Value;
 
@@ -250,6 +257,13 @@ internal sealed class PeopleSite : FakeWindow
         var was = top;
         var last = Math.Max(0, roster.Count - RowsShown);
         top = toEnd ? notches > 0 ? last : 0 : Math.Clamp(top + notches * 3, 0, last);
+        return top != was;
+    }
+
+    public override bool Paged(bool down)
+    {
+        var was = top;
+        if (Where == List) top = Math.Clamp(top + (down ? RowsShown - 1 : 1 - RowsShown), 0, Math.Max(0, roster.Count - RowsShown));
         return top != was;
     }
 

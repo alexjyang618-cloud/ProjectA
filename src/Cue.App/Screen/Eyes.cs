@@ -10,8 +10,10 @@ using static Cue.App.Screen.ScreenNative;
 namespace Cue.App.Screen;
 
 /// <summary>What one read knows beyond the ScreenState: the live elements behind the numbers, for Hands.</summary>
+/// <param name="Edges">The part that scrolls, when it was found.</param>
+/// <param name="CutFrom">Below this height there are controls that did not fit on the list.</param>
 /// <param name="Vaults">Where a password manager's extension was open over the page.</param>
-internal sealed record Reading(AppWindow? Front, Box Frame, IReadOnlyList<Node> Nodes, Node? Page, Node? Reload, IReadOnlyList<Box> Vaults);
+internal sealed record Reading(AppWindow? Front, Box Frame, IReadOnlyList<Node> Nodes, Node? Page, Node? Reload, IReadOnlyList<Box> Vaults, Edges? Edges, double? CutFrom);
 
 /// <summary>
 /// Reads the front window through UI Automation and takes pictures of the screen. Safe from any thread. Every read runs
@@ -159,12 +161,13 @@ public sealed class Eyes : IEyes, IDisposable
         {
             App = front.App, Exe = front.Exe, Title = Choose.Clean(front.Title, 200), Url = url, Handle = front.Hwnd, Bounds = d.Frame,
             Controls = controls, Windows = d.Windows, Text = words, Selection = secret ? null : d.Selection,
-            MoreBelow = edges?.Below, MoreAbove = edges?.Above, ScrolledTo = edges?.At, TextWhole = words is not null && Extent.Covers(d.Reach, edges),
+            // Rows that did not fit on the list were not shown either. The text has them.
+            MoreBelow = edges is not null && picked.From is not null && words is null ? true : edges?.Below, MoreAbove = edges?.Above, ScrolledTo = edges?.At, TextWhole = words is not null && Extent.Covers(d.Reach, edges),
             Blocked = d.Blocked, Partial = d.Partial || picked.Cut, ReadMs = d.Clock.Elapsed.TotalMilliseconds,
         };
         var reload = nodes.FirstOrDefault(n => n.Type == Kind.Button && n.Web && n.Box.Y < d.Frame.Y + 130 * d.Scale
             && (n.Name.StartsWith("Reload", StringComparison.OrdinalIgnoreCase) || n.Name.StartsWith("Refresh", StringComparison.OrdinalIgnoreCase) || n.Name.StartsWith("Stop", StringComparison.OrdinalIgnoreCase)));
-        var reading = new Reading(front, d.Frame, picked.Nodes, page, reload, d.Vaults);
+        var reading = new Reading(front, d.Frame, picked.Nodes, page, reload, d.Vaults, edges, picked.From);
         readings.AddOrUpdate(controls, reading);
         newest = reading;
         // The pieces of text were elements too, about one for every 30 characters.

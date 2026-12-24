@@ -138,27 +138,33 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     /// Claude was shown this. A page with its text is kept, and so are the rows of a list or a sheet, which Claude often copies
     /// without reading the text. A text is worth more than the rows of the same window.
     /// </summary>
-    public void Read(ScreenState page)
+    /// <returns>True: this showed more of a list than was known, so whoever reads it is getting on.</returns>
+    public bool Read(ScreenState page)
     {
         var before = pages.FirstOrDefault(p => Same(p, page));
+        var grew = false;
         // The next part of a list. Without its first part a new conversation would have to go back for it.
-        if (before is not null && before.ScrolledTo is { } was && page.ScrolledTo is { } at && was != at && TextOf(page) is { Length: > 0 } more)
+        // A slow app does not always say in time where it is scrolled to; its rows are put together all the same.
+        if (before is not null && (before.ScrolledTo is not null || page.ScrolledTo is not null) && before.ScrolledTo != page.ScrolledTo && TextOf(page) is { Length: > 0 } more)
         {
-            var whole = Parts.Join(TextOf(before), more, page.MoreAbove == false);
+            var whole = Parts.Join(TextOf(before), more, page.MoreAbove == false, page.ScrolledTo < before.ScrolledTo);
+            grew = whole.Length > TextOf(before).Length && TextOf(before).Length < MostPage;
             page = page with
             {
                 Text = whole.Length > MostPage ? whole[..MostPage] : whole,
+                ScrolledTo = page.ScrolledTo ?? before.ScrolledTo,
                 MoreAbove = before.MoreAbove != false && page.MoreAbove != false && (before.MoreAbove ?? page.MoreAbove) == true,
                 MoreBelow = whole.Length > MostPage || before.MoreBelow != false && page.MoreBelow != false && (before.MoreBelow ?? page.MoreBelow) == true,
             };
         }
-        else if (page.Text is not { Length: > 0 } && (Rows(page).Length == 0 || before?.Text is { Length: > 0 })) return;
+        else if (page.Text is not { Length: > 0 } && (Rows(page).Length == 0 || before?.Text is { Length: > 0 })) return false;
         else if (TextOf(page) is { Length: > MostPage } large) page = page with { Text = large[..MostPage], MoreBelow = true, TextWhole = false };
         List<ScreenState> others = [.. pages.Where(p => !Same(p, page))];
         // A form may have a new address for every item, and must not push out the list it is filled in from.
         while (others.Count >= PagesKept || others.Count > 0 && others.Sum(p => TextOf(p).Length) + TextOf(page).Length > MostPages)
             others.Remove(others.SkipLast(1).Where(Form).FirstOrDefault() ?? others.SkipLast(1).MinBy(p => TextOf(p).Length) ?? others[0]);
         pages = [.. others, page];
+        return grew;
     }
 
     /// <summary>The tabs of a browser are one window. Page two of a list is another page, but the same form for the next item is not.</summary>

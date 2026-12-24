@@ -224,6 +224,24 @@ public class LongJobTests
         Assert.Equal([Tier.Quick], rig.Brain.Begun);
     }
 
+    /// <summary>Every page of a list is a turn. New rows are getting on, the same ones again are not.</summary>
+    [Theory]
+    [InlineData(60, 61)] [InlineData(5, 5 + Limits.Turns)]
+    public async Task A_long_list_may_be_read_to_its_end(int screens, int turns)
+    {
+        using var rig = new Rig();
+        var at = 0;
+        ScreenState Part() => Screens.Of("Excel", "excel.exe", 1, "people.xlsx") with { ScrolledTo = 100.0 * at / screens, MoreAbove = at > 0, MoreBelow = at < screens, Text = string.Join('\n', Enumerable.Range(at * 5, 7).Select(n => $"row {n} Person {n}")) };
+        rig.Pc.Screen = Part();
+        // At the end it goes up and down between the last two.
+        rig.Pc.OnStep = (s, _) => { at = at < screens ? at + 1 : at - 1; rig.Pc.Screen = Part(); return StepResult.Did("scrolled"); };
+        var n = 0;
+        rig.Brain.Always = _ => ++n > 60 ? [new Step.Say("Done."), new Step.Done()] : [new Step.Scroll(n), new Step.Read()];
+        await rig.Ask("read all of this list and say who is in it");
+        Assert.InRange(rig.Prompt.Turns.Count, turns - 2, turns + 2);
+        Assert.Equal(screens == 60 ? Mode.Answer : Mode.Error, rig.Stage.Now.Mode);
+    }
+
     // ---- jobs that are not ----
 
     [Fact]

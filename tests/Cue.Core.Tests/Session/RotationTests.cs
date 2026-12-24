@@ -85,6 +85,37 @@ public class RotationTests
     }
 
     [Fact]
+    public void A_page_of_scrolling_joins_at_the_row_that_is_shown_twice()
+    {
+        // Many of them have the same name, so only their order tells where the next part begins.
+        var names = Enumerable.Range(1, 60).Select(n => n % 3 == 0 ? "Sam" : n % 7 == 0 ? "Mia" : "Person " + n).ToArray();
+        ScreenState Part(int from, int to) => new()
+        {
+            App = "Shop", Handle = 1, ScrolledTo = from - 1, MoreAbove = from > 1, MoreBelow = to < 60,
+            Controls = [.. names[(from - 1)..to].Select((n, i) => new Control(i + 1, "listitem", n, default))],
+        };
+        var (down, up) = (new Run(1, "x", false), new Run(2, "x", false));
+        for (var top = 1; ; top = Math.Min(top + 13, 47)) { down.Read(Part(top, top + 13)); if (top == 47) break; }
+        for (var top = 47; ; top = Math.Max(top - 13, 1)) { up.Read(Part(top, top + 13)); if (top == 1) break; }
+        // Back to where it was read before.
+        down.Read(Part(20, 33)); down.Read(Part(1, 14));
+        foreach (var run in new[] { down, up })
+        {
+            var page = Assert.Single(run.Pages);
+            Assert.Equal(names, Run.TextOf(page).Split('\n'));
+            Assert.Equal((false, false), (page.MoreAbove, page.MoreBelow));
+        }
+        // One of the parts did not say in time where it is.
+        foreach (var silent in new[] { 1, 14 })
+        {
+            var run = new Run(3, "x", false);
+            foreach (var top in new[] { 1, 14 }) run.Read(top == silent ? Part(top, top + 13) with { ScrolledTo = null } : Part(top, top + 13));
+            Assert.Equal(names[..27], Run.TextOf(Assert.Single(run.Pages)).Split('\n'));
+        }
+        // Without a seam every line is there once, as before.
+    }
+
+    [Fact]
     public void The_list_stays_when_the_form_has_an_address_for_every_item()
     {
         static ScreenState Tab(string path, string text) => new() { App = "Google Chrome", Handle = 2, Url = "https://people.example/" + path, Text = text };

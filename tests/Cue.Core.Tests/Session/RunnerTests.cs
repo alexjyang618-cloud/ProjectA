@@ -206,12 +206,30 @@ public class RunnerTests
         Assert.Contains("\"Phone\" is already on", rig.FactsOf(1));
     }
 
+    /// <summary>With the real rules: a yes that was followed by a miss still holds, but for that very entry.</summary>
+    [Theory]
+    [InlineData("Everything", 1, 2)] [InlineData("Old drafts", 2, 2)] [InlineData("Old drafts", 1, 1)]
+    public async Task A_yes_to_a_choice_is_for_the_same_entry_of_the_same_list_only(string next, int list, int questions)
+    {
+        using var rig = new Rig(r => r.Safety.Real = new());
+        rig.Pc.Screen = Screens.Of("Google Chrome", "chrome.exe", 100, "Admin", ("popup", "Delete"), ("popup", "Delete for good"), ("button", "Help")) with { Url = "https://admin.example/users" };
+        var missed = false;
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Pick && !missed) { missed = true; return new(false, "\"Old drafts\" is not in \"Delete\"", "Drafts\nEverything"); } return StepResult.Did("ok"); };
+        rig.Brain.Then(new Step.Pick(1, "Old drafts")).Then(new Step.Pick(list, next), new Step.Done());
+        rig.Stage.Yes.TrySetResult(true);
+        await rig.Ask("clean up my old drafts");
+        Assert.Equal(questions, rig.Stage.Questions.Count);
+        Assert.Equal("Choose “Old drafts” in “Delete”?", rig.Stage.Questions.First());
+        Assert.Contains($"“{next}”", rig.Stage.Questions.Last());
+        Assert.Equal(2, rig.Pc.Did.Count);
+    }
+
     [Fact]
-    public async Task A_yes_to_a_choice_is_for_the_same_list_only()
+    public async Task After_a_yes_the_list_is_found_under_its_new_number()
     {
         using var rig = new Rig();
         rig.Pc.Screen = NewHire();
-        rig.Safety.Rule = (s, _, _) => s is Step.Pick or Step.Check ? new(Ruling.Ask, "Really?") : Verdict.Allow;
+        rig.Safety.Rule = (s, _, _) => s is Step.Pick ? new(Ruling.Ask, "Really?") : Verdict.Allow;
         rig.Brain.Then(new Step.Pick(3, "Canada"), new Step.Done());
         rig.Speak(Long);
         await rig.Until(() => rig.Stage.Questions.Count == 1);
@@ -220,6 +238,51 @@ public class RunnerTests
         rig.Stage.Yes.SetResult(true);
         await rig.Until(() => !rig.Conductor.Busy && rig.Pc.Did.Count == 1);
         Assert.Equal(new Step.Pick(4, "Canada"), rig.Pc.Steps[0]);
+    }
+
+    private static ScreenState Asking(string label = "Delete everything") => Screens.Of("Google Chrome", "chrome.exe", 100, label + "?", ("button", label), ("button", "Cancel")) is var s
+        ? s with { Url = "https://admin.example/users", Text = "This will delete all projects. This cannot be undone.", Controls = [s.Controls[0] with { Focused = true }, s.Controls[1]] } : s;
+
+    /// <summary>The entry of a menu, a drop-down or a box that brings a question up, and then Enter in the same answer: the question is judged and not the old screen.</summary>
+    [Theory]
+    [InlineData("button", false, false)] [InlineData("menu", false, false)] [InlineData("popup", true, false)] [InlineData("popup", false, false)] [InlineData("checkbox", true, true)] [InlineData("checkbox", false, true)]
+    public async Task Enter_after_a_choice_is_judged_on_what_came_up(string role, bool told, bool box)
+    {
+        using var rig = new Rig(r => r.Safety.Real = new());
+        rig.Pc.Screen = Screens.Of("Google Chrome", "chrome.exe", 100, "Admin", (role, "Project"), ("button", "Help")) with { Url = "https://admin.example/users" };
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Pick or Step.Check) rig.Pc.Screen = Asking(); return StepResult.Did("ok") with { Moved = told }; };
+        rig.Brain.Then(box ? new Step.Check(1, "Project") : new Step.Pick(1, "Archive"), new Step.Key(["enter"]), new Step.Done());
+        rig.Stage.Yes.TrySetResult(false);
+        await rig.Ask("archive the project");
+        Assert.Contains("Delete everything", Assert.Single(rig.Stage.Questions));
+        Assert.DoesNotContain(rig.Pc.Steps, s => s is Step.Key);
+    }
+
+    [Fact]
+    public async Task A_control_of_the_old_page_is_not_clicked_after_a_choice_that_brought_a_new_one()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = NewHire();
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Pick) rig.Pc.Screen = Asking() with { Handle = 9 }; return StepResult.Did("ok") with { Moved = true }; };
+        rig.Brain.Then(new Step.Pick(3, "Canada"), new Step.Click(9, "Save")).Then(new Step.Done());
+        await rig.Ask(Long);
+        Assert.Single(rig.Pc.Did);
+        Assert.Contains(rig.FactsOf(1), f => f.StartsWith("not done: the screen changed"));
+    }
+
+    [Fact]
+    public async Task What_was_chosen_is_called_as_the_entry_is_written()
+    {
+        using var rig = new Rig(r => r.Safety.Real = new());
+        rig.Pc.Screen = Screens.Of("Google Chrome", "chrome.exe", 9, "Join", ("popup", "Country"), ("button", "Submit")) with { Url = "https://club.example/join" };
+        rig.Pc.OnStep = (s, _) => s is Step.Pick ? StepResult.Did("chose \"Côte d’Ivoire\" in \"Country\"") with { Took = "Côte d’Ivoire" } : StepResult.Did("ok");
+        string? detail = null;
+        rig.Brain.Then(new Step.Pick(1, "cote d'ivoire"), new Step.Click(2, "Submit"), new Step.Done());
+        rig.Stage.Yes.TrySetResult(true);
+        await rig.Ask("sign me up");
+        detail = rig.Stage.Details.LastOrDefault();
+        Assert.Contains("Country: Côte d’Ivoire", detail);
+        Assert.Contains("Chose “Côte d’Ivoire” in “Country”", rig.Stage.Shows.Last().Trail);
     }
 
     [Fact]
@@ -347,6 +410,83 @@ public class RunnerTests
         rig.Brain.Then(new Step.Click(2, "B1")).Then(new Step.Done());
         await rig.Ask(Long);
         Assert.Empty(rig.Pc.Did);
+    }
+
+    [Fact]
+    public void Not_knowing_where_a_page_is_scrolled_to_is_no_change_but_scrolling_is()
+    {
+        static ScreenState At(double? to, long window = 100, string url = "https://a.example/story") => Screens.Of("Google Chrome", "chrome.exe", window, "A story", ("link", "Home")) with { ScrolledTo = to, Url = url };
+        Dictionary<(long, string), double> places = [];
+        int Looks(ScreenState s) => Aim.Looks(s, places);
+        var twelve = Looks(At(12));
+        Assert.Equal(twelve, Looks(At(null)));
+        Assert.Equal(twelve, Looks(At(12)));
+        // Nothing but the place tells the parts of a page of text from each other.
+        var forty = Looks(At(40));
+        Assert.NotEqual(twelve, forty);
+        Assert.Equal(forty, Looks(At(null)));
+        // Another page, and another window, know nothing of it, and do not make it forget.
+        Assert.Equal(Looks(At(null, url: "https://a.example/other")), Aim.Looks(At(null, url: "https://a.example/other")));
+        Assert.Equal(Looks(At(null, window: 5)), Aim.Looks(At(null, window: 5)));
+        Assert.Equal(forty, Looks(At(null)));
+    }
+
+    [Fact]
+    public async Task A_circle_is_noticed_as_soon_when_the_page_does_not_always_say_where_it_is()
+    {
+        static async Task<int> Turns(bool silent)
+        {
+            using var rig = new Rig();
+            var n = 0;
+            rig.Pc.Screen = Screens.Editor() with { ScrolledTo = 12 };
+            rig.Brain.Always = _ => { rig.Pc.Screen = Screens.Editor() with { ScrolledTo = silent && ++n % 2 == 1 ? null : 12 }; return [new Step.Key(["ctrl", "f"]), new Step.Look()]; };
+            await rig.Ask(Long);
+            return rig.Prompt.Turns.Count;
+        }
+        Assert.Equal(await Turns(false), await Turns(true));
+    }
+
+    private static ScreenState Rows(int from, int to, int of = 60) => Screens.Of("Excel", "excel.exe", 100, "roster.xlsx", [.. Enumerable.Range(from, to - from + 1).Select(n => ("row", "A" + n))]) with { ScrolledTo = from, MoreAbove = from > 1, MoreBelow = to < of };
+
+    [Theory]
+    [InlineData(9, 1, 14, true)]
+    [InlineData(-9, 20, 33, true)]
+    // Nothing is hidden there, or nobody knows.
+    [InlineData(-9, 1, 14, false)]
+    [InlineData(9, 47, 60, false)]
+    public async Task Notches_never_go_further_than_a_page_where_a_list_goes_on(int notches, int from, int to, bool page)
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = Rows(from, to);
+        rig.Brain.Then(new Step.Scroll(notches), new Step.Look()).Then(new Step.Done());
+        await rig.Ask(Long);
+        Assert.Equal(page ? new Step.Scroll(Math.Sign(notches), Page: true) : new Step.Scroll(notches), rig.Pc.Steps.Single());
+    }
+
+    [Fact]
+    public async Task The_owners_own_scroll_down_goes_as_far_as_ever()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = Rows(1, 14);
+        rig.Speak("scroll down");
+        await rig.Until(() => rig.Pc.Steps.Count == 1);
+        Assert.Equal(new Step.Scroll(9), rig.Pc.Steps.Single());
+    }
+
+    [Fact]
+    public async Task Two_pages_in_one_answer_are_one_page_and_a_look()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = Rows(1, 14) with { Text = "the rows" };
+        rig.Pc.OnStep = (s, _) => { if (s is Step.Scroll) rig.Pc.Screen = Rows(14, 27) with { Text = "more rows" }; return StepResult.Did("scrolled down one page"); };
+        var page = new Step.Scroll(1, Page: true);
+        rig.Brain.Then(new Step.Read()).Then(page, page, new Step.Focus(2)).Then(new Step.Done());
+        await rig.Ask(Long);
+        // What would have come after the second one was planned for another screen.
+        Assert.Equal(page, rig.Pc.Steps.Single());
+        Assert.Contains(rig.FactsOf(2), f => f.StartsWith("not done: only one scroll at a time"));
+        Assert.Equal(("more rows", 14), (rig.Prompt.Turns[2].Screen.Text, rig.Prompt.Turns[2].Screen.ScrolledTo));
+        Assert.Equal(3, rig.Prompt.Turns.Count);
     }
 
     [Fact]

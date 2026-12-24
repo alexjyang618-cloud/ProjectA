@@ -10,7 +10,8 @@ internal static class Parts
     internal const string Gap = "[... lines in between may be missing here ...]";
 
     /// <param name="top">The new part is the beginning of the page.</param>
-    public static string Join(string known, string part, bool top = false)
+    /// <param name="up">It stands further up than the part that was read last.</param>
+    public static string Join(string known, string part, bool top = false, bool up = false)
     {
         var (a, b) = (Lines(known), Lines(part));
         if (b.Length == 0 || At(a, b) >= 0) return known;
@@ -25,8 +26,10 @@ internal static class Parts
             return Text(Follow(start, right) ?? [.. start, Gap, .. right]);
         }
         if (Follow(a, b) is { } on) return Text(on);
-        if (Follow(b, a) is { } up) return Text(up);
-        return Text(top ? [.. b, Gap, .. a] : [.. a, Gap, .. b]);
+        if (Follow(b, a) is { } above) return Text(above);
+        // Somewhere between what was read before and what was read last.
+        if (up && !top && Array.LastIndexOf(a, Gap) is >= 0 and var last) return Text([.. a[..last], Gap, .. b, Gap, .. a[(last + 1)..]]);
+        return Text(top || up ? [.. b, Gap, .. a] : [.. a, Gap, .. b]);
     }
 
     /// <summary>
@@ -47,13 +50,15 @@ internal static class Parts
         return null;
     }
 
-    /// <summary>How many lines at the end of the first are the first lines of the second. One short line alone may be chance.</summary>
+    /// <summary>How many lines at the end of the first are the first lines of the second. A page of scrolling repeats one row, but a number, or a line that is there again and again, may be chance.</summary>
     private static int Shared(string[] first, string[] second)
     {
         for (var n = Math.Min(first.Length, second.Length); n > 0; n--)
-            if (first.AsSpan(first.Length - n).SequenceEqual(second.AsSpan(0, n)) && (n > 1 || first[^1].Length >= 12)) return n;
+            if (first.AsSpan(first.Length - n).SequenceEqual(second.AsSpan(0, n)) && (n > 1 || Telling(first[^1], first) && Telling(first[^1], second))) return n;
         return 0;
     }
+
+    private static bool Telling(string line, string[] among) => line.Any(char.IsLetter) && among.Count(l => l == line) is var n && (n == 1 || n * 4 <= among.Length);
 
     private static int Same(string[] a, string[] b)
     {

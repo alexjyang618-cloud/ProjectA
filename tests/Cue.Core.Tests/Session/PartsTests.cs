@@ -6,7 +6,7 @@ namespace Cue.Core.Tests.Session;
 public class PartsTests
 {
     private static string L(string s) => s.Replace(" / ", "\n");
-    private static string Join(string a, string b, bool top = false) => Parts.Join(L(a), L(b), top).Replace("\n", " / ").Replace(Parts.Gap, "?");
+    private static string Join(string a, string b, bool top = false, bool up = false) => Parts.Join(L(a).Replace("?", Parts.Gap), L(b), top, up).Replace("\n", " / ").Replace(Parts.Gap, "?");
 
     [Theory]
     // Values that repeat stay where they are.
@@ -18,22 +18,26 @@ public class PartsTests
     // Back up again: nothing new.
     [InlineData("a1 / a2 / a3 / a4", "a2 / a3", "a1 / a2 / a3 / a4")]
     [InlineData("a2 / a3", "a1 / a2 / a3 / a4", "a1 / a2 / a3 / a4")]
-    // They do not touch, and one short line that is the same may be chance.
+    // They do not touch, and one line that is the same may be chance.
     [InlineData("a1 / a2", "a5 / a6", "a1 / a2 / ? / a5 / a6")]
     [InlineData("Ann / 5", "5 / Zoe", "Ann / 5 / ? / 5 / Zoe")]
+    [InlineData("Ann / here / Bob / here", "here / Zoe / here", "Ann / here / Bob / here / ? / here / Zoe / here")]
+    [InlineData("Bob / Mia", "Mia / Sam", "Bob / Mia / Sam")]
     [InlineData("A14: Samuel Mensah / A15: Clara Jensen", "A15: Clara Jensen / A16: Ivan Petrov", "A14: Samuel Mensah / A15: Clara Jensen / A16: Ivan Petrov")]
     // The part between two long jumps comes last.
     [InlineData("a1 / a2 / ? / a7 / a8", "a3 / a4", "a1 / a2 / ? / a7 / a8 / ? / a3 / a4")]
     [InlineData("a1 / a2 / ? / a7 / a8", "a1 / a2 / a3 / a4", "a1 / a2 / a3 / a4 / ? / a7 / a8")]
     [InlineData("a1 / a2 / a3 / ? / a7 / a8 / a9", "a2 / a3 / a4 / a5 / a6 / a7 / a8", "a1 / a2 / a3 / a4 / a5 / a6 / a7 / a8 / a9")]
     public void Only_what_both_show_is_left_out(string known, string part, string whole) =>
-        Assert.Equal(whole, Join(known.Replace("?", Parts.Gap), part));
+        Assert.Equal(whole, Join(known, part));
 
     [Fact]
     public void From_the_end_up_to_the_top()
     {
         Assert.Equal("a1 / a2 / a3 / a4 / a5", Join("a3 / a4 / a5", "a1 / a2 / a3 / a4"));
         Assert.Equal("a1 / a2 / ? / a8 / a9", Join("a8 / a9", "a1 / a2", top: true));
+        Assert.Equal("a1 / a2 / ? / a5 / a6 / ? / a8 / a9", Join("a1 / a2 / ? / a8 / a9", "a5 / a6", up: true));
+        Assert.Equal("a4 / a5 / ? / a8 / a9", Join("a8 / a9", "a4 / a5", up: true));
     }
 
     [Fact]

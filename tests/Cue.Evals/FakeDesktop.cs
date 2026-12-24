@@ -64,6 +64,9 @@ internal abstract class FakeWindow(FakeDesktop pc, string app, string exe)
     /// <summary>Positive notches go down. False: nothing moved.</summary>
     public virtual bool Scrolled(int notches, bool toEnd) => false;
 
+    /// <summary>On by what is on screen, less one line. False: nothing moved.</summary>
+    public virtual bool Paged(bool down) => false;
+
     /// <summary>Lines above what is on screen, and lines below it. Null: nothing here scrolls.</summary>
     public virtual (int Above, int Below)? Hidden => null;
     /// <summary>Text also holds the hidden lines, as it does for a web page.</summary>
@@ -225,6 +228,7 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
                 case Step.Type t: return Done(f.TypeHere(t.Text));
                 case Step.Write w: return Done(f.TypeHere(w.Text));
                 case Step.Key k: return Done(f.Press(string.Join('+', k.Keys)));
+                case Step.Scroll { Page: true } s: return Done(StepResult.Did(f.Paged(s.Notches > 0) ? $"scrolled {(s.Notches > 0 ? "down" : "up")} one page" : $"nothing was scrolled: this is the {(s.Notches > 0 ? "end" : "beginning")}"));
                 case Step.Scroll s: f.Scrolled(s.Notches, s.ToEnd); return Done(StepResult.Did(s.Notches > 0 ? "scrolled down" : "scrolled up"));
                 default: return Done(StepResult.Miss("that does not work here"));
             }
@@ -237,11 +241,11 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
         if (list is null) return StepResult.Miss("that list is gone");
         if (list is { Options: { } names, Choose: { } choose })
         {
-            if (OptionNames.Same(list.Value ?? "", wanted)) return StepResult.Did($"\"{list.Label}\" is already \"{wanted}\"");
+            if (OptionNames.Same(list.Value ?? "", wanted)) return StepResult.Did($"\"{list.Label}\" is already \"{list.Value}\"") with { Took = list.Value };
             var fit = OptionNames.Find(names, wanted);
             if (fit.At < 0) return new(false, fit.Several ? $"more than one entry of \"{list.Label}\" fits \"{wanted}\"" : $"\"{wanted}\" is not in \"{list.Label}\"", OptionNames.List(names, wanted));
             choose(names[fit.At]);
-            return StepResult.Did($"chose \"{names[fit.At]}\" in \"{list.Label}\"");
+            return StepResult.Did($"chose \"{names[fit.At]}\" in \"{list.Label}\"") with { Took = names[fit.At] };
         }
         if (list.Field is not { Many: false } field) return StepResult.Miss($"\"{list.Label}\" is no drop-down. Click it, then look");
         f.Focus = list.Key;
