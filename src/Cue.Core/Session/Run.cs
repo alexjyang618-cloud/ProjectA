@@ -89,7 +89,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     public void Worked(Step step, Control? target, ScreenState on, string fact)
     {
         tally = tally.With(step, target, on);
-        if (step is not (Step.Type or Step.Write or Step.Click or Step.Point or Step.Drag or Step.Key or Step.Scroll or Step.Focus)) other = [.. other.TakeLast(5), Words.Cut(fact, 100)];
+        if (step is not (Step.Type or Step.Write or Step.Pick or Step.Check or Step.Click or Step.Point or Step.Drag or Step.Key or Step.Scroll or Step.Focus)) other = [.. other.TakeLast(5), Words.Cut(fact, 100)];
     }
 
     /// <summary>What is kept of it once it is over. The runner may still be letting go, so everything here is read from lists that do not change.</summary>

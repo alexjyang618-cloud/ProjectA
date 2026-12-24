@@ -4,7 +4,7 @@ using Cue.Core.Language;
 namespace Cue.Core.Session;
 
 /// <summary>
-/// What a job typed, field by field, and what it clicked, for later requests: "add one more", "how many did you enter". It never
+/// What a job typed or chose, field by field, and what it clicked, for later requests: "add one more", "how many did you enter". It never
 /// changes: each step makes a new one, because the conductor reads it while the runner is still at work.
 /// </summary>
 internal sealed partial record Tally
@@ -32,7 +32,9 @@ internal sealed partial record Tally
             case Step.Click when target is { Role: "listitem" or "menuitem" or "treeitem" } && Popup.Length > 0: return Filled(Popup, target.Label) with { Popup = "" };
             // A click into a field only brings the cursor there.
             case Step.Click when target is { IsField: false, Label.Length: > 0 }: return Click(target.Label) with { Popup = target.Role is "popup" or "combobox" ? target.Label : "" };
-            // Steps that choose or tick by name belong here, as Filled(the control's name, what was chosen).
+            case Step.Pick p: return Typed(target, p.Option) with { Popup = "" };
+            // With the state it has now: "Laptop off (3 times)" says what a count of clicks cannot.
+            case Step.Check c when (target?.Label ?? c.Label) is { Length: > 0 } box: return Click(box + (c.On ? " on" : " off"));
             default: return this;
         }
     }

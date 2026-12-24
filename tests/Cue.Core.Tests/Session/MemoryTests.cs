@@ -84,6 +84,9 @@ public class MemoryTests
         Assert.Equal(["column A: A6: Taxi | A7: Bus", "column B: B6: 120", "Office: Boston"], tally.Put.Select(p => $"{p.Into}: {string.Join(" | ", p.Values)}"));
         // Without an open list it is a row that was clicked.
         Assert.Equal([("Office", 1), ("Boston", 1)], tally.Clicked);
+        tally = tally.With(new Step.Pick(4, "Berlin"), sheet.Find(4), sheet).With(new Step.Check(9, "Laptop"), null, sheet).With(new Step.Check(9, "Laptop", false), null, sheet).With(new Step.Check(9, "Laptop", false), null, sheet);
+        Assert.Equal(["Boston", "Berlin"], tally.Put[^1].Values);
+        Assert.Equal([("Laptop on", 1), ("Laptop off", 2)], tally.Clicked.Skip(2));
     }
 
     /// <summary>"Keep going" and "and also ..." both take over what was entered, so the record is that of the whole job.</summary>
