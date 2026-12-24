@@ -60,6 +60,7 @@ internal sealed class RosterApp : FakeWindow
 
     public override string Title => "Team roster.xlsx - Excel";
     private static string Cell(int row, int column) => $"{(char)('A' + column)}{row + 1}";
+    public override (int Above, int Below)? Hidden => (top, Math.Max(0, rows.Count - Shown - top));
     private IEnumerable<int> Visible => Enumerable.Range(top, Math.Min(Shown, rows.Count - top));
 
     public override IEnumerable<Item> Items()
@@ -230,6 +231,9 @@ internal sealed class PeopleSite : FakeWindow
         List => Table(),
         _ => "Northwind People\nWelcome.",
     };
+
+    public override (int Above, int Below)? Hidden => Where == List ? (top, Math.Max(0, roster.Count - RowsShown - top)) : null;
+    public override bool TextWhole => true;
 
     /// <summary>What is on screen comes first, then the rest, as PageText gives it.</summary>
     private string Table()

@@ -233,6 +233,27 @@ public class PromptTests
     }
 
     [Fact]
+    public void AListThatGoesOnSaysSo()
+    {
+        const string below = "(not all of it is shown: it goes on below. scroll down 9, then look, shows more)\n";
+        var list = Screen(C(1, "row", "A1")) with { MoreBelow = true, MoreAbove = false, Windows = [new(1, 1, "Notepad", "Notes", default, false, true)] };
+        Assert.Contains("1 row A1\n" + below + "windows:\n", Turn(list));
+        Assert.Contains("goes on above and below. scroll down 9, then look", Turn(list with { MoreAbove = true }));
+        Assert.Contains("(not all of it is shown: this is the end, and it begins further up. scroll top, then look, shows that)\n", Turn(list with { MoreBelow = false, MoreAbove = true }));
+        // Nothing there, or nothing known: not a word.
+        foreach (var s in new[] { list with { MoreBelow = false }, list with { MoreBelow = null, MoreAbove = null }, list with { Blocked = true } }) Assert.DoesNotContain("not all of it", Turn(s));
+        // Said once, and where it matters: behind the text that ends too early.
+        var text = Turn(list with { Text = "some rows" });
+        Assert.Contains("some rows\n</text>\n" + below.Replace("look", "read"), text);
+        Assert.Equal(2, text.Split("not all of it").Length);
+        // The text holds what is further down as well: scrolling would only cost a turn.
+        Assert.DoesNotContain("not all of it", Turn(list with { Text = "all rows", TextWhole = true }));
+        // The same list again needs no reminder, but a text does.
+        Assert.DoesNotContain("not all of it", Turn(list, with: i => i with { SameScreen = true }));
+        Assert.Contains("</text>\n(not all of it", Turn(list with { Text = "some rows" }, with: i => i with { SameScreen = true }));
+    }
+
+    [Fact]
     public void LongThingsAreCut()
     {
         var many = Enumerable.Range(1, 900).Select(i => C(i, "row", $"Row {i} " + new string('x', 400))).ToArray();

@@ -114,13 +114,18 @@ internal static partial class Aim
     /// <summary>Claude would be told the very same list again.</summary>
     public static bool Same(ScreenState a, ScreenState b) =>
         ReferenceEquals(a, b) || a.Handle == b.Handle && a.App == b.App && a.Title == b.Title && a.Url == b.Url && a.Selection == b.Selection && a.Blocked == b.Blocked && a.Partial == b.Partial
-        && a.Controls.SequenceEqual(b.Controls) && a.Windows.SequenceEqual(b.Windows);
+        && a.Controls.SequenceEqual(b.Controls) && a.Windows.SequenceEqual(b.Windows) && Told(a.MoreBelow, b.MoreBelow) && Told(a.MoreAbove, b.MoreAbove);
+
+    /// <summary>A read that did not find out has nothing new to say.</summary>
+    private static bool Told(bool? before, bool? now) => now is null || (before ?? false) == now;
 
     /// <summary>One number for how a screen looks, to notice when nothing changes.</summary>
     public static int Looks(ScreenState s)
     {
         var h = new HashCode();
         h.Add(s.Handle); h.Add(s.Title); h.Add(s.Url); h.Add(s.Text);
+        // A page of nothing but text has the same few controls wherever it is scrolled to.
+        h.Add(s.ScrolledTo is { } at ? (int)Math.Round(at * 10) : -1);
         foreach (var c in s.Controls) { h.Add(c.Role); h.Add(c.Label); h.Add(c.Value); h.Add(c.On); h.Add(c.Focused); h.Add((int)c.Box.Y); }
         return h.ToHashCode();
     }

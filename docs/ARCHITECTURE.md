@@ -38,6 +38,11 @@ It answers in half a second because it hardly thinks, so now and then it stops h
 
 Words said while a request runs: a plain command ("volume 20") is done beside it, "okay" changes nothing, "wait" and "no" stop it, and anything else is joined with it, so that both get done and "no, tell Mia instead" is understood.
 
+A list that goes on below the window looks complete, and then half of a job is reported as all of it. So a read also finds out whether
+the main part of the window goes on (`Extent`: a few questions beside the read, given up after 40 ms), and the screen text says so in
+one line. In a sheet the last rows decide, because a sheet can always be scrolled further. No line when nothing is known, and none when
+the text that was read holds the rest anyway.
+
 ## When several things happen at once
 
 - The conductor decides what the stage shows. Scenes tell it how far they are and do not draw themselves, so nothing covers the owner's words or a question. The stage keeps its own clock only for answers that are finished (not `Show.More`).

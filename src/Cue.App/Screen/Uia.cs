@@ -22,9 +22,9 @@ internal sealed class Uia
     public const int CallMs = 750, ConnectMs = 300;
 
     private readonly IUIAutomation2 uia;
-    private readonly IUIAutomationCacheRequest full, alone, brief, piece;
+    private readonly IUIAutomationCacheRequest full, alone, brief, piece, extent;
     private readonly IUIAutomationCondition visible, shown, controls, webControls, texts, anything, scrolls;
-    private readonly IUIAutomationTreeWalker walker;
+    private readonly IUIAutomationTreeWalker walker, scrollers;
 
     public Uia(int callMs = CallMs)
     {
@@ -49,6 +49,8 @@ internal sealed class Uia
         brief = Request(TreeScope.TreeScope_Element | TreeScope.TreeScope_Children, UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_BoundingRectanglePropertyId);
         piece = Request(TreeScope.TreeScope_Element, UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_BoundingRectanglePropertyId,
             UIA_AutomationIdPropertyId, UIA_ValueValuePropertyId, UIA_IsPasswordPropertyId);
+        extent = Request(TreeScope.TreeScope_Element, UIA_BoundingRectanglePropertyId, UIA_ScrollVerticallyScrollablePropertyId, UIA_ScrollVerticalScrollPercentPropertyId, UIA_ScrollVerticalViewSizePropertyId);
+        scrollers = uia.CreateTreeWalker(uia.CreatePropertyCondition(UIA_ScrollVerticallyScrollablePropertyId, true));
 
         visible = uia.CreatePropertyCondition(UIA_IsOffscreenPropertyId, false);
         // Conditions are tried in order and the first miss ends the test. "On screen" goes first: on a long page it rules out nearly everything.
@@ -388,6 +390,19 @@ internal sealed class Uia
         for (int i = 0, n = Math.Min(found?.Length ?? 0, 60); i < n; i++)
             if (Try(() => found!.GetElement(i)) is { } el && ToNode(el, false) is { } node && (best is null || Choose.Overlap(node.Box, frame) > Choose.Overlap(best.Box, frame))) best = node;
         return best;
+    }
+
+    /// <summary>The nearest part around a control, or the control itself, that scrolls up and down. One question, however deep the page is.</summary>
+    public Part? ScrollsAround(Node node)
+    {
+        if (Try(() => scrollers.NormalizeElementBuildCache((IUIAutomationElement)node.Element!, extent)) is not { } el || !Flag(el, UIA_ScrollVerticallyScrollablePropertyId)) return null;
+        try
+        {
+            var r = el.CachedBoundingRectangle;
+            return Get(el, UIA_ScrollVerticalScrollPercentPropertyId) is double at && Get(el, UIA_ScrollVerticalViewSizePropertyId) is double view
+                ? new Part(new Box(r.left, r.top, r.right - r.left, r.bottom - r.top), at, view) : null;
+        }
+        catch (Exception e) when (Known(e)) { return null; }
     }
 
     /// <summary>A visible control with this name and type, closest to where it was: pages rebuild their parts all the time.</summary>

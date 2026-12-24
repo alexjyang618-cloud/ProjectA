@@ -198,6 +198,19 @@ public class RunnerTests
     }
 
     [Fact]
+    public void Scrolling_changes_how_a_screen_looks_but_not_knowing_does_not_change_the_list()
+    {
+        var top = Screens.Editor() with { ScrolledTo = 0, MoreBelow = true, MoreAbove = false };
+        Assert.NotEqual(Aim.Looks(top), Aim.Looks(top with { ScrolledTo = 40, MoreAbove = true }));
+        Assert.Equal(Aim.Looks(top), Aim.Looks(top with { ScrolledTo = 0.01 }));
+        Assert.True(Aim.Same(top, top with { MoreBelow = null, MoreAbove = null, ScrolledTo = null }));
+        Assert.False(Aim.Same(top, top with { MoreBelow = false }));
+        // Now it is known that there is more: that is news. That there is no more is none.
+        Assert.False(Aim.Same(top with { MoreBelow = null }, top));
+        Assert.True(Aim.Same(top with { MoreAbove = null }, top));
+    }
+
+    [Fact]
     public async Task Text_after_opening_an_app_waits_for_its_window()
     {
         using var rig = new Rig();
