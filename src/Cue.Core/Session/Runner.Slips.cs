@@ -74,7 +74,7 @@ internal sealed partial class Runner
         {
             // "Delete the old draft": a click on its row, and done. The click only selected it.
             // And "play that song": a search, and done.
-            if (DidNothing())
+            if (DidNothing() || OnlyRemembered())
             {
                 if (!await last.FinishAsync(TimeSpan.FromSeconds(4)).WaitAsync(Token).ConfigureAwait(false)) Retire();
                 await LookAgainAsync().ConfigureAwait(false);

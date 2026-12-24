@@ -12,8 +12,10 @@ internal sealed partial class Given
     /// <summary>Screens, results and facts have room of their own, so that none of them pushes out another kind. The prompt shows 40 facts.</summary>
     private const int MostScreens = 24, MostResults = 24, MostFacts = 40;
 
-    private sealed class Piece(object read, bool text, bool pinned, string place, string app, string exe, Lazy<string> own, Lazy<string> all, Func<string, bool> has, bool facts = false, bool shown = true)
+    private sealed class Piece(object read, bool text, bool pinned, string place, string app, string exe, Lazy<string> own, Lazy<string> all, Func<string, bool> has, bool facts = false, bool shown = true, bool line = false)
     {
+        /// <summary>The owner's words of an earlier request and what came of them.</summary>
+        public bool Line { get; } = line;
         /// <summary>Not written by Claude itself, so an address in it is one that a page or a result shows.</summary>
         public bool Shown { get; } = shown;
         /// <summary>What it was made of: the same read is kept once.</summary>
@@ -40,7 +42,10 @@ internal sealed partial class Given
     /// <summary>What Cue typed itself. An address that only stands on the screen because Cue wrote it there is not the page's own.</summary>
     private string wrote = "";
 
-    public void Clear() { pieces.Clear(); known.Clear(); wrote = ""; }
+    /// <summary>All words of those lines.</summary>
+    private readonly HashSet<string> lines = [];
+
+    public void Clear() { lines.Clear(); pieces.Clear(); known.Clear(); wrote = ""; }
 
     public void Add(ScreenState s)
     {
@@ -58,14 +63,25 @@ internal sealed partial class Given
     private static bool Private(Control c) => c.IsField && c.Role != "search" && !Surface.Bar(c);
 
     /// <summary>A result: files, command output, the clipboard. Or what the owner asked Cue to remember.</summary>
-    /// <param name="shown">Off for what Claude may have written: an address in it was not shown by anybody.</param>
-    public void Add(string text, bool facts = false, bool shown = true)
+    public void Add(string text, bool facts = false) => Add(text, facts, true, false);
+
+    /// <summary>
+    /// From an earlier request, and perhaps written by Claude: an address in it was not shown by anybody. Like in the text of a page,
+    /// one ordinary word of it says nothing.
+    /// </summary>
+    public void Told(string text, bool line)
+    {
+        if (line) lines.UnionWith(RiskyWords.Fold(text).Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        Add(text, false, false, line);
+    }
+
+    private void Add(string text, bool facts, bool shown, bool line)
     {
         // The same facts come again with every new conversation.
         if (text.Length == 0 || pieces.Any(p => p.Pinned && p.Facts == facts && text.Equals(p.Read))) return;
         var mine = pieces.Where(p => p.Pinned && p.Facts == facts).ToList();
         if (mine.Count == (facts ? MostFacts : MostResults)) Drop(mine[0]);
-        pieces.Add(new(text, true, true, "", "", "", new(() => Fold([text])), new(() => ""), raw => Has(text, raw), facts, shown));
+        pieces.Add(new(text, true, true, "", "", "", new(() => shown ? Fold([text]) : ""), new(() => shown ? "" : Fold([text])), raw => Has(text, raw), facts, shown, line));
     }
 
     /// <summary>
@@ -100,11 +116,13 @@ internal sealed partial class Given
     /// </summary>
     /// <param name="host">Where it goes. What stands on a page of that very site is no news to it.</param>
     /// <param name="whole">Off for the name of a site: that one is often a word on the page.</param>
-    public string? Taken(string value, HashSet<string> words, string host, bool whole = true)
+    /// <param name="line">Look only at the lines about earlier requests. Otherwise at all else, and then their words are no news.</param>
+    public string? Taken(string value, HashSet<string> words, string host, bool whole = true, bool line = false)
     {
         var v = RiskyWords.Fold(value);
+        if (!line && lines.Count > 0) words = [.. words, .. lines];
         if (v.Length < 5 || v.Split(' ').All(words.Contains)) return null;
-        bool Elsewhere(Piece p) => p.Place.Length == 0 || p.Place != host;
+        bool Elsewhere(Piece p) => p.Line == line && (p.Place.Length == 0 || p.Place != host);
         if (!whole) return Run(v, words, Elsewhere);
         var alone = !v.Contains(' ') && !v.Any(char.IsAsciiDigit);
         foreach (var p in pieces.Where(Elsewhere)) if (p.Own.Contains($" {v} ", StringComparison.Ordinal) || !alone && p.All.Contains($" {v} ", StringComparison.Ordinal)) return v;

@@ -25,7 +25,9 @@ public interface ISafety
     /// Claude is told this of an earlier request. It is as private as what was <see cref="Gave"/>, but Claude may have written it, so an
     /// address in it is not one that a page shows.
     /// </summary>
-    void Told(string text) => Gave(text);
+    /// <param name="line">The owner's old words, or the one line that says what came of them. In an address they are asked about and not refused:
+    /// "now to Rome" builds one from the request before it.</param>
+    void Told(string text, bool line = false) => Gave(text);
     /// <summary>What a Pick on this screen really chose, as the entry itself is written. Questions show that name from now on.</summary>
     void Took(int control, string option, ScreenState seen) { }
     /// <summary>"Yes" to what? This step can only be judged on a screen that was read with its text.</summary>
@@ -107,6 +109,8 @@ public sealed record TurnInput
     public IReadOnlyList<Exchange> Recent { get; init; } = [];
     /// <summary>Jobs this request may go on from, oldest first. Empty for a request that stands on its own.</summary>
     public IReadOnlyList<Work> Works { get; init; } = [];
+    /// <summary>Jobs that were asked for in the same words and are done, by their Id. This is a new order, for what is on the screen now.</summary>
+    public IReadOnlyList<int> Repeats { get; init; } = [];
     public IReadOnlyList<string> Facts { get; init; } = [];
     public IReadOnlyList<string> SceneNames { get; init; } = [];
     public string? CurrentScene { get; init; }

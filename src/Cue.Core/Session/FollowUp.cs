@@ -22,6 +22,25 @@ internal static partial class FollowUp
 
     public static bool GoOn(string words) => GoOn(words, out var more) && more.Length == 0;
 
+    /// <summary>The same order once more, in the same words or nearly: four of five are in both. "Add one more", said twice, is none: it needs the job before.</summary>
+    public static bool Repeats(string words, string before)
+    {
+        HashSet<string> a = [.. Spoken.Tokens(words)], b = [.. Spoken.Tokens(before)];
+        return a.Count > 0 && a.Count(b.Contains) * 5 >= a.Union(b).Count() * 4 && !Asks(words) && !Matches(words);
+    }
+
+    /// <summary>A question, which may well be answered from memory.</summary>
+    public static bool Asks(string words) => words.TrimEnd().EndsWith('?') || Asking().IsMatch(Spoken.Clean(words));
+
+    [GeneratedRegex(@"^(?:how|what|whats|what's|which|who|whos|who's|why|where|when|did|do|does|is|are|was|were|has|have|had|can|could|should|tell me)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Asking();
+
+    /// <summary>"I already entered them two minutes ago. I didn't repeat it": an answer that rests on an earlier job.</summary>
+    public static bool Rests(string said) => Resting().IsMatch(said);
+
+    [GeneratedRegex(@"\b(?:already|earlier|before|duplicates?|(?:did ?n['’]?t|not|won['’]?t) (?:repeat|do it again|enter (?:it|them) again)|minutes? ago|just now)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Resting();
+
     /// <summary>"Do the rest", "the same with the second sheet": as much work as the job before, however short the words are.</summary>
     public static bool MoreOfIt(string words) => GoOn(words, out _) || More().IsMatch(words);
 

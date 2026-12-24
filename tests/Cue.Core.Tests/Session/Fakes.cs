@@ -184,7 +184,7 @@ internal sealed class FakeSafety : ISafety
     public Verdict Check(Step step, ScreenState seen, Picture? picture, string request, Settings settings) { Checked.Enqueue(step); return Real?.Check(step, seen, picture, request, settings) ?? Rule?.Invoke(step, seen, request) ?? Verdict.Allow; }
     public void Begin() => Real?.Begin();
     public void GoesOn(Func<string> now) => Real?.GoesOn(now);
-    public void Told(string text) => Real?.Told(text);
+    public void Told(string text, bool line) => Real?.Told(text, line);
     public string? Showing(ScreenState seen) => Real?.Showing(seen);
     public void Gave(string text, bool facts) => Real?.Gave(text, facts);
     public void Took(int control, string option, ScreenState seen) => Real?.Took(control, option, seen);

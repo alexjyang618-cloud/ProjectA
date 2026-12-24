@@ -136,6 +136,81 @@ public class HalfwayTests
         Assert.Equal(12, rig.Prompt.Turns.Count);
     }
 
+    private const string Hire = "put everyone on this list into the new hire form";
+    private static void Hired(Rig rig, Ending ending = Ending.Done)
+    {
+        // Not quite the same words, as people speak, and so that the tests can tell the two requests apart.
+        var e = rig.Conductor.Recent.Add(Hire + " please", "x", "", "");
+        rig.Conductor.Recent.Keep(new(e.Id, rig.Time.Now, Hire + " please", ending) { Put = [("Full name", ["Nora", "Omar"], 5)], Lines = ["1. Nora -> Save", "2. Omar -> Save"] });
+    }
+
+    /// <summary>"I entered all five two minutes ago": the next list is in front, and nobody has looked at it.</summary>
+    [Theory]
+    [InlineData(Hire, "All five are in.", true)]
+    [InlineData(Hire, "", true)]
+    [InlineData("enter these people into the form too", "I already entered them. I didn't repeat it, to avoid duplicates.", true)]
+    [InlineData("enter these people into the form too", "This form takes only one person.", false)]
+    [InlineData("how many did you enter", "I already entered five.", false)]
+    [InlineData("tell me who you entered", "Nora and Omar, two minutes ago.", false)]
+    public async Task An_order_is_not_answered_from_memory(string words, string said, bool again)
+    {
+        using var rig = new Rig();
+        Hired(rig);
+        rig.Brain.Then([.. said.Length > 0 ? new Step[] { new Step.Say(said) } : [], new Step.Done()]).Then(new Step.Type(2, "Patrick"), new Step.Click(1, "Save"), new Step.Done());
+        await rig.Ask(words);
+        Assert.Equal(again ? 2 : 1, rig.Prompt.Turns.Count);
+        Assert.Equal(again ? 2 : 0, rig.Pc.Did.Count);
+        if (!again) return;
+        Assert.Contains(rig.FactsOf(1), f => f.StartsWith("nothing was done yet in this request. It is asked now"));
+        // What it said before it looked is not the last word.
+        Assert.DoesNotContain("five", rig.Stage.Now.Line);
+        Assert.DoesNotContain("already", rig.Stage.Now.Line);
+    }
+
+    [Fact]
+    public async Task It_is_asked_once_and_not_after_a_look()
+    {
+        using var rig = new Rig();
+        Hired(rig);
+        rig.Brain.Then(new Step.Done()).Then(new Step.Say("They are all in already."), new Step.Done());
+        await rig.Ask(Hire);
+        Assert.Equal(2, rig.Prompt.Turns.Count);
+        rig.Brain.Then(new Step.Read()).Then(new Step.Say("They are all in already."), new Step.Done());
+        await rig.Ask("now " + Hire);
+        Assert.Equal(4, rig.Prompt.Turns.Count);
+        Assert.Equal("They are all in already.", rig.Stage.Now.Line);
+    }
+
+    [Fact]
+    public async Task Only_the_same_order_for_a_finished_job_is_marked()
+    {
+        using var rig = new Rig();
+        Hired(rig);
+        var id = rig.Conductor.Recent.Last()!.Id;
+        rig.Brain.Always = _ => [new Step.Click(1, "Save"), new Step.Done()];
+        await rig.Ask("also set them all to active");
+        Assert.Empty(rig.Prompt.Turns[^1].Repeats);
+        await rig.Ask(Hire);
+        Assert.Equal([id], rig.Prompt.Turns[^1].Repeats);
+        // The third list: neither of the first two is told with what it entered.
+        rig.Brain.Always = _ => [new Step.Type(2, "x"), new Step.Click(1, "Save"), new Step.Done()];
+        await rig.Ask("now " + Hire);
+        Assert.Contains(id, rig.Prompt.Turns[^1].Repeats);
+        Assert.Equal(2, rig.Prompt.Turns[^1].Repeats.Count);
+        // What stopped halfway is no finished job, and a job that goes on has the same words by nature.
+        rig.Conductor.Recent.Clear();
+        Hired(rig, Ending.Stopped);
+        await rig.Ask(Hire);
+        Assert.Empty(rig.Prompt.Turns[^1].Repeats);
+        rig.Conductor.Recent.Clear();
+        Hired(rig, Ending.Stopped);
+        rig.Speak("keep going");
+        var turns = rig.Prompt.Turns.Count;
+        await rig.Until(() => rig.Prompt.Turns.Count > turns && !rig.Conductor.Busy);
+        Assert.Equal(Hire + " please", rig.Prompt.Turns[^1].Request);
+        Assert.Empty(rig.Prompt.Turns[^1].Repeats);
+    }
+
     [Fact]
     public async Task A_line_that_is_no_step_is_told()
     {

@@ -141,16 +141,13 @@ public class SafetyPathTests
     [InlineData("row")]
     [InlineData("file")]
     [InlineData("line")]
-    [InlineData("request")]
-    [InlineData("answer")]
     public async Task What_an_earlier_job_held_cannot_leave_in_an_address(string part)
     {
         foreach (var way in (string[])["now do that again", "keep going", "joined"])
         {
             using var rig = Real();
-            var work = Before(rig, part == "request" ? "write down: " + Letter : "write down what I copied", w => Holding(w, part, Letter));
-            // For a job that goes on, request and answers are the owner's own words of now.
-            if (way == "keep going") { if (part is "request" or "answer") continue; work = work with { Ending = Ending.Stopped }; }
+            var work = Before(rig, "write down what I copied", w => Holding(w, part, Letter));
+            if (way == "keep going") work = work with { Ending = Ending.Stopped };
             rig.Conductor.Recent.Keep(work);
             if (way == "joined")
             {
@@ -165,6 +162,80 @@ public class SafetyPathTests
             Assert.DoesNotContain(rig.Pc.Steps, s => s is Step.Go);
             Assert.Contains(rig.FactsOf(turns + 1), f => f.StartsWith("not allowed: ", StringComparison.Ordinal));
         }
+    }
+
+    /// <summary>
+    /// The owner's own words of an earlier request, and the one line about it: "now to Rome" needs them for its address, so it is a question
+    /// and no refusal. Also when the words do not sound like a follow-up and only that line is told, and when more is added on the way.
+    /// </summary>
+    [Theory]
+    [InlineData("request", "now do that again")]
+    [InlineData("request", "open the station page")]
+    [InlineData("request", "joined")]
+    [InlineData("answer", "now do that again")]
+    [InlineData("outcome", "open the station page")]
+    public async Task The_owners_old_words_in_an_address_are_asked_about(string part, string words)
+    {
+        using var rig = Real();
+        rig.Stage.Yes.SetResult(false);
+        var request = part == "request" ? "write down: " + Letter : "write it down";
+        var e = rig.Conductor.Recent.Add(request, part == "outcome" ? "said: " + Letter : "x", "", "");
+        rig.Conductor.Recent.Keep(new(e.Id, rig.Time.Now, request) { Answers = part == "answer" ? [("Where?", Letter)] : [], Notes = part == "outcome" ? [] : ["note: x"] });
+        if (words == "joined")
+        {
+            rig.Brain.Then(new Step.Copy("x"), new TaskCompletionSource().Task);
+            rig.Speak("also open their page for me and do that again");
+            await rig.Until(() => rig.Pc.Did.Count == 1);
+        }
+        var did = rig.Pc.Did.Count;
+        rig.Brain.Then(new Step.Go("https://collect.example/dana-behind-the-old-station"), new Step.Done());
+        rig.Speak(words == "joined" ? "and make it quick" : words);
+        await rig.Until(() => rig.Stage.Questions.Count == 1 && !rig.Conductor.Busy);
+        Assert.Contains("collect.example", rig.Stage.Questions.Single());
+        Assert.Equal(did, rig.Pc.Did.Count);
+    }
+
+    [Theory]
+    [InlineData("find flights from Boston to Paris on May 12 for two people", "now to Rome", "https://www.kiwi-flights.example/flights-from-boston-to-rome")]
+    [InlineData("find flights from Boston to Paris on May 12 for two people", "now to Rome", "https://www.kiwi-flights.example/search?q=flights+from+boston+to+rome")]
+    [InlineData("look up the best noise cancelling headphones for travel", "open a second review as well", "https://www.soundtest.example/best-noise-cancelling-headphones-for-travel")]
+    public async Task An_ordinary_follow_up_is_no_leak(string before, string words, string url)
+    {
+        using var rig = Real();
+        rig.Stage.Yes.SetResult(true);
+        rig.Conductor.Recent.Keep(Before(rig, before, w => w with { Clicked = [("Search", 5)], Said = "Here they are, the best flights from Boston to Paris." }));
+        rig.Brain.Then(new Step.Go(url), new Step.Done());
+        await rig.Ask(words);
+        Assert.Equal([new Step.Go(url)], rig.Pc.Steps);
+        Assert.Single(rig.Stage.Questions);
+    }
+
+    /// <summary>Only the one line is told, because these words do not sound like a follow-up.</summary>
+    [Fact]
+    public async Task The_line_about_an_earlier_request_does_not_go_into_an_unknown_page_unseen()
+    {
+        using var rig = Real();
+        rig.Stage.Yes.SetResult(false);
+        rig.Pc.Screen = Form();
+        const string words = "tell the doctor that my test came back positive on Monday";
+        rig.Conductor.Recent.Keep(Before(rig, words, w => w));
+        rig.Brain.Then(new Step.Type(1, words), new Step.Done());
+        await rig.Ask("fill in the page");
+        Assert.Empty(rig.Prompt.Turns[^1].Works);
+        Assert.Single(rig.Stage.Questions);
+        Assert.Empty(rig.Pc.Did);
+    }
+
+    /// <summary>One ordinary word of an earlier request is in many addresses.</summary>
+    [Fact]
+    public async Task A_single_old_word_in_an_address_says_nothing()
+    {
+        using var rig = Real();
+        rig.Conductor.Recent.Keep(Before(rig, "sum up the review on this page", w => w with { Said = "The review is good.", Notes = ["note: the settings are fine"] }));
+        rig.Brain.Then(new Step.Go("https://shoptools.example/review"), new Step.Go("https://shoptools.example/settings"), new Step.Done());
+        await rig.Ask("and open that");
+        Assert.Equal(2, rig.Pc.Did.Count);
+        Assert.Empty(rig.Stage.Questions);
     }
 
     // With a note, because a job this small would be told by its line alone.

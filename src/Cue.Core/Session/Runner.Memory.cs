@@ -41,10 +41,9 @@ internal sealed partial class Runner
         {
             // Added to a job that goes on: that one's old words are no newer for it.
             if (run.From is not null) t.Safety.GoesOn(() => run.SinceThen);
-            if (run.From is null && run.Facts.Count + run.Pages.Count + run.Results.Count + run.Answers.Count == 0) return;
+            if (run.From is null && run.Facts.Count + run.Results.Count + run.Answers.Count == 0) return;
             foreach (var (_, text) in run.Results) t.Safety.Gave(text);
-            // As the screens they are and not as a loose text: what stands on the form itself is no news to the form.
-            foreach (var page in run.Pages) t.Safety.Showing(page);
+            // The pages that were read are given where Claude is told them (PagesRead), so nobody can tell one without the other.
             // The notes whole, and not as they are cut for a later request.
             var kept = run.Kept(0, default, Ending.Stopped, "");
             Carry(kept with
@@ -59,7 +58,13 @@ internal sealed partial class Runner
         {
             var lines = t.Recent.Now().TakeLast(4).ToList();
             run.Works ??= [.. t.Recent.For(run.Request).Where(w => Prompt.Adds(w, lines.FirstOrDefault(e => e.Id == w.Id)))];
-            foreach (var w in run.Works) if (w.Id != run.From?.Id) Carry(w);
+            if (run.From is null)
+                repeated = [.. t.Recent.Of([.. lines.Select(e => e.Id)]).UnionBy(run.Works, w => w.Id).Where(w => w is { Ending: Ending.Done } && w.Put.Count + w.Clicked.Count > 0 && FollowUp.Repeats(run.Request, w.Request)).Select(w => w.Id)];
+            foreach (var w in run.Works) if (w.Id != run.From?.Id && !repeated.Contains(w.Id)) Carry(w);
+            // The one line about each earlier request. What the block tells in its place is given above.
+            string[] told = [.. lines.Where(e => !repeated.Contains(e.Id) && run.Works.All(w => w.Id != e.Id)).SelectMany(e => (string[])[e.Request, e.Outcome])];
+            Judge(told);
+            Tell(told, line: true);
             if (run.Works.Count > 0) Log.Info("run", $"memory: {run.Works.Count} earlier jobs");
         }
 
@@ -78,15 +83,16 @@ internal sealed partial class Runner
             if (w.Places.Any(p => p.Url.Length > 0)) t.Safety.Gave(string.Join('\n', w.Places.Select(p => p.Url)));
             // "Now open that one": an address is judged by what else was known, and not by the words around it, which are often its own.
             Judge(owners);
-            Tell(owners.Concat(written).Select(AddressRules.WithoutLinks));
+            Tell(owners, line: true);
+            Tell(written.Select(AddressRules.WithoutLinks));
             Judge([.. written, w.Said]);
-            Tell([.. owners, .. written, w.Said]);
+            Tell([.. written, w.Said]);
         }
 
-        private void Tell(IEnumerable<string> texts)
+        private void Tell(IEnumerable<string> texts, bool line = false)
         {
             var text = string.Join('\n', texts.Where(x => !string.IsNullOrWhiteSpace(x) && x != Rounds.Kept));
-            if (text.Length > 0) t.Safety.Told(text);
+            if (text.Length > 0) t.Safety.Told(text, line);
         }
 
         private void Judge(IEnumerable<string> texts)
@@ -118,6 +124,25 @@ internal sealed partial class Runner
             if (!run.Unanswered) return null;
             run.Unanswered = false;
             return new(EndKind.Paused, "Nobody answered, so I stopped there. Say “keep going” and I ask again.");
+        }
+
+        /// <summary>Jobs that were asked for in the same words and are done, by Id. Claude is not told what they entered: this is the next list.</summary>
+        private IReadOnlyList<int> repeated = [];
+        /// <summary>Claude wanted to see, find or ask something before it ended.</summary>
+        private bool sought;
+
+        /// <summary>
+        /// "I already entered all five two minutes ago", to an owner who has the next list in front of them. An order that ends with
+        /// nothing done and nothing looked at, because of an earlier job, gets one more turn. A question may be answered from memory.
+        /// </summary>
+        private bool OnlyRemembered()
+        {
+            if (run.From is not null || doubted || run.DidSomething || sought || run.Works is not { Count: > 0 } || FollowUp.Asks(run.Request)) return false;
+            if (repeated.Count == 0 && !FollowUp.Rests(run.Said)) return false;
+            doubted = true;
+            run.Said = run.Line = "";
+            run.Hint("nothing was done yet in this request. It is asked now, so look at what is on screen now and do it there. The earlier job is listed only so that nothing goes into the same place twice");
+            return true;
         }
 
         /// <summary>"Keep going", a look at the list, done: the quick model takes what is there for all there is. It is asked once.</summary>

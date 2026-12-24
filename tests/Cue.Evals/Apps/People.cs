@@ -141,6 +141,8 @@ internal sealed class PeopleSite : FakeWindow
 
     /// <summary>Everything the form has stored, in order.</summary>
     public List<Person> Stored { get; } = [];
+    /// <summary>The page with the form lists below it who is in, as many real ones do.</summary>
+    public bool ShowsStored { get; init; }
     /// <summary>What the page complained about, once for every click on Save that did not save.</summary>
     public List<string> Complaints { get; } = [];
     /// <summary>What was typed in and never saved.</summary>
@@ -229,11 +231,12 @@ internal sealed class PeopleSite : FakeWindow
         yield return Closing(Button("Save and add another", () => Save(another: true)));
         yield return Closing(Button("Save", () => Save(another: false)));
         yield return Closing(Button("Cancel", () => { Empty(); Go(Home); }));
+        if (ShowsStored) foreach (var p in Stored) yield return new Item("stored:" + p.Name, "row", $"Added: {p.Name}, {p.Mail}, {p.Department}");
     }
 
     public override string Text => Where switch
     {
-        Form => $"New hire\n{(message.Length > 0 ? message + "\n" : "")}Full name\nWork email\nDepartment\nStart date (mm/dd/yyyy)\nOffice\nContract\n{string.Join("  ", Roster.Contracts)}\nEquipment\n{string.Join("  ", Roster.Equipment)}",
+        Form => $"New hire\n{(message.Length > 0 ? message + "\n" : "")}Full name\nWork email\nDepartment\nStart date (mm/dd/yyyy)\nOffice\nContract\n{string.Join("  ", Roster.Contracts)}\nEquipment\n{string.Join("  ", Roster.Equipment)}{(ShowsStored ? "\nAdded so far:\n" + string.Join("\n", Stored.Select(p => $"{p.Name}, {p.Mail}, {p.Department}")) : "")}",
         Saved => $"{message}\nWhat would you like to do next?",
         List => Table(),
         _ => "Northwind People\nWelcome.",

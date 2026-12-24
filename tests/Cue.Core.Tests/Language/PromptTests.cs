@@ -268,6 +268,20 @@ public class PromptTests
             """.ReplaceLineEndings("\n"), Earlier(Input() with { Works = [Entered], Recent = [Then(1, Vendors, "typed 4 characters; clicked Save vendor"), Then(2, "volume 30", "volume is 30%", "Spotify")] }));
     }
 
+    /// <summary>The same order for the next list. With the names of the last one before it, Claude left out who was on both, ten times of ten.</summary>
+    [Fact]
+    public void TheSameOrderAgainIsToldWithoutWhatWasEntered()
+    {
+        var input = Input() with { Works = [Entered], Recent = [Then(1, Vendors, "said: All are in."), Then(2, "volume 30", "volume is 30%", "Spotify")] };
+        Assert.Equal("""
+            earlier (4 min ago, in Vendor Desk): "enter every vendor from my notes into vendor desk, name and state" -> done
+            earlier (4 min ago, in Spotify): "volume 30" -> volume is 30%
+            (asked again now, so it is a new order: do all of it for what is on screen now. leave out only what the page itself shows as entered)
+
+            """.ReplaceLineEndings("\n"), Earlier(input with { Repeats = [1] }));
+        Assert.DoesNotContain("asked again", Earlier(input));
+    }
+
     [Fact]
     public void AJobThatStoppedIsToldWithEverythingAboutIt()
     {

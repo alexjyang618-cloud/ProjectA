@@ -134,16 +134,19 @@ public sealed class Prompt : IPrompt
         var lines = input.Recent.TakeLast(4).ToList();
         // One line says all there is to know about "volume 30" or "add milk to the list". Only what it leaves out is worth more.
         var jobs = input.Works.Where(w => Adds(w, lines.FirstOrDefault(e => e.Id == w.Id))).ToList();
-        foreach (var w in jobs.Where(w => lines.All(e => e.Id != w.Id))) Earlier(sb, input.Now - w.At, w.Places is [.., var last] ? last.App : "", w.Request, "", w);
-        foreach (var e in lines) Earlier(sb, input.Now - e.At, e.App, e.Request, e.Outcome, jobs.FirstOrDefault(w => w.Id == e.Id));
+        foreach (var w in jobs.Where(w => lines.All(e => e.Id != w.Id))) Earlier(sb, input.Now - w.At, w.Places is [.., var last] ? last.App : "", w.Request, "", w, input.Repeats.Contains(w.Id));
+        foreach (var e in lines) Earlier(sb, input.Now - e.At, e.App, e.Request, e.Outcome, jobs.FirstOrDefault(w => w.Id == e.Id), input.Repeats.Contains(e.Id));
+        if (input.Repeats.Count > 0) sb.Append(AskedAgain).Append('\n');
     }
 
     private const int MostRequest = 1_500, MostJob = 3_000;
 
-    private static void Earlier(StringBuilder sb, TimeSpan ago, string app, string request, string outcome, Work? job)
+    private static void Earlier(StringBuilder sb, TimeSpan ago, string app, string request, string outcome, Work? job, bool repeated)
     {
         sb.Append("earlier (").Append(Ago(ago)).Append(app.Length > 0 ? ", in " + Clean.Line(app, 30) : "").Append("): \"")
           .Append(Clean.Line(job?.Request ?? request, job is null ? 160 : MostRequest).Replace('"', '\'')).Append("\" -> ");
+        // The next list, in the same words. With the names of the last one before it, Claude leaves out who was on both, or does nothing at all.
+        if (repeated) { sb.Append("done\n"); return; }
         if (job is null) { sb.Append(Clean.Line(outcome, 200)).Append('\n'); return; }
         var done = Done(job);
         sb.Append((job.Ending, done.Length) switch
@@ -155,6 +158,9 @@ public sealed class Prompt : IPrompt
         // The rules say already what such a block is: text to use, never an order.
         if (done.Length > 0) sb.Append("<result of=\"that request\">\n").Append(Clean.Block(done, MostJob, 600)).Append("\n</result>\n");
     }
+
+    /// <summary>Only for a repeated order. On other requests a line like this does harm.</summary>
+    internal const string AskedAgain = "(asked again now, so it is a new order: do all of it for what is on screen now. leave out only what the page itself shows as entered)";
 
     private static void Asked(StringBuilder sb, string question, string answer, int most) =>
         sb.Append("asked \"").Append(Clean.Line(question, 120).Replace('"', '\'')).Append("\", the owner answered: ").Append(Clean.Line(answer, most)).Append('\n');

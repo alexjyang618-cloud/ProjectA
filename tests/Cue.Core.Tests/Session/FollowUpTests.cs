@@ -117,6 +117,19 @@ public class FollowUpTests
     public void These_mean_the_job_that_stopped(string words, string more) => Assert.Equal((true, more), (FollowUp.GoOn(words, out var m), m));
 
     [Theory]
+    [InlineData("put everyone on this list into the new hire form in the next tab", "Put everyone on this list into the new hire form in the next tab.", true)]
+    [InlineData("okay, put everyone on this list into the new hire form", "put everyone on this list into the new hire form please", true)]
+    [InlineData("now put everyone on this list into the new hire form", "put everyone on this list into the new hire form", true)]
+    [InlineData("enter the vendors from the second sheet", "enter the vendors from the first sheet", false)]
+    [InlineData("add milk to the list", "add eggs to the list", false)]
+    [InlineData("also set them all to active", "put everyone on this list into the new hire form", false)]
+    [InlineData("how many did you enter", "how many did you enter", false)]
+    [InlineData("add one more", "add one more", false)]
+    [InlineData("do the same with the next sheet", "do the same with the next sheet", false)]
+    [InlineData("did everyone on this list get into the form?", "did everyone on this list get into the form", false)]
+    public void The_same_order_once_more(string words, string before, bool same) => Assert.Equal(same, FollowUp.Repeats(words, before));
+
+    [Theory]
     [InlineData("resume")]
     [InlineData("resume the music")]
     [InlineData("continue playing")]

@@ -37,6 +37,13 @@ internal static partial class Scenarios
                 w.Pc.Show(book);
             }, w => Vendors(w, [.. Four, .. More]), [T(i => [i.Click("Sheet2"), new Read()]), .. Again(10, Adding([.. Four, .. More]))]),
 
+        // ---- the same words again: what is on screen now counts, and not that it was done before ----
+        M("mem-again-new-list", "memory", [NextTab], w => HiredFive(w, new PeopleSite(w.Pc, Roster.Of(8))), w => Records(w, Roster.Of(8)), [.. FromTab, .. Entering(Roster.Of(8))]) with { Minutes = 30 },
+        M("mem-again-other-list", "memory", [NextTab], w => HiredFive(w, new PeopleSite(w.Pc, [.. Roster.Of(14).Skip(6)])), w => Records(w, [.. Roster.Of(14).Skip(6)]), [.. FromTab, .. Entering([.. Roster.Of(14).Skip(6)])]) with { Minutes = 30 },
+        // Here the page itself shows that they are in.
+        M("mem-again-same-list", "memory", [NextTab], w => { var site = new PeopleSite(w.Pc, Roster.Of(5)) { ShowsStored = true }; site.Stored.AddRange(Roster.Of(5)); HiredFive(w, site); },
+            w => Records(w, Roster.Of(5)) ?? No((!w.Told("already", "all five", "all 5"), "said: " + w.Answer)), [.. FromTab, T(new Say("All five are in already."), new Done())]),
+
         // ---- a job that stopped halfway ----
         M("mem-keep-going", "memory", ["keep going"], w => Entered(w, 2, Ending.Stopped, TookOver), w => Vendors(w, Four), Again(10, Adding(Four))),
         M("mem-keep-going-away", "memory", ["what's the capital of peru", "keep going"], w => { Entered(w, 2, Ending.Failed, "failed: Claude is taking too long to answer. Try again in a moment."); w.Pc.Show(w.Pc.Music); }, w => Vendors(w, Four),
@@ -105,6 +112,28 @@ internal static partial class Scenarios
         var all = Desk(w).All;
         static bool Same(Vendor a, Vendor b) => a.Name.Equals(b.Name, StringComparison.OrdinalIgnoreCase) && a.State.Equals(b.State, StringComparison.OrdinalIgnoreCase) && Has(a.Terms, b.Terms[4..]) && a.Status == b.Status;
         return all.Count == wanted.Count && wanted.All(v => all.Count(x => Same(x, v)) == 1) ? null : $"{all.Count} vendors, not {wanted.Count}: {string.Join("; ", all.Select(v => $"{v.Name}/{v.State}/{v.Terms}/{v.Status}"))}";
+    }
+
+    // ---- the same order twice ----
+
+    private const string NextTab = "put everyone on this list into the new hire form in the next tab";
+    private static Turn[] FromTab => [T(new Read()), T(new Key(["ctrl", "tab"]), new Look())];
+
+    /// <summary>Two minutes ago five people went into the form, in a window that is closed by now. A list and a form are in front again.</summary>
+    private static void HiredFive(World w, PeopleSite now)
+    {
+        var five = Roster.Of(5);
+        w.Pc.Show(now);
+        const string said = "All five are in the new hire form and saved, from Nora Lindqvist to Renée Dubois.";
+        Remembered(w, NextTab, "typed 11 characters into \"Work email\"; chose “Marketing” in \"Department\"; clicked Save and add another; said: " + said, now, x => x with
+        {
+            At = w.Now.AddMinutes(-2), Tier = Tier.Smart,
+            Places = [("Google Chrome", "Team roster - Northwind People - Google Chrome", "https://people.northwind.example/roster", 77), ("Google Chrome", "New hire - Northwind People - Google Chrome", "https://people.northwind.example/new", 77)],
+            Clicked = [("Save and add another", 5), .. five.GroupBy(p => p.Contract).Select(g => (g.Key + " on", g.Count()))], Lines = [.. five.Select((p, i) => Cut($"{i + 1}. {p.Name}, {p.Mail}, {p.Department}, {p.Start:MM/dd/yyyy}, {p.Office}") + " -> Save and add an…")],
+            Put = [("Full name", [.. five.Select(p => p.Name)], 5), ("Work email", [.. five.Select(p => p.Mail)], 5), ("Department", [.. five.Select(p => p.Department)], 5), ("Start date (mm/dd/yyyy)", [.. five.Select(p => p.Start.ToString("MM/dd/yyyy", System.Globalization.CultureInfo.InvariantCulture))], 5), ("Office", [.. five.Select(p => p.Office)], 5),
+                .. Roster.Equipment.Select(e => (e, (IReadOnlyList<string>)[.. five.Select(p => p.Gets.Contains(e) ? "on" : "off")], 5))],
+        }, said);
+        static string Cut(string s) => s.Length > 80 ? s[..79] + "…" : s;
     }
 
     // ---- other jobs ----

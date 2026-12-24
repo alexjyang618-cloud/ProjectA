@@ -77,7 +77,7 @@ public sealed partial class Safety : ISafety
     }
 
     public void Gave(string text, bool facts = false) { lock (gate) given.Add(text, facts); }
-    public void Told(string text) { lock (gate) given.Add(text, shown: false); }
+    public void Told(string text, bool line) { lock (gate) given.Told(text, line); }
 
     public bool NeedsText(Step step, ScreenState seen)
     {
