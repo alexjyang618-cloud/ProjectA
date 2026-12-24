@@ -44,6 +44,8 @@ public sealed partial class Hands
             {
                 if (round > 0 && Holds(i)) continue;
                 Into(parts[i], control, front, ct);
+                // What it got the first time would stay in front of the new digits.
+                if (round > 0) { Sender.Chord(0x08); Pause(20, ct); }
                 Sender.Characters(keys[i]);
                 Pause(25, ct);
             }

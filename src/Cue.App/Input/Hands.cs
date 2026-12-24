@@ -538,7 +538,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
                 if (!done && body.Length > 4000) throw new MissedException($"{front.App} did not take the text, and it is too long to type");
             }
             if (!done) Keys(body, front, terminal, ct);
-            if (!paste && Unchanged(field, before, body, front, ct)) throw new MissedException("I typed, but the field still shows what it had before");
+            if (!paste && Unchanged(field, before, body, front, ct)) throw new MissedException(field is { Type: Kind.Spinner } ? "I typed, but the field takes only numbers and did not take that" : "I typed, but the field still shows what it had before");
         }
         for (int i = 0; i < enters; i++)
         {
@@ -559,7 +559,9 @@ public sealed partial class Hands(Eyes eyes) : IHands
         if (field.Box.W < 40 || field.Box.H < 12 || eyes.PageIn(front) is { } page && AppNames.IsDrawn(page)) return false;
         for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < 1500; Pause(40, ct))
         {
-            if (eyes.Uia.Again(field) is not { } now || now.Value != before) return false;
+            if (eyes.Uia.Again(field) is not { } now) return false;
+            // A number field of a page throws letters away, and what was selected with them. Then it shows nothing at all.
+            if (now.Value != before && !(field.Type == Kind.Spinner && now.Value.Length == 0)) return false;
             if (clock.ElapsedMilliseconds < 300) continue;
             // A field with suggestions was seen to keep its old value there. The one with the keyboard and its text know more.
             if (eyes.Uia.Focus() is { Password: false } focus && focus.Value != before && Has(focus.Value) || Has(PageText.InField(field))) return false;
