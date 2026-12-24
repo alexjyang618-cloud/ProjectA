@@ -854,6 +854,20 @@ public class ConductorTests
     }
 
     [Theory]
+    [InlineData("now do the rest", 5, Tier.Smart)]
+    [InlineData("do the same with the second sheet", 5, Tier.Smart)]
+    [InlineData("now do the rest", 1, Tier.Quick)]
+    [InlineData("add one more for me", 5, Tier.Quick)]
+    public async Task The_rest_of_a_long_list_is_as_much_work_as_its_beginning(string words, int entered, Tier starts)
+    {
+        using var rig = new Rig();
+        var e = rig.Conductor.Recent.Add(Vendors, "x", "", "");
+        rig.Conductor.Recent.Keep(new(e.Id, rig.Time.Now, Vendors) { Tier = Tier.Deep, Put = [("Name", ["a"], entered)] });
+        await rig.Ask(words);
+        Assert.Equal([starts], rig.Brain.Begun);
+    }
+
+    [Theory]
     [InlineData(2_990, true)]
     [InlineData(3_010, false)]
     public async Task Something_more_is_added_to_a_long_dictated_job_too(int length, bool joined)

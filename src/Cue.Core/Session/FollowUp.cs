@@ -22,6 +22,12 @@ internal static partial class FollowUp
 
     public static bool GoOn(string words) => GoOn(words, out var more) && more.Length == 0;
 
+    /// <summary>"Do the rest", "the same with the second sheet": as much work as the job before, however short the words are.</summary>
+    public static bool MoreOfIt(string words) => GoOn(words, out _) || More().IsMatch(words);
+
+    [GeneratedRegex(@"\b(?:the rest|the others|the remaining|(?:do|enter|repeat) the same|same (?:with|for|again))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex More();
+
     [GeneratedRegex(@"^(?:(?:ok(?:ay)?|great|good|perfect|thanks|alright|oh|yes)[ ,.!]+)*(?:now|then|and|also|next|plus|but|no|not|actually|wait|i mean|i meant|sorry)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Start();
 

@@ -55,10 +55,14 @@ internal sealed partial class Runner
             if (text.Length > 0) t.Safety.Gave(text, facts);
         }
 
-        /// <summary>A job that goes on starts where it was, not with the quick model that had given up on it. The policy still has the last word.</summary>
+        /// <summary>
+        /// A job that goes on starts where it was, not with the quick model that had given up on it. And "now do the rest" of a long list is
+        /// that list once more, though its own words sound like a small thing. The policy still has the last word.
+        /// </summary>
         private Tier Began(Tier first)
         {
-            while (run.From is { } before && before.Tier > first && t.Policy.Escalate(first) is { } next && next > first) first = next;
+            var had = run.From?.Tier ?? (run.Works is [.., { Big: true } last] && FollowUp.MoreOfIt(run.Request) ? last.Tier < Tier.Smart ? last.Tier : Tier.Smart : Tier.Quick);
+            while (had > first && t.Policy.Escalate(first) is { } next && next > first) first = next;
             return first;
         }
 
