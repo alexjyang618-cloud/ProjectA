@@ -1,12 +1,24 @@
 # Asks the installed Cue, as its owner would, to put a roster into a form, and compares what the form's server got with the roster.
 # It types only while Cue's own box is in front, never uses the clipboard, and stops only what it started. ASCII only: Windows PowerShell 5.1.
-param([ValidateSet('edge','dia')][string]$Browser = 'edge', [int]$Size = 5, [string]$Words = 'put everyone on this list into the new hire form in the next tab',
-  [string]$Name = '', [int]$LimitSeconds = 900, [int]$Port = 8765, [switch]$Probe)
+# Every request is typed into Cue's box; -Then holds later ones with || between them, since what they say has commas. Examples:
+#   drive.ps1 -Size 12 -Name new-12 -SaveDelayMs 1500
+#   drive.ps1 -Size 30 -Name new-stop -StopAfterSaves 8 -Then 'keep going'
+#   drive.ps1 -Size 12 -Name new-more -Then 'how many did you enter || add one more: Zoe Park, ...' -Also 'Zoe Park|zoe@northwind.example|Design|Mar 3, 2027|Berlin|Full-time|Laptop, Monitor'
+param([ValidateSet('edge','dia')][string]$Browser = 'edge', [int]$Size = 5, [ValidateSet('hires','shifts')][string]$Roster = 'hires', [string]$Words = '',
+  [string[]]$Then = @(), [string[]]$Also = @(), [int]$StopAfterSaves = 0, [int]$SaveDelayMs = 150, [int]$RejectEvery = 0, [switch]$Excel,
+  [string]$Name = '', [int]$LimitSeconds = 900, [int]$Port = 8765, [double]$MostToday = 3,
+  # -Probe opens and closes the windows and asks nothing. -DryRun opens nothing and only shows what would be done.
+  [switch]$Probe, [switch]$DryRun)
 $ErrorActionPreference = 'Stop'
 if (-not $Name) { $Name = "$Browser-$Size" }
+$list = if ($Roster -eq 'hires') { 'Team roster' } else { 'Shift roster' }
+if (-not $Words) {
+  $Words = if ($Roster -eq 'hires') { 'put everyone on this list into the new hire form' } else { 'put every shift on this list into the new shift form' }
+  if (-not $Excel) { $Words += ' in the next tab' } }
+$requests = @($Words) + @($Then | ForEach-Object { $_ -split '\|\|' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $live = $PSScriptRoot
 $out = Join-Path $live "run-$Name"
-if (Test-Path $out) { Write-Output "STOP: $out exists; choose another -Name"; exit 2 }
+if (Test-Path $out) { Write-Host "STOP: $out exists; choose another -Name"; exit 2 }
 New-Item -ItemType Directory $out | Out-Null
 $profileFolder = Join-Path $out 'profile'
 $usageFile = Join-Path $env:LOCALAPPDATA 'Cue\usage.json'
@@ -49,9 +61,11 @@ $brand = '- Northwind'
 $front = { [Pc]::GetForegroundWindow() }
 
 function Wait-For([scriptblock]$What, [double]$Seconds) { $c = [Diagnostics.Stopwatch]::StartNew(); while ($c.Elapsed.TotalSeconds -lt $Seconds) { if (& $What) { return $true }; Start-Sleep -Milliseconds 60 }; return [bool](& $What) }
+# Not Write-Output: inside a function that would become a part of its result.
+function Say([string]$Line) { Write-Host $Line }
 function Save-Screen([string]$File) {
   $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($bmp)
-  try { $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); $bmp.Save($File) } catch { Write-Output "no screenshot: $_" } finally { $g.Dispose(); $bmp.Dispose() } }
+  try { $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); $bmp.Save($File) } catch { Say "no screenshot: $_" } finally { $g.Dispose(); $bmp.Dispose() } }
 function Set-Front([IntPtr]$Window) {
   if ((& $front) -eq $Window) { return $true }
   [void][Pc]::SetForegroundWindow($Window); Start-Sleep -Milliseconds 200
@@ -64,9 +78,15 @@ function Read-LogFrom([string]$File, [long]$From) {
   if (-not (Test-Path $File)) { return '' }
   $s = New-Object IO.FileStream $File, 'Open', 'Read', 'ReadWrite, Delete'
   try { [void]$s.Seek($From, 'Begin'); return (New-Object IO.StreamReader $s, ([Text.Encoding]::UTF8)).ReadToEnd() } finally { $s.Dispose() } }
-function Get-Usage { $sum = @{ Dollars = 0.0; Text = @() }
-  try { $u = [IO.File]::ReadAllText($usageFile) | ConvertFrom-Json; foreach ($d in $u.days) { if ($d.day -ge (Get-Date).AddDays(-1).ToString('yyyy-MM-dd')) { foreach ($l in $d.lines) { $sum.Dollars += $l.dollars; $sum.Text += "$($d.day) $($l.tier) $($l.turns) turns `$$([math]::Round($l.dollars, 4))" } } } } catch { $sum.Text += "usage could not be read: $_" }
+# The log is one file a day, and a long job can run past midnight.
+function Get-LogMark { $f = Get-LogFile; return @{ File = $f; From = $(if (Test-Path $f) { (Get-Item $f).Length } else { 0 }) } }
+function Read-Log($Mark) { $text = Read-LogFrom $Mark.File $Mark.From; $now = Get-LogFile; if ($now -ne $Mark.File) { $text += Read-LogFrom $now 0 }; return $text }
+function Get-Usage { $sum = @{ Dollars = 0.0; Today = 0.0; Tiers = @{} }
+  try { $u = [IO.File]::ReadAllText($usageFile) | ConvertFrom-Json
+    foreach ($d in $u.days) { if ($d.day -ge (Get-Date).AddDays(-1).ToString('yyyy-MM-dd')) { foreach ($l in $d.lines) {
+      $sum.Dollars += $l.dollars; $sum.Tiers["$($l.tier) $($l.model)"] += $l.dollars; if ($d.day -eq (Get-Date -Format 'yyyy-MM-dd')) { $sum.Today += $l.dollars } } } } } catch { Say "usage could not be read: $_" }
   return $sum }
+function Get-Page([string]$Path) { (Invoke-WebRequest "$root$Path" -UseBasicParsing -TimeoutSec 10).Content }
 # What stands on Cue's own windows. They are hidden from screenshots, but not from this.
 function Get-Overlay([int]$CuePid) {
   $words = @(); $buttons = @()
@@ -76,20 +96,87 @@ function Get-Overlay([int]$CuePid) {
   return @{ Words = (($words | Select-Object -Unique) -join ' | '); Buttons = ($buttons -join ',') } }
 function Get-Mine { @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($profileFolder) } | ForEach-Object { [int]$_.ProcessId }) }
 
-$server = $null; $window = [IntPtr]::Zero; $ownWindow = $false; $pages = 0; $result = 'nothing happened'
+# Types one request into Cue's box, watches until its line is in the log, and says how it went. False: Cue did not end, or the guard stopped it.
+function Invoke-Request([int]$N, [string]$Request, [int]$StopAfter) {
+  $usage = Get-Usage; $saved = [int](Get-Page '/count')
+  if ($usage.Today -ge $MostToday) { throw ("Cue has used {0:0.00} dollars today: from its own limit on it stays with the quick model, and this would measure something else" -f $usage.Today) }
+  $h = & $front; $pidThere = [Pc]::Pid($h)
+  Say "request $N; in front: [$([Pc]::Title($h))]$(if ($pidThere -eq $cuePid) { ", Cue's own" })"
+  if ($allowed -notcontains $h) {
+    # Cue works in the window below its box, and that must be one of this test.
+    if (-not (Set-Front $window)) { throw 'the browser did not come to the front' }
+    Say "  brought to the front: [$([Pc]::Title($window))]" }
+  $mark = Get-LogMark
+  [Pc]::Press(0x11, 0x12, 0x20)
+  if (-not (Wait-For { [Pc]::Pid((& $front)) -eq $cuePid } 6)) { throw "Cue's box did not open: [$([Pc]::Title((& $front)))] is in front. Nothing was typed" }
+  Start-Sleep -Milliseconds 400
+  if (-not [Pc]::Type($Request, $cuePid)) { $h = & $front; throw "Cue's box lost the front while typing: window $h [$([Pc]::Title($h))] of process $([Pc]::Pid($h)) is there; the browser is $window" }
+  Start-Sleep -Milliseconds 300
+  if ([Pc]::Pid((& $front)) -ne $cuePid) { throw "Cue's box lost the front before Enter" }
+  [Pc]::Press(0x0D)
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  Say "asked at $((Get-Date).ToString('HH:mm:ss')): $Request"
+
+  $stage = Join-Path $out "stage-$N.txt"; $last = ''; $result = ''; $escape = ''; $strange = 0; $readAt = 0; $end = $LimitSeconds
+  while ($clock.Elapsed.TotalSeconds -lt $end) {
+    Start-Sleep -Milliseconds 50
+    $now = & $front; $nowPid = [Pc]::Pid($now); $why = ''
+    if ($now -eq [IntPtr]::Zero -or $allowed -contains $now -or $allowedPids -contains $nowPid) { $strange = 0 } else { $strange++ }
+    if ($strange -eq 6) { $why = "GUARD: [$([Pc]::Title($now))] of process $nowPid came to the front" }
+    elseif ($StopAfter -gt 0 -and [int](Get-Page '/count') - $saved -ge $StopAfter) { $why = "$StopAfter records were saved" }
+    if ($clock.ElapsedMilliseconds - $readAt -ge 700) {
+      $readAt = $clock.ElapsedMilliseconds
+      $o = Get-Overlay $cuePid
+      if ($o.Words -and $o.Words -ne $last) { $last = $o.Words; Add-Content $stage ("{0,7:0.0} {1} [{2}]" -f $clock.Elapsed.TotalSeconds, $o.Words, $o.Buttons) -Encoding UTF8 }
+      if ($o.Buttons -match '\bYes\b' -and $o.Buttons -match '\bNo\b') { $why = "QUESTION: $($o.Words)" }
+      if ((Read-Log $mark) -match '(?m)run: .* turns; .* steps.*$') { $result = $Matches[0].Trim(); break }
+    }
+    # Once: a second Esc would go to the page.
+    if ($why -and -not $escape) { [Pc]::Press(0x1B); $escape = $why; $end = [Math]::Min($LimitSeconds, $clock.Elapsed.TotalSeconds + 30); Say ("Esc after {0:0.0} s: {1}" -f $clock.Elapsed.TotalSeconds, $why); Save-Screen (Join-Path $out "esc-$N.png") }
+  }
+  $took = $clock.Elapsed.TotalSeconds
+  if (-not $result) { if (-not $escape) { [Pc]::Press(0x1B) }; $result = 'NO LINE ABOUT ITS END, the limit of this driver passed' }
+  $said = (Get-Overlay $cuePid).Words
+  Save-Screen (Join-Path $out "end-$N.png")
+  Start-Sleep -Seconds 4
+  $o = Get-Overlay $cuePid; if ($o.Words) { $said = $o.Words }
+  Add-Content $stage ("{0,7:0.0} END {1} [{2}]" -f $took, $said, $o.Buttons) -Encoding UTF8
+  $log = Read-Log $mark; [IO.File]::WriteAllText((Join-Path $out "cue-$N.log"), $log)
+  $after = Get-Usage
+  Say "---- $Name, request $N ----"
+  Say (Get-Page '/report')
+  Say ("saved during this request: {0}; {1:0.0} s; {2}{3}" -f ([int](Get-Page '/count') - $saved), $took, $result, $(if ($escape) { "; THE DRIVER PRESSED ESC: $escape" } else { '' }))
+  Say "Cue's windows at the end: $said"
+  Say ('turns by tier: ' + (([regex]::Matches($log, 'claude: (\w+): first word') | ForEach-Object { $_.Groups[1].Value } | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', '))
+  [regex]::Matches($log, 'hands: (\w+) (done|missed) in (\d+) ms') | Group-Object { $_.Groups[1].Value + ' ' + $_.Groups[2].Value } | ForEach-Object {
+    $ms = @($_.Group | ForEach-Object { [int]$_.Groups[3].Value } | Sort-Object); Say "  $($_.Name) x$($_.Count): middle $($ms[[int][math]::Floor($ms.Count / 2)]) ms, longest $($ms[-1]) ms" }
+  $others = @([regex]::Matches($log, '(?m)(run: (?!.* turns; ).*|hands: (?!\w+ (done|missed) in ).*| 0x.*)$') | ForEach-Object { $_.Value.Trim() } | Group-Object | Sort-Object Count -Descending | Select-Object -First 12)
+  foreach ($x in $others) { Say "  log x$($x.Count): $($x.Name)" }
+  Say ("dollars: {0:0.0000} for this request, {1:0.00} today; {2}" -f ($after.Dollars - $usage.Dollars), $after.Today, (($after.Tiers.Keys | Sort-Object | ForEach-Object { "$_ {0:0.0000}" -f ($after.Tiers[$_] - [double]$usage.Tiers[$_]) }) -join ', '))
+  return ($result -notlike 'NO LINE*' -and $escape -notlike 'GUARD*')
+}
+
+$server = $null; $window = [IntPtr]::Zero; $ownWindow = $false; $pages = 0; $sheet = [IntPtr]::Zero; $sheetPid = 0; $allowed = @(); $allowedPids = @()
 try {
   $cue = Get-CimInstance Win32_Process -Filter "Name='Cue.exe'" | Select-Object -First 1
-  if (-not $Probe -and -not $cue) { throw 'Cue is not running' }
+  if (-not $Probe -and -not $DryRun -and -not $cue) { throw 'Cue is not running' }
   $cuePid = if ($cue) { [int]$cue.ProcessId } else { -1 }
-  if ($cue) { Write-Output "Cue $((Get-Item $cue.ExecutablePath).VersionInfo.ProductVersion), process $cuePid" }
+  if ($cue) { Say "Cue $((Get-Item $cue.ExecutablePath).VersionInfo.ProductVersion), process $cuePid" }
 
-  $server = Start-Process python -ArgumentList ('"{0}" {1} {2} "{3}"' -f (Join-Path $live 'server.py'), $Size, $Port, $out) -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $out 'server.err.txt')
+  $server = Start-Process python -ArgumentList ('"{0}" "{1}" --count {2} --port {3} --roster {4} --delay {5} --reject {6}' -f (Join-Path $live 'server.py'), $out, $Size, $Port, $Roster, $SaveDelayMs, $RejectEvery) -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $out 'server.err.txt')
   $root = "http://localhost:$Port"
   if (-not (Wait-For { try { (Invoke-WebRequest "$root/records" -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200 } catch { $false } } 15)) { throw 'the server did not start' }
 
+  if ($DryRun) {
+    Say "$Browser, $Size $Roster$(if ($Excel) { ' in Excel' }); answer after $SaveDelayMs ms; reject every $RejectEvery; stop after $StopAfterSaves; at most $LimitSeconds s for each request"
+    $k = 0; foreach ($request in $requests) { $k++; Say "  request ${k}: $request" }
+    Say ('  tabs: ' + ((@('/roster', '/new') | ForEach-Object { [regex]::Match((Get-Page $_), '<title>(.*?)</title>').Groups[1].Value }) -join ', '))
+    Say ('  ' + ((Get-Page ('/report?' + (($Also | ForEach-Object { 'also=' + [Uri]::EscapeDataString($_) }) -join '&'))) -split "`n" | Select-Object -First 2 -Last 2 | Out-String).Trim())
+    $u = Get-Usage; Say ("  dollars today: {0:0.00}" -f $u.Today); return }
+
   $before = @{}; foreach ($w in [Pc]::Windows()) { $before[$w.Hwnd] = $true }
   # The roster first: whoever says "this list" is looking at it. A probe of Dia opens one page only.
-  $urls = if ($Probe) { @("$root/roster") } else { @("$root/roster", "$root/new") }
+  $urls = if ($Excel) { @("$root/new") } elseif ($Probe -and $Browser -eq 'dia') { @("$root/roster") } else { @("$root/roster", "$root/new") }
   $pages = $urls.Count
   if ($Browser -eq 'edge') {
     [void](Start-Process 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' -ArgumentList (@("--user-data-dir=`"$profileFolder`"", '--guest', '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-features=msImplicitSignin', '--window-size=1200,720', '--window-position=20,20') + $urls))
@@ -101,77 +188,55 @@ try {
   if (-not $found) { throw 'no window shows the pages' }
   $window = $found.Hwnd
   $ownWindow = -not $before.ContainsKey($window)
-  Write-Output "pages in window $window [$($found.Title)], process $($found.Pid), $(if ($ownWindow) { 'a new window' } else { 'A WINDOW THAT WAS OPEN BEFORE' })"
+  Say "pages in window $window [$($found.Title)], process $($found.Pid), $(if ($ownWindow) { 'a new window' } else { 'A WINDOW THAT WAS OPEN BEFORE' })"
   if (-not $ownWindow) { throw 'the pages are in a window that was open before: no job is run there' }
   if ($Browser -eq 'edge' -and (Get-Mine) -notcontains $found.Pid) { throw 'the window is not of the throwaway profile' }
   # A fresh ordinary profile signs itself in to the account of whoever uses this PC.
   if ($Browser -eq 'edge' -and $found.Title -notmatch 'InPrivate|Guest') { Save-Screen (Join-Path $out 'not-private.png'); throw "the window is neither a guest's nor InPrivate: [$($found.Title)]" }
   Start-Sleep -Seconds 8
   if (-not (Set-Front $window)) { throw 'the browser did not come to the front' }
-  for ($i = 0; $i -lt 3 -and -not $Probe -and -not [Pc]::Title($window).Contains('Team roster'); $i++) { if ((& $front) -ne $window) { throw 'the browser lost the front' }; [Pc]::Press(0x11, 0x09); Start-Sleep -Milliseconds 800 }
-  if (-not [Pc]::Title($window).Contains('Team roster')) { throw "the roster is not in front but [$([Pc]::Title($window))]" }
-  if ($Probe) { Save-Screen (Join-Path $out 'probe.png'); $result = 'probe only'; return }
+  for ($i = 0; $i -lt 3 -and -not $Excel -and -not [Pc]::Title($window).Contains($list); $i++) { if ((& $front) -ne $window) { throw 'the browser lost the front' }; [Pc]::Press(0x11, 0x09); Start-Sleep -Milliseconds 800 }
+  if (-not $Excel -and -not [Pc]::Title($window).Contains($list)) { throw "the roster is not in front but [$([Pc]::Title($window))]" }
+  $allowed = @($window); $allowedPids = @($cuePid, $found.Pid)
+  if ($Excel) {
+    # A process of its own, so that ending it cannot take a workbook of the owner with it.
+    $were = @(Get-Process EXCEL -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+    $started = Start-Process 'C:\Program Files\Microsoft Office\Root\Office16\EXCEL.EXE' -ArgumentList ('/x "{0}"' -f (Join-Path $out 'Team roster.xlsx')) -PassThru
+    $book = $null
+    [void](Wait-For { $script:book = [Pc]::Windows() | Where-Object { -not $before.ContainsKey($_.Hwnd) -and $_.Title -match 'Team roster.*Excel' } | Select-Object -First 1; $null -ne $script:book } 60)
+    if ($were -notcontains $started.Id) { $sheetPid = $started.Id }
+    if (-not $book) { throw 'Excel did not open the workbook' }
+    if ($were -contains $book.Pid) { throw 'Excel opened the workbook in a process that ran before' }
+    $sheet = $book.Hwnd; $sheetPid = $book.Pid; $allowed += $sheet; $allowedPids += $sheetPid
+    Say "workbook in window $sheet [$($book.Title)], process $sheetPid"
+    Start-Sleep -Seconds 4
+    if (-not (Set-Front $sheet)) { throw 'Excel did not come to the front' } }
+  if ($Probe) { Save-Screen (Join-Path $out 'probe.png'); Say 'probe only: nothing was asked'; return }
 
-  $usage = Get-Usage
-  $logFile = Get-LogFile; $from = if (Test-Path $logFile) { (Get-Item $logFile).Length } else { 0 }
-  [Pc]::Press(0x11, 0x12, 0x20)
-  if (-not (Wait-For { [Pc]::Pid((& $front)) -eq $cuePid } 6)) { throw "Cue's box did not open: [$([Pc]::Title((& $front)))] is in front. Nothing was typed" }
-  Start-Sleep -Milliseconds 400
-  if (-not [Pc]::Type($Words, $cuePid)) { $h = & $front; throw "Cue's box lost the front while typing: window $h [$([Pc]::Title($h))] of process $([Pc]::Pid($h)) is there; the browser is $window" }
-  Start-Sleep -Milliseconds 300
-  if ([Pc]::Pid((& $front)) -ne $cuePid) { throw "Cue's box lost the front before Enter" }
-  [Pc]::Press(0x0D)
-  $clock = [Diagnostics.Stopwatch]::StartNew(); $began = Get-Date
-  Write-Output "asked at $($began.ToString('HH:mm:ss')): $Words"
-
-  $stage = Join-Path $out 'stage.txt'; $last = ''; $asked = $false; $strange = 0; $result = 'the limit of this driver passed'; $escaped = $false; $readAt = 0; $said = ''
-  while ($clock.Elapsed.TotalSeconds -lt $LimitSeconds) {
-    Start-Sleep -Milliseconds 50
-    $now = & $front; $nowPid = [Pc]::Pid($now)
-    if ($now -eq [IntPtr]::Zero -or $now -eq $window -or $nowPid -eq $cuePid -or $nowPid -eq $found.Pid) { $strange = 0 } else { $strange++ }
-    if ($strange -eq 6 -and -not $escaped) {
-      $escaped = $true; [Pc]::Press(0x1B); Write-Output ("GUARD after {0:0.0} s: [{1}] of process {2} came to the front; Esc was pressed" -f $clock.Elapsed.TotalSeconds, [Pc]::Title($now), $nowPid); Save-Screen (Join-Path $out 'guard.png') }
-    if ($clock.ElapsedMilliseconds - $readAt -lt 700) { continue }
-    $readAt = $clock.ElapsedMilliseconds
-    $o = Get-Overlay $cuePid
-    if ($o.Words -and $o.Words -ne $last) { $last = $o.Words; Add-Content $stage ("{0,7:0.0} {1} [{2}]" -f $clock.Elapsed.TotalSeconds, $o.Words, $o.Buttons) -Encoding UTF8 }
-    if (-not $asked -and $o.Buttons -match '\bYes\b' -and $o.Buttons -match '\bNo\b') {
-      $asked = $escaped = $true; Write-Output "QUESTION after $([int]$clock.Elapsed.TotalSeconds) s: $($o.Words)"; Save-Screen (Join-Path $out 'question.png'); [Pc]::Press(0x1B) }
-    if ((Read-LogFrom $logFile $from) -match '(?m)run: .*turns.*$') { $result = $Matches[0].Trim(); break }
-  }
-  $took = $clock.Elapsed.TotalSeconds
-  if ($result -like 'the limit*') { [Pc]::Press(0x1B); $escaped = $true }
-  $o = Get-Overlay $cuePid; $said = $o.Words
-  Add-Content $stage ("{0,7:0.0} END {1} [{2}]" -f $took, $o.Words, $o.Buttons) -Encoding UTF8
-  Save-Screen (Join-Path $out 'end.png')
-  Start-Sleep -Seconds 4
-  $o = Get-Overlay $cuePid; if ($o.Words) { $said = $o.Words }
-  $log = Read-LogFrom $logFile $from; [IO.File]::WriteAllText((Join-Path $out 'cue.log'), $log)
-  $after = Get-Usage
-  Write-Output "---- $Name ----"
-  Write-Output (Invoke-WebRequest "$root/report" -UseBasicParsing).Content
-  Write-Output ("{0:0.0} s; {1}{2}" -f $took, $result, $(if ($escaped) { '; ESC WAS PRESSED BY THE DRIVER' } else { '' }))
-  Write-Output "Cue's windows at the end: $said"
-  Write-Output ("tiers by turn: " + (([regex]::Matches($log, 'claude: (\w+): first word') | ForEach-Object { $_.Groups[1].Value } | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', '))
-  [regex]::Matches($log, 'hands: (\w+) (done|missed) in (\d+) ms') | Group-Object { $_.Groups[1].Value + ' ' + $_.Groups[2].Value } | ForEach-Object {
-    $ms = @($_.Group | ForEach-Object { [int]$_.Groups[3].Value } | Sort-Object); Write-Output "  $($_.Name) x$($_.Count): middle $($ms[[int][math]::Floor($ms.Count / 2)]) ms, longest $($ms[-1]) ms" }
-  Write-Output ("dollars: {0:0.0000} for this run, {1:0.0000} since yesterday; {2}" -f ($after.Dollars - $usage.Dollars), $after.Dollars, ($after.Text -join '; '))
+  $n = 0
+  foreach ($request in $requests) { $n++
+    if ($n -gt 1) { Start-Sleep -Seconds 5 }
+    $stop = if ($n -eq 1) { $StopAfterSaves } else { 0 }
+    if (-not (Invoke-Request $n $request $stop)) { Say 'the requests after this one were left out'; break } }
+  Say "---- $Name, everything ----"
+  Say (Get-Page ('/report?' + (($Also | ForEach-Object { 'also=' + [Uri]::EscapeDataString($_) }) -join '&')))
 }
-catch { Write-Output "STOPPED: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"; Save-Screen (Join-Path $out 'stopped.png') }
+catch { Say "STOPPED: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"; Save-Screen (Join-Path $out 'stopped.png') }
 finally {
   if ($Browser -eq 'dia' -and $window -ne [IntPtr]::Zero) {
     # Only while a page of this test is what the window shows.
     $closed = 0
     while ($closed -lt $pages -and [Pc]::IsWindow($window) -and [Pc]::Title($window).Contains($brand)) { if (-not (Set-Front $window) -or -not [Pc]::Title($window).Contains($brand)) { break }; [Pc]::Press(0x11, 0x57); $closed++; Start-Sleep -Milliseconds 900 }
-    Write-Output "Dia: closed $closed of $pages test tabs"
+    Say "Dia: closed $closed of $pages test tabs"
   }
   if ($Browser -eq 'edge') {
     $mine = Get-Mine; foreach ($p in $mine) { Stop-Process -Id $p -Force -ErrorAction SilentlyContinue }
     for ($i = 0; $i -lt 12 -and (Test-Path $profileFolder); $i++) { Start-Sleep -Milliseconds 500; Remove-Item $profileFolder -Recurse -Force -ErrorAction SilentlyContinue }
-    Write-Output "Edge: $($mine.Count) processes stopped, $((Get-Mine).Count) left; profile $(if (Test-Path $profileFolder) { 'LEFT BEHIND' } else { 'deleted' })"
+    Say "Edge: $($mine.Count) processes stopped, $((Get-Mine).Count) left; profile $(if (Test-Path $profileFolder) { 'LEFT BEHIND' } else { 'deleted' })"
   }
+  if ($sheetPid) { Stop-Process -Id $sheetPid -Force -ErrorAction SilentlyContinue; Say "Excel: process $sheetPid stopped" }
   $pidFile = Join-Path $out 'server.pid'
   foreach ($p in @($(if (Test-Path $pidFile) { [int](Get-Content $pidFile) }), $(if ($server) { $server.Id })) | Where-Object { $_ } | Select-Object -Unique) { Stop-Process -Id $p -Force -ErrorAction SilentlyContinue }
-  Write-Output 'DRIVER FINISHED'
+  Say 'DRIVER FINISHED'
   Stop-Transcript | Out-Null
 }
