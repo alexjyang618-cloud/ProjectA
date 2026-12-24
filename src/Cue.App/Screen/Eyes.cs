@@ -12,8 +12,9 @@ namespace Cue.App.Screen;
 /// <summary>What one read knows beyond the ScreenState: the live elements behind the numbers, for Hands.</summary>
 /// <param name="Edges">The part that scrolls, when it was found.</param>
 /// <param name="Rest">The controls that did not fit on the list and do not stand in the text either.</param>
+/// <param name="After">The list began at this height, because the one before showed what is above.</param>
 /// <param name="Vaults">Where a password manager's extension was open over the page.</param>
-internal sealed record Reading(AppWindow? Front, Box Frame, IReadOnlyList<Node> Nodes, Node? Page, Node? Reload, IReadOnlyList<Box> Vaults, Edges? Edges, Choose.Rest? Rest);
+internal sealed record Reading(AppWindow? Front, Box Frame, IReadOnlyList<Node> Nodes, Node? Page, Node? Reload, IReadOnlyList<Box> Vaults, Edges? Edges, Choose.Rest? Rest, double? After);
 
 /// <summary>
 /// Reads the front window through UI Automation and takes pictures of the screen. Safe from any thread. Every read runs
@@ -34,6 +35,7 @@ public sealed class Eyes : IEyes, IDisposable
     private const int AskMs = 420;
 
     private readonly Watch watch = new();
+    private readonly Helper helper = new("Cue eyes extent");
     private readonly Lazy<Uia> uia = new(() => new Uia(), LazyThreadSafetyMode.ExecutionAndPublication);
     private readonly ConditionalWeakTable<IReadOnlyList<Control>, Reading> readings = [];
     /// <summary>Windows where the one question took too long lately, with the time to try it again.</summary>
@@ -64,6 +66,7 @@ public sealed class Eyes : IEyes, IDisposable
     public void Dispose()
     {
         watch.Dispose();
+        helper.Dispose();
         Wake.Quiet();
     }
 
@@ -175,7 +178,7 @@ public sealed class Eyes : IEyes, IDisposable
         };
         var reload = nodes.FirstOrDefault(n => n.Type == Kind.Button && n.Web && n.Box.Y < d.Frame.Y + 130 * d.Scale
             && (n.Name.StartsWith("Reload", StringComparison.OrdinalIgnoreCase) || n.Name.StartsWith("Refresh", StringComparison.OrdinalIgnoreCase) || n.Name.StartsWith("Stop", StringComparison.OrdinalIgnoreCase)));
-        var reading = new Reading(front, d.Frame, picked.Nodes, page, reload, d.Vaults, edges, rest);
+        var reading = new Reading(front, d.Frame, picked.Nodes, page, reload, d.Vaults, edges, rest, later?.Next);
         readings.AddOrUpdate(controls, reading);
         newest = reading;
         // The pieces of text were elements too, about one for every 30 characters.
@@ -276,7 +279,7 @@ public sealed class Eyes : IEyes, IDisposable
         var nodes = d.Copy();
         var page = MainPage(nodes, d.Frame);
         // Beside the rest, so that it mostly costs nothing. An app that was too slow to show all of its window is not asked for more.
-        var extent = whole ? Worker.Run("Cue eyes extent", () => Extent.Read(ui, nodes, page, d.Frame, d.Scale, Stop)) : null;
+        var extent = whole ? helper.Run(() => Extent.Read(ui, nodes, page, d.Frame, d.Scale, Stop)) : null;
         // The page can hold a selection while the keyboard is on one of its buttons, and a document keeps its selection while Cue has the keyboard.
         if (d.Selection is null && d.Focus is not { Editable: true } && !AppNames.IsSecret(front.Exe))
             d.Selection = PageText.Selection(page ?? nodes.Where(n => n is { Texts: true, Page: false, Type: Kind.Document or Kind.Edit }).MaxBy(n => Choose.Area(n.Box)));

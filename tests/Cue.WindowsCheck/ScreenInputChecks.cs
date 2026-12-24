@@ -155,6 +155,16 @@ public static class ScreenInputChecks
             // The page's own text says nothing about a list inside of it that fills while it scrolls.
             && !Extent.Covers(new(frame, true, true), new(new Box(200, 100, 700, 600), true, false, 0)) && !Extent.Covers(null, new(frame, true, false, 0)));
 
+        // The walk once took four hundred of the 420 buttons on a screen, which ended within a row of twelve.
+        order = 0;
+        Node[] last = [N(Kind.Button, "Compose", 5, 5), .. Enumerable.Range(0, 420).Select(i => N(Kind.Button, "Box " + (781 + i), 10 + i % 12 * 80, 60 + i / 12 * 20, 70, 18))];
+        bool Whole(Node[] listed, Node[] now, Box part, double? after = null) => Choose.AllListed(listed, now, part, after, frame, 1);
+        Node bar = N(Kind.Button, "Status", 5, 780, 900, 16);
+        Is("all listed", Whole(last, last, frame) && !Whole(last[..^20], last, frame) && !Whole(last[..^1], last, frame) && Whole([], [], frame)
+            // What stands outside of the part, or was on the list before, does not count. A bar at the bottom proves nothing.
+            && Whole(last[1..], last, new Box(0, 50, 1000, 750)) && !Whole(last[121..], last, new Box(0, 50, 1000, 750)) && Whole(last[121..], last, new Box(0, 50, 1000, 750), 260) && !Whole([.. last[..^20], bar], [.. last, bar], frame)
+            // Another name at the same place is the same control, and a row can be there as the link in it.
+            && Whole([N(Kind.Link, "Ann", 20, 102, 300, 16)], [N(Kind.ListItem, "Ann, 3 new", 10, 100, 700, 20)], frame));
         Is("on the screen", Extent.OnScreen(new Box(20, 20, 1100, 781), new Box(0, 0, 1024, 720)) == new Box(20, 0, 1100, 720) && Extent.OnScreen(new Box(20, 400, 500, 400), new Box(0, 0, 1024, 720)) == new Box(20, 320, 500, 400)
             && Extent.OnScreen(new Box(-8, 0, 1040, 722), new Box(0, 0, 1024, 720)) is null && Extent.OnScreen(new Box(0, -300, 500, 400), new Box(0, -1080, 1920, 1040)) == new Box(0, -440, 500, 400));
 
@@ -222,6 +232,20 @@ public static class ScreenInputChecks
         Is($"video ({until})", until is > 400 and < 1200);
         return Task.FromResult((wrong.Count == 0, wrong.Count == 0 ? "all rules hold" : string.Join("; ", wrong)));
     }
+
+    /// <summary>The thread that is kept for small questions: one for many of them, another one while it hangs, and none after its end.</summary>
+    public static Task<(bool Ok, string Note)> KeptThread(string outDir) => Task.Run(() =>
+    {
+        using var helper = new Helper("check helper");
+        var threads = Enumerable.Range(0, 200).Select(_ => helper.Run(() => Environment.CurrentManagedThreadId).Result).Distinct().Count();
+        using var hang = new ManualResetEventSlim();
+        var stuck = helper.Run(() => { hang.Wait(5000); return 1; });
+        var beside = helper.Run(() => 2);
+        var other = beside.Wait(2000) && beside.Result == 2 && !stuck.IsCompleted;
+        hang.Set();
+        var on = stuck.Wait(2000) && helper.Run<int>(() => throw new InvalidOperationException()).ContinueWith(t => t.IsFaulted).Result && helper.Run(() => 3).Result == 3;
+        return (threads == 1 && other && on, $"200 questions on {threads} threads; beside one that hangs: {other}; goes on after it and after an error: {on}");
+    });
 
     // ---- Notepad ---------------------------------------------------------------------------------------------------
 
@@ -526,7 +550,7 @@ public static class ScreenInputChecks
             if (more != true || stops == most || !done.Ok)
             {
                 var missing = Enumerable.Range(1, all).Where(n => !met.Contains(n)).ToList();
-                var ended = more == false && done.Fact.Contains("this is the end", StringComparison.Ordinal);
+                var ended = more == false && done.Fact.Contains("this is the end", StringComparison.Ordinal) && state.Bounds.Bottom <= ScreenNative.VirtualDesktop.Bottom + 2;
                 return (missing, stops, ended, $"{stops} screens, {all - missing.Count} of {all} seen{(missing.Count > 0 ? $", MISSING {string.Join(",", missing.Take(12))}" : "")}, {seams} without a row that was there before; {string.Join(" / ", facts.Distinct())}; {Edge(state)}; shown: {string.Join(", ", screens)}; window {Where(state.Bounds)}, screen {Where(ScreenNative.VirtualDesktop)}{(missing.Count == 0 ? "" : "; " + await Task.Run(() => WhereAre((nint)state.Handle, word, missing)))}");
             }
             state = await Eyes.SettleAsync(text, TimeSpan.FromSeconds(2), default);
@@ -874,18 +898,23 @@ public static class ScreenInputChecks
     public static Task<(bool Ok, string Note)> ManyReads(string outDir) => WithEdge(outDir, async (hwnd, _) =>
     {
         var reads = 0;
-        async Task<(double Mb, int Handles, int Reads)> After(int more, int seconds)
+        async Task<(double Mb, int Handles, int Waiting, int Reads)> After(int more, int seconds)
         {
             for (var clock = Stopwatch.StartNew(); more > 0 && clock.Elapsed.TotalSeconds < seconds; more--) await Eyes.LookAsync(reads++ % 3 == 0, default);
             await Task.Delay(700);
+            int Now() { using var me = Process.GetCurrentProcess(); return me.HandleCount; }
+            // A thread that has ended keeps its handle until the collector comes by. Only what is left after that is a leak.
+            var before = Now();
+            for (var i = 0; i < 2; i++) { GC.Collect(); GC.WaitForPendingFinalizers(); }
+            var left = Now();
             using var me = Process.GetCurrentProcess();
-            return (me.PrivateMemorySize64 / 1048576.0, me.HandleCount, reads);
+            return (me.PrivateMemorySize64 / 1048576.0, left, before - left, reads);
         }
         var start = await After(30, 15);
         var middle = await After(80, 30);
         var clock = Stopwatch.StartNew();
         var end = await After(80, 30);
-        return (end.Mb - middle.Mb < 60 && end.Handles - middle.Handles < 100, $"after {start.Reads}, {middle.Reads} and {end.Reads} reads: {start.Mb:0}, {middle.Mb:0}, {end.Mb:0} MB and {start.Handles}, {middle.Handles}, {end.Handles} handles; {clock.ElapsedMilliseconds / Math.Max(1, end.Reads - middle.Reads)} ms a read");
+        return (end.Mb - middle.Mb < 60 && end.Handles - middle.Handles < 100, $"after {start.Reads}, {middle.Reads} and {end.Reads} reads: {start.Mb:0}, {middle.Mb:0}, {end.Mb:0} MB and {start.Handles}, {middle.Handles}, {end.Handles} handles, besides {start.Waiting}, {middle.Waiting}, {end.Waiting} that waited for the collector; {clock.ElapsedMilliseconds / Math.Max(1, end.Reads - middle.Reads)} ms a read");
     }, MailPage, "Compose");
 
     /// <summary>The editor of a mail or chat page, where Enter sends: words, emoji, several lines, and a new version of the selection. Nothing is sent, the clipboard comes back.</summary>

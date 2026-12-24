@@ -270,6 +270,21 @@ internal static partial class Choose
     }
 
     /// <summary>
+    /// Everything with a name in the part that scrolls stands on the list. The end of a page is only the end when it does, however the list
+    /// came to be short: a slow app, a limit, or a window that hangs over the screen. Compared by place, because a row can stand on the list
+    /// as the link in it, and names change.
+    /// </summary>
+    /// <param name="listed">What the list was made of; now: everything that is in the window.</param>
+    /// <param name="after">The list began at this height, because the one before showed what is above.</param>
+    public static bool AllListed(IReadOnlyList<Node> listed, IReadOnlyList<Node> now, Box part, double? after, Box frame, double scale)
+    {
+        bool Counts(Node n) => !n.Popup && !n.Page && n.Box.MidX > part.X && n.Box.MidX < part.Right && n.Box.MidY > part.Y && n.Box.Y >= (after ?? double.MinValue)
+            && Clean(n.Name, LabelMax).Length > 0 && Math.Min(n.Box.W, n.Box.H) >= 8 * scale;
+        // A list or a pane around the rows covers them all and says nothing about them.
+        return Pick(now, frame, scale, int.MaxValue).Nodes.Where(Counts).All(n => listed.Any(l => Math.Abs(l.Box.MidY - n.Box.MidY) < Math.Max(l.Box.H, n.Box.H) / 2 && Overlap(l.Box, n.Box) > 0.3 * Math.Min(Area(l.Box), Area(n.Box))));
+    }
+
+    /// <summary>
     /// The date and time fields of a web page: a field with one number field each for month, day and year inside, and a button for a
     /// calendar. Claude sees one field, and <see cref="Input.Hands"/> fill in its parts.
     /// </summary>

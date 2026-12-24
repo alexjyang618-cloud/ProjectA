@@ -226,6 +226,8 @@ internal sealed class Uia
         catch (Exception e) when (Known(e)) { Log.Error("uia ask", e); return null; }
     }
 
+    private const int MostKids = 3000;
+
     // Parts of these are never controls of their own, so looking inside only costs time.
     private static readonly HashSet<int> Leaves =
     [
@@ -242,6 +244,7 @@ internal sealed class Uia
         var queue = new Queue<(IUIAutomationElement El, bool Top)>();
         queue.Enqueue((root, true));
         int seen = 0, failed = 0;
+        var cut = false;
         while (queue.Count > 0)
         {
             if (stop() || seen > 3000 || failed > 2) return false;
@@ -256,10 +259,12 @@ internal sealed class Uia
             try { kids = el.FindAllBuildCache(TreeScope.TreeScope_Children, shown, web ? alone : full); }
             catch (Exception e) when (Known(e)) { if (TimedOut(e)) failed++; }
             if (node.Page) node.HasKids = kids is { Length: > 0 };
-            for (int i = 0, n = Math.Min(kids?.Length ?? 0, 400); i < n; i++)
+            // All of them, or it did not see everything: a list with four hundred of its rows looks complete.
+            if (kids is { Length: > MostKids }) cut = true;
+            for (int i = 0, n = Math.Min(kids?.Length ?? 0, MostKids); i < n; i++)
                 if (Try(() => kids!.GetElement(i)) is { } kid) queue.Enqueue((kid, false));
         }
-        return true;
+        return !cut;
     }
 
     /// <summary>The properties that came with the element. No call to the app.</summary>
