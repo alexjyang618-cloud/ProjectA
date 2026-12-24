@@ -73,7 +73,7 @@ internal sealed partial class Rounds
     // Since the last round.
     private readonly List<(string Key, string Shown)> pending = [];
     private int fresh;
-    private bool typed, searched;
+    private bool typed, searched, sheet;
     /// <summary>The last line is a full batch that nothing was clicked for yet.</summary>
     private bool open;
     /// <summary>The drop-down that was opened last: what is picked next belongs to it.</summary>
@@ -151,11 +151,14 @@ internal sealed partial class Rounds
     {
         lock (gate)
         {
+            sheet = Surface.Sheet(on);
             switch (step)
             {
                 case Step.Type t:
                     var into = target ?? on.Controls.FirstOrDefault(c => c.Focused);
                     var got = Enter(into, t.Text);
+                    // Typing ends with Enter then. In a chat that sends the message, in a document it is only a new line.
+                    if (effect == Effect.Large && t.Text.EndsWith('\n') && (into?.Role != "textarea" || Surface.Chat(on))) CountClick("Enter key");
                     // In a text area the line break at the end is a part of the text.
                     return effect == Effect.Large && t.Text.EndsWith('\n') && into?.Role != "textarea" ? Most(got, Commit("Enter")) : got;
                 case Step.Pick p: popup = ""; return Input(target?.Label ?? p.Label ?? "", p.Option, p.Option, false, already);
@@ -225,7 +228,7 @@ internal sealed partial class Rounds
     {
         value = value.Trim();
         // In a sheet every cell is a field of its own. What counts there is the column and the order.
-        if (Cell().Match(name) is { Success: true } cell) (name, value) = ("column " + cell.Groups[1].Value, $"{name}: {value}");
+        if (sheet && Cell().Match(name) is { Success: true } cell) (name, value) = ("column " + cell.Groups[1].Value, $"{name}: {value}");
         var i = fields.FindIndex(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
         if (i < 0)
         {

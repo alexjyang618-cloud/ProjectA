@@ -67,6 +67,23 @@ public class MemoryTests
             rounds.Did(step, step switch { Step.Type t => sheet.Find(t.N ?? 0), Step.Pick p => sheet.Find(p.N), Step.Check c => sheet.Find(c.N), _ => null }, Effect.Small, sheet);
         Assert.Equal(["column A: A6: Taxi | A7: Bus", "column B: B6: 120", "Office: Berlin", "Laptop: on"], rounds.Entered.Fields.Select(f => $"{f.Field}: {string.Join(" | ", f.Values)}"));
         Assert.Equal([new("Enter key", 1)], rounds.Entered.Clicks);
+        // In a form the same name is a question.
+        var form = Screens.Of("Survey", "survey.exe", 6, "Survey", ("field", "Q1"), ("field", "Q2"));
+        rounds = new Rounds();
+        foreach (var n in new[] { 1, 2 }) rounds.Did(new Step.Type(n, "yes " + n), form.Find(n), Effect.Small, form);
+        Assert.Equal(["Q1", "Q2"], rounds.Entered.Fields.Select(f => f.Field));
+    }
+
+    [Theory]
+    [InlineData("slack.exe", "textarea", 1)]
+    [InlineData("desk.exe", "field", 1)]
+    [InlineData("notepad.exe", "textarea", 0)]
+    public void A_line_break_at_the_end_sends_where_enter_does(string exe, string role, int sent)
+    {
+        var on = Screens.Of("App", exe, 5, "x", (role, "Message Sam"));
+        var rounds = new Rounds();
+        rounds.Did(new Step.Type(1, "On my way\n"), on.Find(1), Effect.Large, on);
+        Assert.Equal(sent, rounds.Entered.Clicks.Sum(c => c.Count));
     }
 
     /// <summary>The first note is most often the list that is worked through.</summary>
