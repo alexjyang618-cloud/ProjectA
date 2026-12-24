@@ -72,6 +72,8 @@ The log (Settings, This PC) holds what happened and how long it took. It never h
 
 - Speech recognition is English only.
 - A job that only clicks through many things, with nothing typed or chosen, still stops after forty turns.
+- A list in a spreadsheet that is wider or longer than its window is read through the clipboard: what you had copied is replaced by the list, and the list stays selected in the sheet. An empty row in the list is noticed; an empty column, or several empty rows together, can still cut it short, so compare the number Cue says at the end with your list.
+- Names in a drop-down are matched exactly: "Canada" does not choose "Canada (CA)". Cue then tells Claude what the list holds, which costs a turn.
 - Windows does not let Cue control programs that run as administrator.
 - Cue is not signed. On a PC with **Smart App Control** switched on, Windows refuses to start it, without a "Run anyway".
 - Apps that draw their own content (the page inside Google Docs, for example) show Cue little text. It can read what is selected there, or take a picture, which is slower.
