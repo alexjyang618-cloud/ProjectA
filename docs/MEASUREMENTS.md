@@ -195,3 +195,18 @@ field repeated, a form that became another one after the yes): long lists 50 of 
 90 (30 scenarios, three runs), the hostile ones 39 of 39, the whole suite 199 of 199. The one miss is the daily limit at work: the run
 itself had used more than the three dollars of Cue's own limit by then, so the last scenario ran on the quick model, which left a box on
 in one of its three runs; by itself, on the stronger model, the same scenario was right 4 of 4.
+
+## Showing instead of doing (2026-12-24)
+
+`tests/Cue.Evals`, kind `show`: nine requests in which a pretend owner clicks what the ring shows, and six beside them that must be done, opened or answered as ever.
+
+| | Before | With the step |
+|---|---|---|
+| the 201 scenarios there were | 200 of 201 | 201 of 201 |
+| the 15 new ones | | 15 of 15; about $0.0003 each, all on the quick model |
+
+- **Not in the system prompt.** One line before the REQUEST teaches the step, only where the owner's words ask for it. So the first turn of each of the 201 older scenarios is letter for letter
+  what it was. The one that changed (`sheet-new-row`) read the same text both times: it was luck.
+- **An example is copied.** With `show 12 "Click Layer"` in that line the quick model told the owner of a calendar to "Click Layer". It stands as `"Click ..."` now.
+- **What the code catches.** In 60 tries while the line was being written, the quick model clicked Delete itself twice in "show me how to delete this email", put the ring on Insert with the words "Click Layout",
+  and wrote "done" after the first click of three. Each of these is put right without a stronger model.

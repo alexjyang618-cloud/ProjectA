@@ -87,6 +87,29 @@ were on screen, by their numbers, and compares them with what was copied. The wi
 end or a gap, so the runner scrolls one page further by itself. What is missing, or that the headings are, is said beside the copy in the place
 of the line above. When no later copy brought those rows and they were not entered either, the last line for the owner says so.
 
+## Showing instead of doing
+
+"Show me how to add a layer mask", "where do I change the margins?": the owner clicks and Cue shows where. The step is `show 12 "Click Layer"`, or
+`show 640 210 "Click here"` for a place in the newest picture, for apps that draw their own content.
+
+- It stands in no rule. `ShowMe.Asked` knows such a request by its words, and only then one line before the REQUEST teaches the step (`ShowMe.Line`), once in a conversation. So every other
+  request reads exactly what it read before, and pays nothing. The line leaves the decision to Claude: "where is the budget review?" has a place as its answer, and is answered. "How do I ..." is
+  explained in words, as before. The tests of `ShowMe` are two lists: a new word needs a row in the first and must leave the second alone.
+- Where the words leave no doubt that the clicks are the owner's (`ShowMe.Theirs`), a click, a text or a choice that Claude writes anyway is shown and not done (`Runner.Instead`). "No, you do it" ends that.
+- `Runner.ShowAsync` puts up the ring and waits. `Guide` decides when it was done: at a click on the control, 0.4 s later, so that a double click is one; in a field, once the typing stops for
+  2 s; or when the owner says "done" or "what's next". The next `show` of the same answer runs when its control is still there, otherwise Claude looks again.
+- A click anywhere else is looked at first. When the same controls are still there, the ring stays and Claude is not asked. When something else came up, Claude sees it and decides.
+- A control that goes away without a click (a finger, a pen, a page that went on by itself) counts as something else after 1.5 s.
+- `IKeys.Guiding` makes the owner's clicks and keys `Touched` and not `TookOver`. Of a key only that there was one is passed on. Esc, "stop" and "wait" end a walk as they end everything, and
+  so does a new request. Only words about the ring ("I don't see it", "no, the other one") are joined with it.
+- Showing presses nothing, so `Safety` has no question about it, on "Pay" neither. That something was shown is no yes to pressing it.
+- What the quick model gets almost right: a number that is not the control its words name ("Click Layout" on Insert) follows the words (`ShowMe.Named`); "done" after the first of several
+  clicks gets one more turn, unless the owner asked where that very thing is; "That was it." in a ring is said.
+- 30 rings and 20 minutes are the most for one walk; then it pauses, and "keep going" goes on. The time the owner takes does not count against the request. After a minute in which
+  nothing is touched it ends as `EndKind.Quiet`. It counts as done, or its context would go with everything that is asked in the next ten minutes.
+- The model is the one the request would have had: the quick one, for nearly all.
+- `Ring` (in `Cue.App.Ui`) is the window. `Follow` asks the control for its place 5 to 11 times a second, on a thread of its own.
+
 ## When several things happen at once
 
 - The conductor decides what the stage shows. Scenes tell it how far they are and do not draw themselves, so nothing covers the owner's words or a question. The stage keeps its own clock only for answers that are finished (not `Show.More`).
