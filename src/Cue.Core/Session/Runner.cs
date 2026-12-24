@@ -274,7 +274,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             shown = planned;
             if (t.Safety.Showing(planned) is { } secret)
             {
-                screen = screen with { Controls = [], Text = null, Selection = null };
+                screen = screen with { Controls = [], Drawn = [], Text = null, Selection = null };
                 if (!run.Facts.Contains(secret)) run.Know(secret);
             }
             else { run.At(planned); run.Sheets.Saw(planned); if (run.Read(planned)) GotOn(); }
@@ -494,7 +494,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             catch (Exception e) when (e is not OperationCanceledException || !Halted)
             {
                 Log.Error("read", e);
-                return now with { Controls = [], Text = null, Partial = true };
+                return now with { Controls = [], Drawn = [], Text = null, Partial = true };
             }
         }
 
@@ -750,6 +750,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
 
         private async Task<Aimed> AimAsync(Step step)
         {
+            if (Aim.OnlyWords(step, planned) is { } not) return new(null, planned, not);
             switch (step)
             {
                 // Windows keep their identity, whatever moved: the list Claude saw still says which one it is.
