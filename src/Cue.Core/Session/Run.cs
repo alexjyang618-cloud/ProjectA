@@ -194,6 +194,28 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         return grew;
     }
 
+    /// <summary>
+    /// A table that was copied from this window is the whole list, so it is kept like a page that was read, but beside what the window shows: the
+    /// rows that are seen there later are only a part of it, and must not be put together with it. False: that is known already.
+    /// </summary>
+    public bool Copied(ScreenState from, string table)
+    {
+        var (text, cut) = Language.Tables.Fit(table, MostPage);
+        var page = new ScreenState { App = from.App, Exe = from.Exe, Title = from.Title, Url = from.Url, Handle = Copy(from), Text = text, TextWhole = cut is null, MoreBelow = cut is not null };
+        if (pages.Any(p => p.Handle == page.Handle && p.Text == text)) return false;
+        // The rest of a long one, which was copied in parts.
+        if (pages.FirstOrDefault(p => p.Handle == page.Handle && Address(p) == Address(page)) is { MoreBelow: true, Text: { } first } && !text.StartsWith(first[..Math.Min(first.Length, 200)], StringComparison.Ordinal))
+            (page, text) = (page with { Text = Parts.Join(first, text) is var both && both.Length <= MostPages ? both : first, MoreBelow = cut is not null || both.Length > MostPages, TextWhole = cut is null && both.Length <= MostPages }, both);
+        pages = [.. pages.Where(p => !(p.Handle == page.Handle && Address(p) == Address(page))), page];
+        while (pages.Count > 1 && pages.Sum(p => TextOf(p).Length) > MostPages) pages = [.. pages.Where(p => !ReferenceEquals(p, pages.SkipLast(1).MinBy(x => TextOf(x).Length)))];
+        return true;
+    }
+
+    /// <summary>No window has this number, so nothing that is read later takes the place of a copy.</summary>
+    private static long Copy(ScreenState from) => -1 - Math.Abs(from.Handle);
+    /// <summary>This result is kept as a page already.</summary>
+    public bool Keeps(string result) => pages.Any(p => p.Handle < 0 && p.Text is { Length: > 0 } text && result.StartsWith(text, StringComparison.Ordinal));
+
     /// <summary>The tabs of a browser are one window. Page two of a list is another page, but the same form for the next item is not.</summary>
     private static bool Same(ScreenState a, ScreenState b) => a.Handle == b.Handle && (Address(a) == Address(b) || Form(a) && Form(b) && Address(a).Split('?')[0] == Address(b).Split('?')[0]);
     private static string Address(ScreenState s) => (s.Url ?? "").Split('#')[0];

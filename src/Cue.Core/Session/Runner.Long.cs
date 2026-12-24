@@ -229,7 +229,7 @@ internal sealed partial class Runner
             List<ScreenState> pages = [.. run.Pages.Where(p => p.Handle != planned.Handle || p.Url != planned.Url || p.Text is { } all && all.Length > (planned.Text?.Length ?? 0))];
             // It may have forgotten one since: it keeps the newest screens, and this one was read at the start.
             foreach (var p in pages) t.Safety.Showing(p);
-            return [.. pages.Select(p => ($"read earlier: {Words.Cut(p.Title.Length > 0 ? p.Title : p.App, 60)}", Run.TextOf(p) + (!p.TextWhole && (p.MoreBelow == true || p.MoreAbove == true) ? "\n(not all of it was read)" : "")))];
+            return [.. pages.Select(p => ($"read earlier: {Words.Cut(p.Title.Length > 0 ? p.Title : p.App, 60)}", Run.TextOf(p) + (!p.TextWhole && (p.MoreBelow == true || p.MoreAbove == true) || p.MoreRight == true || p.MoreLeft == true ? "\n(not all of it was read)" : "")))];
         }
     }
 }
