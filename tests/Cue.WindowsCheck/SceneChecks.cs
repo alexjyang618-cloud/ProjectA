@@ -290,7 +290,8 @@ public static class SceneChecks
     public static async Task<(bool Ok, string Note)> ASlowAppComesToItsPlaceLater(string outDir)
     {
         await using var set = await Props.OpenAsync(outDir, open: false);
-        using var host = new SceneHost(set.Folders) { WindowLimit = TimeSpan.FromMilliseconds(1) };
+        // No time at all: with a little of it a quick start of Notepad was seen at once, and that is not what this is about.
+        using var host = new SceneHost(set.Folders) { WindowLimit = TimeSpan.Zero };
         var item = set.Parts[0];
         // Only to have the list of apps, so that its loading is not part of the time.
         await host.CaptureAsync(Limit(15));
