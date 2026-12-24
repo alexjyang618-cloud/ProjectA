@@ -36,6 +36,41 @@ public sealed record Exchange(int Id, DateTime At, string Request, string Outcom
     public string Answer { get; init; } = "";
 }
 
+/// <summary>How a request ended. Paused: it stopped by itself where it can go on, such as after an hour of work.</summary>
+public enum Ending { Done, Failed, Declined, Stopped, Paused }
+
+/// <summary>
+/// What is kept of a finished job for the follow-up to it, in memory only: "also set them all to active". Only Request and Answers
+/// are the owner's words; everything else may hold text from a screen.
+/// </summary>
+/// <param name="Id">That of its <see cref="Exchange"/>.</param>
+/// <param name="Why">How it ended when it was not done, for Claude.</param>
+public sealed record Work(int Id, DateTime At, string Request, Ending Ending = Ending.Done, string Why = "")
+{
+    /// <summary>Cue's questions and what the owner answered.</summary>
+    public IReadOnlyList<(string Question, string Answer)> Answers { get; init; } = [];
+    /// <summary>The windows it worked in. The last one is the newest.</summary>
+    public IReadOnlyList<(string App, string Title, string Url, long Handle)> Places { get; init; } = [];
+    /// <summary>What was typed, by field. A long list keeps its beginning and its end, so Count can be more than there are values.</summary>
+    public IReadOnlyList<(string Into, IReadOnlyList<string> Values, int Count)> Put { get; init; } = [];
+    public IReadOnlyList<(string What, int Count)> Clicked { get; init; } = [];
+    /// <summary>Whatever else was done: opened, found, run.</summary>
+    public IReadOnlyList<string> Other { get; init; } = [];
+    public IReadOnlyList<string> Missed { get; init; } = [];
+    public IReadOnlyList<string> Notes { get; init; } = [];
+    /// <summary>The whole answer.</summary>
+    public string Said { get; init; } = "";
+    /// <summary>The newest result: files, command output, what a search found.</summary>
+    public (string What, string Text)? Data { get; init; }
+    /// <summary>Step by step, for a job that goes on.</summary>
+    public IReadOnlyList<string> Facts { get; init; } = [];
+    public Tier Tier { get; init; }
+
+    /// <summary>Enough was done that somebody may come back to it after a few other things.</summary>
+    public bool Big => Put.Sum(p => p.Count) + Clicked.Sum(c => c.Count) >= 4;
+    public bool Unfinished => Ending is Ending.Failed or Ending.Stopped or Ending.Paused;
+}
+
 /// <summary>Everything one turn tells Claude. The first turn of a request has Request; later turns have what changed since.</summary>
 public sealed record TurnInput
 {
@@ -49,6 +84,8 @@ public sealed record TurnInput
     /// <summary>Results the last steps asked for: files found, command output, clipboard, forecast, the owner's answer. Untrusted except the owner's answer.</summary>
     public IReadOnlyList<(string What, string Data, bool Trusted)> Results { get; init; } = [];
     public IReadOnlyList<Exchange> Recent { get; init; } = [];
+    /// <summary>Jobs this request may go on from, oldest first. Empty for a request that stands on its own.</summary>
+    public IReadOnlyList<Work> Works { get; init; } = [];
     public IReadOnlyList<string> Facts { get; init; } = [];
     public IReadOnlyList<string> SceneNames { get; init; } = [];
     public string? CurrentScene { get; init; }

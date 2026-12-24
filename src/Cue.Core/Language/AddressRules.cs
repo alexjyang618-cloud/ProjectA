@@ -15,6 +15,9 @@ internal static partial class AddressRules
     public static HashSet<string> Words(string request) =>
         [.. RiskyWords.Fold(request.Replace(" dot ", ".", StringComparison.OrdinalIgnoreCase)).Split(' ', StringSplitOptions.RemoveEmptyEntries)];
 
+    /// <summary>Every word of it is one the owner said.</summary>
+    public static bool Own(string text, HashSet<string> words) => RiskyWords.Fold(text).Split(' ', StringSplitOptions.RemoveEmptyEntries).All(words.Contains);
+
     public static Verdict Check(string url, Given given, string request, bool inner = false)
     {
         var text = url.Trim();

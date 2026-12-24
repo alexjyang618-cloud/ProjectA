@@ -40,6 +40,8 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     public ScreenState Screen { get => screen; set => screen = value; }
     /// <summary>The step that is being carried out now ("Opening Word"), or empty.</summary>
     public string Under { get => under; set => under = value; }
+    /// <summary>The jobs before this one that it may go on from. Null until Claude is asked.</summary>
+    public IReadOnlyList<Work>? Works { get; set; }
     /// <summary>In plain words, for the owner.</summary>
     public IReadOnlyList<string> Trail => trail;
     /// <summary>In plain words, for Claude: everything done, missed and noted.</summary>
@@ -66,6 +68,8 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         facts = before.facts; hints = before.hints;
         answers = before.answers;
         screen = before.screen;
+        // Chosen by its first words. "And open my calendar" on top of them is no follow-up to an older job.
+        Works = before.Works;
         if (before.under is { Length: > 0 } cut) Know($"stopped in the middle of: {cut}, so that may be half done");
     }
 

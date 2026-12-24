@@ -112,6 +112,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 now = instant is null ? await glance.TakeAsync(Token).ConfigureAwait(false) : await ReadAsync(() => t.Eyes.LookAsync(false, Token), TimeSpan.FromSeconds(4)).ConfigureAwait(false);
                 planned = run.Screen = now;
                 changed = false;
+                Recall();
                 return end = await PlanAsync().ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!owner.IsCancellationRequested && budget.Over) { return end = RunEnd.Fail(TooLong); }
@@ -123,6 +124,12 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 budget.Dispose();
                 Log.Info("run", $"{end?.Kind.ToString() ?? "Stopped"} in {clock.ElapsedMilliseconds} ms; {lane}; {(lane == "claude" ? tier + "; " : "")}{turns} turns; {steps} steps; first after {(int)firstStep} ms; {pictures} pictures");
             }
+        }
+
+        /// <summary>What was done before, when these words go on from it.</summary>
+        private void Recall()
+        {
+            run.Works ??= t.Recent.For(run.Request, planned);
         }
 
         // ---- without Claude ----------------------------------------------------------------------------------------
@@ -265,7 +272,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             var input = new TurnInput
             {
                 Request = run.Request, First = first, Screen = screen, SameScreen = same, Done = [.. facts.Skip(told)], Results = [.. results],
-                Recent = first ? t.Recent.Now() : [], Facts = first ? Known() : [], SceneNames = first ? t.Scenes?.Names ?? [] : [], CurrentScene = t.Scenes?.Current,
+                Recent = first ? t.Recent.Now() : [], Works = first ? run.Works ?? [] : [], Facts = first ? Known() : [], SceneNames = first ? t.Scenes?.Names ?? [] : [], CurrentScene = t.Scenes?.Current,
                 Picture = show, Now = t.Clock.Now, FromUtc = TimeZoneInfo.Local.GetUtcOffset(t.Clock.Now),
             };
             told = facts.Count;

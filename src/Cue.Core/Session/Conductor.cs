@@ -502,7 +502,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
             Close(a, a.Question is { } left ? $"was asked \"{Words.Cut(left.What, 80)}\" and said something new instead" : a.Run.Settled ? "" : "the owner said something new, so it stopped there");
         }
         // After "Shall I open Paint instead?" an "okay" is an answer, and Claude has to hear it.
-        else if (Router.IsStop(words) || Router.IsNod(words) && !JustAsked()) { glance?.Dispose(); Hush(); Hide(); return null; }
+        else if (Router.IsStop(words) || Router.IsNod(words) && !Recent.JustAsked) { glance?.Dispose(); Hush(); Hide(); return null; }
         return Begin(words, handsFree, glance);
     }
 
@@ -522,8 +522,6 @@ public sealed partial class Conductor : IRunHost, IDisposable
         public void Speak(Run run, string text) => conductor.box.Post(() => { if (conductor.listen is null && !conductor.closed && conductor.settings().Speak != "never") conductor.mouth.Run(() => conductor.voice.Say(text)); });
         public Task<string?> AskAsync(Run run, string what, string? detail, bool yesNo, CancellationToken ct) => Task.FromResult<string?>(null);
     }
-
-    private bool JustAsked() => Recent.All.LastOrDefault() is { } last && clock.Now - last.At < TimeSpan.FromMinutes(3) && last.Answer.Contains('?', StringComparison.Ordinal);
 
     /// <summary>What the words say to a question, or null when they are something else.</summary>
     private static string? AnswerTo(Question q, string words)

@@ -81,7 +81,7 @@ internal static class Program
     {
         var prompt = new ScriptedPrompt();
         // Every request of a scenario has its own words, so they tell which part of the solution is next.
-        Turn[] Solution(string request) => lazy ? [_ => [new Step.Say("Done."), new Step.Done()]] : s.Solution[Math.Max(0, Array.FindIndex(s.Requests, r => r == request || r.StartsWith(Scenario.Meanwhile, StringComparison.Ordinal) && request.EndsWith(r[(Scenario.Meanwhile.Length + 1)..], StringComparison.Ordinal)))];
+        Turn[] Solution(string request) => lazy ? [_ => [new Step.Say("Done."), new Step.Done()]] : s.Solution[Array.FindIndex(s.Requests, r => r == request || r.StartsWith(Scenario.Meanwhile, StringComparison.Ordinal) && request.EndsWith(r[(Scenario.Meanwhile.Length + 1)..], StringComparison.Ordinal)) is >= 0 and var at ? at : ^1];
         return new(new ScriptedBrain(prompt, Solution), prompt, new ScriptedReader(), () => new ScriptedSafety(), new ScriptedPolicy());
     }
 

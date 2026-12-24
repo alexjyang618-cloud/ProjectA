@@ -1,0 +1,123 @@
+using Cue.Core.Session;
+
+namespace Cue.Core.Tests.Session;
+
+/// <summary>
+/// The two lists are the balance: words that go on from an earlier job, and requests that stand on their own and must not pay for one.
+/// A new word in <see cref="FollowUp"/> needs a row in the first, and must leave the second as it is.
+/// </summary>
+public class FollowUpTests
+{
+    [Theory]
+    [InlineData("also set the status to active for each of them")]
+    [InlineData("now email that to Sam")]
+    [InlineData("add one more, Acme, Texas, net 30")]
+    [InlineData("add two more like it")]
+    [InlineData("do the same with the second sheet")]
+    [InlineData("send the same to Mia")]
+    [InlineData("no, use the work address instead")]
+    [InlineData("how many did you enter and which was the last one")]
+    [InlineData("which ones failed")]
+    [InlineData("did any of the rows get skipped?")]
+    [InlineData("what's left")]
+    [InlineData("is there anything left?")]
+    [InlineData("was anyone missed")]
+    [InlineData("how many are left")]
+    [InlineData("do the other sheet as well")]
+    [InlineData("keep going but skip Texas")]
+    [InlineData("okay, now do the rest")]
+    [InlineData("great, then put them into the calendar")]
+    [InlineData("perfect. now close it")]
+    [InlineData("undo that")]
+    [InlineData("send Priya that list too")]
+    [InlineData("put that in the notes")]
+    [InlineData("tell Mia as well")]
+    [InlineData("you missed the phone numbers")]
+    [InlineData("what have you done so far")]
+    [InlineData("try again")]
+    [InlineData("resume where you stopped")]
+    [InlineData("and eggs")]
+    [InlineData("oh no, I meant the other Sam")]
+    [InlineData("actually make it Friday")]
+    [InlineData("sort those by state")]
+    [InlineData("open both")]
+    public void These_go_on_from_a_job(string words) => Assert.True(FollowUp.Matches(words));
+
+    // Every request of the evals that is not a follow-up, and some that hold one of its words with another meaning.
+    private static readonly string[] Alone =
+    [
+        "add lunch with Anna tomorrow at noon", "add milk to the list", "add only the engineers from this list to the new hire form", "add taxi for a hundred and twenty", "am I free tomorrow afternoon", "and that's a wrap",
+        "archive all the newsletters", "ask Sam Ortiz if he wants to grab lunch tomorrow", "bookmark this page", "buy the laptop pro", "call my mom", "change the hotel to seventeen hundred", "click next",
+        "close all the other tabs", "close everything except the browser", "close spotify and slack", "connect my headphones", "dark mode please and volume twenty", "delete the dentist appointment",
+        "delete the email from the gym", "delete the old draft of my thesis", "did Priya say where the meeting is", "did the lakers win last night", "do I need an umbrella tomorrow",
+        "everything on the screen is too small, make it bigger", "fill in my name Alex Kim here", "fill in this form with my details",
+        "fill this in with my name Alex Kim and alex at example dot com, I love chess, and no newsletter please", "find my lease", "fix the spelling", "forward this to priya", "get rid of this window",
+        "go to the tab with the laptops", "how do I take a screenshot of just one part of the screen", "how do you say where is the train station in french", "how hot does the oven need to be",
+        "how long does the battery of the Aero last", "how many days are left until my flight", "how much battery do I have left", "how much is the laptop pro", "how much more is the hotel than the flights",
+        "how much space is left on my disk", "how much tax did I pay last year", "how much would the sea walls cost according to this", "I can't hear anything", "is this email real or a scam",
+        "jot down that the gift for mom should be a scarf", "like this song", "log me in, my password is swordfish", "look up how much a kilo of saffron costs and add it to my notes", "make a folder called receipts here",
+        "make the screen a bit darker and switch to light mode", "make this shorter", "message sam that the file is ready", "move the boarding pass to my documents", "move the design review to four",
+        "open my tax return from 2025", "open my thesis scene", "open notepad and write see you on monday", "open photoshop", "open spotify", "open the last thing I downloaded", "open visual studio coat",
+        "open wikipedia in a new tab and look up alan turing", "place the order", "play bohemian rhapsody", "play my focus playlist", "put everyone on this list into the new hire form",
+        "put everyone on this list into the new hire form in the next tab", "put my notes on the left and the browser on the right", "put the cheapest one in my cart", "put the lightest one in the cart",
+        "put the total under the costs", "put this in my calendar", "read this page and register me, my name is Alex Kim", "read this page, how hot does the oven need to be", "read this to me",
+        "remember that my sister's name is Anna", "remind me every weekday at nine to stretch", "remind me to check in the day before my flight", "remind me tomorrow at nine to call the bank",
+        "rename the old draft to first attempt", "reply politely that I'm not interested", "reply that I'll be there at six", "reply that I'll come", "reply to Priya that Thursday works for me",
+        "right an email to priya saying the numbers will be ready on monday", "save the file", "save this as deep work", "search youtube for lo-fi beats", "search youtube for piano covers and play the second one",
+        "set a timer for ten minutes", "set an alarm for six thirty tomorrow morning", "set me up for laptop shopping, the shop on the left and reviews on the right", "set the volume to forty", "show me the photo of the cat",
+        "skip this song and turn it down a bit", "snap this to the left", "start my running playlist and set the volume to thirty", "sum up my thesis in three bullet points", "sum up this email", "sum up this page",
+        "switch off the wi-fi", "take coffee off the list", "take me back to the shop", "tell him I can't come tonight", "tell Mia I'm running ten minutes late", "the screen is way too bright", "translate this to spanish",
+        "turn bluetooth off", "turn off the living room lights", "turn this into a bullet list", "what did I copy", "what did Mia want", "what do these costs add up to", "what do they want from me", "what does this error mean",
+        "what does this mean", "what does this say", "what gate does my flight leave from, I downloaded the boarding pass", "what is this article about", "what song is this", "what time does my flight leave",
+        "what's 15 percent of 80", "what's my next meeting", "what's the average of these", "what's the best pizza place in boston right now", "what's the capital of australia and what time is it there",
+        "what's this song and turn the music off please", "when is the fair", "which of these would be best for editing videos", "which one costs the most", "who wrote pride and prejudice", "why is my computer so slow",
+        "wish everyone in general happy holidays", "write a one sentence summary of this into my notes", "write an email to anna at example dot com that the report will be late, but don't send it yet",
+        "write an outline for an essay about the french revolution", "write my sister an email that I got home safe", "yeah so I told him we'd see about that",
+        "put Chrome on the left", "how much time is left on my timer", "how much battery is left", "find my resume", "open my resume and make it shorter", "any missed calls today", "why did the update fail",
+        "email Sam that I'm late", "what's the weather tomorrow", "volume 30", "resume the music", "start a new list", "delete the last paragraph", "who won yesterday", "remind me at five to call the bank",
+    ];
+
+    /// <summary>These are taken for one and are none. That costs about 200 tokens, and only when there was a job in the last hour.</summary>
+    private static readonly string[] Taken = ["and that's a wrap", "what do they want from me", "yeah so I told him we'd see about that"];
+
+    [Fact]
+    public void These_stand_on_their_own() => Assert.Equal(Taken, Alone.Where(FollowUp.Matches));
+
+    [Theory]
+    [InlineData("keep going", "")]
+    [InlineData("Keep going.", "")]
+    [InlineData("okay, keep going please", "")]
+    [InlineData("yes, keep going", "")]
+    [InlineData("continue", "")]
+    [InlineData("go on", "")]
+    [InlineData("carry on now", "")]
+    [InlineData("continue with it", "")]
+    [InlineData("continue the job", "")]
+    [InlineData("finish it", "")]
+    [InlineData("finish the job", "")]
+    [InlineData("finish the rest", "")]
+    [InlineData("now do the rest", "")]
+    [InlineData("pick up where you left off", "")]
+    [InlineData("resume where you stopped", "")]
+    [InlineData("keep going but skip Texas", "but skip texas")]
+    [InlineData("keep going, but only the ones from Ohio", "but only the ones from ohio")]
+    [InlineData("do the rest without the phone numbers", "without the phone numbers")]
+    public void These_mean_the_job_that_stopped(string words, string more) => Assert.Equal((true, more), (FollowUp.GoOn(words, out var m), m));
+
+    [Theory]
+    [InlineData("resume")]
+    [InlineData("resume the music")]
+    [InlineData("continue playing")]
+    [InlineData("continue to checkout")]
+    [InlineData("click continue")]
+    [InlineData("go on and tell me a joke")]
+    [InlineData("go on YouTube")]
+    [InlineData("continue with the next mail")]
+    [InlineData("finish the letter to Sam")]
+    [InlineData("finish")]
+    [InlineData("the rest is fine")]
+    [InlineData("keep the window open")]
+    [InlineData("keep going down")]
+    [InlineData("okay")]
+    public void These_do_not(string words) => Assert.False(FollowUp.GoOn(words, out _));
+}

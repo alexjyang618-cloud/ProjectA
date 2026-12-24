@@ -254,6 +254,105 @@ public class SmallPartsTests
         Assert.Equal("new", talk.Now().Single().Request);
     }
 
+    // ---- the last jobs ----
+
+    private static Work Job(RecentTalk talk, VirtualTime time, string request, int entered = 0, Ending ending = Ending.Done, long window = 100, string url = "") =>
+        new(talk.Add(request, "done", "App", "Title").Id, time.Now, request, ending) { Put = entered == 0 ? [] : [("Name", ["a", "b"], entered)], Places = [("App", "Other", "", 5), ("App", "Title", url, window)] };
+
+    private static string[] For(RecentTalk talk, string words, ScreenState? screen = null) => [.. talk.For(words, screen ?? ScreenState.None).Select(w => w.Request)];
+
+    [Fact]
+    public void Three_jobs_are_kept_for_an_hour()
+    {
+        var time = new VirtualTime(); var talk = new RecentTalk(time);
+        for (var i = 0; i < 5; i++) talk.Keep(Job(talk, time, "job " + i, entered: 9 - i));
+        // The newest, and the newest with much in it: that is the same one here.
+        Assert.Equal(["job 4"], For(talk, "and again"));
+        time.Advance(TimeSpan.FromMinutes(59));
+        Assert.Equal(["job 4"], For(talk, "and again"));
+        time.Advance(TimeSpan.FromMinutes(2));
+        Assert.Empty(For(talk, "and again"));
+        // They do not wait in memory for the next request either.
+        Assert.NotEmpty(talk.All);
+        talk.Fade();
+        Assert.Empty(talk.All);
+        Assert.Null(talk.Last());
+    }
+
+    [Fact]
+    public void A_big_job_is_found_behind_small_ones()
+    {
+        var time = new VirtualTime(); var talk = new RecentTalk(time);
+        talk.Keep(Job(talk, time, "enter the vendors", entered: 12));
+        talk.Keep(Job(talk, time, "what is the capital of peru"));
+        Assert.Equal(["enter the vendors", "what is the capital of peru"], For(talk, "add one more"));
+        talk.Keep(Job(talk, time, "enter the members", entered: 4));
+        Assert.Equal(["enter the members"], For(talk, "add one more"));
+        Assert.Equal("enter the members", talk.Last()!.Request);
+    }
+
+    [Fact]
+    public void Words_on_their_own_get_no_job_unless_its_window_is_in_front_or_cue_has_asked()
+    {
+        var time = new VirtualTime(); var talk = new RecentTalk(time);
+        var here = Screens.Editor();
+        Assert.Empty(For(talk, "and again", here));
+        talk.Keep(Job(talk, time, "enter the vendors", entered: 12));
+        Assert.Empty(For(talk, "what is the capital of peru"));
+        Assert.Equal(["enter the vendors"], For(talk, "what is the capital of peru", here));
+        Assert.Equal(["enter the vendors"], For(talk, "what is the capital of peru", here with { Handle = 5 }));
+        Assert.Empty(For(talk, "what is the capital of peru", here with { Handle = 6 }));
+        time.Advance(TimeSpan.FromMinutes(11));
+        Assert.Empty(For(talk, "what is the capital of peru", here));
+        Assert.NotEmpty(For(talk, "add one more", here));
+        talk.Add("book it", "said: Which day?", "App", "Title", "Which day?");
+        Assert.NotEmpty(For(talk, "tuesday"));
+        time.Advance(TimeSpan.FromMinutes(4));
+        Assert.Empty(For(talk, "tuesday"));
+    }
+
+    /// <summary>A browser is one window for everything.</summary>
+    [Fact]
+    public void In_a_browser_the_site_counts_as_well()
+    {
+        var time = new VirtualTime(); var talk = new RecentTalk(time);
+        talk.Keep(Job(talk, time, "enter the vendors", entered: 12, url: "https://www.desk.example/new?id=4"));
+        Assert.NotEmpty(For(talk, "what is this", Screens.Editor() with { Url = "https://desk.example/list" }));
+        Assert.Empty(For(talk, "what is this", Screens.Editor() with { Url = "https://news.example/" }));
+    }
+
+    [Fact]
+    public void What_stopped_halfway_is_found_until_it_went_on()
+    {
+        var time = new VirtualTime(); var talk = new RecentTalk(time);
+        talk.Keep(Job(talk, time, "a", ending: Ending.Paused)); talk.Keep(Job(talk, time, "b", ending: Ending.Declined)); talk.Keep(Job(talk, time, "c"));
+        var left = talk.Unfinished()!;
+        Assert.Equal("a", left.Request);
+        talk.Keep(Job(talk, time, "a"), left.Id);
+        Assert.Null(talk.Unfinished());
+        // It took the place of the first half, so nothing else had to go.
+        Assert.Equal("a", talk.Last()!.Request);
+        talk.Keep(Job(talk, time, "d", ending: Ending.Failed)); talk.Keep(Job(talk, time, "e", ending: Ending.Stopped));
+        Assert.Equal("e", talk.Unfinished()!.Request);
+        time.Advance(TimeSpan.FromMinutes(61));
+        Assert.Null(talk.Unfinished());
+    }
+
+    [Fact]
+    public void What_is_forgotten_does_not_come_back()
+    {
+        var time = new VirtualTime(); var talk = new RecentTalk(time);
+        talk.Keep(Job(talk, time, "enter the vendors", entered: 12));
+        var era = talk.Era;
+        talk.Clear();
+        Assert.Empty(talk.All);
+        Assert.Null(talk.Last());
+        talk.Since(era, () => talk.Keep(Job(talk, time, "began before that")));
+        Assert.Null(talk.Last());
+        talk.Since(talk.Era, () => talk.Keep(Job(talk, time, "began after it")));
+        Assert.Equal("began after it", talk.Last()!.Request);
+    }
+
     [Fact]
     public async Task The_mailbox_runs_everything_once_one_at_a_time_and_survives_errors()
     {

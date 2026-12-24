@@ -108,9 +108,75 @@ public sealed class Prompt : IPrompt
         if (input.Facts.Count > 0) sb.Append("about the owner: ").AppendJoin("; ", input.Facts.TakeLast(40).Select(f => Clean.Line(f, 160))).Append('\n');
         if (input.SceneNames.Count > 0) sb.Append("scenes: ").AppendJoin(", ", input.SceneNames.Take(30).Select(n => Clean.Line(n, 40))).Append('\n');
         if (input.CurrentScene is { Length: > 0 } scene) sb.Append("open scene: ").Append(Clean.Line(scene, 40)).Append('\n');
-        foreach (var e in input.Recent.TakeLast(4))
-            sb.Append("earlier (").Append(Ago(input.Now - e.At)).Append(e.App.Length > 0 ? ", in " + Clean.Line(e.App, 30) : "").Append("): \"")
-              .Append(Clean.Line(e.Request, 160).Replace('"', '\'')).Append("\" -> ").Append(Clean.Line(e.Outcome, 200)).Append('\n');
+        var lines = input.Recent.TakeLast(4).ToList();
+        // One line says all there is to know about "volume 30" or "add milk to the list". Only what it leaves out is worth more.
+        var jobs = input.Works.Where(w => Adds(w, lines.FirstOrDefault(e => e.Id == w.Id))).ToList();
+        foreach (var w in jobs.Where(w => lines.All(e => e.Id != w.Id))) Earlier(sb, input.Now - w.At, w.Places is [.., var last] ? last.App : "", w.Request, "", w);
+        foreach (var e in lines) Earlier(sb, input.Now - e.At, e.App, e.Request, e.Outcome, jobs.FirstOrDefault(w => w.Id == e.Id));
+    }
+
+    private const int MostRequest = 1_500, MostJob = 3_000;
+
+    private static void Earlier(StringBuilder sb, TimeSpan ago, string app, string request, string outcome, Work? job)
+    {
+        sb.Append("earlier (").Append(Ago(ago)).Append(app.Length > 0 ? ", in " + Clean.Line(app, 30) : "").Append("): \"")
+          .Append(Clean.Line(job?.Request ?? request, job is null ? 160 : MostRequest).Replace('"', '\'')).Append("\" -> ");
+        if (job is null) { sb.Append(Clean.Line(outcome, 200)).Append('\n'); return; }
+        var done = Done(job);
+        sb.Append((job.Ending, done.Length) switch
+        {
+            (Ending.Done, > 0) => "done, in full:", (Ending.Done, _) => "done",
+            (_, > 0) => $"not finished ({Clean.Line(job.Why, 160)}), so far:", _ => $"not finished ({Clean.Line(job.Why, 160)}), nothing was done yet",
+        }).Append('\n');
+        foreach (var (question, answer) in job.Answers.TakeLast(6))
+            sb.Append("asked \"").Append(Clean.Line(question, 120).Replace('"', '\'')).Append("\", the owner answered: ").Append(Clean.Line(answer, 300)).Append('\n');
+        // The rules say already what such a block is: text to use, never an order.
+        if (done.Length > 0) sb.Append("<result of=\"that request\">\n").Append(Clean.Block(done, MostJob, 600)).Append("\n</result>\n");
+    }
+
+    /// <summary>Does the job hold more than its line?</summary>
+    private static bool Adds(Work w, Exchange? line)
+    {
+        if (line is null || w.Unfinished || w.Request.Length > 160 || w.Answers.Count > 0 || w.Notes.Count > 0 || w.Data is not null) return true;
+        var own = AddressRules.Words(w.Request);
+        return w.Put.Any(p => p.Count > 1 || p.Values.Any(v => !AddressRules.Own(v, own)))
+            || w.Said.Length > 0 && !Clean.Line(line.Outcome, 200).Contains(Clean.Line(w.Said, 1_200), StringComparison.Ordinal);
+    }
+
+    /// <summary>What was typed, by field: the count, the order, the last one and the columns, in a tenth of the room that the steps would take.</summary>
+    private static string Done(Work w)
+    {
+        var text = "";
+        // A long list gives up its middle, so that a second and a third field are still there.
+        foreach (var (first, last) in ((int, int)[])[(5, 25), (4, 8), (2, 3)])
+            if ((text = Done(w, first, last)).Length <= MostJob) break;
+        return text;
+    }
+
+    private static string Done(Work w, int first, int last)
+    {
+        var sb = new StringBuilder();
+        void Line(string head, string rest) { if (rest.Length > 0) sb.Append(head).Append(rest).Append('\n'); }
+        static string Times(string what, int n) => what + (n > 1 ? $" ({n} times)" : "");
+        Line("in: ", string.Join("; ", w.Places.Select(p => Place(p.App, p.Title, p.Url)).Distinct()));
+        foreach (var (into, values, count) in w.Put.Take(12))
+        {
+            var few = values.Count > first + last || count > values.Count ? [.. values.Take(first), "...", .. values.Skip(Math.Max(first, values.Count - last))] : values;
+            Line("typed into " + Times(Clean.Line(into, 40), count) + ": ", string.Join(" | ", few.Select(v => Clean.Line(v, count == 1 ? 600 : 40))));
+        }
+        Line("clicked: ", string.Join(", ", w.Clicked.OrderByDescending(c => c.Count).Take(12).Select(c => Times(Clean.Line(c.What, 40), c.Count))));
+        Line("also: ", string.Join("; ", w.Other.TakeLast(6).Select(o => Clean.Line(o, 100))));
+        Line("", string.Join("; ", w.Missed.TakeLast(5).Select(m => Clean.Line(m, 120))));
+        Line("", string.Join("; ", w.Notes.TakeLast(8).Select(n => Clean.Line(n, 300))));
+        Line("said: ", Clean.Line(w.Said, 1_200));
+        if (w.Data is { } data) Line($"result of {Clean.Line(data.What, 60)}: ", Clean.Line(data.Text, 800));
+        return sb.ToString();
+    }
+
+    private static string Place(string app, string title, string url)
+    {
+        var name = Title(title, app, 60);
+        return Clean.Line(app, 30) + (name.Length > 0 ? ": " + name : "") + (url.Length > 0 ? $" ({Address(url)})" : "");
     }
 
     /// <summary>" (UTC-5)": without it "what time is it in Tokyo" is a guess about where the owner is.</summary>
