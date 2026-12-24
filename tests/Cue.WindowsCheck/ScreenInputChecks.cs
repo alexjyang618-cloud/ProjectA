@@ -713,15 +713,36 @@ public static class ScreenInputChecks
             var before = TitleOf(hwnd);
             var lists = Eyes.Front()?.Popups().Count ?? 0;
             var clock = Stopwatch.StartNew();
-            var result = await Hands.DoAsync(plan(state), state, null, default);
+            // What the parts say about themselves, for a step that went wrong or took long.
+            var (result, log) = await Logged(() => Hands.DoAsync(plan(state), state, null, default));
             var ms = clock.ElapsedMilliseconds;
+            var told = $", log: {log}";
+            // A step that works has a few hundred milliseconds, a wrong name may cost as long as a page can take to bring its list.
+            var quick = ms < 2500;
             if (want is null) await Task.Delay(300);
             var title = want is null ? TitleOf(hwnd) : await TitleUntil(hwnd, want);
             // The list of a browser needs a moment to fade.
             var closed = await Rig.UntilAsync(() => (Eyes.Front()?.Popups().Count ?? 0) <= lists, 3);
-            Say(result.Ok == works && closed && (want is null ? title == before : title.Contains(want, StringComparison.Ordinal)) && also?.Invoke(result) != false,
-                $"{result.Fact} ({ms} ms){(closed ? "" : ", A LIST IS STILL OPEN")}", $"title \"{title}\", wanted {(want is null ? "no change" : $"\"{want}\"")}{(result.Data is { } data ? $", names \"{Line(data)}\"" : "")}");
+            Say(result.Ok == works && closed && quick && (want is null ? title == before : title.Contains(want, StringComparison.Ordinal)) && also?.Invoke(result) != false,
+                $"{result.Fact} ({ms} ms){(closed ? "" : ", A LIST IS STILL OPEN")}{(quick ? "" : ", TOO SLOW")}{(ms > 900 ? told : "")}", $"title \"{title}\", wanted {(want is null ? "no change" : $"\"{want}\"")}{(result.Data is { } data ? $", names \"{Line(data)}\"" : "")}{(ms > 900 ? "" : told)}");
             return result;
+        }
+
+        /// <summary>What is on the screen, and that one control shows this.</summary>
+        public async Task Shows(string label, string value, string role = "popup")
+        {
+            var (state, log) = await Logged(() => LookAwake(hwnd));
+            var control = state.Controls.FirstOrDefault(c => c.Label == label);
+            Say(control?.Role == role && control.Value == value, $"{label} shows {value}", $"{(control is null ? "not there" : $"{control.Role} = {control.Value ?? "nothing"}")}; all: {string.Join(", ", state.Controls.Select(c => $"{c.Role} \"{c.Label}\" = {c.Value}"))}; log: {log}");
+        }
+
+        private static async Task<(T Result, string Log)> Logged<T>(Func<Task<T>> work)
+        {
+            var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            var sink = Log.Sink;
+            Log.Sink = line => { sink?.Invoke(line); lines.Enqueue(line.Length > 13 ? line[13..] : line); };
+            try { return (await work(), string.Join(" / ", lines.Take(14))); }
+            finally { Log.Sink = sink; }
         }
 
         public void Say(bool good, string what, string wrong)
@@ -743,7 +764,7 @@ public static class ScreenInputChecks
         await t.Do("country=Canada.", Pick("Country", "Canada"), also: r => r.Fact == "chose \"Canada\" in \"Country\"");
         // It gets its entries half a second after the country was chosen.
         await t.Do("state=Quebec.", Pick("State", "quebec"));
-        await t.Do(null, Pick("Country", "canada"), also: r => r.Fact.Contains("already", StringComparison.Ordinal));
+        await t.Do(null, Pick("Country", "canada"), also: r => r.Fact == "\"Country\" is already \"Canada\"");
         await t.Do(null, Pick("Country", "USA"), works: false, also: r => r.Data == "Choose...\nCanada\nChile\nCôte d’Ivoire\nUnited Kingdom\nUnited States");
         await t.Do(null, Pick("Country", "United"), works: false, also: r => r.Fact.Contains("more than one", StringComparison.Ordinal));
         await t.Do(null, Pick("Country", "Atlantis"), works: false, also: r => r.Fact.Contains("greyed out", StringComparison.Ordinal));
@@ -815,7 +836,10 @@ public static class ScreenInputChecks
         t.Say(empty.Controls.Count(c => c.Label.Contains("Start date", StringComparison.Ordinal)) == 1 && empty.Controls.FirstOrDefault(c => c.Label == "Start date") is { Role: "field", Value: null }, "one empty field", string.Join(", ", empty.Controls.Select(c => $"{c.Role} \"{c.Label}\"")));
         await t.Do("start=2027-03-09.", Into("Start date", "2027-03-09"));
         await t.Do("start=2026-12-24.", Into("Start date", "Dec 24, 2026"));
-        await t.Do(null, Into("Start date", "03/04/2027"), works: false, also: r => r.Fact.Contains("2026-12-24", StringComparison.Ordinal));
+        // The field shows the month first here, as on the owner's PC.
+        await t.Do("start=2027-03-04.", Into("Start date", "03/04/2027"));
+        await t.Do(null, Into("Start date", "03/04/27"), works: false, also: r => r.Fact.Contains("2026-12-24", StringComparison.Ordinal));
+        await t.Do("start=2026-12-24.", Into("Start date", "12/24/2026"));
         await t.Do("time=14:45.", Into("Start time", "14:45"));
         await t.Do("time=00:05.", Into("Start time", "12:05 am"));
         await t.Do("when=2027-03-09T14:45.", Into("Meeting", "2027-03-09 14:45"));
@@ -850,8 +874,7 @@ public static class ScreenInputChecks
         """, async hwnd =>
     {
         var t = new Trial(hwnd);
-        var first = await Eyes.LookAsync(false, default);
-        t.Say(first.Controls.FirstOrDefault(c => c.Label == "Fruit") is { Role: "popup", Value: "Item 1" }, "Fruit shows Item 1", string.Join(", ", first.Controls.Select(c => $"{c.Role} \"{c.Label}\" = {c.Value}")));
+        await t.Shows("Fruit", "Item 1");
         await t.Do("fruit=Item 3.", Pick("Fruit", "Item 3"));
         await t.Do("fruit=Item 150.", Pick("Fruit", "Item 150"));
         await t.Do("fruit=Item 77.", Pick("Fruit", "item 77"));
@@ -863,6 +886,7 @@ public static class ScreenInputChecks
         await t.Do("days=Monday.", Tick("Monday"));
         await t.Do("days=Monday+Friday.", Tick("Friday"));
         await t.Do("days=Friday.", Tick("Monday", false));
+        await t.Shows("Fruit", "Item 77");
         return (t.Ok, t.Notes);
     });
 
@@ -882,12 +906,13 @@ public static class ScreenInputChecks
         """, async hwnd =>
     {
         var t = new Trial(hwnd);
-        var first = await Eyes.LookAsync(false, default);
-        t.Say(first.Controls.FirstOrDefault(c => c.Label == "Fruit") is { Role: "popup", Value: "Item 1" }, "Fruit shows Item 1", string.Join(", ", first.Controls.Select(c => $"{c.Role} \"{c.Label}\" = {c.Value}")));
+        await t.Shows("Fruit", "Item 1");
         await t.Do("fruit=Item 3.", Pick("Fruit", "Item 3"));
         await t.Do("fruit=Item 55.", Pick("Fruit", "Item 55"));
         await t.Do(null, Pick("Fruit", "Pear"), works: false, also: r => r.Data?.Contains("Item 12", StringComparison.Ordinal) == true);
-        await t.Do("colour=Green.", Pick("Colour", "Green"));
+        await t.Shows("Fruit", "Item 55");
+        await t.Do("colour=Green.", Pick("Colour", "green"));
+        await t.Do(null, Pick("Fruit", "item 55"), also: r => r.Fact.Contains("already", StringComparison.Ordinal));
         await t.Do(null, Tick("News"));
         await t.Do("news=False.", Tick("News", false));
         return (t.Ok, t.Notes);

@@ -1,5 +1,6 @@
 // Adapted from OsmoDive (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace Cue.App.Input;
 
@@ -42,6 +43,17 @@ internal static class InputNative
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
     public const int GWL_EXSTYLE = -20;
     public const long WS_EX_TRANSPARENT = 0x20, WS_EX_LAYERED = 0x80000;
+
+    // ---- drop-downs of Windows' own kind ---------------------------------------------------------------------------
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern nint SendMessageTimeoutW(nint hwnd, uint msg, nint wParam, StringBuilder lParam, uint flags, uint timeoutMs, out nint result);
+    [DllImport("user32.dll")] public static extern int GetDlgCtrlID(nint hwnd);
+    [DllImport("user32.dll")] public static extern nint GetParent(nint hwnd);
+    public const int GWL_STYLE = -16;
+    public const uint CB_GETCOUNT = 0x146, CB_GETCURSEL = 0x147, CB_GETLBTEXT = 0x148, CB_GETLBTEXTLEN = 0x149, CB_SETCURSEL = 0x14E, CB_SHOWDROPDOWN = 0x14F, CB_GETDROPPEDSTATE = 0x157, WM_COMMAND = 0x111;
+    public const int CBN_SELCHANGE = 1, CBN_SELENDOK = 9;
+    /// <summary>The program draws its entries itself, and unless the second one is set too it keeps their names to itself.</summary>
+    public const long CBS_OWNERDRAW = 0x30, CBS_HASSTRINGS = 0x200;
 
     // ---- clipboard -------------------------------------------------------------------------------------------------
 
