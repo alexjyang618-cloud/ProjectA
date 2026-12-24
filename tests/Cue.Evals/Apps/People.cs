@@ -54,17 +54,51 @@ internal sealed class RosterApp : FakeWindow
     /// <summary>How many columns the window has room for.</summary>
     private readonly int wide;
     private int top, left;
-    private bool all;
+    /// <summary>The rows that Ctrl+A chose, and how often it was pressed since a cell was. Null: only the one cell.</summary>
+    private (int From, int To)? chosen;
+    /// <summary>A formatted table: its headings are no part of its data.</summary>
+    private readonly bool table;
+    /// <summary>The window goes to the end of what Ctrl+A chose. Seen in Excel, and not promised by anybody.</summary>
+    private readonly bool follows;
     /// <summary>What was typed over cells.</summary>
     public List<string> Damage { get; } = [];
 
-    public RosterApp(FakeDesktop pc, IReadOnlyList<Person> people, int wide = 7) : base(pc, "Excel", "excel.exe") => (rows, this.wide) = ([Roster.Columns, .. people.Select(p => p.Cells)], wide);
+    /// <param name="blank">After so many people there is an empty row. 0: nowhere.</param>
+    /// <param name="cell">The chosen cell.</param>
+    public RosterApp(FakeDesktop pc, IReadOnlyList<Person> people, int wide = 7, int blank = 0, bool table = false, bool follows = true, string cell = "A1") : base(pc, "Excel", "excel.exe")
+    {
+        rows = [Roster.Columns, .. people.Select(p => p.Cells)];
+        if (blank > 0) rows.Insert(blank + 1, [.. Roster.Columns.Select(_ => "")]);
+        (this.wide, this.table, this.follows, Focus) = (wide, table, follows, cell);
+    }
+
+    /// <summary>
+    /// As in Excel: the block around the chosen cell, up to an empty row, and then the whole sheet. In a formatted table first its data, then the
+    /// table with its headings, then the sheet. With a heading chosen the headings come at once.
+    /// </summary>
+    private void Choose()
+    {
+        var at = int.Parse(Focus is [_, .. var digits] ? digits : "1", CultureInfo.InvariantCulture) - 1;
+        bool Empty(int r) => rows[r].All(c => c.Length == 0);
+        var (from, to) = (at, at);
+        if (!Empty(at)) { while (from > 0 && !Empty(from - 1)) from--; while (to < rows.Count - 1 && !Empty(to + 1)) to++; }
+        List<(int From, int To)> steps = [(from, to), (0, rows.Count - 1)];
+        if (table && at > from) steps.Insert(0, (from + 1, to));
+        chosen = chosen is { } now && steps.IndexOf(now) is >= 0 and var i ? steps[Math.Min(i + 1, steps.Count - 1)] : steps[0];
+        if (follows) top = Math.Max(top, chosen.Value.To - Shown + 2);
+    }
 
     public override string Title => "Team roster.xlsx - Excel";
     private static string Cell(int row, int column) => $"{(char)('A' + column)}{row + 1}";
-    public override (int Above, int Below)? Hidden => (top, Math.Max(0, rows.Count - Shown - top));
+    /// <summary>
+    /// What Cue finds out about a real sheet: it goes on when one of the last two rows on screen holds something. So a list that ends there seems to go
+    /// on, and one with two empty rows at the edge seems to end.
+    /// </summary>
+    public override (int Above, int Below)? Hidden => (top, Filled(top + Shown - 1) || Filled(top + Shown - 2) ? 1 : 0);
+    public override double? ScrolledTo => 100.0 * top / 1_048_576;
+    private bool Filled(int row) => row < rows.Count && rows[row].Any(c => c.Length > 0);
     public override (int Left, int Right)? Beside => (left, Roster.Columns.Length - wide - left);
-    private IEnumerable<int> Visible => Enumerable.Range(top, Math.Min(Shown, rows.Count - top));
+    private IEnumerable<int> Visible => Enumerable.Range(top, Math.Clamp(rows.Count - top, 0, Shown));
 
     public override IEnumerable<Item> Items()
     {
@@ -74,7 +108,7 @@ internal sealed class RosterApp : FakeWindow
             {
                 if (rows[r][c].Length == 0) continue;
                 var key = Cell(r, c);
-                yield return new Item(key, "row", key) { Value = rows[r][c], Click = () => { Focus = key; all = false; } };
+                yield return new Item(key, "row", key) { Value = rows[r][c], Click = () => { Focus = key; chosen = null; } };
             }
         yield return new Item("sheet", "tab", "Starting 2027") { On = true, Click = () => { } };
     }
@@ -89,30 +123,32 @@ internal sealed class RosterApp : FakeWindow
         return top != was;
     }
 
+    /// <summary>A sheet can be scrolled past its list, so a page down ends below it.</summary>
     public override bool Paged(bool down)
     {
         var was = top;
-        top = Math.Clamp(top + (down ? Shown - 1 : 1 - Shown), 0, Math.Max(0, rows.Count - Shown));
+        if (!down) top = Math.Max(0, top + 1 - Shown); else if (Hidden!.Value.Below > 0) top += Shown - 1;
         return top != was;
     }
 
-    /// <summary>With everything selected, all rows are copied, also those that are not on screen.</summary>
-    protected override string? Copied => all ? string.Join("\n", rows.Select(r => string.Join("\t", r))) : Focused?.Value;
+    /// <summary>All rows that are chosen, also those that are not on screen.</summary>
+    protected override string? Copied => chosen is var (from, to) ? string.Join("\n", rows[from..(to + 1)].Select(r => string.Join("\t", r))) : Focused?.Value;
 
     protected override bool OnKey(string chord)
     {
         switch (chord)
         {
-            case "ctrl+a": all = true; return true;
+            case "ctrl+a": Choose(); return true;
             case "pagedown": return Scrolled(Shown / PerNotch, false);
             case "pageup": return Scrolled(-Shown / PerNotch, false);
-            case "ctrl+home": left = 0; Scrolled(-1, true); return true;
-            case "ctrl+end": left = Roster.Columns.Length - wide; Scrolled(1, true); return true;
+            case "ctrl+home": Focus = "A1"; chosen = null; left = 0; Scrolled(-1, true); return true;
+            case "ctrl+end": Focus = Cell(rows.Count - 1, Roster.Columns.Length - 1); chosen = null; left = Roster.Columns.Length - wide; Scrolled(1, true); return true;
             // The chosen cell moves, and takes the window along.
             case "right" or "left" or "ctrl+right" or "ctrl+left":
                 var at = Focus is [var letter, .. var row] && char.IsAsciiLetterUpper(letter) ? (Column: letter - 'A', Row: row) : (Column: 0, Row: "1");
                 var to = chord switch { "right" => Math.Min(at.Column + 1, Roster.Columns.Length - 1), "left" => Math.Max(at.Column - 1, 0), "ctrl+right" => Roster.Columns.Length - 1, _ => 0 };
                 Focus = (char)('A' + to) + at.Row;
+                chosen = null;
                 left = Math.Clamp(left, Math.Max(0, to - wide + 1), to);
                 return true;
             default: return false;

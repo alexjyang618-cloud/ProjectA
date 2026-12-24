@@ -73,8 +73,8 @@ public sealed partial class Prompt : IPrompt
             else Result(sb, what, data, MostResult);
         }
 
-        if (input.SameScreen) sb.Append("screen: as before, with the same numbers\n"); else Front(sb, screen);
-        if (screen.Text is { Length: > 0 } text) sb.Append("<text>\n").Append(Clean.Block(text, MostText)).Append("\n</text>\n").Append(GoesOn(screen, "read"));
+        if (input.SameScreen) sb.Append("screen: as before, with the same numbers\n").Append(Copy(input)); else Front(sb, screen, input);
+        if (screen.Text is { Length: > 0 } text) sb.Append("<text>\n").Append(Clean.Block(text, MostText)).Append("\n</text>\n").Append(input.Copy is null ? GoesOn(screen, "read") : input.SameScreen ? "" : Copy(input));
         if (!input.SameScreen && screen.Selection is { Length: > 0 } selection)
         {
             sb.Append("<selected>\n").Append(Clean.Block(selection, MostSelection)).Append("\n</selected>\n");
@@ -97,7 +97,9 @@ public sealed partial class Prompt : IPrompt
         if (rows is { } n) sb.Append($"(rows are missing here: only the first {n} are above. Copy the rest in parts: click the cell where they go on, key ctrl+shift+end, key ctrl+c, then clipboard)\n");
     }
 
-    private static void Front(StringBuilder sb, ScreenState screen)
+    private static string Copy(TurnInput input) => input.Copy is { Length: > 0 } note ? note + "\n" : "";
+
+    private static void Front(StringBuilder sb, ScreenState screen, TurnInput input)
     {
         sb.Append("app: ").Append(Clean.Line(screen.App, 40)).Append('\n');
         var title = Title(screen.Title, screen.App, 90);
@@ -107,7 +109,7 @@ public sealed partial class Prompt : IPrompt
         else
         {
             Controls(sb, screen);
-            if (screen.Text is not { Length: > 0 }) sb.Append(GoesOn(screen, "look"));
+            if (screen.Text is not { Length: > 0 }) sb.Append(input.Copy is null ? GoesOn(screen, "look") : Copy(input));
         }
         if (screen.Windows.Count == 0) return;
         sb.Append("windows:\n");
@@ -132,7 +134,7 @@ public sealed partial class Prompt : IPrompt
         if (left || right)
         {
             List<string> ways = [.. right ? ["to the right"] : Array.Empty<string>(), .. left ? ["to the left"] : Array.Empty<string>(), .. above ? ["above"] : Array.Empty<string>(), .. below ? ["below"] : Array.Empty<string>()];
-            return $"(not all of it is shown: it goes on {(ways.Count == 1 ? ways[0] : string.Join(", ", ways.SkipLast(1)) + " and " + ways[^1])}. key ctrl+a, key ctrl+c, then clipboard gives all of it)\n";
+            return $"(not all of it is shown: it goes on {(ways.Count == 1 ? ways[0] : string.Join(", ", ways.SkipLast(1)) + " and " + ways[^1])}. key ctrl+a, key ctrl+c, then clipboard gives {(screen.Url is { Length: > 0 } ? "all of it" : "every row and column of the block of cells around the chosen one, up to an empty row")})\n";
         }
         if (screen.Text is { Length: > 0 } && screen.TextWhole) return "";
         return (above, below) switch

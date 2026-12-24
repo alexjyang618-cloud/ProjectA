@@ -194,6 +194,9 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         return grew;
     }
 
+    /// <summary>What the spreadsheets of this job showed, and what was copied from them. Only the runner uses it.</summary>
+    public Sheets Sheets { get; private set; } = new();
+
     /// <summary>
     /// A table that was copied from this window is the whole list, so it is kept like a page that was read, but beside what the window shows: the
     /// rows that are seen there later are only a part of it, and must not be put together with it. False: that is known already.
@@ -206,6 +209,12 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         // The rest of a long one, which was copied in parts.
         if (pages.FirstOrDefault(p => p.Handle == page.Handle && Address(p) == Address(page)) is { MoreBelow: true, Text: { } first } && !text.StartsWith(first[..Math.Min(first.Length, 200)], StringComparison.Ordinal))
             (page, text) = (page with { Text = Parts.Join(first, text) is var both && both.Length <= MostPages ? both : first, MoreBelow = cut is not null || both.Length > MostPages, TextWhole = cut is null && both.Length <= MostPages }, both);
+        // The second block of a sheet, below an empty row. With only that one kept, a new conversation would not know the first.
+        if (pages.FirstOrDefault(p => p.Handle == page.Handle && Address(p) == Address(page)) is { MoreBelow: not true, Text: { } block } && page.TextWhole)
+        {
+            string[] old = block.Split('\n'), fresh = text.Split('\n');
+            if (fresh.Count(old.Contains) * 2 < fresh.Length && old.Count(fresh.Contains) * 2 < old.Length && block.Length + text.Length < MostPage) page = page with { Text = block + "\n\n" + text };
+        }
         pages = [.. pages.Where(p => !(p.Handle == page.Handle && Address(p) == Address(page))), page];
         while (pages.Count > 1 && pages.Sum(p => TextOf(p).Length) > MostPages) pages = [.. pages.Where(p => !ReferenceEquals(p, pages.SkipLast(1).MinBy(x => TextOf(x).Length)))];
         return true;
@@ -214,7 +223,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     /// <summary>No window has this number, so nothing that is read later takes the place of a copy.</summary>
     private static long Copy(ScreenState from) => -1 - Math.Abs(from.Handle);
     /// <summary>This result is kept as a page already.</summary>
-    public bool Keeps(string result) => pages.Any(p => p.Handle < 0 && p.Text is { Length: > 0 } text && result.StartsWith(text, StringComparison.Ordinal));
+    public bool Keeps(string result) => pages.Any(p => p.Handle < 0 && p.Text is { Length: > 0 } text && (result.StartsWith(text, StringComparison.Ordinal) || result.Length > 0 && text.Contains(result, StringComparison.Ordinal)));
 
     /// <summary>The tabs of a browser are one window. Page two of a list is another page, but the same form for the next item is not.</summary>
     private static bool Same(ScreenState a, ScreenState b) => a.Handle == b.Handle && (Address(a) == Address(b) || Form(a) && Form(b) && Address(a).Split('?')[0] == Address(b).Split('?')[0]);
@@ -249,6 +258,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         Works = before.Works;
         (other, places, results, Claude, From) = (before.other, before.places, before.results, before.Claude, before.From);
         pages = before.pages;
+        Sheets = new(before.Sheets);
         rounds = new(before.rounds);
         if (before.under is { Length: > 0 } cut) Know(Halfway(cut));
     }
