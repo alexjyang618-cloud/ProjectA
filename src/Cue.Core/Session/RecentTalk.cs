@@ -85,7 +85,16 @@ public sealed class RecentTalk(IClock clock)
     internal void Since(int then, Action add) { lock (gate) if (era == then) add(); }
 
     /// <summary>Lets go of what is older than an hour.</summary>
-    public void Fade() { lock (gate) { all = [.. Now()]; works = Jobs(); } }
+    /// <returns>In how long the next one is that old, or null when nothing is left.</returns>
+    public TimeSpan? Fade()
+    {
+        lock (gate)
+        {
+            all = [.. Now()]; works = Jobs();
+            DateTime? first = all.Select(e => e.At).Concat(works.Select(w => w.At)).Order().Select(at => (DateTime?)at).FirstOrDefault();
+            return first is { } at ? at + Fresh - clock.Now : null;
+        }
+    }
 
     public void Clear() { lock (gate) { all = []; works = []; Volatile.Write(ref era, era + 1); } }
 }

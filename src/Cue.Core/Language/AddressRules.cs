@@ -18,6 +18,16 @@ internal static partial class AddressRules
     /// <summary>Every word of it is one the owner said.</summary>
     public static bool Own(string text, HashSet<string> words) => RiskyWords.Fold(text).Split(' ', StringSplitOptions.RemoveEmptyEntries).All(words.Contains);
 
+    /// <summary>
+    /// A text of an earlier request without its addresses. Claude may have made them up, and an address that Claude was given counts as
+    /// one that a page shows, which may be opened without a question.
+    /// </summary>
+    public static string WithoutLinks(string text) => Token().Replace(text, m =>
+    {
+        var word = m.Value.Trim('.', ',', ';', ':', '!', '?', '(', ')', '"', '\'');
+        return word.IndexOfAny(['/', '?', '#', '=']) >= 0 ? "" : word.Contains('.') && !word.Contains('@') ? m.Value.Replace('.', ' ') : m.Value;
+    });
+
     public static Verdict Check(string url, Given given, string request, bool inner = false)
     {
         var text = url.Trim();
@@ -192,4 +202,5 @@ internal static partial class AddressRules
     [GeneratedRegex(@"^/?$|/(?:search|results|find|maps|s|sch|w|wiki|input|lookup|web)(?:[/.]|$)", RegexOptions.IgnoreCase)] private static partial Regex SearchWord();
     [GeneratedRegex(@"-----BEGIN [A-Z ]*PRIVATE KEY|\bsk-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_\w{20,}|\bxox[abprs]-[\w-]{10,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[\w-]{30,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.|\bglpat-[\w-]{16,}|\b(?:password|passwort|passwd|pwd|contraseña|senha)\s*[:=]\s*\S{4,}", RegexOptions.IgnoreCase)] private static partial Regex Secret();
     [GeneratedRegex(@"(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)")] private static partial Regex Card();
+    [GeneratedRegex(@"\S+")] private static partial Regex Token();
 }

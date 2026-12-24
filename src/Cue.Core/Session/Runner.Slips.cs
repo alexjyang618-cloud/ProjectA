@@ -74,6 +74,12 @@ internal sealed partial class Runner
         {
             // "Delete the old draft": a click on its row, and done. The click only selected it.
             // And "play that song": a search, and done.
+            if (DidNothing())
+            {
+                if (!await last.FinishAsync(TimeSpan.FromSeconds(4)).WaitAsync(Token).ConfigureAwait(false)) Retire();
+                await LookAgainAsync().ConfigureAwait(false);
+                return true;
+            }
             var searched = lastOpen && Playing().IsMatch(run.Request);
             var picked = finished && turnSteps.Count <= 3 && !halfDone && (searched || lastPick && !Picking.Any(w => run.Request.Contains(w, StringComparison.OrdinalIgnoreCase)));
             if (picked) { halfDone = true; run.Hint(searched ? "nothing plays yet: click what should play, or look for it" : "that click only selected or opened something: go on with what is still missing, or write only done"); }

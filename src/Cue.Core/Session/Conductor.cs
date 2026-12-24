@@ -15,6 +15,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private static readonly TimeSpan LongestHold = TimeSpan.FromMinutes(2), LongestTap = TimeSpan.FromMinutes(2), NoWordsYet = TimeSpan.FromSeconds(20), NoReply = TimeSpan.FromSeconds(7);
     /// <summary>The key is down again: this long the words from before may still come. Longer, and the owner talks to a microphone that is off.</summary>
     private static readonly TimeSpan NearlyThere = TimeSpan.FromMilliseconds(300);
+    /// <summary>A long dictated job and one thing on top of it are still one request. Prompt shows 4,000 characters.</summary>
+    private const int LongestJoined = 3_000;
     private static readonly TimeSpan LastWords = TimeSpan.FromSeconds(10), LongestQuestion = TimeSpan.FromMinutes(10);
 
     private readonly IKeys keys; private readonly IEars ears; private readonly IEyes eyes; private readonly IBrain brain; private readonly ITierPolicy policy;
@@ -37,7 +39,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private Show? newest;
     /// <summary>The answer that is on the stage now, with its time running.</summary>
     private Show? resting;
-    private ITimer? hide;
+    private ITimer? hide, fade;
     private bool visible, closed;
     /// <summary>Cue asked something aloud: once it is silent, listen for what the owner says to that.</summary>
     private bool reply;
@@ -199,6 +201,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
             if (listen is not null) DropListening();
             if (active is { } a) Close(a, "Cue was closed");
             hide?.Dispose();
+            Recent.Clear();
+            Fade();
         });
         Timers.Dispose();
     }
@@ -296,6 +300,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
         if (listen is not null) DropListening();
         parked = null; reply = false;
         Hush();
+        // Also what a locked screen and sleep call.
+        Fade();
         if (active is { } a) { Close(a, "the owner stopped it"); Rest(new Show { Mode = Mode.Answer, Heard = a.Run.Request, Line = "Stopped.", Trail = a.Run.Trail }); }
         else Hide();
     });
@@ -480,10 +486,10 @@ public sealed partial class Conductor : IRunHost, IDisposable
                 a.Run.Gate.Resume();
                 return null;
             }
-            // "Okay" and "thanks" while Cue works are no new request, and no reason to give this one up.
+            // "Okay", "thanks" and "keep going" while Cue works are no new request, and no reason to give this one up.
             // A question before something risky stays open: "great" is no clear yes, and "volume 20" has nothing to do with it.
             var open = a.Question is null or { YesNo: true };
-            if (open && Router.IsNod(words)) { glance?.Dispose(); Back(false); return null; }
+            if (open && (Router.IsNod(words) || FollowUp.GoOn(words))) { glance?.Dispose(); Back(false); return null; }
             if (Router.IsStop(words, busy: true))
             {
                 glance?.Dispose();
@@ -494,16 +500,31 @@ public sealed partial class Conductor : IRunHost, IDisposable
             if (open && !Router.Replaces(words) && runner.Beside(words) is { } beside) { glance?.Dispose(); Back(false); _ = Task.Run(() => BesideAsync(beside)); return null; }
             // "Tell Mia I'm on my way" and, while that is being typed, "and open my calendar": nobody took the first one back. And "no,
             // tell Sam instead" only makes sense together with it. Claude gets both, with what is done already.
-            if (a.Question is null && !a.Run.Settled && a.Run.Request.Length < 600 && !(Router.Replaces(words) && runner.Plain(words, a.Run.Screen)))
+            if (a.Question is null && !a.Run.Settled && a.Run.Request.Length < LongestJoined && !(Router.Replaces(words) && runner.Plain(words, a.Run.Screen)))
             {
                 Close(a, null);
-                return Begin($"{a.Run.Request.TrimEnd(' ', '.', ',')}. {Spoken.Upper(words)}", handsFree, glance, a.Run);
+                return Begin(Joined(a.Run.Request, words), handsFree, glance, a.Run);
             }
             Close(a, a.Question is { } left ? $"was asked \"{Words.Cut(left.What, 80)}\" and said something new instead" : a.Run.Settled ? "" : "the owner said something new, so it stopped there");
         }
         // After "Shall I open Paint instead?" an "okay" is an answer, and Claude has to hear it.
         else if (Router.IsStop(words) || Router.IsNod(words) && !Recent.JustAsked) { glance?.Dispose(); Hush(); Hide(); return null; }
+        if (FollowUp.GoOn(words, out var more) && Left(words) is { } before) return Begin(more.Length > 0 ? Joined(before.Request, words) : before.Request, handsFree, glance, before: before);
         return Begin(words, handsFree, glance);
+    }
+
+    private static string Joined(string request, string words) => $"{request.TrimEnd(' ', '.', ',')}. {Spoken.Upper(words)}";
+
+    /// <summary>The job that "keep going" means, or null when the words mean something else this time.</summary>
+    private Work? Left(string words)
+    {
+        if (Recent.Unfinished() is not { } left) return null;
+        // "Shall I go on with the second sheet?" "Go on": that is an answer to the newest request.
+        if (Recent.JustAsked && Recent.All[^1].Id != left.Id) return null;
+        // "Put the first five in", and when that is done "do the rest": the rest of that list, not of what was stopped before it.
+        if (words.Contains("rest", StringComparison.OrdinalIgnoreCase) && Recent.Last() is { Unfinished: false, Big: true }) return null;
+        // Right after "scroll down" the router knows what "keep going" is.
+        return runner.Plain(words, ScreenState.None) ? null : left;
     }
 
     /// <summary>A plain command next to the request that runs. What it did is told in a small message, because the overlay belongs to the request.</summary>
@@ -532,18 +553,19 @@ public sealed partial class Conductor : IRunHost, IDisposable
 
     // ---- requests --------------------------------------------------------------------------------------------------
 
-    private Active Begin(string words, bool handsFree, Glance? glance, Run? unfinished = null)
+    private Active Begin(string words, bool handsFree, Glance? glance, Run? unfinished = null, Work? before = null)
     {
         var speak = settings().Speak;
-        var run = new Run(++count, words, speak == "always" || (speak == "tapped" && handsFree), handsFree);
+        var run = new Run(++count, words, speak == "always" || (speak == "tapped" && handsFree), handsFree) { Era = unfinished?.Era ?? Recent.Era };
         if (unfinished is not null) run.Continue(unfinished);
+        if (before is not null) run.Continue(before);
         var a = active = new Active(run);
         staging = null;
         if (glance is null) { glance = new Glance(eyes, time); glance.Start(again: false); }
         Render(run.Show());
         if (Began is { } began) _ = Task.Run(() => began(words));
-        var before = work;
-        work = Task.Run(() => WorkAsync(a, glance, before));
+        var last = work;
+        work = Task.Run(() => WorkAsync(a, glance, last));
         return a;
     }
 
@@ -567,15 +589,22 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         if (active != a) return;
         LetGo(a);
-        Record(a.Run, end.Kind switch { EndKind.Failed => "failed: " + end.Line, EndKind.Declined => "the owner said no", EndKind.Stopped => "stopped", _ => "" });
+        var (ending, why) = end.Kind switch
+        {
+            EndKind.Failed => (Ending.Failed, "failed: " + end.Line), EndKind.Paused => (Ending.Paused, "paused: " + end.Line),
+            EndKind.Declined => (Ending.Declined, "the owner said no"), EndKind.Stopped => (Ending.Stopped, "stopped"), _ => (Ending.Done, ""),
+        };
+        Record(a.Run, ending, why);
         var failed = end.Kind == EndKind.Failed;
         var last = a.Run.Show() with { Mode = failed ? Mode.Error : Mode.Answer, Line = end.Line };
         // The owner is talking: what they say comes first. If it was nothing, this is still shown.
         if (listen is not null) { parked = last; return; }
-        if (failed) Speak(a.Run, end.Line);
+        // Nothing is wrong with a job that paused, so it does not look like a mistake. But the owner has to hear that it waits for them.
+        var paused = end.Kind == EndKind.Paused;
+        if (failed || paused) Speak(a.Run, end.Line);
         newest = last;
-        reply = !failed && a.Run is { HandsFree: true, Aloud: true } && a.Run.Said.EndsWith('?');
-        Rest(last, answer: a.Run.Said.Length > 0);
+        reply = !failed && !paused && a.Run is { HandsFree: true, Aloud: true } && a.Run.Said.EndsWith('?');
+        Rest(last, answer: paused || a.Run.Said.Length > 0, waits: paused);
     }
 
     /// <summary>Ends a request before it is done. It is told to stop at once; nothing here waits for it.</summary>
@@ -584,7 +613,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         LetGo(a);
         Hush();
-        if (why is not null) Record(a.Run, why);
+        // Settled: only the last word was missing.
+        if (why is not null) Record(a.Run, a.Run.Settled ? Ending.Done : Ending.Stopped, why);
         _ = a.Stop.CancelAsync();
         a.Run.Gate.Resume();
     }
@@ -595,9 +625,22 @@ public sealed partial class Conductor : IRunHost, IDisposable
         lock (acting) { a.Over = true; a.Run.Acting = false; keys.Acting = false; }
     }
 
-    private void Record(Run run, string ending)
+    private void Record(Run run, Ending ending, string why)
     {
-        if (run.Record()) Recent.Add(run.Request, run.Outcome(ending), run.Screen.App, run.Screen.Title, run.Card.Length > 0 ? run.Card : run.Said);
+        if (!run.Record()) return;
+        Recent.Since(run.Era, () =>
+        {
+            var e = Recent.Add(run.Request, run.Outcome(why), run.Screen.App, run.Screen.Title, run.Card.Length > 0 ? run.Card : run.Said);
+            if (run.Claude) Recent.Keep(run.Kept(e.Id, e.At, ending, why), run.From?.Id);
+        });
+        Fade();
+    }
+
+    /// <summary>What is older than an hour goes, also when nobody says anything any more.</summary>
+    private void Fade()
+    {
+        fade?.Dispose();
+        fade = Recent.Fade() is { } next && !closed ? time.CreateTimer(_ => box.Post(Fade), null, next + TimeSpan.FromSeconds(1), Timeout.InfiniteTimeSpan) : null;
     }
 
     // ---- what the runner asks for ----------------------------------------------------------------------------------
@@ -640,7 +683,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         });
         Speak(run, what);
         try { return await q.Answer.Task.WaitAsync(LongestQuestion, time, ct).ConfigureAwait(false); }
-        catch (TimeoutException) { return null; }
+        catch (TimeoutException) { run.Unanswered = true; return null; }
         finally
         {
             // Closes the question on screen when it was answered by voice.
@@ -690,11 +733,12 @@ public sealed partial class Conductor : IRunHost, IDisposable
     }
 
     /// <summary>Shows the end of something and hides it after a time that is long enough to read it.</summary>
-    private void Rest(Show show, bool answer = false)
+    /// <param name="waits">It asks for something, and the owner may have looked away long ago.</param>
+    private void Rest(Show show, bool answer = false, bool waits = false)
     {
         if (closed) return;
         var reading = TimeSpan.FromMilliseconds(show.Line.Length * 75);
-        var stay = show.Card.Length > 0 ? TimeSpan.FromMinutes(3)
+        var stay = show.Card.Length > 0 || waits ? TimeSpan.FromMinutes(3)
             : show.Mode == Mode.Error ? TimeSpan.FromSeconds(8) + reading
             : answer ? TimeSpan.FromSeconds(3) + reading
             : TimeSpan.FromMilliseconds(1200) + reading / 2;

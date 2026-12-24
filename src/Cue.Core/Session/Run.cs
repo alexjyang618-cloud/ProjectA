@@ -1,6 +1,6 @@
 namespace Cue.Core.Session;
 
-internal enum EndKind { Done, Failed, Declined, Stopped }
+internal enum EndKind { Done, Failed, Declined, Stopped, Paused }
 
 /// <summary>How a request ended. Line is the last thing the owner reads.</summary>
 internal sealed record RunEnd(EndKind Kind, string Line)
@@ -15,8 +15,11 @@ internal sealed record RunEnd(EndKind Kind, string Line)
 internal sealed class Run(int id, string request, bool aloud, bool handsFree = false)
 {
     private volatile IReadOnlyList<string> trail = [];
-    private volatile IReadOnlyList<string> facts = [], hints = [];
-    private volatile string line = "", card = "", said = "", answers = "", under = "";
+    private volatile IReadOnlyList<string> facts = [], hints = [], other = [];
+    private volatile IReadOnlyList<(string Question, string Answer)> answers = [];
+    private volatile IReadOnlyList<(string App, string Title, string Url, long Handle)> places = [];
+    private volatile IReadOnlyList<(string What, string Text)> results = [];
+    private volatile string line = "", card = "", said = "", under = "";
     private volatile ScreenState screen = ScreenState.None;
     private int recorded;
 
@@ -40,8 +43,6 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     public ScreenState Screen { get => screen; set => screen = value; }
     /// <summary>The step that is being carried out now ("Opening Word"), or empty.</summary>
     public string Under { get => under; set => under = value; }
-    /// <summary>The jobs before this one that it may go on from. Null until Claude is asked.</summary>
-    public IReadOnlyList<Work>? Works { get; set; }
     /// <summary>In plain words, for the owner.</summary>
     public IReadOnlyList<string> Trail => trail;
     /// <summary>In plain words, for Claude: everything done, missed and noted.</summary>
@@ -50,13 +51,66 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     public bool Acting { get; set; }
 
     /// <summary>The owner's own words: the request and the answers to Cue's questions. The only text safety rules trust.</summary>
-    public string OwnersWords => answers.Length == 0 ? Request : Request + "\n" + answers;
+    public string OwnersWords => answers.Count == 0 ? Request : Request + "\n" + string.Join('\n', answers.Select(a => a.Answer));
 
     public void Did(string what) => trail = [.. trail.TakeLast(39), what];
     public void Know(string fact) => facts = [.. facts, Words.Cut(fact, 700)];
     /// <summary>A fact about this conversation, not about the PC: later requests have no use for it.</summary>
     public void Hint(string fact) { Know(fact); hints = [.. hints, facts[^1]]; }
-    public void Answered(string answer) => answers = answers.Length == 0 ? answer : answers + "\n" + answer;
+    public void Answered(string question, string answer) => answers = [.. answers, (question, answer)];
+    /// <summary>A question of Cue's was open for minutes and nobody came. That is no "no".</summary>
+    public bool Unanswered { get; set; }
+
+    // ---- what a later request may want to know ----
+
+    /// <summary>Claude was asked, so this was a job and not a plain command.</summary>
+    public bool Claude { get; set; }
+    /// <summary>How often the owner had said "forget what you did" when it began.</summary>
+    public int Era { get; init; }
+    /// <summary>The jobs before this one that it may go on from. Null until Claude is asked.</summary>
+    public IReadOnlyList<Work>? Works { get; set; }
+    /// <summary>The job that had stopped and that this one finishes.</summary>
+    public Work? From { get; private set; }
+    /// <summary>What the steps found: files, command output, the clipboard.</summary>
+    public IReadOnlyList<(string What, string Text)> Results => results;
+
+    public void Got(string what, string text) => results = [.. results.TakeLast(7), (what, text)];
+
+    /// <summary>Claude was shown this window.</summary>
+    public void At(ScreenState s)
+    {
+        if (s.Handle == 0) return;
+        (string App, string Title, string Url, long Handle) here = (s.App, Words.Cut(s.Title, 200), Words.Cut(s.Url, 500), s.Handle);
+        places = [.. places.Where(p => p.Handle != here.Handle || p.Url != here.Url).TakeLast(5), here];
+    }
+
+    /// <summary>A step worked. What was typed and clicked is counted elsewhere; this is the rest: opened, found, run.</summary>
+    public void Also(Step step, string fact)
+    {
+        if (step is not (Step.Type or Step.Write or Step.Click or Step.Point or Step.Drag or Step.Key or Step.Scroll or Step.Focus)) other = [.. other.TakeLast(5), Words.Cut(fact, 100)];
+    }
+
+    /// <summary>What is kept of it once it is over. The runner may still be letting go, so everything here is read from lists that do not change.</summary>
+    public Work Kept(int id, DateTime at, Ending ending, string why)
+    {
+        var (all, asides, cut) = (facts, hints, under);
+        List<string> real = [.. all.Where(f => !asides.Contains(f))];
+        if (cut.Length > 0) real.Add(Halfway(cut));
+        bool Note(string f) => f.StartsWith("note: ", StringComparison.Ordinal);
+        return new(id, at, Words.Cut(Request, 4_000), ending, Words.Cut(why, 300))
+        {
+            Answers = [.. answers.TakeLast(6).Select(a => (Words.Cut(a.Question, 300), Words.Cut(a.Answer, 300)))], Places = places, Other = other,
+            Missed = [.. real.Where(f => Trouble.Any(t => f.StartsWith(t, StringComparison.Ordinal))).TakeLast(5).Select(f => Words.Cut(f, 120))], Notes = [.. real.Where(Note).TakeLast(8).Select(f => Words.Cut(f, 300))],
+            Said = Words.Cut(Card.Length > 0 ? Card : Said, 2_000), Data = results is [.., var last] && !Language.AddressRules.SecretLike(last.Text) ? (last.What, Words.Cut(last.Text, 2_000)) : null,
+            // All notes, because the first may be the list that is worked through.
+            Facts = [.. real.SkipLast(25).Where(Note).TakeLast(8), .. real.TakeLast(25)], Tier = Tier ?? default,
+        };
+    }
+
+    /// <summary>Stands for a card number, a code or a key that was typed: those are never kept.</summary>
+    public const string Masked = "(filled in)";
+    private static readonly string[] Trouble = ["did not work", "not allowed", "the owner said no", "stopped in the middle"];
+    private static string Halfway(string step) => $"stopped in the middle of: {step}, so that may be half done";
 
     /// <summary>All is done that Claude had to do; only its last word is missing.</summary>
     public bool Settled { get; set; }
@@ -70,7 +124,18 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         screen = before.screen;
         // Chosen by its first words. "And open my calendar" on top of them is no follow-up to an older job.
         Works = before.Works;
-        if (before.under is { Length: > 0 } cut) Know($"stopped in the middle of: {cut}, so that may be half done");
+        (other, places, results, Claude, From) = (before.other, before.places, before.results, before.Claude, before.From);
+        if (before.under is { Length: > 0 } cut) Know(Halfway(cut));
+    }
+
+    /// <summary>"Keep going": the owner wants the rest of a job that had stopped. Turns, steps and time start over, what is done does not.</summary>
+    public void Continue(Work before)
+    {
+        From = before;
+        Works = [before];
+        (facts, answers, places, other) = (before.Facts, before.Answers, before.Places, before.Other);
+        if (before.Data is { } data) results = [data];
+        Hint($"this job had stopped ({Words.Cut(before.Why, 160)}) and the owner says: keep going. What is done is listed above. See where it stands, then do only what is left");
     }
 
     public Show Show() => new() { Mode = Mode, Heard = Request, Line = Line, Card = Card, Trail = Trail, Tier = Tier, Doing = Doing };

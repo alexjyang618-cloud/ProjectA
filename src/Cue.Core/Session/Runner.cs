@@ -100,15 +100,15 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         {
             var lane = "instant";
             t.Safety.Begin();
-            // What the first half of a joined request wrote down goes to Claude again, and is as private as before.
-            foreach (var note in run.Facts.Where(f => f.StartsWith("note: ", StringComparison.Ordinal))) t.Safety.Gave(note);
+            Carry();
             try
             {
                 var latest = glance.Latest;
-                var instant = t.Router.Match(run.Request, latest);
-                if (instant is null && latest is null) { latest = await glance.TakeAsync(Token).ConfigureAwait(false); instant = t.Router.Match(run.Request, latest); }
+                // What Claude had begun is no plain command, also when its first words sound like one.
+                var instant = run.From is null ? t.Router.Match(run.Request, latest) : null;
+                if (instant is null && latest is null && run.From is null) { latest = await glance.TakeAsync(Token).ConfigureAwait(false); instant = t.Router.Match(run.Request, latest); }
                 if (instant is not null && await InstantAsync(instant, latest).ConfigureAwait(false) is { } quick) return end = quick;
-                lane = "claude"; instantly = false;
+                lane = "claude"; instantly = false; run.Claude = true;
                 now = instant is null ? await glance.TakeAsync(Token).ConfigureAwait(false) : await ReadAsync(() => t.Eyes.LookAsync(false, Token), TimeSpan.FromSeconds(4)).ConfigureAwait(false);
                 planned = run.Screen = now;
                 changed = false;
@@ -126,12 +126,6 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             }
         }
 
-        /// <summary>What was done before, when these words go on from it.</summary>
-        private void Recall()
-        {
-            run.Works ??= t.Recent.For(run.Request, planned);
-        }
-
         // ---- without Claude ----------------------------------------------------------------------------------------
 
         public async Task<RunEnd?> BesideAsync(Instant instant)
@@ -146,6 +140,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         {
             switch (instant.Act)
             {
+                case InstantAct.ForgetJobs: t.Recent.Clear(); return Say("Okay, I forgot what we did. What you told me to remember stays.");
                 case InstantAct.CancelTimers: return Say(CancelTimers(instant.Timers ?? new TimerPick("timer", "", false)));
                 // "How much time is left?" with no timer running may be about the film, the battery or the meeting.
                 case InstantAct.TimersLeft when t.Timers.All.Count == 0 && !AboutTimers().IsMatch(run.Request): return null;
@@ -198,7 +193,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
 
         private async Task<RunEnd> PlanAsync()
         {
-            tier = t.Policy.Start(run.Request, planned);
+            tier = Began(t.Policy.Start(run.Request, planned));
             while (true)
             {
                 if (turns == MaxTurns) return RunEnd.Fail("I tried that forty times over and did not get there, so I stopped.");
@@ -267,6 +262,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 screen = screen with { Controls = [], Text = null, Selection = null };
                 if (!run.Facts.Contains(secret)) run.Know(secret);
             }
+            else run.At(planned);
             visited.Add(planned.Handle);
             var facts = run.Facts;
             var input = new TurnInput
@@ -535,9 +531,9 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         private async Task<Flow> QuestionAsync(Step.Ask ask)
         {
             var answer = await WithOwnerAsync(ask.Question, null, false).ConfigureAwait(false);
-            if (answer is null) { end = new(EndKind.Declined, "Okay, never mind."); return Flow.End; }
+            if (answer is null) { end = Nobody() ?? new(EndKind.Declined, "Okay, never mind."); return Flow.End; }
             results.Add((ask.Question, answer, true));
-            run.Answered(answer);
+            run.Answered(ask.Question, answer);
             wantLook = true;
             return Flow.Again;
         }
@@ -591,6 +587,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             {
                 if (await WithOwnerAsync(verdict.What, verdict.Detail, true).ConfigureAwait(false) != "yes")
                 {
+                    if (Nobody() is { } later) { end = later; return Flow.End; }
                     run.Know("the owner said no to: " + Words.Cut(verdict.What, 150));
                     end = new(EndKind.Declined, "Okay, I left it.");
                     return Flow.End;
@@ -622,18 +619,19 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             // A command that ran and then failed has used up its yes as well.
             if (aimed is Step.Run) approved = null;
             // The error a command gave, or the files whose names come close: what a miss says is what the next try goes by.
-            if (!result.Ok && result.Data is { } why) { results.Add((Words.Doing(aimed, on), why, false)); t.Safety.Gave(why); }
+            if (!result.Ok && result.Data is { } why) { results.Add((Words.Doing(aimed, on), why, false)); t.Safety.Gave(why); run.Got(Words.Doing(aimed, on), why); }
             if (!result.Ok) { changed |= effect == Effect.Large; return Miss(result.Fact); }
 
             if (hands) moved = opened = true;
             // One yes, one time.
             approved = null;
             run.Know(result.Fact.Length > 0 ? result.Fact : Words.Did(aimed, on));
+            run.Also(aimed, run.Facts[^1]);
             // "Opened the scene "Thesis", but Notion is not installed": the owner must hear the second half too.
             var but = aimed is Step.Scene or Step.Curtain ? result.Fact.IndexOf(", but ", StringComparison.Ordinal) : -1;
             if (aimed is Step.Timer or Step.Remind or Step.Cancel or Step.Remember or Step.Forget or Step.Scene { Act: SceneAct.Save or SceneAct.Wrap } || but > 0) run.Did(Spoken.Upper(result.Fact));
             else if (aimed is not (Step.Stage or Step.Put)) run.Did(Words.Did(aimed, on));
-            if (result.Data is { } data) { results.Add((Words.Did(aimed, on), data, false)); t.Safety.Gave(data); }
+            if (result.Data is { } data) { results.Add((Words.Did(aimed, on), data, false)); t.Safety.Gave(data); run.Got(Words.Did(aimed, on), data); }
             Note(aimed, effect, before);
             Remember(aimed, target, hands);
             // Claude wrote its line before it was known what opens.

@@ -77,6 +77,25 @@ public class HalfwayTests
     }
 
     [Fact]
+    public async Task Done_without_doing_anything_is_doubted_once_when_a_job_goes_on()
+    {
+        using var rig = new Rig();
+        void Left() { var e = rig.Conductor.Recent.Add(Long, "x", "", ""); rig.Conductor.Recent.Keep(new(e.Id, rig.Time.Now, Long, Ending.Stopped, "stopped")); }
+        async Task GoOn(int turns) { rig.Speak("keep going"); await rig.Until(() => rig.Prompt.Turns.Count == turns && !rig.Conductor.Busy); }
+        Left();
+        rig.Brain.Then(new Step.Read()).Then(new Step.Done()).Then(new Step.Done());
+        await GoOn(3);
+        Assert.Contains(rig.FactsOf(2), f => f.StartsWith("you have done nothing yet since the owner said keep going"));
+        Left();
+        rig.Brain.Then(new Step.Click(1, "Save"), new Step.Done());
+        await GoOn(4);
+        // Any other request may well have nothing to do.
+        rig.Brain.Then(new Step.Done());
+        await rig.Ask("is there anything to do here for you");
+        Assert.Equal(5, rig.Prompt.Turns.Count);
+    }
+
+    [Fact]
     public async Task A_line_that_is_no_step_is_told()
     {
         using var rig = new Rig();
