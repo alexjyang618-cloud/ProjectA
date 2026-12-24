@@ -547,4 +547,19 @@ public class SafetyTests
         safety.Took(2, "São Paulo", form);
         Assert.Contains("Country: Côte d’Ivoire\nCity: São Paulo", safety.Check(new Step.Click(3, "Submit"), form, null, "sign up", Default).Detail);
     }
+
+    [Fact]
+    public void TheQuestionBeforeTheXSaysWhatGoes()
+    {
+        var form = Page(C(1, "window button", "Close"), C(2, "tab", "Form"), C(3, "tab", "List"), C(4, "field", "Full name", ""), C(5, "field", "Card number", "4111"));
+        var safety = new Safety();
+        safety.Check(new Step.Type(4, "Zoe Park"), form, null, "add zoe park", Default);
+        var v = safety.Check(new Step.Click(1, "Close"), form, null, "add zoe park", Default);
+        Assert.Equal("Close “Shop - Google Chrome”?", v.What);
+        Assert.Equal("All 2 tabs in it close too.\nThis stands in it now:\nFull name: Zoe Park", v.Detail);
+        // A place in a picture is the same X.
+        var there = form with { Controls = [C(1, "window button", "Close", box: new(900, 0, 40, 30))] };
+        Assert.Equal(Ruling.Ask, Check(new Step.Point(910, 10, "x"), there, "add zoe park", picture: new Picture([1], 1000, 800, new(0, 0, 1000, 800), false)).Ruling);
+        Assert.Equal(Ruling.Allow, Check(new Step.Click(1, "Close"), form, "add zoe park", NoQuestions).Ruling);
+    }
 }

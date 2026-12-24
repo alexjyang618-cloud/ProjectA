@@ -194,6 +194,24 @@ internal sealed partial class Rounds
         }
     }
 
+    /// <summary>
+    /// The last line for the owner when Claude has said nothing. They know how many there were, and see at once when one is missing. Empty
+    /// when it was no job of many items.
+    /// </summary>
+    public string End
+    {
+        get
+        {
+            lock (gate)
+            {
+                var far = Far;
+                if (far.Length == 0) return "";
+                var sure = Largest is { Sure: > 0, Unsure: > 0 } most ? $"; {most.Sure} {(most.Sure == 1 ? "is" : "are")} confirmed" : "";
+                return (Sure > 0 ? $"Done. {Sure} entered." : far.StartsWith("I got ", StringComparison.Ordinal) && repeats == 0 ? $"Done with {Largest!.Sure}." : $"Done. {far}{sure}.") + (pending.Any(p => !p.Old && !p.Already && p.Kind != Kind.Row) && batches == 0 ? " One more is begun and not saved." : "");
+            }
+        }
+    }
+
     /// <summary>How many items were typed in, when that is certain: every one was confirmed. Otherwise 0.</summary>
     public int Sure
     {
@@ -527,10 +545,10 @@ internal sealed partial class Rounds
         // The same record once more is no other item, and the owner should hear of it.
         if (it.Repeats == true) { repeats += by; return; }
         // Items of one form begin with the same field, whether they end with "Save and add another" or, the last one, with "Save".
-        var group = it.Puts.FirstOrDefault(p => p.Kind == Kind.Text && p.Field.Length > 0)?.Field ?? "-> " + it.End;
+        var group = it.Puts.FirstOrDefault(p => p.Kind != Kind.Row && p.Field.Length > 0)?.Field ?? "-> " + it.End;
         var was = sums.GetValueOrDefault(group) ?? new(0, 0, 0, []);
         var (sure, unsure) = it.State == State.Confirmed ? (by, 0) : (0, by);
-        sums[group] = new(was.Sure + sure, was.Unsure + unsure, was.Typed + (it.Puts.Any(p => p.Kind == Kind.Text) ? by : 0), was.Ends.Contains(it.End) ? was.Ends : [.. was.Ends, it.End]);
+        sums[group] = new(was.Sure + sure, was.Unsure + unsure, was.Typed + (it.Puts.Any(p => p.Kind != Kind.Row) ? by : 0), was.Ends.Contains(it.End) ? was.Ends : [.. was.Ends, it.End]);
     }
 
     /// <summary>What the form shows after the click.</summary>
@@ -540,7 +558,8 @@ internal sealed partial class Rounds
             // A small box with a button or two: "Not a valid number", or "Really?". What is behind it is seen when it is gone.
             return now.Handle != it.On.Handle && now.Exe == it.On.Exe && now.Controls.Count is > 0 and <= 6 && !now.Controls.Any(c => c.IsField) && now.Controls.Any(c => c.Role == "button") ? Form.Asks : Form.Gone;
         // A text area gets more text, and many programs keep it after saving. A sheet keeps everything.
-        List<Put> puts = [.. it.Puts.Where(p => p is { Kind: Kind.Text, Role: not "textarea", Label.Length: > 0, Value.Length: > 0 } && !Cell().IsMatch(p.Label))];
+        // One that shows nothing, not even that it is empty, says nothing either, unless it was seen with its text a moment ago.
+        List<Put> puts = [.. it.Puts.Where(p => p is { Kind: Kind.Text, Role: not "textarea", Label.Length: > 0, Value.Length: > 0 } && !Cell().IsMatch(p.Label) && (it.State == State.Held || !Has(now, p) || now.Controls.Any(c => c.Role == p.Role && c.Label == p.Label && c.Value is not null)))];
         if (puts.Count == 0) puts = [.. it.Puts.Where(p => p is { Kind: Kind.Pick, Role.Length: > 0, Already: false })];
         if (puts.Count == 0) return it.Puts.Where(p => p.Kind == Kind.Row).ToList() is { Count: > 0 } rows && rows.All(r => !now.Controls.Any(c => c.Role == r.Role && c.Label.Trim() == r.Value)) ? Form.Empty : Form.Unknown;
         // Fields that were scrolled away before the click are not gone because of it.
@@ -550,7 +569,7 @@ internal sealed partial class Rounds
         foreach (var p in puts)
         {
             if (now.Controls.FirstOrDefault(c => c.Role == p.Role && c.Label == p.Label) is not { } c) { gone++; continue; }
-            if (c.Value is not { } value) continue;
+            if ((c.Value ?? (it.State == State.Held ? "" : null)) is not { } value) continue;
             if (Shows(value, p.Value)) holds++;
             else if (value.Trim().Length == 0 || value == p.Before) { empty++; first |= p == puts[0]; }
         }
@@ -583,6 +602,8 @@ internal sealed partial class Rounds
             var n = step switch { Step.Type t => t.N, Step.Pick p => p.N, Step.Check c => c.N, _ => null };
             var at = n is { } number ? on.Find(number) : on.Controls.FirstOrDefault(c => c.Focused);
             if (at?.Role == "textarea") return false;
+            // Also with the same value: the next person may have the same day, and a form that is emptied a moment later takes it away again.
+            if (it.State == State.Held && at is not null) return it.Puts.Any(p => p.Kind != Kind.Row && p.Label.Length > 0 && p.Role == at.Role && p.Label == at.Label);
             // Text at a cursor that nobody can see may go anywhere.
             if (at is null) return it.State == State.Held && Ended(it.End);
             var to = step switch { Step.Type t => t.Text, Step.Pick p => p.Option, Step.Check c => c.On ? "on" : "off", Step.Write w => w.Text, _ => "" };

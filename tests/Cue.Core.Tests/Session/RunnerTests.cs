@@ -270,6 +270,19 @@ public class RunnerTests
         Assert.Contains(rig.FactsOf(1), f => f.StartsWith("not done: the screen changed"));
     }
 
+    [Theory]
+    [InlineData("add one more: Zoe Park", true)] [InlineData("add Zoe Park and then close this window", false)]
+    public async Task The_X_of_a_window_with_a_form_in_it_is_asked_about_unless_closing_was_asked_for(string request, bool asks)
+    {
+        using var rig = new Rig(r => r.Safety.Real = new());
+        rig.Pc.Screen = Screens.Of("Google Chrome", "chrome.exe", 9, "New hire", ("window button", "Close"), ("field", "Name"), ("button", "Save")) with { Url = "https://people.example/new" };
+        rig.Brain.Then(new Step.Type(2, "Zoe Park"), new Step.Click(1, "Close"), new Step.Done());
+        rig.Stage.Yes.TrySetResult(false);
+        await rig.Ask(request);
+        if (asks) Assert.Equal("Close “New hire”?", Assert.Single(rig.Stage.Questions)); else Assert.Empty(rig.Stage.Questions);
+        Assert.Equal(!asks, rig.Pc.Steps.Contains(new Step.Click(1, "Close")));
+    }
+
     [Fact]
     public async Task What_was_chosen_is_called_as_the_entry_is_written()
     {

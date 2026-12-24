@@ -120,6 +120,9 @@ internal static partial class Choose
         // A cell of a spreadsheet is called "B4", and what it holds is its value.
         if (role is not ("field" or "textarea" or "search" or "popup") && !(role == "row" && !n.Web && n.Values)) return null;
         var value = Clean(n.Value, ValueMax);
+        // An empty field says so. Without that nobody could tell a form that was emptied after Save from one that cannot be read. Not for a
+        // big text area: some editors have text and still give an empty value.
+        if (value.Length == 0 && n.Values && role is "field" or "search" && n.Value.Length == 0) return "";
         // Some drop-downs repeat their choice as their name.
         return value.Length == 0 || value == Clean(n.Name, ValueMax) ? null : value;
     }

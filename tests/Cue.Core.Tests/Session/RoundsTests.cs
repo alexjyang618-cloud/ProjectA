@@ -207,7 +207,7 @@ public class RoundsTests
         var r = new Rounds();
         Type(r, Name, "Ann"); Click(r, Save); r.Look(Form("Ann"));
         Assert.True(r.Overwrites(new Step.Type(1, "Bob"), Form("Ann")));
-        Assert.False(r.Overwrites(new Step.Type(1, "Ann"), Form("Ann")));
+        Assert.True(r.Overwrites(new Step.Type(1, "Ann"), Form("Ann")));
         // Apply after each of two settings is ordinary.
         Assert.False(r.Overwrites(new Step.Type(2, "b@x.org"), Form("Ann")));
         Assert.False(r.Overwrites(new Step.Click(3), Form("Ann")));
@@ -218,7 +218,7 @@ public class RoundsTests
         var full = Form("Bob") with { Controls = [.. Form("Bob").Controls.Select(c => c.N == 6 ? c with { On = true } : c)] };
         r.Look(full);
         Assert.False(r.Overwrites(new Step.Type(7, "zebra"), full));
-        Assert.False(r.Overwrites(new Step.Check(6), full));
+        Assert.True(r.Overwrites(new Step.Check(6), full));
         Assert.True(r.Overwrites(new Step.Check(6, On: false), full));
         Assert.True(r.Overwrites(new Step.Type(null, "somewhere"), full));
     }
@@ -268,6 +268,10 @@ public class RoundsTests
         var archive = C(20, "button", "Archive");
         for (var n = 0; n < 4; n++) { var row = C(n + 1, "row", "Mail " + n); Click(r, row, Empty with { Controls = [row, archive] }); Done(r, archive, Empty with { Controls = [archive] }); }
         Assert.Equal(("I got 4 done", 0), (r.Far, r.Sure));
+        Assert.Equal("Done with 4.", r.End);
+        Click(r, C(1, "row", "Mail 0"), Empty with { Controls = [C(1, "row", "Mail 0"), archive] }); Done(r, archive, Empty with { Controls = [archive] });
+        Assert.Equal("Done. I got 4 done (some more than once).", r.End);
+        Assert.Equal("", new Rounds().End);
     }
 
     [Fact]

@@ -444,6 +444,86 @@ public class LongJobTests
         Assert.Equal("I entered 4. The form still shows the last one, so check that it is saved.", rig.Stage.Now.Line);
     }
 
+    /// <summary>
+    /// The page of tests/live/server.py. "Save and add another" sends the record and empties the form when the server has answered, "Save"
+    /// goes to another address then. Blind: like many real fields these do not say that they are empty, and only the drop-downs show it.
+    /// </summary>
+    private sealed class LivePage
+    {
+        private readonly Rig rig;
+        private readonly bool blind, shifts;
+        private readonly string[] values = ["", "", "", "", ""];
+        private (DateTime At, bool Leaves)? answer;
+        private bool left;
+        public readonly List<string> Saved = [];
+
+        public LivePage(Rig rig, bool blind, bool shifts)
+        {
+            (this.rig, this.blind, this.shifts) = (rig, blind, shifts);
+            rig.Pc.OnStep = Do;
+            rig.Pc.OnRead = () =>
+            {
+                if (answer is not { } a || a.At > rig.Time.Now) return;
+                (answer, left) = (null, a.Leaves);
+                Array.Fill(values, "");
+                Draw();
+            };
+            Draw();
+        }
+
+        private Control Field(int n, string label) => new(n, "field", label, new Box(10, 20 * n, 80, 18), null, blind && values[n].Length == 0 ? null : values[n]);
+        private Control List(int n, string label) => new(n, "popup", label, new Box(10, 20 * n, 80, 18), null, values[n].Length == 0 ? "Choose..." : values[n]);
+        private void Draw() => rig.Pc.Screen = new ScreenState
+        {
+            App = "Microsoft Edge", Exe = "msedge.exe", Handle = 2, Title = left ? "Saved" : "New", Url = "http://127.0.0.1:8765/" + (left ? "saved" : "new"),
+            Controls = left ? [new(1, "link", "Add another", default), new(2, "link", "Everybody", default)]
+                : [shifts ? List(1, "Person") : Field(1, "Full name"), shifts ? List(2, "Day") : Field(2, "Work email"), List(3, shifts ? "Shift" : "Office"), Field(4, "Notes"), new(5, "button", "Save and add another", default), new(6, "button", "Save", default)],
+        };
+
+        private StepResult Do(Step step, ScreenState on)
+        {
+            if (step is Step.Type { N: { } n } t) values[n] = t.Text;
+            if (step is Step.Pick p) values[p.N] = p.Option;
+            if (step is Step.Click c) { Saved.Add(string.Join("|", values[1..])); answer = (rig.Time.Now + TimeSpan.FromMilliseconds(150), c.N == 6); }
+            Draw();
+            return StepResult.Did("ok");
+        }
+
+        public Step[] Enter(int k, bool last) => shifts
+            ? [new Step.Pick(1, "Person " + k % 4), new Step.Pick(2, "Day " + k / 12), new Step.Pick(3, "Shift " + k / 4 % 3), .. k % 7 == 2 ? new Step[] { new Step.Type(4, "Front desk") } : [], new Step.Click(last ? 6 : 5, last ? "Save" : "Save and add another")]
+            : [new Step.Type(1, "Person " + k), new Step.Type(2, $"p{k}@x.org"), new Step.Pick(3, "Office " + k % 3), new Step.Click(last ? 6 : 5, last ? "Save" : "Save and add another")];
+    }
+
+    [Theory]
+    [InlineData(false, false, true)] [InlineData(false, false, false)] [InlineData(false, true, true)] [InlineData(false, true, false)]
+    [InlineData(true, false, true)] [InlineData(true, false, false)] [InlineData(true, true, true)] [InlineData(true, true, false)]
+    public async Task When_claude_says_nothing_the_owner_reads_how_many_are_in(bool shifts, bool blind, bool leaves)
+    {
+        using var rig = new Rig();
+        var page = new LivePage(rig, blind, shifts);
+        const int all = 36;
+        rig.Brain.Then([.. Enumerable.Range(0, 20).SelectMany(k => page.Enter(k, false)), Look]).Then([.. Enumerable.Range(20, 16).SelectMany(k => page.Enter(k, leaves && k == all - 1)), new Step.Done()]);
+        rig.Brain.Then(new Step.Done());
+        await rig.Ask("put everyone on this list into the form", 20);
+        Assert.Equal((all, all), (page.Saved.Count, page.Saved.Distinct().Count()));
+        Assert.Equal("Done. 36 entered.", rig.Stage.Now.Line);
+    }
+
+    /// <summary>One save where nobody could tell. The owner hears both numbers, and never only the last click.</summary>
+    [Fact]
+    public async Task What_is_not_confirmed_is_said_at_the_end()
+    {
+        using var rig = new Rig();
+        var form = new FormPc(rig, 6);
+        var before = rig.Pc.OnRead;
+        var i = 0;
+        // After the third one the fields do not say what they hold.
+        rig.Pc.OnRead = () => { before?.Invoke(); form.Draw(); if (form.Saved.Count == 3) rig.Pc.Screen = rig.Pc.Screen with { Controls = [.. rig.Pc.Screen.Controls.Select(c => c with { Value = null })] }; };
+        rig.Brain.Always = _ => i == 6 ? [new Step.Done()] : form.Enter(i++);
+        await rig.Ask(FormPc.Ask);
+        Assert.Equal("Done. I clicked “Save and add another” 6 times; 5 are confirmed.", rig.Stage.Now.Line);
+    }
+
     // What a second look at all this found: see also RoundsTests.
 
     private static ScreenState Page(string url, params (string Role, string Label, string? Value)[] all) => new()
