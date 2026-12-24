@@ -35,6 +35,8 @@ internal sealed partial record Tally
             case Step.Pick p: return Typed(target, p.Option) with { Popup = "" };
             // With the state it has now: "Laptop off (3 times)" says what a count of clicks cannot.
             case Step.Check c when (target?.Label ?? c.Label) is { Length: > 0 } box: return Click(box + (c.On ? " on" : " off"));
+            // Whether a message went out or a row was finished: "typed into Message Sam" alone sounds as if it was not sent.
+            case Step.Key { Keys: ["enter"] or ["ctrl", "enter"] or ["ctrl", "s"] } k: return Click(Words.Keys(k.Keys) + " key") with { Popup = "" };
             default: return this;
         }
     }

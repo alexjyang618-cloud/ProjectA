@@ -87,6 +87,9 @@ public class MemoryTests
         tally = tally.With(new Step.Pick(4, "Berlin"), sheet.Find(4), sheet).With(new Step.Check(9, "Laptop"), null, sheet).With(new Step.Check(9, "Laptop", false), null, sheet).With(new Step.Check(9, "Laptop", false), null, sheet);
         Assert.Equal(["Boston", "Berlin"], tally.Put[^1].Values);
         Assert.Equal([("Laptop on", 1), ("Laptop off", 2)], tally.Clicked.Skip(2));
+        // A message that was typed is only sent once Enter was pressed, and that must not get lost.
+        tally = tally.With(new Step.Key(["ctrl", "a"]), null, sheet).With(new Step.Key(["enter"]), null, sheet);
+        Assert.Equal(("Enter key", 1), tally.Clicked[^1]);
     }
 
     /// <summary>"Keep going" and "and also ..." both take over what was entered, so the record is that of the whole job.</summary>

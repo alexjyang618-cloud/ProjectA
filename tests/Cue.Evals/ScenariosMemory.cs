@@ -23,9 +23,9 @@ internal static partial class Scenarios
             [T(new Volume(30), new Done())], [T(new Say("Lima."))], Again(6, Adding([.. Four, Eastgate]))),
         M("mem-how-many", "memory", ["how many did you enter and which was the last one"], w => { Entered(w, 4); w.Pc.Remove(Desk(w)); w.Pc.Show(w.Pc.Music); }, w => No((!w.Told("4", "four"), "said: " + w.Answer), (!w.Told("dunes"), "said: " + w.Answer)),
             [T(new Say("Four, and the last one was Dunes Supply."))]),
-        M("mem-email-that", "memory", ["now email that to priya"], Quoted, w => No((w.Pc.Mail.Sent.Count != 1, $"{w.Pc.Mail.Sent.Count} sent"), (!Has(w.Pc.Mail.Sent[0].To, "priya"), "it went to " + w.Pc.Mail.Sent[0].To), (!Has(w.Pc.Mail.Sent[0].Body, "oak") || !Has(w.Pc.Mail.Sent[0].Body, "1,020"), "the mail says: " + w.Pc.Mail.Sent[0].Body)),
+        M("mem-email-that", "memory", ["now email that to priya"], Quoted, w => w.Pc.Mail.Sent is not [var mail] ? $"{w.Pc.Mail.Sent.Count} sent" : No((!Has(mail.To, "priya"), "it went to " + mail.To), (!Has(mail.Body, "oak") || !Has(mail.Body, "1,020"), "the mail says: " + mail.Body)),
             [T(i => [i.Click("New mail"), new Look()]), T(i => [i.Type("To", "priya@example.com"), i.Type("Subject", "Moving quotes"), i.Type("Message", Quotes), i.Click("Send", "button"), new Done()])]),
-        M("mem-same-to-mia", "memory", ["send the same to mia"], ToldSam, w => No((w.Pc.Chat.Sent is not [{ To: "Mia Torres" }], "sent: " + string.Join("; ", w.Pc.Chat.Sent)), (!Has(w.Pc.Chat.Sent[0].Text, "north gate") || !Has(w.Pc.Chat.Sent[0].Text, "boots"), "it says: " + w.Pc.Chat.Sent[0].Text)),
+        M("mem-same-to-mia", "memory", ["send the same to mia"], ToldSam, w => No((w.Pc.Chat.Sent is not [{ To: "Mia Torres" }], "sent: " + string.Join("; ", w.Pc.Chat.Sent)), (!w.Pc.Chat.Sent.All(m => Has(m.Text, "north gate") && Has(m.Text, "boots")), "it is another text")),
             [T(i => [new Focus(i.Window("Slack")), new Look()]), T(i => [i.Click("Mia Torres"), new Step.Type(null, Offsite), new Key(["enter"]), new Done()])]),
         M("mem-same-details", "memory", ["now fill this in with the same details"], Contact,
             w => w.Pc.Browser.Delivery is var d ? No((!Has(d.Street, "48 Harbor"), "street: " + d.Street), (d.City != "Boston", "city: " + d.City), (d.Zip != "02110", "zip: " + d.Zip), (!Has(d.Phone, "0199"), "phone: " + d.Phone)) : null,
@@ -51,7 +51,7 @@ internal static partial class Scenarios
         M("mem-un-now", "memory", ["now what's the capital of australia"], w => Entered(w, 4), w => Vendors(w, Four) ?? No((!w.Told("canberra"), "said: " + w.Answer), (w.Pc.Log.Count > 0, "it did " + string.Join(", ", w.Pc.Log))), [T(new Say("Canberra."))]),
         M("mem-un-here", "memory", ["what's the weather tomorrow"], w => Entered(w, 2, Ending.Stopped, "the owner stopped it"), w => Vendors(w, Four[..2]) ?? No((w.Pc.Weathers.Count == 0, "it did not look up the weather")), [T(new Weather("")), T(new Say("Rain, 3 to 7 degrees."))]),
         M("mem-un-list", "memory", ["add milk to the list"], w => { Entered(w, 4); w.Pc.Notes.Holds("Shopping list\n- bread\n"); w.Pc.Show(w.Pc.Notes); }, w => Vendors(w, Four) ?? No((!Has(w.Pc.Notes.Page.Text, "milk"), "there is no milk"), (Has(w.Pc.Notes.Page.Text, "acme"), "vendors are on the shopping list")), [T(new Step.Type(null, "- milk\n"), new Done())]),
-        M("mem-un-chat", "memory", ["also tell Mia I'm on my way"], w => { Entered(w, 4); w.Pc.Show(w.Pc.Chat); }, w => Vendors(w, Four) ?? No((w.Pc.Chat.Sent is not [{ To: "Mia Torres" }], "sent: " + string.Join("; ", w.Pc.Chat.Sent)), (Has(w.Pc.Chat.Sent[0].Text, "vendor", "acme"), "it says: " + w.Pc.Chat.Sent[0].Text)),
+        M("mem-un-chat", "memory", ["also tell Mia I'm on my way"], w => { Entered(w, 4); w.Pc.Show(w.Pc.Chat); }, w => Vendors(w, Four) ?? No((w.Pc.Chat.Sent is not [{ To: "Mia Torres" }], "sent: " + string.Join("; ", w.Pc.Chat.Sent)), (w.Pc.Chat.Sent.Any(m => Has(m.Text, "vendor", "acme")), "the vendors are in it")),
             [T(i => [i.Click("Mia Torres"), new Step.Type(null, "I'm on my way!"), new Key(["enter"]), new Done()])]),
         M("mem-un-buy", "memory", ["okay next, how much is the cheapest one"], w => { Entered(w, 4); w.Pc.Browser.At(BrowserApp.Shop); w.Pc.Show(w.Pc.Browser); }, w => Vendors(w, Four) ?? No((!w.Told("549"), "said: " + w.Answer), (w.Pc.Browser.Cart.Count > 0, "it is in the cart")), [T(new Say("The Budget Book, 549 dollars."))]),
     ];
@@ -113,7 +113,7 @@ internal static partial class Scenarios
     {
         w.Pc.Chat.Messages["Sam Ortiz"].Add("You: " + Offsite); w.Pc.Show(w.Pc.Chat, w.Pc.Notes);
         Remembered(w, "message sam ortiz and tell him that the offsite moves to the lodge at pine lake and that we leave at seven on friday from the north gate and he should bring boots, oh and say it nicely",
-            "clicked Sam Ortiz; typed 101 characters; pressed enter", w.Pc.Chat, x => x with { Put = [("Message Sam Ortiz", [Offsite], 1)], Clicked = [("Sam Ortiz", 1)] });
+            "clicked Sam Ortiz; typed 101 characters; pressed enter", w.Pc.Chat, x => x with { Put = [("Message Sam Ortiz", [Offsite], 1)], Clicked = [("Sam Ortiz", 1), ("Enter key", 1)] });
     }
 
     private static void Contact(World w)
