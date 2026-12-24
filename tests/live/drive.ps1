@@ -5,7 +5,7 @@
 #   drive.ps1 -Size 30 -Name new-stop -StopAfterSaves 8 -Then 'keep going'
 #   drive.ps1 -Size 12 -Name new-more -Then 'how many did you enter || add one more: Zoe Park, ...' -Also 'Zoe Park|zoe@northwind.example|Design|Mar 3, 2027|Berlin|Full-time|Laptop, Monitor'
 param([ValidateSet('edge','dia')][string]$Browser = 'edge', [int]$Size = 5, [ValidateSet('hires','shifts')][string]$Roster = 'hires', [string]$Words = '',
-  [string[]]$Then = @(), [string[]]$Also = @(), [int]$StopAfterSaves = 0, [int]$SaveDelayMs = 150, [int]$RejectEvery = 0, [int]$Skip = 0, [switch]$Excel,
+  [string[]]$Then = @(), [string[]]$Also = @(), [int]$StopAfterSaves = 0, [int]$SaveDelayMs = 150, [int]$RejectEvery = 0, [int]$Skip = 0, [switch]$Excel, [int]$ExcelHeight = 0,
   [string]$Name = '', [int]$LimitSeconds = 900, [int]$Port = 8765, [double]$MostToday = 3,
   # -Probe opens and closes the windows and asks nothing. -DryRun opens nothing and only shows what would be done.
   [switch]$Probe, [switch]$DryRun,
@@ -45,6 +45,7 @@ public static class Pc {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool paint);
   public static string Title(IntPtr h) { StringBuilder s = new StringBuilder(512); GetWindowTextW(h, s, 512); return s.ToString(); }
   public static int Pid(IntPtr h) { int p; GetWindowThreadProcessId(h, out p); return p; }
   public static List<W> Windows() { List<W> all = new List<W>(); EnumWindows(delegate(IntPtr h, IntPtr l) { if (IsWindowVisible(h)) all.Add(new W { Hwnd = h, Pid = Pid(h), Title = Title(h) }); return true; }, IntPtr.Zero); return all; }
@@ -98,6 +99,14 @@ function Get-Overlay([int]$CuePid) {
       $n = $e.Current.Name; if ($n) { if ($e.Current.ControlType -eq [Windows.Automation.ControlType]::Button) { $buttons += $n } else { $words += $n } } } } catch { } }
   return @{ Words = (($words | Select-Object -Unique) -join ' | '); Buttons = ($buttons -join ',') } }
 function Get-Mine { @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($profileFolder) } | ForEach-Object { [int]$_.ProcessId }) }
+
+# What the sheet holds in Excel itself, saved or not. Only ever of the workbook that this driver opened.
+function Get-Sheet {
+  $wb = [Runtime.InteropServices.Marshal]::BindToMoniker((Join-Path $out 'Team roster.xlsx'))
+  try { if ([IntPtr]$wb.Application.Hwnd -ne $sheet) { throw 'that is another Excel' }
+    $seen = $wb.Windows.Item(1).VisibleRange; $used = $wb.Worksheets.Item(1).UsedRange
+    return @{ Text = (@($used.Value2) -join '|'); Saved = $wb.Saved; Used = $used.Address($false, $false); Top = $seen.Row; Rows = $seen.Rows.Count; Sheets = $wb.Worksheets.Count } }
+  finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($wb) } }
 
 # Types one request into Cue's box, watches until its line is in the log, and says how it went. False: Cue did not end, or the guard stopped it.
 function Invoke-Request([int]$N, [string]$Request, [int]$StopAfter) {
@@ -215,7 +224,10 @@ try {
     $sheet = $book.Hwnd; $sheetPid = $book.Pid; $allowed += $sheet; $allowedPids += $sheetPid
     Say "workbook in window $sheet [$($book.Title)], process $sheetPid"
     Start-Sleep -Seconds 4
-    if (-not (Set-Front $sheet)) { throw 'Excel did not come to the front' } }
+    if ($ExcelHeight) { [void][Pc]::ShowWindow($sheet, 9); [void][Pc]::MoveWindow($sheet, 200, 20, 1650, $ExcelHeight, $true); Start-Sleep -Seconds 1 }
+    if (-not (Set-Front $sheet)) { throw 'Excel did not come to the front' }
+    $sheetWas = Get-Sheet
+    Say "sheet: $($sheetWas.Used) used, $($sheetWas.Rows) rows visible" }
   if ($Probe) { Save-Screen (Join-Path $out 'probe.png'); Say 'probe only: nothing was asked'; return }
 
   $n = 0
@@ -223,6 +235,8 @@ try {
     if ($n -gt 1) { Start-Sleep -Seconds 5 }
     $stop = if ($n -eq 1 + [int][bool]$Fresh) { $StopAfterSaves } else { 0 }
     if (-not (Invoke-Request $n $request $stop)) { Say 'the requests after this one were left out'; break } }
+  if ($Excel) { $s = Get-Sheet
+    Say "sheet afterwards: $(if ($s.Text -ceq $sheetWas.Text -and $s.Used -eq $sheetWas.Used -and $s.Sheets -eq $sheetWas.Sheets) { 'the same' } else { 'CHANGED' }) ($($s.Used), saved: $($s.Saved)); it shows rows $($s.Top) to $($s.Top + $s.Rows - 1)" }
   Say "---- $Name, everything ----"
   Say (Get-Page ('/report?' + (($Also | ForEach-Object { 'also=' + [Uri]::EscapeDataString($_) }) -join '&')))
 }
