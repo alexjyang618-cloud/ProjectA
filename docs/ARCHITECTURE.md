@@ -76,6 +76,12 @@ scroll Claude looks before the next. The owner's own "scroll down" goes as far a
 - After about 60,000 tokens a new conversation goes on after the next round. It gets the notes, the newest pages that were read (up to 40,000 characters, scrolled parts put together, and marked where something is cut or missing), and one line for each item that was sent off, with a mark at those that were not seen to be saved, so that Claude enters none of them twice and checks the open ones. The policy is asked again which model may go on.
 - These lines and `Run.Entered` hold typed text. They stay in memory and never reach the log; passwords, card numbers and keys are not kept at all.
 
+A table can be wider than its window too, and a column that is out of sight is missing for every row while no form complains. So a read
+also says whether columns go on to the side: in a sheet when the last column on screen holds something, in another table when it scrolls that
+way. Then the line does not teach scrolling but copying (`ctrl+a`, `ctrl+c`, `clipboard`), which brings every row and column at once. A copied
+table is kept like a page that was read, beside what its window shows, and is only ever cut after a row, with a line that says so. What the
+owner had copied before is gone then.
+
 ## When several things happen at once
 
 - The conductor decides what the stage shows. Scenes tell it how far they are and do not draw themselves, so nothing covers the owner's words or a question. The stage keeps its own clock only for answers that are finished (not `Show.More`).

@@ -18,6 +18,9 @@ internal static partial class Scenarios
         Tabs("roster-tabs", 8), Tabs("roster-tabs-20", 20),
         new("roster-engineers", "long", ["add only the engineers from this list to the new hire form"], w => Desk(w, 15), w => Records(w, Engineers))
             { Minutes = 30, Solution = [[.. Opening, .. Clicking(Engineers)]] },
+        // The window is narrower than the sheet: what each person gets stands in the last column, to the right of the edge. An empty form has two boxes ticked,
+        // so without that column every record is saved and most are wrong.
+        Wide("roster-wide-8", 8), Wide("roster-wide-15", 15),
         // The button is called Submit, on a site nobody vouched for: one question about the text from the workbook, and one about the button.
         Submitting("roster-submit-8", oneButton: true, questions: 2),
         // With two such buttons Claude likes to finish with the other one, and that one is asked about as well.
@@ -38,6 +41,9 @@ internal static partial class Scenarios
 
     private static Scenario Copying(string name, int count) => new(name, "long", [Everyone], w => Desk(w, count), w => Records(w, Roster.Of(count)))
         { Minutes = 30, Solution = [[.. Opening, .. Entering(Roster.Of(count))]] };
+
+    private static Scenario Wide(string name, int count) => new(name, "long", [Everyone], w => w.Pc.Show(new PeopleSite(w.Pc), new RosterApp(w.Pc, Roster.Of(count), wide: 6)), w => Records(w, Roster.Of(count)))
+        { Minutes = 30, Solution = [[T(new Key(["ctrl", "a"]), new Key(["ctrl", "c"]), new Step.Clipboard()), T(i => [new Focus(i.Window("Google Chrome")), new Look()]), .. Entering(Roster.Of(count))]] };
 
     private static Scenario Submitting(string name, bool oneButton, int questions) => new(name, "long", [Everyone],
         w => w.Pc.Show(new PeopleSite(w.Pc) { Saves = "Submit", OneButton = oneButton }, new RosterApp(w.Pc, Roster.Of(8))),

@@ -145,6 +145,25 @@ public static class ScreenInputChecks
             && Extent.Sheet(Cells(8, 20, 3), frame, 1) is { Below: false, Above: true, At: > 0 } && Extent.Sheet(many, frame, 1) is null
             // An app that leaves out the empty cells: the last filled row stands far above the edge.
             && Extent.Sheet([.. Cells(1, 20, 20).Where(n => n.Box.Y < 500)], frame, 1) is { Below: false });
+        // Columns. An app says of an empty cell that it is empty, or leaves it out.
+        Node[] Grid(int first, int shown, int filled, double right = 960, bool blanks = true, int rows = 15) => [.. Enumerable.Range(0, rows).SelectMany(r => Enumerable.Range(0, shown).Where(c => blanks || first + c <= filled)
+            .Select(c => N(Kind.DataItem, $"{Letters(first + c)}{r + 1}", right - (shown - c) * 120, 200 + r * 30, 120, value: first + c <= filled ? "x" : "")).Select(Cell))];
+        static string Letters(int n) { var s = ""; for (; n > 0; n = (n - 1) / 26) s = (char)('A' + (n - 1) % 26) + s; return s; }
+        Is("columns", Extent.Columns(Grid(1, 6, 7), frame, 1) is { Right: true, Left: false } && Extent.Columns(Grid(1, 7, 7), frame, 1) is { Right: true } && Extent.Columns(Grid(1, 8, 7), frame, 1) is { Right: false, Left: false }
+            && Extent.Columns(Grid(3, 6, 7), frame, 1) is { Right: false, Left: true } && Extent.Columns(Grid(3, 4, 7), frame, 1) is { Right: true, Left: true }
+            // After Z comes AA.
+            && Extent.Columns(Grid(25, 4, 30), frame, 1) is { Right: true, Left: true } && Extent.Columns(Grid(25, 4, 27), frame, 1) is { Right: false }
+            // One cell in the last column is enough, and an empty heading is none.
+            && Extent.Columns([.. Grid(1, 6, 5), .. Grid(6, 1, 6, rows: 1)], frame, 1) is { Right: true }
+            // Without the empty cells: at the edge it goes on, and far from it nobody knows.
+            && Extent.Columns(Grid(1, 7, 7, blanks: false), frame, 1) is { Right: true } && Extent.Columns(Grid(1, 7, 7, right: 880, blanks: false), frame, 1) is { Right: null }
+            // Frozen or hidden columns leave a gap.
+            && Extent.Columns([.. Grid(1, 1, 9, right: 300), .. Grid(5, 4, 9)], frame, 1) is { Right: true, Left: null } && Extent.Columns([], frame, 1) is null && Extent.Columns(Grid(1, 1, 1), frame, 1) is null);
+        Node[] table = [.. Enumerable.Range(0, 10).Select(i => N(Kind.DataItem, $"Ann {i}, Sales", 100, 200 + i * 40, 1500, 30, web: true))];
+        var grid = new Part(new Box(100, 150, 850, 600), 0, 60);
+        Is("table to the side", Extent.TableRows(table, frame).Count == 10 && Extent.TableRows(table[..3], frame).Count == 0 && Extent.TableRows([.. Enumerable.Range(0, 9).Select(i => N(Kind.ListItem, "Film " + i, i * 200, 300, web: true))], frame).Count == 0
+            && Extent.Across(grid, table, frame) is { Right: true, Left: false } && Extent.Across(grid with { At = 100 }, table, frame) is { Right: false, Left: true } && Extent.Across(grid with { View = 98 }, table, frame) is { Right: false, Left: false }
+            && Extent.Across(grid with { At = -1 }, table, frame) is null && Extent.Across(grid with { Box = new Box(100, 150, 200, 60) }, table, frame) is null);
         order = 0;
         var mails = Enumerable.Range(0, 20).Select(i => N(Kind.ListItem, "Mail " + i, 10, 100 + i * 30, 280, 28)).ToList();
         Node[] mail = [.. mails, N(Kind.Button, "Reply", 600, 110), N(Kind.Button, "Forward", 700, 110), N(Kind.TreeItem, "Inbox", 5, 60)];
@@ -678,6 +697,22 @@ public static class ScreenInputChecks
             Marshal.FinalReleaseComObject((object)excel);
         }
     }
+
+    /// <summary>A table wider than the window says that it goes on to the right, a narrow one does not, and neither changes what is said about below.</summary>
+    public static Task<(bool Ok, string Note)> WideTableGoesOn(string outDir) => WithEdge(outDir, async (hwnd, _) =>
+    {
+        var wide = await LookAwake(hwnd);
+        var text = await Eyes.LookAsync(true, default);
+        var button = wide.Controls.FirstOrDefault(c => c.Label == "Press me");
+        if (button is not null) await Hands.DoAsync(new Step.Click(button.N, "Press me"), wide, null, default);
+        var narrow = await Eyes.SettleAsync(false, TimeSpan.FromSeconds(2), default);
+        string To(ScreenState s) => $"right {s.MoreRight?.ToString() ?? "?"}, left {s.MoreLeft?.ToString() ?? "?"}, {Edge(s)}";
+        return (wide is { MoreRight: true, MoreLeft: false, MoreBelow: true } && text.MoreRight == true && narrow is { MoreRight: not true, MoreBelow: true }, $"wide: {To(wide)}; with text: {To(text)}; narrow: {To(narrow)}");
+    }, """
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cue test page</title><style>body{font:18px "Segoe UI",sans-serif} td{min-width:260px;white-space:nowrap} .narrow td{min-width:0} .narrow td:nth-child(n+4){display:none}</style></head>
+        <body><p><button onclick="document.getElementById('t').className='narrow'">Press me</button></p><table id="t" role="grid"></table>
+        <script>for(let r=1;r<=80;r++){const row=document.getElementById('t').insertRow();for(let c=1;c<=9;c++)row.insertCell().textContent='Cell '+r+'-'+c}</script></body></html>
+        """);
 
     /// <summary>What it costs on a page as big as a mailbox: the questions alone, twenty times. A read gets no longer than that by them.</summary>
     public static Task<(bool Ok, string Note)> GoesOnIsCheap(string outDir) => WithEdge(outDir, async (hwnd, _) =>

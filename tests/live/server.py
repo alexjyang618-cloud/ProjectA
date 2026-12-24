@@ -14,6 +14,7 @@ args = argparse.ArgumentParser()
 args.add_argument("folder"); args.add_argument("--count", type=int, default=12); args.add_argument("--port", type=int, default=8765)
 args.add_argument("--roster", choices=["hires", "shifts"], default="hires"); args.add_argument("--delay", type=int, default=150); args.add_argument("--reject", type=int, default=0)
 args.add_argument("--skip", type=int, default=0, help="leave out the first so many: another list for the same form")
+args.add_argument("--submit", action="store_true", help="the buttons say Submit instead of Save")
 args = args.parse_args()
 COUNT, PORT, FOLDER, HIRES = args.count, args.port, args.folder, args.roster == "hires"
 DEPARTMENTS = ["Design", "Engineering", "Finance", "Marketing", "Sales", "Support"]
@@ -87,7 +88,7 @@ def form():
         return f'<p><label>{label} <input id="{key}" type="{kind}"{"" if kind == "date" else " size=34"}></label></p>'
     kinds = json.dumps({f[0]: f[3] for f in FIELDS})
     return page(FORM, '<p id="message" role="status"></p><form id="form" novalidate autocomplete="off">' + "".join(field(*f) for f in FIELDS)
-        + '<p><button type="button" id="another">Save and add another</button> <button type="button" id="save">Save</button></p></form>' + SCRIPT.replace("KINDS", kinds))
+        + '<p><button type="button" id="another">SAVE and add another</button> <button type="button" id="save">SAVE</button></p></form>'.replace("SAVE", "Submit" if args.submit else "Save") + SCRIPT.replace("KINDS", kinds))
 
 
 # Like most such pages: it stays at its address, and is empty again only when the server has answered. What is typed until then is

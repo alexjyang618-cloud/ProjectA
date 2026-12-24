@@ -69,6 +69,8 @@ internal abstract class FakeWindow(FakeDesktop pc, string app, string exe)
 
     /// <summary>Lines above what is on screen, and lines below it. Null: nothing here scrolls.</summary>
     public virtual (int Above, int Below)? Hidden => null;
+    /// <summary>Columns to the left of what is on screen, and to the right of it. Null: nothing here has columns.</summary>
+    public virtual (int Left, int Right)? Beside => null;
     /// <summary>Text also holds the hidden lines, as it does for a web page.</summary>
     public virtual bool TextWhole => false;
 
@@ -180,6 +182,7 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
                 App = f.App, Exe = f.Exe, Title = f.Title, Url = f.Url, Handle = f.Handle, Bounds = new Box(0, 0, 1600, 1000), Controls = controls, Windows = list,
                 Text = text && !f.Blocked ? f.Text : null, Selection = f.Selection, Blocked = f.Blocked, ReadMs = 5,
                 MoreAbove = f.Hidden?.Above > 0, MoreBelow = f.Hidden?.Below > 0, TextWhole = text && f.TextWhole,
+                MoreLeft = f.Beside?.Left > 0, MoreRight = f.Beside?.Right > 0,
                 ScrolledTo = f.Hidden is { } h && h.Above + h.Below > 0 ? 100.0 * h.Above / (h.Above + h.Below) : null,
             };
         }

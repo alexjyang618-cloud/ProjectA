@@ -73,7 +73,7 @@ public sealed class Prompt : IPrompt
         }
 
         if (input.SameScreen) sb.Append("screen: as before, with the same numbers\n"); else Front(sb, screen);
-        if (screen.Text is { Length: > 0 } text) sb.Append("<text>\n").Append(Clean.Block(text, MostText)).Append("\n</text>\n").Append(screen.TextWhole ? "" : GoesOn(screen, "read"));
+        if (screen.Text is { Length: > 0 } text) sb.Append("<text>\n").Append(Clean.Block(text, MostText)).Append("\n</text>\n").Append(GoesOn(screen, "read"));
         if (!input.SameScreen && screen.Selection is { Length: > 0 } selection)
         {
             sb.Append("<selected>\n").Append(Clean.Block(selection, MostSelection)).Append("\n</selected>\n");
@@ -86,8 +86,15 @@ public sealed class Prompt : IPrompt
         return sb.ToString();
     }
 
-    private static void Result(StringBuilder sb, string what, string data, int most) =>
+    private static void Result(StringBuilder sb, string what, string data, int most)
+    {
+        int? rows = null;
+        // The middle of a long text may go. Of a list nothing may go without a word.
+        if (data.Length > Math.Min(most, Tables.Most) && Tables.Is(data)) (data, rows) = Tables.Fit(data);
+        if (Tables.Is(data)) most = Math.Max(most, Tables.Most);
         sb.Append("<result of=\"").Append(Clean.Line(what, 80).Replace('"', '\'')).Append("\">\n").Append(data.Length == 0 ? "(nothing)" : Clean.Block(data, most, 1_500)).Append("\n</result>\n");
+        if (rows is { } n) sb.Append($"(rows are missing here: only the first {n} are above. Copy the rest in parts: click the cell where they go on, key ctrl+shift+end, key ctrl+c, then clipboard)\n");
+    }
 
     private static void Front(StringBuilder sb, ScreenState screen)
     {
@@ -116,12 +123,24 @@ public sealed class Prompt : IPrompt
     /// A list of thirty with fourteen of them on screen looks complete. Without this line Claude enters fourteen and says that all are in.
     /// Not when the text holds all of it anyway: scrolling would only cost a turn.
     /// </summary>
-    private static string GoesOn(ScreenState screen, string next) => (screen.MoreAbove == true, screen.MoreBelow == true) switch
+    private static string GoesOn(ScreenState screen, string next)
     {
-        (var above, true) => $"(not all of it is shown: it goes on {(above ? "above and " : "")}below. scroll down page, then {next}, shows more)\n",
-        (true, false) => $"(not all of it is shown: this is the end, and it begins further up. scroll top, then {next}, shows that)\n",
-        _ => "",
-    };
+        var (above, below, left, right) = (screen.MoreAbove == true, screen.MoreBelow == true, screen.MoreLeft == true, screen.MoreRight == true);
+        // A column that is out of sight is missing for every row, and no form complains. Copying gives all rows and columns at once, so it takes the
+        // place of scrolling. The text of a wide table is no help: it has the rows as they stand on screen.
+        if (left || right)
+        {
+            List<string> ways = [.. right ? ["to the right"] : Array.Empty<string>(), .. left ? ["to the left"] : Array.Empty<string>(), .. above ? ["above"] : Array.Empty<string>(), .. below ? ["below"] : Array.Empty<string>()];
+            return $"(not all of it is shown: it goes on {(ways.Count == 1 ? ways[0] : string.Join(", ", ways.SkipLast(1)) + " and " + ways[^1])}. key ctrl+a, key ctrl+c, then clipboard gives all of it)\n";
+        }
+        if (screen.Text is { Length: > 0 } && screen.TextWhole) return "";
+        return (above, below) switch
+        {
+            (_, true) => $"(not all of it is shown: it goes on {(above ? "above and " : "")}below. scroll down page, then {next}, shows more)\n",
+            (true, false) => $"(not all of it is shown: this is the end, and it begins further up. scroll top, then {next}, shows that)\n",
+            _ => "",
+        };
+    }
 
     private static void Background(StringBuilder sb, TurnInput input)
     {

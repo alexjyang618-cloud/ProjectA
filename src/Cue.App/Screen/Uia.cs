@@ -24,9 +24,11 @@ internal sealed class Uia
     public const int MostEntries = 2000;
 
     private readonly IUIAutomation2 uia;
-    private readonly IUIAutomationCacheRequest full, alone, brief, piece, extent, entry, entryAlone, mark;
+    private readonly IUIAutomationCacheRequest full, alone, brief, piece, extent, entry, entryAlone, mark, across;
     private readonly IUIAutomationCondition visible, shown, controls, webControls, texts, anything, scrolls, entries, spinners;
     private readonly IUIAutomationTreeWalker walker, scrollers, dialogs;
+    /// <summary>Null when Windows does not know the question: then nothing is said about columns.</summary>
+    private readonly IUIAutomationTreeWalker? sideways;
     private readonly IUIAutomationCacheRequest inDialog;
 
     public Uia(int callMs = CallMs)
@@ -60,6 +62,8 @@ internal sealed class Uia
         extent = Request(TreeScope.TreeScope_Element, UIA_BoundingRectanglePropertyId, UIA_ScrollVerticallyScrollablePropertyId, UIA_ScrollVerticalScrollPercentPropertyId, UIA_ScrollVerticalViewSizePropertyId);
         inDialog = Request(TreeScope.TreeScope_Element, UIA_IsDialogPropertyId);
         dialogs = uia.CreateTreeWalker(uia.CreatePropertyCondition(UIA_IsDialogPropertyId, true));
+        across = Request(TreeScope.TreeScope_Element, UIA_BoundingRectanglePropertyId, UIA_ScrollHorizontallyScrollablePropertyId, UIA_ScrollHorizontalScrollPercentPropertyId, UIA_ScrollHorizontalViewSizePropertyId);
+        sideways = Try(() => uia.CreateTreeWalker(uia.CreatePropertyCondition(UIA_ScrollHorizontallyScrollablePropertyId, true)), "uia sideways");
         scrollers = uia.CreateTreeWalker(uia.CreatePropertyCondition(UIA_ScrollVerticallyScrollablePropertyId, true));
 
         visible = uia.CreatePropertyCondition(UIA_IsOffscreenPropertyId, false);
@@ -429,6 +433,19 @@ internal sealed class Uia
 
     /// <summary>The nearest part around a control, or the control itself, that scrolls up and down. One question, however deep the page is.</summary>
     public Part? ScrollsAround(Node node) => ToPart(Try(() => scrollers.NormalizeElementBuildCache((IUIAutomationElement)node.Element!, extent)));
+
+    /// <summary>The nearest part around a control that scrolls to the side, with its place and size in that direction. One question.</summary>
+    public Part? SideOf(Node node)
+    {
+        if (sideways is null || Try(() => sideways.NormalizeElementBuildCache((IUIAutomationElement)node.Element!, across)) is not { } el || !Flag(el, UIA_ScrollHorizontallyScrollablePropertyId)) return null;
+        try
+        {
+            var r = el.CachedBoundingRectangle;
+            return Get(el, UIA_ScrollHorizontalScrollPercentPropertyId) is double at && Get(el, UIA_ScrollHorizontalViewSizePropertyId) is double view
+                ? new Part(new Box(r.left, r.top, r.right - r.left, r.bottom - r.top), at, view) : null;
+        }
+        catch (Exception e) when (Known(e)) { return null; }
+    }
 
     /// <summary>The same part as it is now.</summary>
     public Part? Measure(object element) => ToPart(Try(() => ((IUIAutomationElement)element).BuildUpdatedCache(extent)));
