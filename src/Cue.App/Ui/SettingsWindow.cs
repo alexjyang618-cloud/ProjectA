@@ -448,7 +448,8 @@ public sealed class SettingsWindow : Window
         return Page("Memory", "Kept on this PC in a file of its own. Claude sees it with your requests.",
             Parts.Row("Your name", null, Parts.Field("Your name", Now.OwnerName, "Used when Cue writes for you.", v => Change(s => s with { OwnerName = v }))),
             Parts.Row("Home place", Parts.Note("For the weather and for \u201Cnear me\u201D."), Parts.Field("Home place", Now.HomePlace, "A city, such as Boston.", v => Change(s => s with { HomePlace = v }))),
-            Parts.Ruled(head, 18, 12), list);
+            Parts.Ruled(head, 18, 12), list,
+            Parts.Ruled(Parts.Note("Cue also keeps your last three jobs for an hour, in memory only, so you can add to them. Say \u201Cforget what you did\u201D to clear them.")));
     }
 
     // ---- This PC ----

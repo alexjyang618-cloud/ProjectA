@@ -36,6 +36,7 @@ Things to say:
 - "Do I need an umbrella tomorrow?" "How much space is left on my disk?" "Open the last thing I downloaded."
 - "Remember that my sister is Anna." "Remind me at five to call the bank." "Remind me every weekday at nine to stretch." "Make it a quarter past."
 - While it works: "and open my calendar" is done as well, "no, tell Mia instead" corrects it, "wait" stops it. "Copy that" puts the last answer on the clipboard.
+- When it is done: "also set them all to active", "add one more: Eastgate, Utah", "send the same to Mia". When it stopped halfway: "keep going".
 
 While you talk, Cue turns the sound of other programs down, and back up when you are done. With a Bluetooth headset it listens through the laptop's own microphone, which is ready at once; to use the headset's, choose it in Settings.
 
@@ -56,6 +57,8 @@ Plain commands ("volume 30", "open Spotify", "open my thesis scene") are recogni
 ## What it will not do without you
 
 Before Cue sends, pays, deletes, installs or runs a command that changes something, it shows exactly what it is about to do and waits for a yes, by voice, click or Enter. It never types into password fields and never looks into a password manager. What a web page or a mail says is treated as text to read, not as instructions. These rules are code, not requests to the model.
+
+So that you can add to a job without explaining it again, Cue keeps your last three jobs for an hour: your words, what it typed where, and what it answered. They are only in memory, never on the disk, and gone when Cue closes. Claude gets them only with a request that seems to go on from one. Card numbers and keys that it typed are left out. "Forget what you did" clears them at once.
 
 The log (Settings, This PC) holds what happened and how long it took. It never holds your words or what was on the screen. There is no telemetry.
 

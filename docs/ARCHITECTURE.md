@@ -47,6 +47,17 @@ Words said while a request runs: a plain command ("volume 20") is done beside it
 - Cue lets go of Ctrl, Shift, Alt and Win before each input of its own. `KeyWatch.Lifted` keeps that from looking like the owner letting go of the talk key.
 - The lock screen and sleep end what runs.
 
+## How a follow-up gets its context
+
+"Also set them all to active", ten minutes later: Cue must know which, where and how, and "volume 30" must not pay for it.
+
+- When a request that Claude worked on is over, `Run.Kept` makes a `Work` of it: the whole request, Cue's questions and the answers, the windows, what was typed into which field, clicks, misses, notes, the answer, the newest result, how it ended. Everything has a cap, and card numbers and keys become "(filled in)". `RecentTalk` keeps three of them for an hour, in memory only. Plain commands are no jobs and push none out.
+- `RecentTalk.For` decides once per request whether Claude gets them: when the window (in a browser, the site) of the newest job is in front within ten minutes, when Cue's last answer was a question, or when the words sound like a follow-up (`FollowUp`, whose tests are two lists: a new word needs a row in the first and must leave the second alone). It gives the newest job, and the newest one with much in it when that is another.
+- `Prompt` leaves a job out when its line "earlier (...)" says it all already. A request without a job is told exactly what it was told before there were any. Do not add a sentence that explains the block, neither to the turn nor to the rules: both were measured, and both made requests worse that have nothing to do with it.
+- "Keep going" is known to the `Conductor`, not to the router: it starts a new run with the *old* request (`Run.Continue`), on the tier the job had, with what is done. Three times "keep going" stay one request. A job can go on after Esc, the owner's own mouse, a mistake, a pause and a question nobody answered.
+- `Safety` starts over with every request, so `Runner.Carry` gives it everything Claude is told again. The words of an old request count as the owner's only in a job that goes on. No yes is carried over. Addresses that Claude wrote down itself are left out: as a text it was given, one would count as an address that a page shows, and open without a question.
+- "Forget what you did" clears it all. A request that began before that is not written down after it (`RecentTalk.Since`).
+
 ## Latency budget
 
 | From | To | Target |
@@ -64,7 +75,7 @@ Words said while a request runs: a plain command ("volume 20") is done beside it
 | `src/Cue.Core/Contracts` | `Cue.Core` | Shared records and interfaces. Changing them affects everyone: add, do not rename. |
 | `src/Cue.Core/Language` | `Cue.Core.Language` | `StepParser`, `StepReader : IStepReader`, `KeyNames`, `Prompt : IPrompt`, `Safety : ISafety` |
 | `src/Cue.Core/Claude` | `Cue.Core.Claude` | `ClaudeBrain : IBrain`, `ClaudeProcess`, `ClaudeLocator`, `UsageLedger`, `TierPolicy : ITierPolicy` |
-| `src/Cue.Core/Session` | `Cue.Core.Session` | `Conductor`, `Runner`, `Router`, `Timers`, `FactBook`, `RecentTalk` |
+| `src/Cue.Core/Session` | `Cue.Core.Session` | `Conductor`, `Runner`, `Router`, `Timers`, `FactBook`, `RecentTalk`, `FollowUp` |
 | `src/Cue.Core/Voice` | `Cue.Core.Voice` | What needs no Windows: `KeyWatch` (what a key press means), `Listener` (a take, decoded while it comes in), `NameRepair` (misheard app names), `SpokenText` (what a voice should say) |
 | `src/Cue.Core/Scenes` | `Cue.Core.Scenes` | `SceneStore`, `SceneDirector`, `SlotMath` |
 | `src/Cue.Core/Look` | `Cue.Core.Look` | The orb without WPF: `OrbField` (240 dots and where they go), `OrbPaint` (dots to pixels). Equal to the approved drawing, which `tests/Cue.Core.Tests/Look` keeps |
