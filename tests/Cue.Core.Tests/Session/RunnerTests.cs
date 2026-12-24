@@ -197,6 +197,65 @@ public class RunnerTests
         Assert.Contains(rig.FactsOf(1), f => f == "did not work: control 3 is called \"Cancel\", not \"Delete all\", so it was not clicked");
     }
 
+    private static ScreenState People() => Screens.Of("Google Chrome", "chrome.exe", 100, "New hire - Northwind People", ("tab", "Team roster - Northwind People"), ("tab", "New hire - Northwind People"), ("link", "New hire"), ("button", "Save as…"), ("button", "Reply all"), ("button", "Reply"));
+
+    [Theory]
+    // The first words of one control, and all of another's name.
+    [InlineData(2, "New hire", 0)]
+    [InlineData(5, "Reply", 0)]
+    // Written in full, each of the two can be had.
+    [InlineData(2, "New hire - Northwind People", 2)]
+    [InlineData(3, "New hire", 3)]
+    // No other control is called that.
+    [InlineData(4, "Save", 4)]
+    [InlineData(1, "Team roster", 1)]
+    // The number is that of something else altogether: the name wins.
+    [InlineData(4, "New hire", 3)]
+    [InlineData(99, "Reply", 6)]
+    public void One_name_that_begins_another(int n, string label, int clicked)
+    {
+        var (control, why) = Aim.Named(n, label, People());
+        Assert.Equal(clicked, control?.N ?? 0);
+        Assert.Equal(clicked == 0, why is not null);
+    }
+
+    [Fact]
+    public void Names_that_only_seem_to_begin_another()
+    {
+        // Two controls have the name: neither is "the other one", and the number decides, as before.
+        var twice = Screens.Of("Mail", "mail.exe", 100, "Mail", ("row", "Dana Reyes, lunch"), ("link", "Dana Reyes"), ("link", "Dana Reyes"));
+        Assert.Equal(1, Aim.Named(1, "Dana Reyes", twice).Control?.N);
+        // A control without a name can be called anything, but not by the name of another.
+        var nameless = Screens.Of("Mail", "mail.exe", 100, "Mail", ("button", ""), ("button", "Send"));
+        Assert.Equal((1, 2), (Aim.Named(1, "Attach", nameless).Control?.N, Aim.Named(1, "Send", nameless).Control?.N));
+        // A long name is shown cut short, and written like that it is still longer than the other.
+        var longer = Screens.Of("Files", "files.exe", 100, "Files", ("row", "Minutes of the meeting in December about the budget of next year and the travel costs"), ("row", "Minutes"));
+        Assert.Equal(1, Aim.Named(1, "Minutes of the meeting in December about the budget of next…", longer).Control?.N);
+        Assert.Null(Aim.Named(1, "Minutes", longer).Control);
+    }
+
+    [Fact]
+    public async Task A_click_that_fits_two_controls_clicks_neither_and_names_both()
+    {
+        using var rig = new Rig();
+        // Window 2 has the same words in its title, and a cell would take them as its text: neither is a way out.
+        rig.Pc.Screen = People() with { Windows = [new(1, 100, "Google Chrome", "New hire - Northwind People", default, Front: true), new(2, 777, "New hire", "New hire", default)] };
+        rig.Brain.Then(new Step.Click(2, "New hire")).Then(new Step.Click(3, "New hire"), new Step.Done());
+        await rig.Ask(Long);
+        Assert.Contains(rig.FactsOf(1), f => f == "did not work: control 2 is \"New hire - Northwind People\" and control 3 is \"New hire\", so nothing was clicked: write the whole name of the one you mean");
+        Assert.Equal(3, Assert.IsType<Step.Click>(rig.Pc.Steps.Single()).N);
+    }
+
+    [Fact]
+    public async Task A_cell_whose_name_begins_another_is_not_typed_over()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = Screens.Of("Excel", "excel.exe", 100, "budget.xlsx", ("field", "B1"), ("field", "B10"));
+        rig.Brain.Then(new Step.Click(2, "B1")).Then(new Step.Done());
+        await rig.Ask(Long);
+        Assert.Empty(rig.Pc.Did);
+    }
+
     [Fact]
     public void Scrolling_changes_how_a_screen_looks_but_not_knowing_does_not_change_the_list()
     {

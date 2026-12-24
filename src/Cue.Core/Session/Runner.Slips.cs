@@ -102,7 +102,7 @@ internal sealed partial class Runner
                 case Step.Focus when TabMeant(step) is { } tab: return tab;
                 // "Put my notes on the left" is about a window that is open, not about a new scene.
                 case Step.Put { Kind: PutKind.App } put when !staging && AppMatch.Window(put.What, planned.Windows, true) is { } window: return new Step.Snap(window.N, put.Slot);
-                case Step.Click { Label: { Length: > 0 } label } c when Aim.Named(c.N, label, planned).Control is null:
+                case Step.Click { Label: { Length: > 0 } label } c when Aim.Named(c.N, label, planned).Control is null && Aim.Rival(c.N, label, planned) is null:
                     // click 15 "=SUM(B2:B5)" on an empty cell called B6: that is what should stand in it.
                     if (planned.Find(c.N) is { IsField: true } cell && Cell().IsMatch(cell.Label)) return new Step.Type(c.N, label);
                     // click 2 "Notepad" where 2 is the window and not the control.

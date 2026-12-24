@@ -33,6 +33,7 @@ It answers in half a second because it hardly thinks, so now and then it stops h
 - No `done` after something was clicked, typed or opened: one more turn. The same for `done` after a click that only selected a row, after a search when something should play, and when a message is typed but still stands beside its Send button.
 - A step with one possible meaning is carried out as meant: a tab "closed" by its number, `place` for a window that is open, the whole text of a field written again.
 - A text never goes into another person's chat, and a long text is read in full before it is replaced.
+- A click whose words are the beginning of the numbered control and all of another one's name clicks neither. The miss names both.
 - What it says about its plans is not read to the owner; an answer that sends them to the page to look for themselves is not either.
 - After two misses or a circle the stronger model takes over. `docs/MEASUREMENTS.md` has the numbers.
 
