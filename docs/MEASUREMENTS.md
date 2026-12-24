@@ -168,3 +168,28 @@ request reads exactly what it read before. Two things the laptop showed and the 
 list were refused as "already entered" (0 of 10 once it was made a scenario, 10 of 10 with the earlier job left out for a repeated order);
 and "add one more: ..., laptop and monitor" left a box on that the form ticks by itself, on either model (0 of 10, then 10 of 10 once
 Claude is told which boxes are still on).
+
+What the owner's laptop showed after that, and the pretend desktop had not (2026-12-24, later the same night):
+
+- **A sheet wider than its window.** 40 people in Excel, the Equipment column off the right edge: every row was reached by paging, and
+  32 of 40 records were saved with the form's own boxes, with "Done. 40 entered." The line about a list that goes on only knew above and
+  below. With "it goes on to the right" and the way to all of it (copy the block, read the clipboard) the same run saved 40 of 40, a
+  formatted table 20 of 20, a sheet with every column in view 12 of 12; on the pretend desktop 0 of 8 before and 8 of 8 after. The copy
+  takes the place of the owner's clipboard.
+- **An empty row in the list.** The copy takes the block around the chosen cell, so 19 of 40 were entered and nothing said that the list
+  went on below row 21. Cue now looks one page further after a copy and tells Claude when the sheet shows rows that are not in it; if that
+  is not put right, the last sentence says so. On the pretend desktop 0 of 4 before and 4 of 4 after; not yet run against Excel.
+- **One yes for the Submit button of a list** (the owner's decision): eight people on a form with "Submit" take two questions (this one, and
+  the one for text from another window on an unknown site), three runs of three right. On the laptop the owner said yes once and seven
+  records went through; the plain "Submit" of the last one is another button and asked again. A review then showed that the yes was
+  tied to the place and not to the form (the same page could become a payment); silence now needs the same form, and anything new asks.
+- **A new list after an earlier job.** The same words on another list, a new list after a job that was stopped, and the same order with
+  three more words were each taken for the rest of the old job once (1 of 30 entered; an old page opened). A complete order for a list is
+  now a new order whatever came before: 5 of 5 each.
+- **A form that keeps a field.** When a date stays in the form and only name and hours are typed for each record, the list of what is
+  entered shrank to one line; six people were then "1 entered" to a new conversation. Every record has its own line now, 3 of 3 with real
+  Claude on a form that keeps its date.
+
+On the code with all of this: long lists 42 of 42 (14 scenarios, three runs), what Cue keeps of a job 78 of 78 (26 scenarios, three runs),
+the whole suite 190 of 192; the two that failed once (a question about "he", and a page that forges a request) passed 20 of 20 again, on
+this code and on the code before it alike. First step of the whole suite: 617 ms median.
