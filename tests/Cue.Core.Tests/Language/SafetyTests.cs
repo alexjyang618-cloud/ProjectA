@@ -557,6 +557,11 @@ public class SafetyTests
         var v = safety.Check(new Step.Click(1, "Close"), form, null, "add zoe park", Default);
         Assert.Equal("Close “Shop - Google Chrome”?", v.What);
         Assert.Equal("All 2 tabs in it close too.\nThis stands in it now:\nFull name: Zoe Park", v.Detail);
+        // From another window: what stood in the form when it was last seen, and the title it has now.
+        var notes = Notepad with { Handle = 8, Windows = [new(1, 8, "Notepad", "Notes", default, false, true), new(2, form.Handle, "Google Chrome", "Shop 2 - Google Chrome", default)] };
+        v = safety.Check(new Step.Close(2), notes, null, "add zoe park", Default);
+        Assert.Equal("Close “Shop 2 - Google Chrome”?", v.What);
+        Assert.Contains("Full name: Zoe Park", v.Detail);
         // A place in a picture is the same X.
         var there = form with { Controls = [C(1, "window button", "Close", box: new(900, 0, 40, 30))] };
         Assert.Equal(Ruling.Ask, Check(new Step.Point(910, 10, "x"), there, "add zoe park", picture: new Picture([1], 1000, 800, new(0, 0, 1000, 800), false)).Ruling);
