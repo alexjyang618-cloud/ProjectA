@@ -66,6 +66,7 @@ public class ShowMeTests
     [InlineData("show me where I turn the wifi off", true)]
     [InlineData("show me how to delete this", true)]
     [InlineData("where is the budget review", false)]       // a mail may have to be opened to answer it
+    [InlineData("I can't find the link that Sam sent me", false)]
     [InlineData("where are my keys", false)]
     [InlineData("show me how to delete this, or no, you do it", false)]
     public void The_clicks_are_the_owners(string words, bool theirs) => Assert.Equal(theirs, ShowMe.Theirs(words));

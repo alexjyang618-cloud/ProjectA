@@ -383,6 +383,20 @@ public class ShowTests
         Assert.InRange(mark.Place.MidY, 595, 605);
     }
 
+    /// <summary>Text that was recognised in a picture is a target with a place and nothing behind it: whatever the owner clicks beside it, Claude looks.</summary>
+    [Fact]
+    public async Task What_is_not_among_the_controls_any_more_is_looked_for_by_claude()
+    {
+        using var rig = new Rig();
+        rig.Brain.Then(Show(1, "Click Save"));
+        rig.Speak(How);
+        await Up(rig, 1);
+        rig.Pc.Screen = rig.Pc.Screen with { Controls = [] };
+        Aside(rig);
+        await rig.Until(() => rig.Prompt.Turns.Count == 2);
+        Assert.False(rig.Pc.Steps.Any());
+    }
+
     [Fact]
     public async Task A_place_without_a_picture_brings_one()
     {

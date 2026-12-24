@@ -1169,6 +1169,7 @@ public class RunnerTests
             [Doing.Command] = [new Step.Run("a")],
             [Doing.Scene] = [new Step.Scene(SceneAct.Open, "a"), new Step.Stage("a"), new Step.Put(Slot.Left, PutKind.App, "a"), new Step.Curtain("a")],
             [Doing.Slow] = [new Step.Wait(3)],
+            [Doing.Showing] = [new Step.Show(1, "a")],
             [Doing.Working] = [new Step.Open("a"), new Step.Focus(1), new Step.Close(1), new Step.Snap(1, Slot.Left), new Step.Minimize(1), new Step.Go("a"), new Step.Volume(1),
                 new Step.Media(MediaKey.Next), new Step.Brightness(1), new Step.System("lock"), new Step.Scroll(1), new Step.Calc("1+1"), new Step.Timer(TimeSpan.FromMinutes(1), "a"),
                 new Step.Remind(DateTime.Now, "a"), new Step.Cancel("a"), new Step.Copy("a"), new Step.Say("a"), new Step.Card("a"), new Step.Ask("a"), new Step.Note("a"),

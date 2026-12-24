@@ -5,7 +5,7 @@ namespace Cue.App.Screen;
 
 /// <summary>
 /// Where the control that is shown to the owner is now. One question to its app each time, on a thread that may hang with it; never on the
-/// UI thread. A place in a picture has no control, so it goes with its window.
+/// UI thread. A place in a picture, and a target with no element behind it, such as text that was recognised in a picture, goes with its window.
 /// </summary>
 internal sealed class Follow(Eyes eyes, Mark mark)
 {
@@ -17,6 +17,7 @@ internal sealed class Follow(Eyes eyes, Mark mark)
     private readonly nint window = (nint)mark.Seen.Handle;
     private readonly int app = AppWindow.Of((nint)mark.Seen.Handle, wait: false)?.AppPid ?? 0;
     private readonly Box frame = Bounds((nint)mark.Seen.Handle);
+    private readonly string title = Title((nint)mark.Seen.Handle);
     private readonly Node? first = mark.Control is { } c ? eyes.NodeOf(mark.Seen, c) : null;
     private Node? node = mark.Control is { } c ? eyes.NodeOf(mark.Seen, c) : null;
     private long answered = Environment.TickCount64, searched;
@@ -26,30 +27,29 @@ internal sealed class Follow(Eyes eyes, Mark mark)
     public Box? Look()
     {
         if (window != 0 && (!IsWindow(window) || !IsWindowVisible(window) || IsIconic(window)) || Away()) return last = null;
-        return last = mark.Control is null ? Place() : Control();
+        return last = first is null ? Place() : Control();
     }
 
     private Box? Place()
     {
         var now = Bounds(window);
-        // Another size: whatever was there has moved to where nobody knows.
-        if (Math.Abs(now.W - frame.W) > 1 || Math.Abs(now.H - frame.H) > 1) return null;
+        // Another size, or another title: another document, or another zoom. Whatever was there has moved to where nobody knows.
+        if (Title(window) != title || Math.Abs(now.W - frame.W) > 1 || Math.Abs(now.H - frame.H) > 1) return null;
         return Seen(mark.Place with { X = mark.Place.X + now.X - frame.X, Y = mark.Place.Y + now.Y - frame.Y }, false);
     }
 
     private Box? Control()
     {
-        if (first is null) return null;
         var now = Environment.TickCount64;
         var gone = true;
         var live = node is null ? null : eyes.Uia.Again(node, out gone);
         // A list that scrolls reuses its rows, and a page that is drawn anew makes new ones.
-        if (live is not null && live.Type is Kind.ListItem or Kind.DataItem or Kind.TreeItem && !Choose.Names(first.Name, live.Name)) (live, gone) = (null, true);
+        if (live is not null && live.Type is Kind.ListItem or Kind.DataItem or Kind.TreeItem && !Choose.Names(first!.Name, live.Name)) (live, gone) = (null, true);
         if (live is null && !gone) return now - answered < Patience ? last : null;
         if (live is null && now - searched > Again)
         {
             searched = now;
-            live = eyes.Uia.Find(window, first);
+            live = eyes.Uia.Find(window, first!);
         }
         node = live ?? (gone ? null : node);
         if (live is null) return null;

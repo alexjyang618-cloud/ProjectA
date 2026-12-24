@@ -54,7 +54,8 @@ internal static partial class ShowMe
     /// <summary>Said while the ring waits, and about what it shows: "I don't see it", "no, the other one", "what does that do?"</summary>
     public static bool About(string words) => Session.Router.Replaces(words) || Unsure().IsMatch(words);
 
-    private const string Thing = @"(?:button|menu|setting|settings|option|tab|icon|switch|toggle|checkbox|box|field|slider|link|command|tool|control)";
+    /// <summary>What an app has to be clicked. No link: "I can't find the link that Sam sent" is about a mail.</summary>
+    private const string Thing = @"(?:button|menu|setting|settings|option|tab|icon|switch|toggle|checkbox|field|slider|tool)";
 
     /// <summary>"No, do it for me": the owner has had enough of being shown.</summary>
     [GeneratedRegex(@"\b(?:you do (?:it|that)|do (?:it|that|this) (?:for me|yourself)|just do (?:it|that))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
