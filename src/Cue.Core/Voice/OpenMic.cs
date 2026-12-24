@@ -124,7 +124,8 @@ public sealed class OpenMic(IVoiceGate gate, float owner, Listener into, TakeTap
     {
         open = true;
         var from = Math.Max(0, (began - Frames(LeadMs)) * frame.Length);
-        // First the news, then the words. The listener asks the same gate once more, from the start.
+        // First the news, then the words. The listener asks the same gate once more, from the start. Not as after a tap:
+        // who this is has been settled here, and the sound before the voice holds its own soft beginning.
         Began?.Invoke();
         gate.Reset();
         // Only from here on is it the owner's: a kept take holds what the listener got, never the room before it.

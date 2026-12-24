@@ -48,7 +48,7 @@ public static class Replay
 
     /// <summary>
     /// The listener counts sound and not time, except that a decode takes real time, during which more sound comes in, and that
-    /// it stops waiting for the tail 450 ms after the key by the clock. So time runs as it does live while a decode runs, and
+    /// it stops waiting for the tail half a second after the key by the clock. So time runs as it does live while a decode runs, and
     /// is only skipped while the listener has nothing to do. Then it has at every moment heard as much as it would have, and
     /// the tail comes in faster than the clock allows for: the rules that count samples decide, as they do live.
     /// </summary>
@@ -66,7 +66,7 @@ public static class Replay
             finally { (lastMs, lastSeconds) = (clock.Elapsed.TotalMilliseconds, (double)clip.Length / Sound.Rate); Volatile.Write(ref busy, false); }
         }
 
-        var gate = new Watched(model is null || about.LoudnessOnly ? new EnergyGate() : new DoubleGate(model, about.OwnerLevel));
+        IVoiceGate gate = model is null || about.LoudnessOnly ? new EnergyGate() : new DoubleGate(model, about.OwnerLevel);
         using var listener = new Listener(Decode, gate, about.SilenceMs, about.HandsFree);
         var ended = -1;                                 // a ListenEnd
         listener.Ended += why => Interlocked.CompareExchange(ref ended, (int)why, -1);
@@ -109,7 +109,8 @@ public static class Replay
         try { heard = await words!.WaitAsync(Longest).ConfigureAwait(false); }
         catch (TimeoutException) { (heard, end) = ("", TakeEnd.Failed); }
         if ((ListenEnd)Volatile.Read(ref ended) == ListenEnd.Failed) end = TakeEnd.Failed;
-        return new(take, heard, end, endAt, endAt > sound.Length, gate.First, gate.Last, lastMs, lastSeconds);
+        var voiced = listener.Voiced;
+        return new(take, heard, end, endAt, endAt > sound.Length, voiced?.First, voiced?.Last, lastMs, lastSeconds);
     }
 
     /// <summary>
@@ -123,33 +124,5 @@ public static class Replay
         var clock = Stopwatch.StartNew();
         var words = HeardText.Clean(decode(clip));
         return r with { Whole = words, WholeMs = clock.Elapsed.TotalMilliseconds, WholeSeconds = (double)clip.Length / Sound.Rate };
-    }
-
-    /// <summary>
-    /// Notes where a voice began and ended. The listener does not say, so this repeats its rule: three voiced frames of four begin
-    /// a voice, two of four go on with it, and it began four frames back. Keep the two alike.
-    /// </summary>
-    private sealed class Watched(IVoiceGate inner) : IVoiceGate
-    {
-        private uint flags;
-        private int heard;
-        private bool speaking;
-        public int? First { get; private set; }
-        public int? Last { get; private set; }
-
-        public bool Hear(ReadOnlySpan<float> frame)
-        {
-            var voice = inner.Hear(frame);
-            heard += VoiceGate.Frame;
-            flags = (flags << 1) | (voice ? 1u : 0);
-            var recent = System.Numerics.BitOperations.PopCount(flags & 0xF);
-            speaking = speaking ? recent >= 2 : recent >= 3;
-            if (!voice || !speaking) return voice;
-            First ??= Math.Max(0, heard - 4 * VoiceGate.Frame);
-            Last = heard;
-            return voice;
-        }
-
-        public void Reset() => inner.Reset();
     }
 }
