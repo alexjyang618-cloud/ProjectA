@@ -104,6 +104,9 @@ internal static partial class Scenarios
         S("repeating", "timers", "remind me every weekday at nine to stretch", w => { }, w => No((w.Conductor.Timers.All is not [{ Every: Repeat.Weekdays, At.Hour: 9 }], "reminders: " + string.Join(", ", w.Conductor.Timers.All))), T(new Remind(At(24, 9), "Stretch", Repeat.Weekdays), new Done())),
         M("swap-the-timer", "timers", ["set a timer for eight minutes for the pasta", "cancel the pasta timer and give me five minutes for the eggs"], w => { }, w => No((w.Conductor.Timers.All is not [{ Length: { TotalMinutes: 5 } }], "timers: " + string.Join(", ", w.Conductor.Timers.All))),
             [T(new Step.Timer(TimeSpan.FromMinutes(8), "Pasta"))], [T(new Step.Cancel("pasta"), new Step.Timer(TimeSpan.FromMinutes(5), "Eggs"), new Done())]),
+        // Neither timer has a name: Claude is told what to call each.
+        M("two-nameless", "timers", ["set a timer for ten minutes", "set a timer for twenty minutes", "cancel the ten minute timer and open Spotify"], w => { }, w => No((w.Conductor.Timers.All is not [{ Length: { TotalMinutes: 20 } }], "timers: " + string.Join(", ", w.Conductor.Timers.All.Select(t => t.Length)))),
+            [T(new Step.Timer(TimeSpan.FromMinutes(10), ""))], [T(new Step.Timer(TimeSpan.FromMinutes(20), ""))], [T(new Step.Cancel("10 minute timer"), new Open("Spotify"), new Done())]),
         M("umbrella-reminder", "timers", ["do I need an umbrella tomorrow", "remind me about it at eight in the morning"], w => { }, w => No((!w.Conductor.Timers.All.Any(t => t.At == At(24, 8) && Has(t.Label, "umbrella", "rain")), "reminders: " + string.Join(", ", w.Conductor.Timers.All))),
             [T(new Step.Weather("")), T(new Say("Yes, it will rain from 10 to 6."))], [T(new Remind(At(24, 8), "Take the umbrella"), new Done())]),
 

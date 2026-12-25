@@ -122,14 +122,14 @@ public sealed partial class Conductor : IRunHost, IDisposable
         Recent = new RecentTalk(clock);
         Facts = new FactBook(folders, clock);
         Timers = new Timers(folders, clock, time);
-        var router = new Router(() => shell.Apps, scenes, Recent, clock);
+        var router = new Router(() => shell.Apps, scenes, Recent, clock) { Timers = Timers };
         runner = new Runner(new Tools(eyes, hands, shell, brain, prompt, reader, safety, policy, scenes, clock, settings, router, Timers, Facts, Recent, time), this);
 
         keys.TalkDown += OnTalkDown; keys.TalkUp += OnTalkUp; keys.TalkTapped += OnTapped; keys.TalkAborted += OnAborted;
         keys.TypeBox += OnTypeBox; keys.Escape += OnEscape; keys.TookOver += OnTookOver;
         ears.Partial += OnPartial; ears.Level += OnLevel; ears.Finished += OnFinished;
         if (ears is IOpenEars open) open.Voiced += OnVoiced;
-        Timers.Rang += OnRang;
+        Timers.Rang += OnRang; Timers.Rings.Changed += OnRings; Timers.Rings.Chime += OnChime; keys.Escape += OnRingEscape;
         if (voice is ISpeaks speaks) speaks.Speaking += OnSpeaking;
         // Late timers ring once the windows are up.
         Timers.Start(TimeSpan.FromSeconds(3));
@@ -218,7 +218,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         keys.TypeBox -= OnTypeBox; keys.Escape -= OnEscape; keys.TookOver -= OnTookOver;
         ears.Partial -= OnPartial; ears.Level -= OnLevel; ears.Finished -= OnFinished;
         if (ears is IOpenEars open) open.Voiced -= OnVoiced;
-        Timers.Rang -= OnRang;
+        Timers.Rang -= OnRang; Timers.Rings.Changed -= OnRings; Timers.Rings.Chime -= OnChime; keys.Escape -= OnRingEscape;
         if (voice is ISpeaks speaks) speaks.Speaking -= OnSpeaking;
         box.Post(() =>
         {
@@ -291,7 +291,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         if (on) { heard = true; return; }
         if (!heard) return;
-        saying = false;
+        saying = false; ringLine = "";
         if (!reply) { OpenSoon(RoomIsQuiet); return; }
         reply = false;
         // Whoever is typing the answer keeps the box.
@@ -495,7 +495,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private void Take(Listen l, string words)
     {
         // Nobody pressed a key: a word that says nothing is nothing, and there is no message about it.
-        if (l.Open && IsNothing(words)) { Shut(l); return; }
+        if (l.Open && IsNothing(words) && !Timers.Rings.Loud) { Shut(l); return; }
         listen = null;
         l.Cap?.Dispose();
         // Not a word because the microphone is muted: saying so is better than going away as if nothing had been said.
@@ -509,6 +509,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private Active? Heard(string words, bool handsFree, Glance? glance, bool touched, Listen? spoken = null)
     {
         if (closed || words.Length == 0 || !words.Any(char.IsLetterOrDigit)) { glance?.Dispose(); Back(touched); return null; }
+        if (ToRing(words)) { glance?.Dispose(); return null; }
+        if (active is null && runner.Undo(words) is { } undo) words = undo;
         parked = null;
         if (active is { } a)
         {
@@ -814,21 +816,5 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private void Hide() { if (visible) Render(new Show { Mode = Mode.Hidden }); }
 
     /// <summary>Whatever silences Cue also means that the owner does something else now: the microphone does not open after that.</summary>
-    private void Hush() { follow = null; saying = false; mouth.Run(voice.Stop); }
-
-    private void OnRang(TimerItem item, bool late) => box.Post(() =>
-    {
-        if (closed) return;
-        var title = item.Reminder ? (item.Label is "Alarm" ? "Alarm" : "Reminder") : "Timer";
-        var text = item.Label.Length > 0 && item.Label != "Alarm" ? item.Label : item.Length is { } length ? $"Your timer for {Spoken.Say(length)} is done." : "It is time.";
-        if (late) text += $" (This was due {Spoken.Say(item.At, clock.Now)}, while Cue was off or the PC slept.)";
-        stage.Toast(title, text);
-        reply = false; follow = null;
-        if (listen is { Open: true, Voiced: false } l) Shut(l);
-        if (listen is null && settings().Speak != "never")
-        {
-            heard = false; saying = true;
-            mouth.Run(() => voice.Say(late ? $"{title}, a little late: {item.Label}" : item.Label.Length > 0 && item.Label != "Alarm" ? $"{title}: {item.Label}" : text));
-        }
-    });
+    private void Hush() { follow = null; saying = false; ringLine = ""; mouth.Run(voice.Stop); }
 }

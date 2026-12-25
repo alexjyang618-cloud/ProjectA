@@ -57,7 +57,7 @@ internal sealed class CueApp : IDisposable
         home = new SettingsHome(folders.Roaming);
         Log.Info("start", $"Cue {Version} on Windows {Environment.OSVersion.Version}, {RuntimeInformation.ProcessArchitecture}, {Environment.ProcessorCount} threads");
         Settings Now() => home.Now;
-        var clock = new SystemClock();
+        var clock = new SystemClock(TimeFormat.Hours24);
 
         // First what the owner sees and presses.
         stage = new Stage(ui, Now);
@@ -78,8 +78,8 @@ internal sealed class CueApp : IDisposable
         mouth = new Mouth(Now, models, others);
         host = new SceneHost(folders);
         director = new SceneDirector(scenes, host, new Backstage(this), clock, Now, BriefAsync);
-        conductor = new Conductor(keys, ears, eyes, new Hands(eyes), shell, brain, prompt, new StepReader(), new Safety(), new TierPolicy(Now, ledger),
-            director, mouth, stage, stage, clock, Now, folders) { Ring = ring = new Ring(ui, eyes, Now) };
+        conductor = new Conductor(keys, ears, eyes, new Hands(eyes), shell, brain, prompt, new StepReader(), new Safety { Hours24 = () => clock.Hours24 }, new TierPolicy(Now, ledger),
+            director, mouth, stage, stage, clock, Now, folders) { Ring = ring = new Ring(ui, eyes, Now), InCall = CallWatch.InCall };
         ring.Placed += stage.MakeRoom;
 
         stage.Submitted += text => _ = conductor.SubmitAsync(text);
@@ -87,6 +87,7 @@ internal sealed class CueApp : IDisposable
         stage.Closed += conductor.Cancel;
         stage.Stopped += conductor.Cancel;
         stage.StopAt += keys.StopAt;
+        stage.RingAnswered += conductor.AnswerRing;
         stage.Typing += conductor.Typing;
         conductor.TypeBoxWanted += stage.ToggleTypeBox;
         mouth.Level += stage.Level;

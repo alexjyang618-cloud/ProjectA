@@ -93,6 +93,31 @@ public interface IAsker
 
 public interface IClock
 {
+    /// <summary>What the clock on the wall shows here.</summary>
     DateTime Now { get; }
+    /// <summary>The same moment in UTC, which no summer time and no journey moves. A clock without zones is its own.</summary>
+    DateTime UtcNow => Now;
+    TimeZoneInfo Zone => TimeZoneInfo.Utc;
+    /// <summary>The owner's Windows writes 17:30 and not 5:30 PM.</summary>
+    bool Hours24 => false;
 }
-public sealed class SystemClock : IClock { public DateTime Now => DateTime.Now; }
+
+/// <param name="hours24">How Windows is set to write times. Asked each time, because the owner can change it.</param>
+public sealed class SystemClock(Func<bool>? hours24 = null) : IClock
+{
+    private long looked = Environment.TickCount64;
+
+    public DateTime Now { get { Look(); return DateTime.Now; } }
+    public DateTime UtcNow => DateTime.UtcNow;
+    public TimeZoneInfo Zone { get { Look(); return TimeZoneInfo.Local; } }
+    public bool Hours24 => hours24?.Invoke() ?? false;
+
+    /// <summary>.NET keeps the zone it found first. Whoever has travelled with the laptop is in another one.</summary>
+    private void Look()
+    {
+        var now = Environment.TickCount64;
+        if (now - Interlocked.Read(ref looked) < 10_000) return;
+        Interlocked.Exchange(ref looked, now);
+        TimeZoneInfo.ClearCachedData();
+    }
+}

@@ -12,7 +12,7 @@ namespace Cue.App.Ui;
 /// The overlay: the orb and the text under it. Shows what the conductor renders, asks the owner, and takes typed requests. Every
 /// public member may be called from any thread and returns at once. The windows are made here, at start, and only shown later.
 /// </summary>
-public sealed class Stage : IStage, IAsker, IDisposable
+public sealed class Stage : IStage, IRingStage, IAsker, IDisposable
 {
     /// <summary>Leaves Cue's own windows out of screenshots and recordings, so Claude never reads its own words. Tests and demo recordings switch it off.</summary>
     public static bool HideFromCapture { get; set; } = true;
@@ -146,6 +146,31 @@ public sealed class Stage : IStage, IAsker, IDisposable
         if (noteLeft <= 0) NextToast();
         else noteLeft = Math.Min(noteLeft, 3.5);        // others wait: this one moves on sooner
     });
+
+    /// <summary>What rings stays until it is answered. Other messages come over it for their time.</summary>
+    public void Ringing(RingCard? card) => Post("ringing", () =>
+    {
+        if (card is not null) Wanted?.Invoke((card.Title, card.Text));
+        var same = ringing?.Title == card?.Title && ringing?.Text == card?.Text;
+        ringing = card;
+        if (noteLeft <= 0 && !(same && window.View.NoteUp)) NextToast();
+    });
+
+    public void Chime() { if (settings().Sounds) Sounds.Play("ask"); }
+
+    /// <summary>A button on what rings was pressed. True: ring again in a few minutes.</summary>
+    public event Action<bool>? RingAnswered;
+    private RingCard? ringing;
+
+    /// <summary>What rang long ago and stands there alone, perhaps all night. It needs no new picture of what is behind it, and hardly a look at the pointer.</summary>
+    private bool Standing => ringing is { Quiet: true } && noteLeft <= 0 && !nearNote && shown.Mode is Mode.Hidden && question is null && typing is null && !window.View.Moving && !window.View.Up;
+    private static readonly TimeSpan Quick = TimeSpan.FromMilliseconds(30), Slow = TimeSpan.FromMilliseconds(250);
+
+    private void ShowRinging(RingCard card)
+    {
+        window.View.Calm = Calm;
+        window.View.Say(card.Title, card.Text, () => RingAnswered?.Invoke(false), [("Stop", true, () => RingAnswered?.Invoke(false)), ("Snooze 5 minutes", false, () => RingAnswered?.Invoke(true))]);
+    }
 
     /// <summary>Opens the typed box with the cursor in it. When it is open already, closes it.</summary>
     public void ToggleTypeBox() => Post("type box", () => { if (typing is not null && question is null) CloseBox(true); else OpenBox(); });
@@ -360,6 +385,8 @@ public sealed class Stage : IStage, IAsker, IDisposable
     private void Watch()
     {
         if (!Glassy) { frost.Rest(); window.View.Show(null, Rect.Empty); }
+        // The glass keeps the picture it has.
+        else if (Standing) frost.Rest();
         else if (window.Unseen && window.IsVisible) frost.Watch(window.OnScreen(window.View.Frosted), window.Where?.Scale ?? 1, !window.View.Moving);
         else Frosted();
     }
@@ -377,6 +404,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         Watch();
         Around();
         Visible = window.View.Up;
+        if (clock.Interval != Quick) clock.Interval = Quick;
         if (!clock.IsEnabled) { lastTick = Stopwatch.GetTimestamp(); UiNative.GetCursorPos(out pointer); clock.Start(); }
         Wake();
     }
@@ -470,6 +498,8 @@ public sealed class Stage : IStage, IAsker, IDisposable
         Around();
         Watch();
         if (!frames) view.Glow(dt);
+        var pace = Standing ? Slow : Quick;
+        if (clock.Interval != pace) clock.Interval = pace;
     }
 
     /// <summary>A level that stopped coming is silence, not an orb that stays loud.</summary>
@@ -477,7 +507,16 @@ public sealed class Stage : IStage, IAsker, IDisposable
 
     private void NextToast()
     {
-        if (!toasts.TryDequeue(out var t)) { noteLeft = 0; window.View.Unsay(); Wake(); return; }
+        if (!toasts.TryDequeue(out var t))
+        {
+            noteLeft = 0;
+            if (ringing is not { } rings) { window.View.Unsay(); Wake(); return; }
+            Rehearsed();
+            ShowRinging(rings);
+            onMessage.Rest();
+            Reveal(false);
+            return;
+        }
         Rehearsed();
         note = t;
         noteLeft = toasts.Count > 0 ? 3.5 : Math.Clamp(4 + (t.Title.Length + t.Text.Length) / 14.0, 6, 15);
@@ -800,7 +839,8 @@ public sealed class Stage : IStage, IAsker, IDisposable
             }
             else if (shown.Mode is not Mode.Hidden) view.Enter(StageActs.For(shown, view, hands), view.Look, shown.Mode is Mode.Error);
         }
-        if (view.NoteUp) view.Say(note.Title, note.Text, () => Try("toast", NextToast));
+        if (view.NoteUp && noteLeft <= 0 && ringing is { } rings) ShowRinging(rings);
+        else if (view.NoteUp) view.Say(note.Title, note.Text, () => Try("toast", NextToast));
         if (window.IsVisible) { Watch(); Around(); }
         Wake();
     });
