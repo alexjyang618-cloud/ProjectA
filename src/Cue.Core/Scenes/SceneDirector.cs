@@ -391,6 +391,8 @@ public sealed partial class SceneDirector(SceneStore store, ISceneHost host, ISt
         var scene = store.Get(here.Name) ?? new Scene { Name = here.Name };
         var whose = look is null ? Whose.Scene : Judge(here, look.Items);
         var elsewhere = whose is Whose.Parked or Whose.Gone;
+        // Gone on to the next scene before Cue ever looked: the windows were exchanged in this visit, and the owner did that in the scene.
+        if (why == Why.Leaving && elsewhere && here.Away == 0 && here.LastThere == here.Since) asked = true;
         // What nobody asked for never lets other work into the scene. A wrap does as it is told, except when the scene was left long before.
         var closed = !asked && (whose is Whose.Crowded or Whose.Moved || elsewhere || look is { Night: true } || scene.Items.Count == 0);
         here.KeptOld = asked && elsewhere && !here.Blank && here.Away >= 2;
@@ -424,7 +426,8 @@ public sealed partial class SceneDirector(SceneStore store, ISceneHost host, ISt
         var strange = !here.Sure && known == 0 && scene.Items.Count > 0;
         var keep = items.Count == 0 || strange || leave || (!here.Up && here.Spent < TimeSpan.FromMinutes(2));
         if (keep) others = [.. seen ?? []];
-        if (known > 0) here.Sure = true;
+        // A look from the evening before says nothing about this morning.
+        if (known > 0 && (look is null || look.Night == here.Slept)) here.Sure = true;
         var final = keep ? scene.Items : items;
         var touched = await FileTimesAsync(final, ct);
         var written = LeftOff.Write(final, touched, here.Since);

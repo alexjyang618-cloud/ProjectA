@@ -418,10 +418,10 @@ public sealed class SettingsWindow : Window
             buttons.Children.Add(open); buttons.Children.Add(other); buttons.Children.Add(remove);
             if (scene.Mood.Length > 0)
             {
-                var mood = Parts.Button(scene.MoodOn ? "Leave sound and colours" : "Set them again", () => Parts.Run(async () => { Tell(await model.SceneMoodAsync(scene.Name, !scene.MoodOn)); Load(); }), "Cue.Quiet");
-                mood.Margin = new(0, 4, 0, 0);
+                var mood = Parts.Button(scene.MoodOn ? "Switch this off" : "Switch this on", () => Parts.Run(async () => { Tell(await model.SceneMoodAsync(scene.Name, !scene.MoodOn)); Load(); }), "Cue.Quiet");
+                mood.Margin = OverTheEdge with { Left = -10, Top = 4, Right = 0 };
                 mood.HorizontalAlignment = HorizontalAlignment.Left;
-                AutomationProperties.SetName(mood, (scene.MoodOn ? "Stop changing sound and colours in " : "Change sound and colours again in ") + scene.Name);
+                AutomationProperties.SetName(mood, $"{(scene.MoodOn ? "Switch off" : "Switch on")} what {scene.Name} does to sound and dark mode");
                 words.Children.Add(mood);
             }
             // It was being renamed when the window was built anew: go on where the owner was.

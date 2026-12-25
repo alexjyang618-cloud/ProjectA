@@ -1793,7 +1793,7 @@ public static class UiChecks
             foreach (var palette in new[] { Palette.Light, Palette.Night })
             {
                 Theme.Forced = palette;
-                tray.Update(new(["Thesis", "Laptop shopping", "Monday & mail"], "34 requests today, $0.21 at API prices", Problem: "Claude Code is signed out. Open settings to fix it."));
+                tray.Update(new(["Thesis", "Laptop shopping", "Monday & mail"], "34 requests today, $0.21 at API prices", Problem: "Claude Code is signed out. Open settings to fix it.", OpenNow: "Thesis"));
                 await Task.Delay(300);
                 tray.Menu.Show(new System.Drawing.Point(300, 300));
                 await Task.Delay(200);
@@ -1947,7 +1947,7 @@ public static class UiChecks
         ]);
         public Task<IReadOnlyList<SceneRow>> ScenesAsync() => Task.FromResult<IReadOnlyList<SceneRow>>(Empty ? [] :
         [
-            new("Thesis", "5 things, opened 12 times, last on Friday"), new("Laptop shopping", "3 things, opened twice, last today", "#7FB7FF"), new("Quarterly planning with the Berlin and Boston teams", "9 things, opened once", "#0B3D2E"),
+            new("Thesis", "5 things, opened 12 times, last on Friday"), new("Laptop shopping", "3 things, opened twice, last today", "#7FB7FF", "Sets the volume to 25%. That goes back when you leave the scene.", Open: true), new("Quarterly planning with the Berlin and Boston teams", "9 things, opened once", "#0B3D2E"),
         ]);
         public void OpenScene(string name) { }
         public List<string> Renamed { get; } = [];

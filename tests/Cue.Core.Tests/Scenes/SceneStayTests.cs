@@ -6,8 +6,8 @@ namespace Cue.Core.Tests.Scenes;
 internal sealed class MoodHost(FakeStage stage) : FakeHost(stage), ISceneHostExtras, IMoodHost
 {
     public int Monitors { get; set; } = 1;
-    public List<long> Placed { get; } = [];
-    IReadOnlyCollection<long> ISceneHostExtras.Placed => Placed;
+    public List<long> Handles { get; } = [];
+    IReadOnlyCollection<long> ISceneHostExtras.Placed => Handles;
     public Task FinishAsync(IReadOnlyList<SceneItem> items, CancellationToken ct) => Task.CompletedTask;
 
     public string Output { get; set; } = "speakers";
@@ -112,7 +112,7 @@ public sealed class SceneStayTests : IDisposable
         await Pass(1);
         Assert.Null(d.Current);
         var s = store.Get("Thesis")!;
-        Assert.Equal((Make.RightHalf, last, TimeSpan.FromMinutes(20)), (s.Items[0].Place!.Value, s.Wrapped!.Value, s.TimeSpent));
+        Assert.Equal((Make.RightHalf, last, TimeSpan.FromMinutes(25)), (s.Items[0].Place!.Value, s.Wrapped!.Value, s.TimeSpent));
         await Pass(5);
         Assert.Equal([Chapter.What, Sources.What], Saved());
         // Neither does the next start of Cue take it for open.
@@ -177,7 +177,7 @@ public sealed class SceneStayTests : IDisposable
     public async Task TheScenesOwnBrowserWindowMayShowAnyPage()
     {
         Thesis(Sources);
-        host.Placed.Add(7);
+        host.Handles.Add(7);
         await d.OpenAsync("thesis", None);
         host.Desktop = [Make.Page("https://b.example/", "B") with { Window = 7 }];
         await Pass(12);
@@ -311,7 +311,8 @@ public sealed class SceneStayTests : IDisposable
         await d.OpenAsync("thesis", None);
         Assert.Equal("brought back the scene \"Thesis\" as it was before, with Chapter 2.docx and A", (await d.BackAsync("", None)).Fact);
         Assert.Null(d.Current);
-        Assert.Equal(([Chapter.What, Sources.What], 2), (Saved(), store.Get("Thesis")!.TimesOpened));
+        Assert.Equal([Chapter.What, Sources.What], Saved());
+        Assert.Equal(2, store.Get("Thesis")!.TimesOpened);
         // And once more is the way forward again.
         Assert.True((await d.BackAsync("thesis", None)).Ok);
         Assert.Equal(3, Saved().Count);
