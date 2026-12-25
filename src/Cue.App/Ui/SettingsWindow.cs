@@ -511,10 +511,11 @@ public sealed class SettingsWindow : Window
         refresh = Fill;
         var check = Parts.Button("Check again", () => Parts.Run(model.CheckClaudeAsync));
         CheckBox start = null!;
-        var undo = false;
+        bool undo = false, touched = false;
         start = Switch(Now.StartWithWindows, on =>
         {
             if (undo) return;
+            touched = true;
             Parts.Run(async () =>
             {
                 var problem = await model.StartWithWindowsAsync(on);
@@ -523,6 +524,12 @@ public sealed class SettingsWindow : Window
                 if (problem is null) return;
                 undo = true; start.IsChecked = !on; undo = false;
             });
+        });
+        // It may have been switched off in Task Manager, or be gone with an uninstall.
+        Parts.Run(async () =>
+        {
+            if (await model.StartsWithWindowsAsync() is not { } on || touched) return;
+            undo = true; start.IsChecked = on; undo = false;
         });
         return Page("This PC", "How Cue behaves on this computer.",
             Parts.Tall("Claude Code", null, claude, check),

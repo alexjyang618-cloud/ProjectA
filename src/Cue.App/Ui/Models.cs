@@ -72,6 +72,8 @@ public interface ISettingsModel : IMicrophoneModel
 
     /// <summary>Turns starting with Windows on or off in Windows itself, and in the settings. Null when it worked, else why not.</summary>
     Task<string?> StartWithWindowsAsync(bool on);
+    /// <summary>Whether Windows starts Cue now, as Windows itself says it. Null: not known.</summary>
+    Task<bool?> StartsWithWindowsAsync() => Task.FromResult<bool?>(null);
 
     BrainHealth Claude { get; }
     /// <summary>Looks at Claude Code again; <see cref="Changed"/> follows.</summary>

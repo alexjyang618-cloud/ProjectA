@@ -117,7 +117,10 @@ internal sealed class CueApp : IDisposable
         if (home.Now.StartWithWindows) _ = Task.Run(Autostart.Refresh);
         if (!home.Now.Onboarded) ShowWelcome();
         else if (!quiet) stage.Toast("Cue is ready", HowToAsk());
-        if (home.Now.Onboarded && Place.Temporary && folders == DataFolders.Default)
+        if (home.Trouble is { } trouble) stage.Toast("Settings", trouble);
+        if (Place.Standing == Cue.Core.Pc.Standing.Older && folders == DataFolders.Default)
+            stage.Toast("A newer Cue is installed", $"This is {Version}, and it changes nothing about the installed {Place.Settled ?? "one"}. To use that, quit this one from its icon by the clock and start Cue from the Start menu.");
+        if (home.Now.Onboarded && Place.Temporary && Place.Standing == Cue.Core.Pc.Standing.Newer && folders == DataFolders.Default)
             _ = Task.Run(() => { if (!Place.Settle()) stage.Toast("Cue", "Cue could not copy itself to your programs. Check that the disk is not full, restart the PC and start this Cue again."); });
         if (home.Now.SpeechWanted && !(models.Installed && models.VoiceInstalled)) model.SetUpSpeech();
         Log.Info("start", "all parts are up");
@@ -138,6 +141,9 @@ internal sealed class CueApp : IDisposable
     {
         if (welcome is not null || !home.Now.Onboarded) ShowWelcome(); else conductor.Type();
     }
+
+    /// <summary>An older Cue.exe was started beside this one. It knocked and went, and the owner may have meant it as an update.</summary>
+    public void OlderStarted() => stage.Toast("A newer Cue is installed", "The file you opened is an older Cue, so it changed nothing. You can delete it.");
 
     public void OpenScene(string name) => _ = conductor.SubmitAsync($"open the {name} scene");
 

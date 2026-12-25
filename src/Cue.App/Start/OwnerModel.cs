@@ -115,6 +115,13 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
         return problem;
     });
 
+    public Task<bool?> StartsWithWindowsAsync() => Task.Run(() =>
+    {
+        var on = Autostart.On();
+        if (on is { } now && now != home.Now.StartWithWindows) home.Change(s => s with { StartWithWindows = now });
+        return on;
+    });
+
     public void OpenLogs() => _ = Task.Run(() => { Directory.CreateDirectory(logs); Open("explorer.exe", $"\"{logs}\""); });
     public string Version => CueApp.Version;
 
