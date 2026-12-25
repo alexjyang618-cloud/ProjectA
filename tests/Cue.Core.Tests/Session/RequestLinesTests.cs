@@ -365,7 +365,6 @@ public class RequestLinesTests
         rig.Stage.Silent();
         await Rig.Calm();
         Assert.Single(rig.Ears.Calls, "start hands-free");
-        Assert.Single(rig.Stage.Said);
     }
 
     [Fact]

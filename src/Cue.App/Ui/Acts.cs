@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using Cue.Core;
+using Cue.Core.Session;
 
 namespace Cue.App.Ui;
 
