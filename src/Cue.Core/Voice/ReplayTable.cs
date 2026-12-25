@@ -4,7 +4,7 @@ using System.Text;
 namespace Cue.Core.Voice;
 
 /// <summary>What the replay was asked for: --replay PATH [--out FILE] [--whole] [--threads N] [--models DIR]
-/// [--run-on MS,MS] [--front MS,MS] [--behind MS,MS] [--beam] [--hotwords "Dia/Outlook" [--hot-score N]].</summary>
+/// [--run-on MS,MS] [--pause MS,MS] [--front MS,MS] [--behind MS,MS] [--beam] [--hotwords "Dia/Outlook" [--hot-score N]].</summary>
 public sealed record ReplayOptions(string Path, string? Out = null, bool Whole = false, int? Threads = null, string? Models = null)
 {
     /// <summary>With a made voice it put more names right than 1.5 and invented none. At 4, or at 3 with a dozen names, the search wrote names over and over.</summary>
@@ -26,14 +26,14 @@ public sealed record ReplayOptions(string Path, string? Out = null, bool Whole =
     public string Decoding => Hotwords is not null ? string.Create(CultureInfo.InvariantCulture, $"beam search with hotwords, score {HotScore}: {Hotwords}")
         : Beam ? "beam search without hotwords" : "greedy search, as live";
 
-    public const string Usage = "Say what to play: a folder with .wav files or one of them. Options: --whole, --threads N (1 to 64), --out FILE, --models DIR, --beam, --hotwords \"Dia/Outlook\", --hot-score N (above 0, up to 20), and to compare settings --run-on MS,MS (0 to 3000), --front MS,MS and --behind MS,MS (0 to 2000), such as --run-on 280,700,1100 --front 500,1000.";
+    public const string Usage = "Say what to play: a folder with .wav files or one of them. Options: --whole, --threads N (1 to 64), --out FILE, --models DIR, --beam, --hotwords \"Dia/Outlook\", --hot-score N (above 0, up to 20), and to compare settings --run-on MS,MS (0 to 3000), --pause MS,MS (100 to 200), --front MS,MS and --behind MS,MS (0 to 2000), such as --run-on 280,700,1100 --front 500,1000.";
 
     /// <summary>Null when the words make no sense.</summary>
     public static ReplayOptions? Parse(IReadOnlyList<string> args)
     {
         var o = new ReplayOptions("");
         var scored = false;
-        int[]? runOn = null, front = null, behind = null;
+        int[]? runOn = null, pause = null, front = null, behind = null;
         for (var i = 0; i < args.Count; i++)
         {
             var next = i + 1 < args.Count ? args[i + 1] : null;
@@ -44,6 +44,7 @@ public sealed record ReplayOptions(string Path, string? Out = null, bool Whole =
                 case "--hotwords" when Names(next) is { } names: o = o with { Beam = true, Hotwords = names }; break;
                 case "--hot-score" when float.TryParse(next, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var score) && score is > 0 and <= 20: (o, scored) = (o with { HotScore = score }, true); break;
                 case "--run-on" when Times(next, 3000) is { } times: runOn = times; break;
+                case "--pause" when Times(next, 200) is { } times && times.All(t => t >= 100): pause = times; break;
                 case "--front" when Times(next, 2000) is { } times: front = times; break;
                 case "--behind" when Times(next, 2000) is { } times: behind = times; break;
                 case "--out" when next is not null: o = o with { Out = next }; break;
@@ -54,10 +55,10 @@ public sealed record ReplayOptions(string Path, string? Out = null, bool Whole =
             }
             i++;
         }
-        if (runOn is not null || front is not null || behind is not null)
+        if (runOn is not null || pause is not null || front is not null || behind is not null)
         {
             var live = Cutting.Live;
-            var all = from r in runOn ?? [live.RunOnMs] from f in front ?? [live.FrontMs] from b in behind ?? [live.BehindMs] select new Cutting(r, f, b);
+            var all = from r in runOn ?? [live.RunOnMs] from p in pause ?? [live.PauseMs] from f in front ?? [live.FrontMs] from b in behind ?? [live.BehindMs] select new Cutting(r, p, f, b);
             o = o with { Cuttings = [.. all.Prepend(live).Distinct()] };
             if (o.Cuttings.Count > MostCuttings) return null;
         }

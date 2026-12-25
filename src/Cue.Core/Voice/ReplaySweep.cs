@@ -15,10 +15,10 @@ public static class ReplaySweep
     public static string Settings(string decoding, IReadOnlyList<Cutting> cuttings, IReadOnlyList<IReadOnlyList<Replayed>> all)
     {
         var s = new StringBuilder($"Decoding: {decoding}.\n"
-            + "Run-on: how long a take goes on after the key while the owner still talks. Front and behind: silence around each clip. All in ms.\n"
+            + "Run-on: how long a take goes on after the key while the owner still talks, and pause: the silence that says they have stopped. Front and behind: silence around each clip. All in ms.\n"
             + "\"as live\": takes with the same words as setting A. \"as then\": with the words that Cue wrote down when it recorded them. \"wrong\": words that differ from the .txt beside a take.\n"
             + "\"after key\": how much sound was taken after the end, in ms, in the middle and at most.\n");
-        s.Append(F($"\n{"",-4}{"run-on",7}{"front",7}{"behind",7}{"as live",10}{"as then",10}{"wrong",12}{"after key",14}{"last ms",9}\n"));
+        s.Append(F($"\n{"",-4}{"run-on",7}{"pause",7}{"front",7}{"behind",7}{"as live",10}{"as then",10}{"wrong",12}{"after key",14}{"last ms",9}\n"));
         for (var i = 0; i < cuttings.Count; i++)
         {
             var played = all[i].Where(r => r.Take.Trouble is null).ToList();
@@ -31,7 +31,7 @@ public static class ReplaySweep
             var tail = after.Count == 0 ? "" : F($"{after[after.Count / 2]} / {after[^1]}");
             var last = played.Count == 0 ? 0 : played.Select(r => r.LastMs).Order().ElementAt(played.Count / 2);
             var c = cuttings[i];
-            s.Append(F($"{Name(i),-4}{c.RunOnMs,7}{c.FrontMs,7}{c.BehindMs,7}{same,7}{$" of {played.Count}",-6}{then,7}{wrong,12}{tail,14}{last,9:0}{(i == 0 ? "  live" : "")}\n"));
+            s.Append(F($"{Name(i),-4}{c.RunOnMs,7}{c.PauseMs,7}{c.FrontMs,7}{c.BehindMs,7}{same,7}{$" of {played.Count}",-6}{then,7}{wrong,12}{tail,14}{last,9:0}{(i == 0 ? "  live" : "")}\n"));
         }
         return s.ToString();
     }

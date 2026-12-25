@@ -28,6 +28,8 @@ public sealed class Listener : IDisposable
     public const int EdgeMs = 128;
     /// <summary>The key often comes up before the last word is over. Recording goes on this long at most, less when it is quiet; longer only while the owner still talks (<see cref="Cutting.RunOnMs"/>).</summary>
     public const int TailMs = 280;
+    /// <summary>A voice that was heard so shortly before the key came up was still going on.</summary>
+    private const int SoundingMs = 64;
     /// <summary>After <see cref="FinishAsync"/> no take hears longer than this, whatever the microphone does.</summary>
     public const int LongestTailMs = Cutting.UsualRunOnMs + 200;
     /// <summary>
@@ -82,6 +84,7 @@ public sealed class Listener : IDisposable
     private bool finishing, over, cancelled, closed, handsFree, ended;
     private int patientFrom;                // hands-free: from here the owner has GiveUpMs to begin
     private int releasedAt;
+    private bool midWord;                   // the key came up while a voice was sounding
     private long releasedTicks, frameTicks; // frameTicks: when the latest sound came in
     private float owner, before, before2;   // the owner's loudest in this take, three frames in a row: a knock is shorter
     private float ownerLine;                // after the key: at least this loud is the owner
@@ -216,6 +219,7 @@ public sealed class Listener : IDisposable
             if (!finishing)
             {
                 (finishing, releasedAt, releasedTicks) = (true, heard, Stopwatch.GetTimestamp());
+                midWord = spoke && heard - lastVoice < Ms(SoundingMs);
                 ownerLine = Math.Max(owner * OwnerShare, Room() * AboveRoom);
                 if (Over()) Enough();
             }
@@ -341,9 +345,10 @@ public sealed class Listener : IDisposable
         var after = heard - releasedAt;
         var quiet = heard - lastVoice;
         // The owner let go in the middle of a word or of a sentence, and still talks: until their voice pauses.
-        var talks = spoke && heard - lastOwner < Ms(EdgeMs);
+        var pause = midWord ? Ms(cutting.PauseMs) : Ms(EdgeMs);
+        var talks = spoke && heard - lastOwner < pause;
         return after >= Ms(cutting.RunOnMs) || after >= Ms(TailMs) && !talks || heard >= Ms(MostMs)
-            || (spoke ? quiet >= Ms(200) || (after >= Frame && quiet >= Ms(EdgeMs)) : after >= Ms(100));
+            || (spoke ? quiet >= Ms(200) || (after >= Frame && quiet >= pause) : after >= Ms(100));
     }
 
     /// <summary>How loud the room is without the owner: a steady song or a fan in the gaps between the words.</summary>

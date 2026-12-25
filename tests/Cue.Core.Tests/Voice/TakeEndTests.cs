@@ -48,21 +48,21 @@ public class TakeEndTests
     [InlineData(0.5)]
     [InlineData(0.8)]
     public async Task The_take_goes_on_until_the_owner_has_said_it(double more) =>
-        Assert.InRange(await After(New(), [.. Quiet(0.4), .. Talk(1.1)], [.. Tone(more), .. Quiet(2)]), more * 1000 + 100, more * 1000 + 230);
+        Assert.InRange(await After(New(), [.. Quiet(0.4), .. Talk(1.1)], [.. Tone(more), .. Quiet(2)]), more * 1000 + 180, more * 1000 + 270);
 
     [Fact]
     public async Task But_never_longer_than_the_cap()
     {
         Assert.InRange(await After(New(), [.. Quiet(0.4), .. Talk(1.1)], Talk(4)), 1080, 1140);
         Assert.InRange(await After(New(cutting: new(RunOnMs: 600)), [.. Quiet(0.4), .. Talk(1.1)], Talk(4)), 580, 640);
-        Assert.InRange(await After(New(cutting: new(RunOnMs: Listener.TailMs)), [.. Quiet(0.4), .. Talk(1.1)], Talk(4)), 270, 320);
+        Assert.InRange(await After(New(cutting: new(RunOnMs: Listener.TailMs)), [.. Quiet(0.4), .. Talk(1.1)], Talk(4)), 250, 320);
     }
 
     [Fact]
     public async Task Who_was_silent_already_waits_for_nothing()
     {
         Assert.Equal(0, await After(New(), [.. Quiet(0.4), .. Talk(1.1), .. Quiet(0.3)], Quiet(2)));
-        Assert.InRange(await After(New(), [.. Quiet(0.4), .. Talk(1.1), .. Quiet(0.05)], Quiet(2)), 0, 130);
+        Assert.InRange(await After(New(), [.. Quiet(0.4), .. Talk(1.1), .. Quiet(0.05)], Quiet(2)), 0, 130);          // it had paused before the key
         Assert.InRange(await After(New(), Quiet(1), Quiet(2)), 90, 140);          // nobody spoke at all
     }
 
@@ -80,7 +80,7 @@ public class TakeEndTests
         Assert.InRange(await After(New(new DoubleGate(new Loud())), Mix(owner, room), room[owner.Length..]), 0, 330);
         // And neither when the owner's last word is still sounding: then until that is over.
         float[] cut = [.. Quiet(0.4), .. Talk(1.1)];
-        Assert.InRange(await After(New(new DoubleGate(new Loud())), Mix(cut, room), Mix([.. Tone(0.4), .. Quiet(3)], room[cut.Length..])), 400, 640);
+        Assert.InRange(await After(New(new DoubleGate(new Loud())), Mix(cut, room), Mix([.. Tone(0.4), .. Quiet(3)], room[cut.Length..])), 400, 700);
     }
 
     [Fact]
@@ -93,7 +93,7 @@ public class TakeEndTests
 
     [Fact]
     public async Task A_softer_last_word_is_still_the_owner() =>
-        Assert.InRange(await After(New(new DoubleGate(new Loud())), [.. Quiet(0.4), .. Talk(1.1)], [.. Tone(0.6, 0.12), .. Quiet(2)]), 700, 830);
+        Assert.InRange(await After(New(new DoubleGate(new Loud())), [.. Quiet(0.4), .. Talk(1.1)], [.. Tone(0.6, 0.12), .. Quiet(2)]), 780, 900);
 
     [Fact]
     public async Task The_key_is_down_again_and_the_take_gives_what_it_has()

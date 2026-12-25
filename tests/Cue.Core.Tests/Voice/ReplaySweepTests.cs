@@ -23,7 +23,7 @@ public class ReplaySweepTests
         var (before, now) = (await Play(Listener.TailMs), await Play(1100));
         Assert.Equal((keyAt, keyAt), (before.EndAt, now.EndAt));
         Assert.InRange(before.After * 1000 / Rate, 250, 320);
-        Assert.InRange(now.After * 1000 / Rate, 580, 730);
+        Assert.InRange(now.After * 1000 / Rate, 650, 800);
         Assert.InRange(now.Last!.Value / (double)Rate, 1.85, 2);
     }
 
@@ -60,10 +60,11 @@ public class ReplaySweepTests
     {
         Assert.Equal([Cutting.Live], ReplayOptions.Parse(["f"])!.Cuttings);
         Assert.Equal([Cutting.Live, new(280)], ReplayOptions.Parse(["f", "--run-on", "280"])!.Cuttings);
-        Assert.Equal([Cutting.Live, new(280, 500, 320), new(280, 1000, 320), new(1100, 1000, 320)], ReplayOptions.Parse(["--front", "500, 1000", "--run-on", "280,1100", "f"])!.Cuttings);
+        Assert.Equal([Cutting.Live, new(280), new(280, FrontMs: 1000), new(FrontMs: 1000)], ReplayOptions.Parse(["--front", "500, 1000", "--run-on", "280,1100", "f"])!.Cuttings);
+        Assert.Equal([Cutting.Live, new(PauseMs: 130)], ReplayOptions.Parse(["f", "--pause", "130,200"])!.Cuttings);
         Assert.Equal([Cutting.Live, new(BehindMs: 0)], ReplayOptions.Parse(["f", "--behind", "0,320"])!.Cuttings);
         var most = string.Join(',', Enumerable.Range(1, ReplayOptions.MostCuttings));
-        foreach (var bad in new string[][] { ["f", "--run-on"], ["f", "--run-on", ""], ["f", "--run-on", "1,,2"], ["f", "--run-on", "-1"], ["f", "--run-on", "3001"], ["f", "--front", "2001"], ["f", "--behind", "x"], ["f", "--run-on", most] })
+        foreach (var bad in new string[][] { ["f", "--run-on"], ["f", "--run-on", ""], ["f", "--run-on", "1,,2"], ["f", "--run-on", "-1"], ["f", "--run-on", "3001"], ["f", "--front", "2001"], ["f", "--pause", "90"], ["f", "--pause", "300"], ["f", "--behind", "x"], ["f", "--run-on", most] })
             Assert.Null(ReplayOptions.Parse(bad));
     }
 
@@ -85,7 +86,7 @@ public class ReplaySweepTests
         Replayed[][] all = [[Made("Open it now.", 8000), broken], [Made("Open it.", 4480), broken], [Made("Open it now.", 8000), broken]];
         var table = ReplaySweep.Settings("greedy search, as live", cuttings, all);
         var rows = table.Split('\n').Where(l => l.Contains("    320")).Select(l => string.Join(' ', l.Split(' ', StringSplitOptions.RemoveEmptyEntries))).ToArray();
-        Assert.Equal(["A 1100 500 320 1 of 1 0 of 1 0 of 3 500 / 500 120 live", "B 280 500 320 0 of 1 1 of 1 1 of 3 280 / 280 120", "C 700 500 320 1 of 1 0 of 1 0 of 3 500 / 500 120"], rows);
+        Assert.Equal(["A 1100 200 500 320 1 of 1 0 of 1 0 of 3 500 / 500 120 live", "B 280 200 500 320 0 of 1 1 of 1 1 of 3 280 / 280 120", "C 700 200 500 320 1 of 1 0 of 1 0 of 3 500 / 500 120"], rows);
         Assert.Equal("\ntake-1\n    said   Open it now\n    then   Open it.\n    A C  Open it now.\n    B  Open it.\n", ReplaySweep.Words([.. all.Select(a => a[0])]));
         Assert.Equal("\nbad: not a wave file\n", ReplaySweep.Words([.. all.Select(a => a[1])]));
         Assert.Equal(["A", "Z", "AA", "BH"], new[] { 0, 25, 26, 59 }.Select(ReplaySweep.Name));
