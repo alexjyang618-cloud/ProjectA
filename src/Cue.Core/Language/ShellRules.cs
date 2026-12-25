@@ -183,15 +183,17 @@ internal static partial class ShellRules
         ["echo"] = "write-output", ["write"] = "write-output", ["tnc"] = "test-netconnection", ["rvpa"] = "resolve-path", ["gip"] = "get-netipconfiguration",
     };
 
-    private static readonly string[] BannedParameters = ["computername", "cimsession", "session", "credential", "wait", "online", "asjob", "connectionuri", "outvariable", "pipelinevariable", "outbuffer", "showwindow", "vmname", "containerid", "hostname", "throttlelimit", "usetransaction", "stream"];
+    private static readonly string[] BannedParameters = ["computername", "cimsession", "session", "credential", "wait", "online", "asjob", "connectionuri", "outvariable", "pipelinevariable", "outbuffer", "showwindow", "vmname", "containerid", "hostname", "throttlelimit", "usetransaction", "stream", "server"];
     private static readonly HashSet<string> FineParameters = new(StringComparer.Ordinal) { "s", "c", "w", "o", "class", "classname", "count", "context", "contains", "online2", "cs", "se", "co" };
+    /// <summary>For a Get-* these short names mean another computer: Get-Process -co HOST, Get-NetAdapter -se HOST.</summary>
+    private static readonly string[] Elsewhere = ["computername", "cimsession", "session", "server"];
 
     public static bool ReadOnly(string command, string request)
     {
         if (command.Length is 0 or > 1_500 || ShellReader.Read(command) is not { } script) return false;
         // A network path or a link makes even a look reach out, with the owner's sign-in.
-        // Asking for Win32_Product repairs every installed program.
-        if (script.Texts.Any(t => Remote().IsMatch(t) || EnvDrive().IsMatch(t) || t.Contains("win32_product", StringComparison.OrdinalIgnoreCase))) return false;
+        // Asking for Win32_Product repairs every installed program, and Win32_PingStatus calls whatever host stands in the filter.
+        if (script.Texts.Any(t => Remote().IsMatch(t) || EnvDrive().IsMatch(t) || t.Contains("win32_product", StringComparison.OrdinalIgnoreCase) || t.Contains("pingstatus", StringComparison.OrdinalIgnoreCase))) return false;
         var calls = script.Calls.ConvertAll(c => c with { Name = Full(c.Name) });
         // The text of files: only of files that are named here, and not of private ones. "List my keys | Get-Content" names none.
         if (calls.Any(c => Reads(c) && Unnamed(c, calls)) || calls.Any(Reads) && script.Texts.Any(t => Private().IsMatch(t))) return false;
@@ -201,7 +203,29 @@ internal static partial class ShellRules
     private static string Full(string name) => name.ToLowerInvariant() is var low && Aliases.TryGetValue(low, out var full) ? full : low;
     private static bool Reads(ShellCall c) => c.Name is "get-content" or "select-string";
     private static bool Unnamed(ShellCall c, List<ShellCall> all) => c.Args.Any(a => a.Kind is ShellTok.Value) || c.Piped && (c.Name == "get-content" || all.Any(o => o.Name is "get-childitem" or "get-item" or "get-itemproperty" or "resolve-path" or "convert-path" or "join-path"))
-        || c.Args.Any(a => a.Text.IndexOfAny(['\\', '/']) >= 0 && a.Text.IndexOfAny(['*', '?', '[']) is >= 0 and var star && star < a.Text.LastIndexOfAny(['\\', '/']));
+        || Wild(c);
+    /// <summary>With * or ? the name of a file is not said: ".git-cred*" is a private one that no list knows. The pattern that Select-String looks for is no file.</summary>
+    private static bool Wild(ShellCall c)
+    {
+        static bool Star(string s) => s.IndexOfAny(['*', '?', '[']) >= 0;
+        if (c.Name == "get-content") return c.Args.Any(a => Star(a.Text));
+        // The pattern is what stands behind -Pattern, or else the first word that is no parameter. Everything after it can only be a file.
+        bool first = !c.Args.Any(a => a.Kind == ShellTok.Word && Pattern().IsMatch(a.Text)), pattern = false, behind = false;
+        for (var i = 0; i < c.Args.Count; i++)
+        {
+            var (kind, text) = c.Args[i];
+            if (kind == ShellTok.Comma) continue;
+            // "a","b" is one value.
+            if (i == 0 || c.Args[i - 1].Kind != ShellTok.Comma)
+            {
+                if (kind == ShellTok.Word && text.StartsWith('-')) { behind = true; pattern = Pattern().IsMatch(text); if (Star(text) && !pattern) return true; continue; }
+                if (!(behind && (pattern || PathName().IsMatch(c.Args[i - 1].Text)))) { pattern = first; first = false; }
+                behind = false;
+            }
+            if (Star(text) && !pattern) return true;
+        }
+        return false;
+    }
 
     private static bool Allowed(ShellCall call, ShellReader script, string request)
     {
@@ -214,7 +238,7 @@ internal static partial class ShellRules
             // "ForEach-Object Delete" calls Delete. Only blocks say what they do.
             if (name == "foreach-object" && texts.Any(t => t.ToLowerInvariant() is not ("-process" or "-begin" or "-end"))) return false;
             foreach (var a in args)
-                if (a.Kind == ShellTok.Word && a.Text.Length > 1 && a.Text[0] == '-' && BannedParameter(a.Text) && !(name.StartsWith("test-", StringComparison.Ordinal) && a.Text.StartsWith("-comp", StringComparison.OrdinalIgnoreCase))) return false;
+                if (a.Kind == ShellTok.Word && a.Text.Length > 1 && a.Text[0] == '-' && BannedParameter(a.Text, asks: !shaping && !Looking.Contains(name) && name != "get-childitem") && !(name.StartsWith("test-", StringComparison.Ordinal) && a.Text.StartsWith("-comp", StringComparison.OrdinalIgnoreCase))) return false;
             if (name is "get-itemproperty" or "get-itempropertyvalue" && texts.Any(t => Private().IsMatch(t))) return false;
             if (name is "test-connection" or "test-netconnection" or "resolve-dnsname") return !computed && Hosts(texts, request);
             // A network path can be put together from harmless pieces.
@@ -229,7 +253,7 @@ internal static partial class ShellRules
             "hostname" or "getmac" or "quser" => line.Length == 0,
             "systeminfo" => line.Length == 0 || line is "/fo list" or "/fo csv" or "/fo table",
             "ipconfig" => line.Length == 0 || line is "/all" or "/allcompartments" or "/displaydns",
-            "tasklist" => !line.Contains("/s ", StringComparison.Ordinal) && !line.Contains("/u", StringComparison.Ordinal),
+            "tasklist" => !OtherPc().IsMatch(line) && !line.Contains("/u", StringComparison.Ordinal),
             "driverquery" or "netstat" => !line.Contains("/s ", StringComparison.Ordinal) && NativeSwitches().IsMatch(line) && !IntervalArg().IsMatch(line),
             "arp" => line is "-a" or "/a",
             "route" => line is "print" or "print -4" or "print -6",
@@ -237,7 +261,7 @@ internal static partial class ShellRules
             "netsh" => NetshShow().IsMatch(line) && !line.Contains("key", StringComparison.Ordinal),
             "sc" when name == "sc.exe" => line.StartsWith("query", StringComparison.Ordinal) || line.StartsWith("qc ", StringComparison.Ordinal), // plain "sc" is Set-Content
             "reg" => line.StartsWith("query ", StringComparison.Ordinal) && !Private().IsMatch(line),
-            "schtasks" => line.StartsWith("/query", StringComparison.Ordinal) && !line.Contains("/s ", StringComparison.Ordinal),
+            "schtasks" => line.StartsWith("/query", StringComparison.Ordinal) && !OtherPc().IsMatch(line),
             "winget" => texts.Count > 0 && texts[0].ToLowerInvariant() is "list" or "search" or "show" && !line.Contains("--source", StringComparison.Ordinal),
             "where" when name == "where.exe" => true,
             "tree" => true,
@@ -246,7 +270,7 @@ internal static partial class ShellRules
             "ping" => !PingEndless().IsMatch(" " + line + " ") && Hosts(texts, request),
             "nslookup" or "tracert" or "pathping" => Hosts(texts, request),
             // -C names a folder. -c, the small one, would set an option that can start a program.
-            "git" when texts.Count > 0 => texts is ["-C", _, .. var rest] ? Git(rest) : Git(texts),
+            "git" when texts.Count > 0 => texts is ["-C", var folder, .. var rest] ? Git(rest) && OwnRepository(folder, request) : Git(texts),
             "node" or "npm" or "python" or "py" or "dotnet" or "java" or "code" or "claude" or "docker" or "ffmpeg" or "gh" or "pip" or "pwsh" or "nvidia-smi" => texts.Count == 1 && line is "--version" or "-v" or "-version" || exe == "nvidia-smi" && line.Length == 0,
             _ => false,
         };
@@ -278,10 +302,11 @@ internal static partial class ShellRules
     [GeneratedRegex(@"\b(?:folder|directory|ordner|verzeichnis|dossier|carpeta|cartella|pasta|map|mapp|mappe)s?\b", RegexOptions.IgnoreCase)] private static partial Regex FolderWord();
 
     /// <summary>PowerShell takes any clear beginning of a parameter's name, so the beginnings count too.</summary>
-    private static bool BannedParameter(string word)
+    private static bool BannedParameter(string word, bool asks)
     {
         var name = word[1..].ToLowerInvariant().Split(':')[0];
         if (name is "cn" or "ov" or "pv" or "ob" or "vm") return true;
+        if (asks && name.Length > 0 && Elsewhere.Any(b => b.StartsWith(name, StringComparison.Ordinal))) return true;
         return name.Length > 0 && !FineParameters.Contains(name) && BannedParameters.Any(b => b.StartsWith(name, StringComparison.Ordinal));
     }
 
@@ -301,9 +326,28 @@ internal static partial class ShellRules
     [GeneratedRegex(@"(?:^|\s)\d+(?:\s|$)")] private static partial Regex IntervalArg();
     [GeneratedRegex(@"^(?:wlan|interface|advfirewall|winhttp|lan|mbn)(?: [a-z0-9]+)? show [a-z0-9 =-]+$")] private static partial Regex NetshShow();
     [GeneratedRegex(@"^/(?:[bielnrvx]+|c:.+)$", RegexOptions.IgnoreCase)] private static partial Regex FindSwitch();
+    /// <summary>tasklist /s HOST and schtasks -s HOST ask another computer, with the owner's sign-in.</summary>
+    [GeneratedRegex(@"(?:^|\s)[-/]s(?![\w/])")] private static partial Regex OtherPc();
+    [GeneratedRegex(@"^-patt\w*(?::|$)", RegexOptions.IgnoreCase)] private static partial Regex Pattern();
+    [GeneratedRegex(@"^-(?:path|l\w*)$", RegexOptions.IgnoreCase)] private static partial Regex PathName();
     [GeneratedRegex(@"\s[-/]t\s")] private static partial Regex PingEndless();
     /// <summary>What people type all day in a terminal. No switch that writes a file or starts another program.</summary>
     private static bool Git(List<string> args) => args is ["--version"] or ["remote", "-v"] or ["stash", "list"] || args is ["status" or "log" or "diff" or "show" or "branch", .. var more] && more.All(a => GitSwitch().IsMatch(a));
+    /// <summary>
+    /// Each of these commands can start a program that the folder's own .git/config names (core.fsmonitor, diff.external, a pager). A clone
+    /// never brings such a file along, but an unpacked download does. So Cue looks by itself only where people keep their own work, or into
+    /// a folder that the owner has named, and never in a place for downloads.
+    /// </summary>
+    private static bool OwnRepository(string folder, string request)
+    {
+        var path = Home().Replace(folder.ToLowerInvariant().Replace('/', '\\'), @"c:\users\me").TrimEnd('\\');
+        if (!UserPath().IsMatch(path) || path.Contains("..", StringComparison.Ordinal) || path.IndexOfAny(['$', '%']) >= 0 || Unpacked().IsMatch(path)) return false;
+        var parts = path.Split('\\')[3..];
+        var words = AddressRules.Words(request);
+        return parts.Length > 0 && (parts.Any(p => p is "source" or "repos" or "repositories" or "projects" or "project" or "code" or "coding" or "dev" or "develop" or "development" or "git" or "github" or "src" or "workspace" or "workspaces")
+            || RiskyWords.Fold(parts[^1]).Split(' ').Any(w => w.Length > 2 && words.Contains(w)));
+    }
+    [GeneratedRegex(@"\\(?:downloads|temp|tmp|appdata|desktop|inetcache)(?:\\|$)")] private static partial Regex Unpacked();
     [GeneratedRegex(@"^(?:-s|-sb|-v|-vv|-a|-p|-\d+|-n|\d+|--(?:short|stat|oneline|graph|all|decorate|cached|staged|name-only|show-current|branch|porcelain)|--(?:pretty|format)=.*|--date=[\w:%. -]+|HEAD[~^]?\d*)$")] private static partial Regex GitSwitch();
     [GeneratedRegex(@"^(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01])|127\.\d+)\.\d+\.\d+$|^192\.168\.\d+\.\d+$")] private static partial Regex HomeAddress();
 }
