@@ -132,6 +132,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 planned = run.Screen = now;
                 changed = false;
                 counted = run.Rounds.Count;
+                Point();
                 Recall();
                 return end = await PlanAsync().ConfigureAwait(false);
             }
@@ -306,7 +307,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             {
                 Request = run.Request, Way = run.Way, First = first, Screen = screen, SameScreen = same, Copy = run.Sheets.Note(planned), Done = done, Pages = first ? PagesRead() : [], Results = [.. results], Entered = first ? run.Rounds.Ledger : [], Answers = first ? run.Answers : [],
                 Recent = first ? t.Recent.Now() : [], Works = first ? [.. (run.Works ?? []).Where(w => !bare.Contains(w.Id))] : [], Repeats = first ? repeated : [], Facts = first ? Known() : [], SceneNames = first ? t.Scenes?.Names ?? [] : [], CurrentScene = t.Scenes?.Current,
-                Picture = show, Now = t.Clock.Now, FromUtc = TimeZoneInfo.Local.GetUtcOffset(t.Clock.Now),
+                Pointer = PointerFor(first, show), Picture = show, Now = t.Clock.Now, FromUtc = TimeZoneInfo.Local.GetUtcOffset(t.Clock.Now),
             };
             told = facts.Count;
             foreach (var fact in input.Facts) t.Safety.Gave(fact, facts: true);
