@@ -23,20 +23,22 @@ internal static class ReplayTool
             var takes = Replay.Load(o.Path);
             if (takes.Count == 0) Say("There is no .wav file in that folder.\n");
             else if (Folder(o.Models ?? models) is not { } folder) Say("The speech model was not found. Set speech up in Cue, or say where it is with --models.\n");
+            else if (o.Hotwords is { } names && HotVocabulary.Unknown(names, File.ReadLines(Path.Combine(folder, Parakeet.Files[3]))) is { Length: > 0 } unknown) Say($"The speech model cannot write these signs, so they cannot be in hotwords: {unknown}\n");
             else
             {
                 var threads = o.Threads ?? Parakeet.Threads(Environment.ProcessorCount);
                 Say($"{takes.Count} {(takes.Count == 1 ? "take" : "takes")}, {threads} threads for the recogniser, {Environment.ProcessorCount} processors.\n");
-                using var recognizer = new Parakeet(folder, threads);
+                using var recognizer = new Parakeet(folder, threads, o.Beam ? o.HotScore : null);
+                string Decode(float[] sound) => recognizer.Decode(sound, o.Hotwords);
                 using var voices = new SileroGate(Path.Combine(folder, ModelFiles.Gate));
                 // The first run of a model is slow, and would be counted against the first take.
-                for (var i = 0; i < 3; i++) recognizer.Decode(new float[4 * Sound.Rate]);
-                Say(ReplayTable.Head(o.Whole));
+                for (var i = 0; i < 3; i++) Decode(new float[4 * Sound.Rate]);
+                Say(ReplayTable.Head(o.Whole, o.Decoding));
                 var all = new List<Replayed>();
                 foreach (var take in takes)
                 {
-                    var r = take.Trouble is not null ? new Replayed(take, "", TakeEnd.Failed, 0, false, null, null, 0, 0) : await Replay.PlayAsync(take, recognizer.Decode, voices).ConfigureAwait(false);
-                    if (o.Whole && take.Trouble is null) r = Replay.WithWhole(r, recognizer.Decode);
+                    var r = take.Trouble is not null ? new Replayed(take, "", TakeEnd.Failed, 0, false, null, null, 0, 0) : await Replay.PlayAsync(take, Decode, voices).ConfigureAwait(false);
+                    if (o.Whole && take.Trouble is null) r = Replay.WithWhole(r, Decode);
                     all.Add(r);
                     Say(ReplayTable.Row(r));
                 }

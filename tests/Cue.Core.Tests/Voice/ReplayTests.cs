@@ -137,4 +137,33 @@ public class ReplayTests
         Assert.Equal(new("f", "o.txt", true, 6, "m"), ReplayOptions.Parse(["--models", "m", "f", "--whole", "--threads", "6", "--out", "o.txt"]));
         foreach (var bad in new string[][] { [], ["--whole"], ["f", "g"], ["f", "--threads"], ["f", "--threads", "0"], ["f", "--threads", "x"], ["f", "--what"], ["f", "--out"] }) Assert.Null(ReplayOptions.Parse(bad));
     }
+
+    [Fact]
+    public void Options_for_a_beam_search()
+    {
+        var plain = ReplayOptions.Parse(["f"])!;
+        Assert.Equal((false, null, "greedy search, as live"), (plain.Beam, plain.Hotwords, plain.Decoding));
+        Assert.Equal("beam search without hotwords", ReplayOptions.Parse(["f", "--beam"])!.Decoding);
+        var usual = ReplayOptions.Parse(["--hotwords", " Dia / Task Manager/", "f"])!;
+        Assert.Equal((true, "Dia/Task Manager", ReplayOptions.UsualScore), (usual.Beam, usual.Hotwords, usual.HotScore));
+        Assert.Equal("beam search with hotwords, score 2.5: Dia", ReplayOptions.Parse(["--hot-score", "2.5", "f", "--hotwords", "Dia"])!.Decoding);
+        foreach (var bad in new string[][] { ["f", "--hotwords"], ["f", "--hotwords", " / "], ["f", "--hotwords", "Dia :3"], ["f", "--hot-score", "2"], ["f", "--beam", "--hot-score", "2"],
+            ["f", "--hotwords", "Dia", "--hot-score", "0"], ["f", "--hotwords", "Dia", "--hot-score", "2,5"], ["f", "--hotwords", "Dia", "--hot-score", "-1"] }) Assert.Null(ReplayOptions.Parse(bad));
+    }
+
+    [Fact]
+    public void The_head_says_which_decoding_it_was()
+    {
+        foreach (var whole in new[] { false, true })
+            Assert.StartsWith("Decoding: beam search with hotwords, score 2: Dia/Outlook.\n", ReplayTable.Head(whole, ReplayOptions.Parse(["f", "--hotwords", "Dia/Outlook", "--hot-score", "2"])!.Decoding));
+    }
+
+    [Fact]
+    public void The_vocabulary_for_hotwords_comes_from_the_tokens()
+    {
+        string[] tokens = ["<unk> 0", "\u2581t 1", "\u2581D 221", "ia 425", "i 825", "D 866", "", "no number", "<blk> 1024"];
+        Assert.Equal(["<unk>\t-0", "\u2581t\t-1", "\u2581D\t-221", "ia\t-425", "i\t-825", "D\t-866", "<blk>\t-1024"], HotVocabulary.From(tokens));
+        Assert.Equal("", HotVocabulary.Unknown("Di/i D", tokens));
+        Assert.Equal("a\u00e9", HotVocabulary.Unknown("Dia/\u00e9a", tokens));
+    }
 }
