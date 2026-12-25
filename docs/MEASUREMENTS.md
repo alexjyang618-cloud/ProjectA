@@ -331,3 +331,89 @@ The real voice gate and recogniser on a Linux machine, with pretend sound: four 
 - Ten times softer gives nothing the first time, and the next take expects no loudness at all.
 - **A television still gets through after a tap**, less often: of 58 takes with only a film in the room, 57 gave words before at 15 and 18 dB below the owner, and 37 and 20 after; at 22 and 25 dB below, 54 and 39 before, 3 and 2 after. An owner six times softer is as loud as a film 15 dB below, so loudness alone cannot tell them apart.
 - **Not done: a cut at 5 s instead of 10.** It brings a 5.8 s take from 139 ms to 0 after the key, and made 20 wrong words in 1,076 against 15. To be tried on the owner's own takes.
+
+## Twenty pieces in one day (2026-12-25)
+
+The sections below are what was measured of them, all on a Linux machine. None of the parts that need Windows has run on a Windows PC, and no real microphone was used. The evals are real Claude on
+the pretend desktop, `--parallel 8`, each piece on its own code before they were joined. What is not named here was not measured: reading aloud, quick notes, dictation, the check for the best sound, Dia's tabs,
+the clipboard and Cue's pointer have tests and no numbers.
+
+## A word that is still being said when the key comes up (2026-12-25)
+
+`Settings.RunOn`, off at first. Wrong words, 24 synthetic sentences with 179 words in each row; "old" is the switch off, which ends a take as before.
+
+| Case | Old | New |
+|---|---|---|
+| Key 900 ms early | 50 | 49 |
+| 600 ms early | 20 | 19 |
+| 450 ms early | 13 | 13 |
+| 300 ms early | 6 | 6 |
+| 150 ms early | 5 | 5 |
+| Key 0 to 500 ms late (895 words) | 25 | 25 |
+| Television 8 dB below, owner silent | 119 | 119 |
+| 12 dB below, owner silent | 75 | 75 |
+| 16 dB below, owner silent | 27 | 27 |
+| Television 8 dB below, key 450 ms early | 111 | 101 |
+| 12 dB below, key 450 ms early | 32 | 33 |
+| 16 dB below, key 450 ms early | 23 | 22 |
+
+On these takes it gains next to nothing, so it is a switch and off. A first rule, which went on for up to 1.1 s, was dropped because it added words of a television. The harness uses the real `Listener`, voice gate and Parakeet but
+decodes only the final clip, so it says nothing about how long the words take. The thresholds were chosen on these same takes, so the table is no independent proof. And a synthetic voice did not predict the owner's before.
+
+## The pointer as "this" (2026-12-25)
+
+| | Passed |
+|---|---|
+| 14 new `point` scenarios, without the line that says what the owner points at (`--no-pointer`) | 50 of 140 |
+| the same with the line | 557 of 560 |
+| `point-icon`, the first wording of the line | 24 of 40 |
+| `point-icon`, the wording of today | 37 of 40 |
+| 144 other scenarios with the pointer lying on a random control (`--stray-pointer`) | 426 of 432 |
+| 50 scenarios about memory and showing | 100 of 100 |
+
+The line is what makes "this" work, and its wording matters. A pointer that only happens to lie somewhere did no harm: none of the 6 failures in the fifth row had the line. How well real apps say what lies under the pointer is not
+in these numbers.
+
+## Only my voice (2026-12-25)
+
+WeSpeaker CAM++ through the real `OpenMic` and Silero gate: 20 LibriSpeech dev-clean speakers and the ten synthetic Supertonic voices, six takes learned of each, simulated noise and echo. Each cell is the loudness rule alone, then with the check.
+
+| | Owner let in | Stranger let in |
+|---|---|---|
+| LibriSpeech, up to 4 s, clean | 119 → 119 of 120 | 120 → 4 |
+| the same, noise and echo | 119 → 117 | 119 → 5 |
+| 1 s, clean | 118 → 110 | 118 → 2 |
+| 1 s, noise and echo | 119 → 111 | 118 → 3 |
+| 0.6 s, clean | 117 → 101 | 119 → 0 |
+| 0.6 s, noise and echo | 118 → 84 | 118 → 0 |
+| Supertonic, up to 4 s, clean | 80 → 80 of 80 | 80 → 13 |
+| the same, noise and echo | 80 → 80 | 80 → 15 |
+
+- It keeps nearly every stranger out, and its price is the short follow-up: of 0.6 s, 14 to 29% of the owner's are refused.
+- Two takes of one voice are 0.42 or nearer in 99 of 100 pairs; of two voices, about 3 in 100.
+- One question costs 13 to 29 ms here. "Listening" shows about 0.5 s later than without the check.
+- These are read sentences and made voices in a made room. The owner's voice, laptop and evening were not in it.
+
+## Clicks with a key held, hover and "put it back" (2026-12-25)
+
+| | Before | Now |
+|---|---|---|
+| 8 new scenarios, 21 runs each | | 168 of 168 |
+| `undo-that` | 80 of 80 | 84 of 85 |
+| `dictate-then-change` | 80 of 80 | 83 of 85 |
+
+The three misses in the older scenarios are within chance. That they are chance is not proven.
+
+## Switches, sound output and power (2026-12-25)
+
+The new scenarios were right 49 times of 60 at first and 95 of 96 after fixes. Eight older scenarios with `system` words: 40 of 40. The pretend desktop has switches that work, so this says that Claude writes the right word, and nothing about whether Windows' own switches are found.
+
+## Routines, timers and the ring (2026-12-25)
+
+| | Passed |
+|---|---|
+| Routines: 6 new scenarios, 40 runs each | 239 of 240 |
+| Timers: `two-nameless`, `swap-the-timer`, `repeating`, `umbrella-reminder`, 12 runs each | 48 of 48 |
+| The ring: 5 new scenarios for "outline", "highlight", "find" and the like, 10 runs each | 50 of 50 |
+
+The last row is about Claude showing instead of clicking. How well the line follows a real button was not measured.

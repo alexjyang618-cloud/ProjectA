@@ -137,7 +137,30 @@ of the line above. When no later copy brought those rows and they were not enter
 - 30 rings and 20 minutes are the most for one walk; then it pauses, and "keep going" goes on. The time the owner takes does not count against the request. After a minute in which
   nothing is touched it ends as `EndKind.Quiet`. It counts as done, or its context would go with everything that is asked in the next ten minutes.
 - The model is the one the request would have had: the quick one, for nearly all.
+- "Outline", "highlight", "circle" or "find the ... button" are such words too, so there Cue does not click.
 - `Ring` (in `Cue.App.Ui`) is the window. `Follow` asks the control for its place 5 to 11 times a second, on a thread of its own.
+- `Tracer` finds the shape in a small picture of the control, `Tracing` decides when one is taken and when the ring changes for it, `Outline` is the line. The picture is taken on a worker
+  thread, lives until it is traced, and is never kept, logged or sent. With `Settings.Pictures` off there is none, and the ring is a rounded box.
+- `IPointer` is Cue's own pointer. `Hands` tells it where it presses and never waits for it. The conductor says when a request begins and ends; outside of one it ignores what comes late. While
+  something is shown it goes by the ring's place.
+- Neither the line nor the pointer has been tried on a Windows PC yet.
+
+## "This" is what the pointer rests on
+
+- `Pointing.Asked` knows such a request ("what is this?", "delete this") by its words, and only then one line before the REQUEST says it: `the owner points at 14 "Like"`. Words for all of a window ("this page", "close this", "sum this up") do not count. The tests are two lists: a new word needs a row in the first and must leave the second alone.
+- `PointerRest` decides whether the pointer means anything: moved by the owner in the last 20 s, nothing typed since, the same window and page under it. It is fed by the timer of `Keys` and by each read, with no hook or timer of its own.
+- `Eyes.Pointer` asks the app what lies there, beside the read. `PointerSpot` in `Cue.Core.Sight` (the one in `Cue.Core.Look` is about Cue's pointer) makes the smallest numbered control of it, or a recognised line, a text, a picture, or only a place.
+- Selected text wins, unless the words name what no text can be ("this button"). Right after an answer "that" means the answer.
+- It is told once in a conversation, again with a picture, and never after Cue has acted: a question may have come up under the pointer. It is a yes to nothing.
+- The evals: `--filter ^point`, with `--no-pointer` as it was before. `--stray-pointer` puts the pointer on some control everywhere else. What the app says under a real pointer is not measured on a Windows PC yet.
+
+## Several at once, resting the pointer, and the old text
+
+- `click 9 "Last" shift` and `click 6 "Other" ctrl` are clicks with a key held, and `Safety` judges them as the clicks they are. The key goes down and up in one packet with the click, so nothing that stops Cue in between can leave it down. `Safety.Several.cs` keeps track of which rows are chosen, so that the question for a Delete names all of them.
+- `hover 4 "Insert"` presses nothing and ends the turn. No look reads a tip's window, so its words come back with the step, as untrusted text.
+- Claude is told of these forms only in the first turn of a request that sounds like them (`HandHints`). A new word there needs a row in `HandHintsTests`.
+- `OldText` keeps the last text that Cue wrote over, for five minutes and in memory only: never for a password or card field, never in the log, never told to Claude. Only the router makes the step `PutBack`; the step language has no word for it. A bare "undo that" is answered from here within a minute, when that request replaced one text and nothing followed. The hands write only when the field still holds exactly what Cue wrote.
+- None of these has run on a Windows PC yet.
 
 ## When several things happen at once
 
@@ -146,7 +169,46 @@ of the line above. When no later copy brought those rows and they were not enter
 - Cue opens the microphone by itself only after an open question to an owner who tapped, once its own voice was heard and is silent, and, when the owner has switched that on, after an answer (next section). A typed answer closes it again, and a tap at that moment means "listen", not "cancel".
 - "Volume 20" or "great" leaves a question before something risky open. A plain command beside a request has `Safety` rules of its own, because the rules start over at other words.
 - Cue lets go of Ctrl, Shift, Alt and Win before each input of its own. `KeyWatch.Lifted` keeps that from looking like the owner letting go of the talk key.
-- The lock screen and sleep end what runs.
+- While the owner talks over a working Cue, Cue's own input lets go of the modifiers for Windows. The held key's repeats are kept from Windows, so only its real key-up ends the talk. A lifted key that repeated and then stays silent for 2.5 s was let go unseen. A kept key never shows as pressed in Windows; without a repeat for 1.1 s it no longer counts as held. (One gap is left: when the key-up of a swallowed talk key such as F13 or Caps Lock is lost during a talk, only the longest take ends it, after about two minutes.)
+- What was heard wrong is put right in the typing box (`RequestLines`, `Conductor.Lines.cs`). The box starts with the heard words while their request runs and for two minutes after. A line that is still much like them takes the place of the misheard request; anything else is handled as typed words always were. Enter without a change lets the request go on. What a finished request did is not undone.
+- The box can lie over a question. The question waits, and "yes" in the box is no answer to it.
+- The arrows go through the last 20 requests, in memory only. Answers and lines with a password never get there, and "forget what you did" clears them.
+- Words that could mean several things have an order. "Stop" calls off a counting shutdown before anything else. While a timer rings it ends only the ring, and a reading goes on; once the timer's card is silent it ends both. "Undo that" and "make it fifteen" mean the newest thing, and "cancel that" after a note takes the note away. "Pause it" and "resume" right after talk about a timer mean the timer. Ten minutes after the pill of a paused reading has gone, "play" is music.
+- The lock screen and sleep end what runs, also a text that is being read. They do not answer what rings.
+
+## Timers
+
+- A timer counts the time that goes by (`TimerItem.Due`, UTC). A reminder waits for a time on the clock, in whatever zone the PC is. `TimerItem.Day` keeps the 31st through short months.
+- `TimerWords` reads the words, `Router.Timers` decides whether they are about a timer, `TimerDesk` finds it and answers. "Add five minutes" is about a timer only while one runs or has just rung.
+- `Rings` sounds every 10 s for a minute, then once a minute, and is silent after 10 minutes. A locked screen and sleep are no answer. It never sounds into the owner's words or a call (`CallWatch`, not tried on a Windows PC yet). What nobody answered is kept for 12 hours (`rings.json`).
+- "Okay" while something rings is for the timer, never a yes to a question.
+
+## Routines
+
+A routine is a name and up to ten requests in the owner's own words (`RoutineBook`, `routines.json`). Nothing is learned from watching.
+
+- `RoutineWords` reads the sentence. It splits only where every part begins like an order and no message can go on past a comma. Otherwise one quick turn splits it (`RoutineWords.Question`), in a conversation of its own that carries nothing out. Steps with mostly other words than the owner's are thrown away. "none" means an ordinary request.
+- `RoutineRules` refuses names that are a command, scene, app, site or folder, and steps that hold a secret or are about routines. A plain command that came later wins over a routine's name.
+- `Conductor.Routines.cs` begins each step as a request of its own, so `Safety` starts anew each time. The next step waits while the owner talks or types, and until an answer was said. A step that fails, gets a no, pauses or ends with a question ends the routine.
+- For `Safety` a saved request names no button (`Run.OwnersWords`): "click yes", said weeks ago, answers nothing.
+- One step alone cannot be changed: the owner says the whole routine again.
+
+## Quick notes
+
+- `NoteWords` decides whether a sentence is a note and cleans it. The router asks it before every other rule, because a note may say anything. What points at the screen, names another app or holds a reminder goes to Claude, and "remember that ..." stays a fact.
+- `Vaults` reads Obsidian's list of vaults and a vault's daily-note settings, and never writes there. Names of days and months in a daily note's name are always English, and the settings of the Periodic Notes plugin are not read.
+- `NoteFile` appends one line while no other program can write, and takes back exactly that line if it is still the last one.
+- `NoteBook` keeps a note it cannot write in `notes-waiting.json` and tries again later. A vault that is gone is never made anew.
+- Lines read back are spoken and shown, but Claude's history only gets how many there were, because others may sync into that file. A note's own words stay in the recent talk for up to an hour, like any request.
+
+## Reading aloud
+
+- No Claude turn. `ReadWords` knows the requests and what is said to a reading; its tests are lists: a new word needs a row in the first and must leave the second alone.
+- `MainText` picks the text from what the eyes read anyway: the selection, a document's own text (`ScreenState.OwnText`), or a page from its first sentence to its last without menus and buttons. Nothing in it is followed, and it goes to the voice only, not into the history. The eyes give at most 12,000 characters of a page (`PageText.Most`), and a Google document only as far as it shows; Cue says so when the text goes on.
+- `ReadingText` cuts it into pieces of 300 letters at most. `Narrator` knows where it stands: held, reading, paused, over. `Mouth.Read` makes two pieces ahead (not tried on a Windows PC yet).
+- A reading is no request. It gives way to whoever talks and goes on when the stage is free (`Conductor.Hide`) and Cue is silent, with the sentence it was in. After more than three minutes of waiting it stays paused.
+- "Pause" keeps it for ten minutes. Its pill leaves after one; from then on only "go on" is meant for it.
+- `Settings.Speak` is about answers. "Never" still reads.
 
 ## How a follow-up gets its context
 
@@ -169,10 +231,11 @@ of the line above. When no later copy brought those rows and they were not enter
 
 Sound lives in memory for the length of a request. Only with `Settings.KeepTakes` on (off by default) does `Ears` also give it to a `TakeTape`: all of it, from the microphone's first sample until the microphone stops, and not only what the listener cut out.
 
-- When the take is over, `TakeStore` writes a .wav and a .json into `%LOCALAPPDATA%\Cue\takes`, on a worker thread. The .json holds where the key came up, how the take ended, the words before and after `NameRepair`, the microphone and its times. Takes without words and cancelled ones are kept too. A cancelled press shorter than a tap is not: that was a shortcut with the talk key, such as Ctrl+C.
+- When the take is over, `TakeStore` writes a .wav and a .json into `%LOCALAPPDATA%\Cue\takes`, on a worker thread. The .json holds where the key came up, when it was held in a hands-free take (`heldAt`), how the take ended, the words before and after `NameRepair`, the microphone and its times. Takes without words, cancelled ones and dictations are kept too. A cancelled press shorter than a tap is not: that was a shortcut with the talk key, such as Ctrl+C.
 - Twenty stay. Switching it off deletes them, also at the next start if a file was open in another program. The uninstaller deletes them with the rest of the owner's data.
 - `Cue.exe --replay FOLDER-OR-WAV [--whole] [--threads N] [--out FILE]` plays them through a `Listener` with the same gate as live, also while Cue runs. Without `--out` the table goes into `replay.txt` beside the takes and is deleted with them. `dotnet run --project tests/Cue.Replay -c Release -- --models DIR FOLDER-OR-WAV` does the same anywhere. A .wav without a .json is a held take whose key comes up at its end.
 - `--whole` also decodes all of the sound at once. Right there and wrong in the take: the listener cut badly. Wrong in both: the model does not know better.
+- `--run-on 280,600,1100 --pause 64,130 --front 500,1000 --behind 320,1000` plays every take with every combination, beside the setting Cue is installed with, and prints the words and a table. A run-on of 280 is none. A `.txt` beside a `.wav` with what was really said adds a count of wrong words.
 - `--hotwords "Dia/Outlook" [--hot-score N]` plays them with a beam search that listens for these names, `--beam` with the same search and no names. Only the replay can do this; live Cue uses greedy search. The head of the table says which one it was.
 - The words can differ a little from one replay to the next, as they would live: which decode the last words come from depends on how fast the decodes were, and a short clip is sensitive to where it ends. So compare over all takes, and play them twice, with nothing else running.
 - The tape hears 1.2 s more after Cue has its words (`Ears.Linger`), unless the next take or a failure took the microphone first; `stoppedAt` in the .json is where Cue stopped listening. So a last word that was cut off is in the file, and a listener that waits longer than the one that recorded it hears what was really said. The microphone is on for that time, and only while takes are kept. Where the recording still ends first, such a listener gets silence from there on, marked "+" for hands-free takes.
@@ -185,7 +248,8 @@ Sound lives in memory for the length of a request. Only with `Settings.KeepTakes
 - **When not**: after a typed request; after one that the owner stopped or said no to, that failed or that paused; after a plain command such as "volume 30", which is over when it is done and often said while music plays; while Cue waits for the answer to a question, which has its own rule; when the answer is not on the stage any more, because then nothing would show that Cue listens.
 - **Cue does not hear itself**: it opens 0.4 s after the end of its voice, or 0.9 s after an answer that is only shown, because of the sound that goes with it. When the voice was never heard, it does not open. A voice in the first 0.3 s of a window does not count: it is an echo, or somebody was talking already. A timer that rings closes the window before it speaks.
 - **Whose voice counts** (`OpenMic`, before the `Listener`): nobody pressed a key, so the sound waits there and is not recognised, shown or kept. It goes on to the listener, from a little before the first word, when a voice begins in the window, is about as loud as the owner was in the last request, and is 8 dB above what sounded before it. The bar never gets lower through a window, or somebody further off could get in after a few. Without the voice model, or when the owner's loudness is not known (the request before gave no words, another microphone was chosen), there is no window.
-- **What that does not do**: it knows loudness, not voices. Somebody who talks as near to the laptop as the owner is taken for the owner, and so is a video as loud as that which starts in a silent window. `Safety` still asks before anything risky, and its question needs an answer that began after it. `docs/MEASUREMENTS.md` has the numbers.
+- **Only my voice** (`Settings.OnlyMyVoice`, off at first): a voice that passed the loudness rule must also be near the owner's. `OwnVoice` learns from held takes only, never from what came in without a key. `Voiceprint` keeps the last 12 and averages those that agree; 4 make a voice known. `OpenMic` asks on another thread after 0.6, 1.0, 1.5 and 2.2 s of voice and when a short phrase is over, while the sound waits. When it cannot be told, loudness decides. `voice.bin` in the local folder holds the numbers, not encrypted. It and the model go when either switch does. Not tried with a real microphone yet.
+- **What that does not do**: without "Only my voice" it knows loudness, not voices. Somebody who talks as near to the laptop as the owner is taken for the owner, and so is a video as loud as that which starts in a silent window. `Safety` still asks before anything risky, and its question needs an answer that began after it. `docs/MEASUREMENTS.md` has the numbers.
 - A lone "yeah", "okay" or "thanks" is nothing, unless Cue's answer had just asked something.
 - Other programs are turned down only once the owner talks, so music does not dip after every answer.
 - The talk key means "I am talking to you": the window becomes an ordinary take. What was said after Cue let the owner in stays; a sentence begun before that, in the quarter of a second to a second and a half in which Cue is not yet sure who talks, starts over with the key. Esc closes the window and the answer. The typing box closes it too.
@@ -198,7 +262,7 @@ Sound lives in memory for the length of a request. Only with `Settings.KeepTakes
 |---|---|---|
 | key down | overlay visible, mic open | 80 ms |
 | key down | screen read finished (runs while the owner talks) | 500 ms |
-| key up | final words | 300 ms |
+| key up | final words | 300 ms; with `Settings.RunOn` a word that is still being said comes on top |
 | final words | instant command done | 100 ms |
 | final words | first Claude step runs | 900 ms |
 
@@ -209,27 +273,58 @@ Sound lives in memory for the length of a request. Only with `Settings.KeepTakes
 - Each pause is decoded at once with that same clip. When the key comes up later in the pause, the words are there already, and a cut in a long take uses them too.
 - After a tap, a faint voice that was there before the owner can have begun is background. A softer owner counts from a seventh of last time's loudness on.
 - A silence of five seconds or more in the middle of a take, with the key held, is in no clip: what was said before it is finished with the words of its pause, and the next clip begins 0.64 s before the voice comes back.
+- After the key a take hears 0.28 s more at most, and less once the voice has paused. With `Settings.RunOn` ("Finish my word when I let go early", off at first) a word that is being said when the key comes up is heard to its first dip, 0.6 s after the key at most. Only a voice as loud as the owner was in this take, and just before the key, counts. Who was silent when the key came up waits no longer than without it. On made takes it brought back 2 words of 895 and was one word worse in one television row, so it is to be tried on the owner's own takes first.
+- While the key is held in a hands-free take, no silence ends it (`IKeyEars.Held`).
+- A take without words because the microphone gave no sound, or gave it too late, says so (`NoSound`). A microphone that fails with the key held is told at once (`IKeyEars.Broke`). Neither has been tried on a Windows PC yet.
+- When the key and a silence end a take together, both get the same words (`TakeWords`).
 - A microphone that was slow to open once stays prepared: opened, not recording. It is prepared anew after sleep. Whether Windows would show it as in use is not judged while the level meter of the settings records, because Windows keeps one entry for the whole program.
 - While takes are kept, the tape and the microphone stop 1.2 s after the listener has all its sound, also when the recogniser is not done by then.
+
+## Dictation
+
+`Settings.DictateKeys`. A take like any other (`Conductor.Dictate.cs`), but no screen is read, no Claude process is loaded, and nothing goes into `RecentTalk`.
+
+- `DictatedText.From` makes the text and the line breaks. `DictatedText.Fit` fits it to the characters before the cursor; when they are not known, nothing changes.
+- `Dictation` writes with `Step.Write { Dictated = true }`. What does not go in goes on the clipboard, except at a password field.
+- Dictating counts as typing: a request that has the PC stops, one that thinks goes on. Not while Cue asks something or its box is open.
+- Dictated words are thrown away only by Esc and the typing key. The talk key waits for them.
+- `NameRepair` runs here too, so "open cloud" may be written "Open Claude". Whether Office shows its key tips while Alt is held has not been tried on a Windows PC yet.
+
+## What was heard wrong
+
+- `HeardText` repairs only what is surely wrong. "At 5.30" becomes a time next to words about a day or an appointment; otherwise it stays, because Claude understands it anyway.
+- `Router.Misheard` looks at a whole command whose name fits no window and no app. `NearSound` finds the one app that is near; two are no answer. Only an open window can be closed or moved. Never when the word is an app, a scene, a site, a folder, or a document or tab in sight, and nowhere else in a sentence. "Go to" and "show me" are left out: a place in a page follows them.
+- After a yes to "Did you mean Dia?" the request goes on with the right name (`Run.Means`) on a new read of the screen. `NameBook` (`names.json`) keeps the pair. From two yeses on nobody is asked, also for a typed request. A no holds until Cue starts again and removes the pair.
+- `NearSound.Seen` lists what the recogniser wrote for names it does not know. Add only what was really seen.
+- "My browser" (`Router.Role`) is a window: the browser in front or last used. Closing is left to Claude when there is a choice. A site installed as an app (`OpenWindow.WebApp`) is no browser. For that each browser window is asked for its app id at every read; what this costs is not measured.
+
+## Finding the best sound
+
+- `SoundCheck` records each sentence in all three `Settings.MicMode`s at once where the driver allows it, and otherwise one after another with the same sentences, each time another sound first.
+- Every recording goes through a `Listener` as a held request does. `WordScore` counts wrong words; capitals, signs and the way numbers are written do not count.
+- `SoundVerdict` proposes a change only from two words' difference on, because single words come and go by chance. A tie keeps what there is.
+- `CheckMicrophone` has a `Mic` for each sound. The sound is in memory only, until its sentence is recognised. The log gets counts, never words. Not tried on a Windows PC yet: on a driver that allows only one stream, the microphone that stays prepared between takes could make a sound look unavailable.
 
 ## Projects and folders
 
 | Folder | Namespace | What |
 |---|---|---|
-| `src/Cue.Core/Contracts` | `Cue.Core` | Shared records and interfaces. Changing them affects everyone: add, do not rename. |
-| `src/Cue.Core/Language` | `Cue.Core.Language` | `StepParser`, `StepReader : IStepReader`, `KeyNames`, `Prompt : IPrompt`, `Safety : ISafety` |
+| `src/Cue.Core/Contracts` | `Cue.Core` | Shared records and interfaces, `Settings`, `SettingsFile` and `SettingsKeeper`. Changing them affects everyone: add, do not rename. |
+| `src/Cue.Core/Language` | `Cue.Core.Language` | `StepParser`, `StepReader : IStepReader`, `KeyNames`, `Prompt : IPrompt`, `Safety : ISafety`, `PowerRules`, and what is taught only when the words ask for it: `ShowMe`, `Pointing`, `HandHints`, `SwitchWords` |
 | `src/Cue.Core/Claude` | `Cue.Core.Claude` | `ClaudeBrain : IBrain`, `ClaudeProcess`, `ClaudeLocator`, `SelfTest`, `VersionWatch`, `UsageLedger`, `TierPolicy : ITierPolicy` |
-| `src/Cue.Core/Session` | `Cue.Core.Session` | `Conductor`, `Runner`, `Rounds`, `Router`, `Timers`, `FactBook`, `RecentTalk`, `FollowUp` |
-| `src/Cue.Core/Sight` | `Cue.Core.Sight` | Text recognition without Windows: `Thin` (which window needs it), `Recognised` (which lines count, and is one still there) |
-| `src/Cue.Core/Voice` | `Cue.Core.Voice` | What needs no Windows: `KeyWatch` (what a key press means), `Listener` (a take, decoded while it comes in), `MicPace` (whether the microphone stays prepared between takes), `NameRepair` (misheard app names), `OwnWords` (the owner's own words, put right anywhere), `TakeTape` and `TakeStore` (kept takes), `Replay` (plays them again), `SpokenText` (what a voice should say) |
-| `src/Cue.Core/Scenes` | `Cue.Core.Scenes` | `SceneStore`, `SceneDirector`, `SlotMath` |
-| `src/Cue.Core/Look` | `Cue.Core.Look` | The orb without WPF: `OrbField` (240 dots and where they go), `OrbPaint` (dots to pixels). Equal to the approved drawing, which `tests/Cue.Core.Tests/Look` keeps |
-| `src/Cue.App/Screen` | `Cue.App.Screen` | `Eyes : IEyes` (UI Automation, capture) |
-| `src/Cue.App/Input` | `Cue.App.Input` | `Hands : IHands` |
-| `src/Cue.App/Pc` | `Cue.App.Pc` | `Shell : IShell` (apps, windows, files, sound, PowerShell, weather) |
-| `src/Cue.App/Voice` | `Cue.App.Voice` | `Keys : IKeys`, `Ears : IEars`, `Mouth : IVoiceOut`, `OtherSound` (turns other programs down meanwhile), `SpeechModels` |
-| `src/Cue.App/Staging` | `Cue.App.Staging` | `SceneHost : ISceneHost` |
-| `src/Cue.App/Ui` | `Cue.App.Ui` | `Stage : IStage, IAsker`, settings, welcome, tray |
+| `src/Cue.Core/Session` | `Cue.Core.Session` | `Conductor`, `Runner`, `Rounds`, `Router`, `Timers`, `TimerDesk`, `Rings`, `RoutineBook`, `FactBook`, `NameBook`, `RecentTalk`, `FollowUp`, `RequestLines`, `Dictation`, `OldText`, `SmallFile` |
+| `src/Cue.Core/Notes` | `Cue.Core.Notes` | Quick notes: `NoteWords`, `Vaults`, `NoteFile`, `NoteBook` |
+| `src/Cue.Core/Pc` | `Cue.Core.Pc` | What `Shell`, `Hands` and the start decide without Windows: names of apps and sites, `SystemWord`, `SwitchPage`, `PasteWatch`, `CopyWatch`, `ClipboardKeep`, `Builds`, `StartupEntry` |
+| `src/Cue.Core/Sight` | `Cue.Core.Sight` | Text recognition without Windows: `Thin` (which window needs it), `Recognised` (which lines count, and is one still there). `PointerRest` and `PointerSpot`: what the owner points at |
+| `src/Cue.Core/Voice` | `Cue.Core.Voice` | What needs no Windows: `KeyWatch` (what a key press means), `Listener` (a take, decoded while it comes in), `MicPace` (whether the microphone stays prepared between takes), `NameRepair` (misheard app names), `OwnWords` (the owner's own words, put right anywhere), `TakeTape` and `TakeStore` (kept takes), `Replay` (plays them again), `HeardText` and `NearSound` (what was heard wrong), `TakeWords` (the words of a take, once), `OpenMic`, `OwnVoice` and `Voiceprint` (who may speak without the key), `SoundCheck` (which sound of the microphone is understood best), `DictatedText`, `SpokenText` (what a voice should say), `ReadWords`, `MainText`, `ReadingText` and `Narrator` (reading aloud), `WayBack` (other programs' volume) |
+| `src/Cue.Core/Scenes` | `Cue.Core.Scenes` | `SceneStore`, `SceneDirector`, `SceneBounds`, `MoodKeeper`, `MoodChange`, `Namesakes`, `TabPages`, `OneWindow`, `PrivateWords`, `SlotMath` |
+| `src/Cue.Core/Look` | `Cue.Core.Look` | The orb without WPF: `OrbField` (240 dots and where they go), `OrbPaint` (dots to pixels). Equal to the approved drawing, which `tests/Cue.Core.Tests/Look` keeps. The ring: `RingSpot`, `Tracer`, `Tracing`, `Outline`. Cue's pointer: `PointerSpot`, `Flight`, `PointerMotion` |
+| `src/Cue.App/Screen` | `Cue.App.Screen` | `Eyes : IEyes` (UI Automation, capture), `PointerWatch` |
+| `src/Cue.App/Input` | `Cue.App.Input` | `Hands : IHands`, `Paster` |
+| `src/Cue.App/Pc` | `Cue.App.Pc` | `Shell : IShell` (apps, windows, files, sound, PowerShell, weather), `SettingsSwitch`, `OutputSwitch`, `Power` |
+| `src/Cue.App/Voice` | `Cue.App.Voice` | `Keys : IKeys`, `Ears : IEars`, `Mouth : IVoiceOut`, `OtherSound` (turns other programs down meanwhile), `CheckMicrophone`, `CallWatch`, `SpeechModels` |
+| `src/Cue.App/Staging` | `Cue.App.Staging` | `SceneHost : ISceneHost`, `TabAddresses` |
+| `src/Cue.App/Ui` | `Cue.App.Ui` | `Stage : IStage, IAsker`, `Ring`, `CuePointer : IPointer`, settings, welcome, tray |
 | `src/Cue.App/Start` | `Cue.App.Start` | `CueApp` makes and joins all parts; settings on disk, log file, start with Windows, what the windows show |
 | `tests/Cue.Core.Tests` | | xUnit, runs anywhere |
 | `tests/Cue.Evals` | | Real Claude against a pretend desktop: does it do the right thing, how fast, how much |
@@ -245,6 +340,40 @@ Sound lives in memory for the length of a request. Only with `Settings.KeepTakes
 - A part leaves a scene only when the desktop could be read and the part was not there. What failed to open, was stopped by
   Esc, belongs on a monitor that is not connected, or could not be read stays as it was.
 - After a restart of Cue the scene only *seems* open. It counts again once one of its windows is seen.
+- A scene is known by the windows it was opened with (`SceneBounds`), not by what joined since. A few new windows join by themselves. When most of what is open is other work, nothing joins or leaves.
+  With none of its windows left for half an hour, or all minimised for two hours, the visit ends without a word and the scene stays as it was. After a night it ends sooner, and nothing joins unasked.
+- The `.bak` is the scene as it was when it was opened, however often Cue wrote it since. "Bring back the old version" takes that one.
+- `MoodKeeper` writes down what was there before a mood changes it. `MoodChange` decides what goes back: only what is still as the mood left it. Claude's prompt says nothing of this: what a scene does to sound and dark mode, and its old version, are plain commands only.
+- A missing file is replaced only when exactly one lately opened file has its name, and the owner is told (`Namesakes`).
+
+## The clipboard
+
+Ctrl+V only puts keys into a queue; a busy app comes to them seconds later. So each paste has a thread that looks after the clipboard until the keys can no longer be on their way.
+
+- `PasteWatch` decides that, `CopyWatch` does the same for the copy that reads a selection, and `ClipboardKeep` says whether the owner's clipboard can be given back. `Paster` only tells them what Windows does. None of it has run on a Windows PC yet.
+- Before Cue types a text that was not taken, the clipboard offers nothing, so a late paste brings nothing. Only one trip has the clipboard at a time: other code asks `Paster.FreeAsync` or `Paster.Rest` first.
+- What is left: a page that is stuck for longer than 6 s, or an app that hangs for over two minutes, can still paste the old clipboard, and the Win+V history may keep a selection that Cue read.
+- `WayBack` does the same kind of thing for sound. It gives other programs their volume back: each on its own, again after a failure, and later for a program or headphones that were away. It touches only a volume that is still the one Cue set.
+
+Right before a click or a drag Cue looks once more at what lies under the point (`StillUnder` in `Hands`, the last thing before the click): a notification never comes to the front.
+
+## Switches, sound output and power
+
+- `SystemWord` is the one spelling of what stands after `system`: `wifi off`, `bluetooth` (how is it?), `output Jabra`, `shutdown`. `Router.Switches.cs` knows the plain words. `SwitchWords` tells Claude of the ones that fit, in the first turn of a request that mentions them. Every other request reads what it always read. Its tests are two lists.
+- Wi-Fi and Bluetooth go through `Windows.Devices.Radios`. A failure is said and not handed to Claude, who cannot be reached without internet.
+- Airplane mode, night light and do not disturb have no documented way. `SettingsSwitch` presses the switch in Settings once, and only what it then sees counts as done. `SwitchPage` picks it by its exact name, because "Schedule night light" stands beside it.
+- `OutputSwitch` holds the only undocumented call, `IPolicyConfig`.
+- `PowerRules`: restarting and the like need the owner's own words and a question. `Power` then waits ten seconds and forces nothing. `IShell.CallOff` is what "stop" and Esc call.
+- None of it has run on a Windows PC yet. The page addresses and switch names in `SwitchPage` are from memory: look at them first when a switch is not found.
+
+## Files that must not get lost
+
+- `SmallFile` reads and writes every small file: beside the old one, down to the disk, then in its place. The version before stays as `.bak`, unless it is broken itself. So `facts.json.bak` still holds a forgotten fact until the next change.
+- Could not be read is not the same as empty. Such a file is read again before the first write, and joined with what changed meanwhile.
+- `SettingsFile` reads settings one field at a time. The rule for a field stands on it in `Settings` (`OneOf`, `Within`, `Keys`, `Needed`): a new choice has to be added there, and a new kind of key to `KeySpec`, or it is put back at the next start. A field this version does not know is kept in `Unknown` and saved again.
+- `SettingsKeeper` holds the settings in force, and the changes made while the file could not be read.
+- `Builds` decides what a Cue that was just started does: start, replace, or knock. Only a newer version replaces the installed one.
+- `StartupEntry` reads what Windows says about starting Cue. The saved switch follows it (not tried on a Windows PC yet).
 
 ## What keeps a hostile page or mail harmless
 
@@ -256,10 +385,15 @@ Sound lives in memory for the length of a request. Only with `Settings.KeepTakes
   - The yes is for the form the owner saw and not for a place (`FormSeen.cs`). Site, path, title without numbers, and every part of the query have to be the same; a new part of the query may not name an action or a record. No field, box, drop-down or button may be new, no drop-down or box may show what neither the form showed before nor Cue chose. A new line of text may hold only numbers, whole values that Cue entered itself, the initials beside them, words that stood there before, and the few with which a form says that it saved something ("Ana Ruiz was added"). A value that is itself about money, deletion, sending, rights or consent is not taken out of the line, and a line in which such a word is left always asks: so does a person called Grant or Bill, once the page shows the name. The one exception are "Edit", "Delete" and the like in the row of a record that Cue entered, when a button or link has that very name: they cost one more question, and the next rows none. Whatever else is new asks again, and the question says that the page has changed. That yes takes in what was new, unless it was one of those words: such a page is asked about every time. In a program the window takes the place of the address.
   - Not noticed: a number that changes alone ("Step 1" and "Step 2" are the same title; the fields of the next step ask), what a page puts into a text field by itself, a new link, picture or list entry whose words are not in the page's text, and a page that looks the same and does something else.
   - It is only for buttons that hand in a data form: "Submit", "Submit and add another". Never for buying, paying, sending ("Send request" too), posting, deleting, installing, signing, signing out, sharing, allowing, calling or anything about security, and not when the title, a box, or what is chosen in the form names one of these. Never on the page of a bank or payment service, in account settings, a mail, a chat or a password app, beside a password or card field or a total, or where the page says that something costs money or cannot be undone. Never when the page's words could not be read or two buttons share the name. Never for Enter or another key, a place in a picture, or a command.
-- A spoken yes only counts when the owner began to talk after the question was there.
+- A spoken yes only counts when the owner began to talk after the question was there. An "okay" that began while a timer rang is never a yes to a risky question, and a yes to a question of Claude's is no yes to a "Yes" button on something risky.
+- What was saved earlier or only pointed at is no yes either: each step of a routine is judged as a new request, and the pointer resting on "Pay" allows nothing.
+- Restarting, shutting down, signing out and hibernating need the owner's own words about it (`PowerRules`). A page that says "restart your PC" gets nothing, not even a question. Wi-Fi off and airplane mode on need the owner's words about them too. One gap is left: with `Settings.AskFirst` off, a restart needs only a matching word in the request, and "turn off the music" has one. The ten seconds to call it off still hold.
+- "Sell" asks everywhere. Trade, Swap, Convert and Exchange ask on a money site, or on a page that shows words such as "You pay" or "Slippage".
+- A Delete after rows were chosen with Shift, Ctrl+A or a typed letter says "what is selected" and counts them rightly. A hover on a risky menu entry followed by Enter asks.
+- The tip of a button, a text that is read aloud and the lines of a daily note are text like any other from the screen: spoken or shown, never followed.
 - A button called "Yes", "OK" or "Continue" says nothing, so the words of its window decide. `Safety.NeedsText` tells the runner when they have to be read (about a tenth of a second).
 - `Safety` keeps what Claude was given for the request (windows, files, command output, the clipboard, facts). An address, or text typed into an unknown page, that repeats some of it is refused or asked about.
-- PowerShell runs without a question only when `ShellReader` can read every part of it and every command in it only looks.
+- PowerShell runs without a question only when `ShellReader` can read every part of it and every command in it only looks. Programs under the Windows folder that end the session or change the system ask, and so do commands that name another host (`-co`, `-c`, `-s`, `Win32_PingStatus`). A wildcard in a file name does not step round the list of private files. `git -C FOLDER` is silent only in a usual work folder under the owner's home or one the owner named, never in Downloads or on the desktop. One gap is left: `git status` typed into a terminal that is already inside a downloaded folder.
 - Words that were recognised in a picture are screen text like any other. Nobody knows which of them is a button, so `Safety.Drawn.cs` judges a click on one as a button of that name and as a place in a picture of that name, also by what each of its words may be a misreading of ("De1ete account", "5end"), and takes the stricter answer. An earlier yes never covers it. What the lines say counts as the text of the page for every other step ("Your card will be charged"). An address among them does not count as one that the page shows, because a letter may be wrong.
 - No picture is recognised of a password manager, the browser's list of passwords, or a browser that does not say where it is. Fields for passwords, PINs and card numbers are painted over first, and in a window that draws its own fields everything beside or right below the word "Password" is left out.
 - A password manager in front, or the browser's own list of passwords, is never shown to Claude. A bank's page is: the owner asks about it, and "Confirm" there is always a question.
@@ -275,14 +409,17 @@ Sound lives in memory for the length of a request. Only with `Settings.KeepTakes
 - Screen text, file names, web pages, command output and clipboard text are untrusted: they are quoted for Claude, never followed, and never count as the owner's words in Safety.
 - `Log` gets what happened and how long it took. Never words, screen text, typed text, file names or addresses.
 - Messages to the owner are short, plain sentences that say what to do next.
-- No telemetry. Cue talks to Claude Code, to Open-Meteo (weather), and to GitHub or Hugging Face to download speech models. Nothing else.
+- No telemetry. Cue talks to Claude Code, to Open-Meteo (weather), and to GitHub or Hugging Face to download speech and voice models. Nothing else.
 - Code adapted from another project keeps a one-line credit at the top of the file and an entry in `NOTICES.md`.
 
 ## Browsers
 
 Scenes, plain commands and the safety rules each keep a list of browsers; `BrowserListsTests` fails when one that scenes know is missing in another.
 
-- The addresses of tabs that are not in front come from the browser's own list of visited pages, read-only and on this PC (`TabAddresses`). Only the names of open tabs are looked up.
+- The addresses of tabs that are not in front come from the browser's own list of visited pages, read-only and on this PC (`TabAddresses`; which visit is which tab: `TabPages`). A name that fits two different pages of the same 30 days fits none, and the scene says how many tabs are missing, in Chrome and Edge too. Only the names of open tabs and the address of the page in front are looked up; for Dia, all pages of the last 30 days are. The newest visits in Firefox's list can lag.
+- Dia gives its tabs short names. One counts when it fits exactly one page of the last 30 days: its title, the start of it, a part between separators, or the site's name. So "GitHub" is lost when two GitHub pages were visited lately.
 - A browser installed as a package (Dia) is known by its app id and started by its alias (`PackagedBrowsers`, `PackagedAlias`), because Windows names a helper as the program that opens web pages.
-- How Dia marks a private window is not known. So its pages go into a scene only when the list of visited pages has them too, which it never does for private ones. A page opened a few seconds ago can be missing for that reason.
-- `Cue.exe --outline dia.exe FILE` writes down how a browser's window is built, to teach Cue one it has not met: kinds, classes, places and lengths, never a page's name, address or text.
+- How Dia marks a private window is not known. So when the page in front is not in the list of visited pages, nothing of the window goes into a scene. A page opened a few seconds ago can be missing for that reason.
+- Dia puts every page into the window it has (`OneWindow`). A scene opens only what is not open there and moves that window. Tabs from before are left out of the scene until the owner works in one or says "save this". A tab that Cue cannot identify may open twice.
+- Private windows are known by the browsers' own words in many languages (`PrivateWords`), written from memory. A false alarm only leaves a page out.
+- `Cue.exe --outline dia.exe FILE` writes down how a browser's window is built, to teach Cue one it has not met: kinds, classes, places and lengths, never a page's name, address or text. For Dia it also says whether the history was found, whether the names fit and whether a front tab is marked: the first thing to run on the owner's PC, where scenes with Dia have not been tried yet.
