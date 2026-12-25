@@ -7,6 +7,7 @@ public enum KeySignal
     Mask,
     /// <summary>The key press that <see cref="KeyWatch.Record"/> waits for is complete: see <see cref="KeyWatch.Recorded"/>.</summary>
     Recorded,
+    DictateDown, DictateUp, DictateTapped, DictateAborted,
 }
 
 /// <summary>
@@ -40,6 +41,8 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
     private readonly HashSet<uint> lifted = [];             // held by the owner, but Cue told Windows that they went up
     private uint repeating;                                 // the key whose auto-repeat came last, 0 after any other press
     private KeySpec[] talks = [];
+    private KeySpec[] dictates = [];
+    private readonly HashSet<uint> spent = [];              // keys of a dictation chord that is over, not let go yet
     private KeySpec? type;
     private KeySpec? held;
     private long heldAt;
@@ -53,21 +56,27 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
 
     /// <summary>Entries that name no key are left out. With none left, right Ctrl works, so the owner is never locked out.</summary>
     /// <param name="off">Cue is paused: no key means anything. An empty list would not say that.</param>
-    public void Configure(IEnumerable<string> talkKeys, string typeKey, List<KeySignal> to, bool off = false)
+    /// <param name="dictateKeys">Keys whose words are written at the cursor. One that is a talk key or the typing key already stays that.</param>
+    public void Configure(IEnumerable<string> talkKeys, string typeKey, List<KeySignal> to, bool off = false, IEnumerable<string>? dictateKeys = null)
     {
         Reset(to);
+        dictates = [];
         if (off) { (talks, type) = ([], null); return; }
         talks = [.. talkKeys.Select(KeySpec.Parse).OfType<KeySpec>().Distinct()];
         if (talks.Length == 0) talks = [KeySpec.Parse("rightctrl")!];
         type = KeySpec.Parse(typeKey);
         if (type is not null && talks.Any(t => t.Main == type.Main && t.Mods == type.Mods)) type = null;
+        dictates = [.. (dictateKeys ?? []).Select(KeySpec.Parse).OfType<KeySpec>().Distinct().Where(d => !talks.Append(type).Any(t => t is not null && t.Main == d.Main && t.Mods == d.Mods))];
     }
 
     /// <summary>The screen was locked or the keys changed: whatever was held is over.</summary>
     public void Reset(List<KeySignal> to)
     {
+        var (from, dictating) = (to.Count, Dictating);
         if (held is not null) to.Add(KeySignal.TalkAborted);
         held = null;
+        Rename(to, from, dictating);
+        spent.Clear();
         down.Clear();
         kept.Clear();
         lifted.Clear();
@@ -95,7 +104,29 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
     {
         // Right Alt on many layouts (AltGr) comes with a left Ctrl that nobody pressed.
         if (vk == 0xA2 && scan == 0x21D) return false;
-        return isKeyDown ? Down(vk, now, acting, to) : Up(vk, now, to);
+        var (from, dictating) = (to.Count, Dictating);
+        // The last key of a chord repeats for as long as it is held, also when the other one is up. To Windows, Win would look alone then.
+        if (isKeyDown && spent.Contains(vk) && down.TryGetValue(vk, out var last) && now - last < FreshMs) { down[vk] = now; return true; }
+        spent.Remove(vk);
+        var keep = isKeyDown ? Down(vk, now, acting, to) : Up(vk, now, to);
+        Rename(to, from, dictating);
+        return keep;
+    }
+
+    /// <summary>What is held is a dictation key. Everything about holding, tapping and losing it is as for a talk key; only the names differ.</summary>
+    private bool Dictating => held is { } key && Array.IndexOf(dictates, key) >= 0;
+
+    /// <summary>The press that was going on was a dictation: what was just said of its end gets that name.</summary>
+    private void Rename(List<KeySignal> to, int from, bool dictating)
+    {
+        if (!dictating) return;
+        for (var i = from; i < to.Count; i++)
+        {
+            if (to[i] is not (KeySignal.TalkUp or KeySignal.TalkTapped or KeySignal.TalkAborted)) continue;
+            to[i] = to[i] switch { KeySignal.TalkUp => KeySignal.DictateUp, KeySignal.TalkTapped => KeySignal.DictateTapped, _ => KeySignal.DictateAborted };
+            break;
+        }
+        if (!Dictating) spent.UnionWith(down.Keys.Where(k => KeySpec.ModOf(k) != Mods.None && !kept.Contains(k)));
     }
 
     private bool Down(uint vk, long now, bool acting, List<KeySignal> to)
@@ -138,6 +169,15 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
             if (talk.NeedsMask) to.Add(KeySignal.Mask);
             if (talk.Swallow) kept.Add(vk);
             return talk.Swallow;
+        }
+        foreach (var key in dictates)
+        {
+            if (!Pressed(key, vk, now)) continue;
+            (held, heldAt, copilotMods) = (key, now, false);
+            to.Add(KeySignal.DictateDown);
+            if (key.NeedsMask) to.Add(KeySignal.Mask);
+            if (key.Swallow) kept.Add(vk);
+            return key.Swallow;
         }
         if (type is not null && Pressed(type, vk, now))
         {
@@ -197,13 +237,16 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
     /// <summary>A mouse button or the wheel, outside Cue's own windows.</summary>
     public void Mouse(bool wheel, long now, bool acting, List<KeySignal> to)
     {
+        var (from, dictating) = (to.Count, Dictating);
         if (held is { } key && (key.Chord || key.OnModifier) && now - heldAt < ClickMs) { held = null; to.Add(KeySignal.TalkAborted); }
         else if (acting && !wheel) to.Add(KeySignal.TookOver);
+        Rename(to, from, dictating);
     }
 
     /// <summary>Call about every 100 ms while <see cref="Holding"/>, else now and then: finds key-ups that never came.</summary>
     public void Tick(long now, List<KeySignal> to)
     {
+        var (from, dictating) = (to.Count, Dictating);
         if (held is { } key && now - heldAt > SeenMs)
         {
             var mods = Mods.None;
@@ -219,6 +262,8 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
         if (held is null && !recording)
             foreach (var k in down.Keys.ToArray())
                 if (Gone(k, now)) Forget(k);
+        Rename(to, from, dictating);
+        if (spent.Count > 0) spent.RemoveWhere(k => !down.ContainsKey(k));
     }
 
     /// <summary>

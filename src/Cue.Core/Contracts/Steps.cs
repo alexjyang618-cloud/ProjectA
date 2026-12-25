@@ -114,7 +114,11 @@ public abstract record Step
     /// <summary>card ... end card: a longer Markdown answer, shown in the card and not spoken.</summary>
     public sealed record Card(string Markdown) : Step;
     /// <summary>write ... end write: text that goes in at the cursor, replacing the selection.</summary>
-    public sealed record Write(string Text) : Step;
+    public sealed record Write(string Text) : Step
+    {
+        /// <summary>The owner dictated it: line breaks at its end are meant, and it is fitted to what stands before the cursor.</summary>
+        public bool Dictated { get; init; }
+    }
     /// <summary>ask "Which one, A or B?": waits for the owner's answer; it arrives in the next turn.</summary>
     public sealed record Ask(string Question) : Step;
     /// <summary>note "text": kept for the rest of this request.</summary>

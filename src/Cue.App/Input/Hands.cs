@@ -531,13 +531,15 @@ public sealed partial class Hands(Eyes eyes) : IHands
     {
         var text = step.Text.Replace("\r\n", "\n").Replace('\r', '\n');
         if (text.Length == 0) return StepResult.Did("wrote nothing, the text was empty");
+        if (step.Dictated) MayDictate();
         var front = InFront(seen, ct);
         var field = Cursor(front, ct);
         ShowWork(field, front);
+        if (step.Dictated) text = ForPlace(text, field, front);
         var selected = field is not null && PageText.Selection(field) is not null || seen.Selection is not null && front.Hwnd == (nint)seen.Handle;
         eyes.BeforeActing();
         // A last line break here is the end of the block, not an Enter that would send a message.
-        Enter(text.TrimEnd('\n'), field, front, WritePasteFrom, ct, write: true);
+        Enter(step.Dictated ? text : text.TrimEnd('\n'), field, front, WritePasteFrom, ct, write: true, breaks: step.Dictated);
         var words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
         return StepResult.Did(selected ? $"replaced the selected text with {words} word{(words == 1 ? "" : "s")}" : $"wrote {words} word{(words == 1 ? "" : "s")} at the cursor");
     }
@@ -610,9 +612,10 @@ public sealed partial class Hands(Eyes eyes) : IHands
 
     /// <summary>Line breaks at the end are the Enter key. Those inside the text are line breaks, never "send".</summary>
     /// <param name="old">What the field held and the text has to replace.</param>
-    private void Enter(string text, Node? field, AppWindow front, int pasteFrom, CancellationToken ct, bool write = false, string? old = null)
+    /// <param name="breaks">The line breaks at the end are part of the text, too: they are pasted with it, and nothing is sent.</param>
+    private void Enter(string text, Node? field, AppWindow front, int pasteFrom, CancellationToken ct, bool write = false, string? old = null, bool breaks = false)
     {
-        var body = text.TrimEnd('\n');
+        var body = breaks ? text : text.TrimEnd('\n');
         var enters = Math.Min(text.Length - body.Length, 3);
         var terminal = Terminals.Contains(front.Exe);
         var before = field?.Value;
@@ -637,7 +640,8 @@ public sealed partial class Hands(Eyes eyes) : IHands
                 if (!done && result == Pasted.Ignored && field is null && write) throw new MissedException($"{front.App} did not take the text. Click where it should go, then ask again");
                 if (!done && body.Length > 4000) throw new MissedException($"{front.App} did not take the text, and it is too long to type");
             }
-            if (!done) Keys(body, front, terminal, ct);
+            // Typed, a line break at the end is the Enter key, and that sends.
+            if (!done) Keys(breaks ? body.TrimEnd('\n') : body, front, terminal, ct);
             if (!paste && Unchanged(field, before, body, front, ct)) throw new MissedException(field is { Type: Kind.Spinner } ? "I typed, but the field takes only numbers and did not take that" : "I typed, but the field still shows what it had before");
         }
         if (field is not null && old is { Length: > 0 } && body.Length > 0 && Beside(field, old, body, ct) is not null)

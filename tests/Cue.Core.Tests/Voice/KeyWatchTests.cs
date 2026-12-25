@@ -16,10 +16,10 @@ public class KeyWatchTests
         public long Now = 1000;
         public bool Acting;
 
-        public Board(string[]? talk = null, string type = "ctrl+alt+space")
+        public Board(string[]? talk = null, string type = "ctrl+alt+space", string[]? dictate = null)
         {
             Watch = new KeyWatch(Windows.Contains);
-            Watch.Configure(talk ?? ["rightctrl", "ctrl+win"], type, Signals);
+            Watch.Configure(talk ?? ["rightctrl", "ctrl+win"], type, Signals, dictateKeys: dictate);
         }
 
         public Board Down(uint vk, int after = 10, uint scan = 0)
@@ -544,4 +544,98 @@ public class KeyWatchTests
         Assert.Equal("Recorded", b.Down(RCtrl).Up(RCtrl).Got);
         Assert.Equal("rightctrl", b.Watch.Recorded);
     }
+
+    // ---- the dictation key -----------------------------------------------------------------------------------------
+
+    private static Board Dictating(params string[] keys) => new(dictate: keys.Length > 0 ? keys : [.. new Settings().DictateKeys]);
+
+    [InlineData(LAlt, Win)]
+    [InlineData(Win, LAlt)]
+    [InlineData(RAlt, Win)]
+    public void Alt_and_win_dictate_in_either_order_and_open_no_menu(uint first, uint second)
+        var b = Dictating();
+        Assert.Equal("DictateDown Mask DictateUp", b.Down(first).Down(second).Up(second, 700).Up(first).Got);
+        Assert.Equal("DictateDown Mask DictateTapped", b.Down(first).Down(second).Up(first, 80).Up(second).Got);
+
+    public void The_talk_keys_and_the_typing_key_work_beside_it_as_ever()
+        var b = Dictating();
+        Assert.Equal("TalkDown TalkUp", b.Down(RCtrl).Up(RCtrl, 600).Got);
+        Assert.Equal("TalkDown Mask TalkUp", b.Down(LCtrl).Down(Win).Up(Win, 700).Up(LCtrl).Got);
+        Assert.Equal("", b.Down(LCtrl).Down(LAlt).Up(LAlt, 600).Up(LCtrl).Got);
+
+    public void A_third_key_makes_it_a_windows_shortcut()
+        var b = Dictating();
+        Assert.Equal("DictateDown Mask DictateAborted", b.Down(Win).Down(LAlt).Down(D, 60).Up(D).Up(LAlt).Up(Win).Got);
+        Assert.Contains(D, b.Passed);
+        // The Copilot key is Win+Shift, and AltGr on many keyboards a left Ctrl and an Alt.
+        Assert.Equal("", b.Down(Win).Down(LShift).Down(F23).Up(F23).Up(LShift).Up(Win).Got);
+        Assert.Equal("", b.Down(LCtrl, scan: 0x21D).Down(RAlt).Down(C).Up(C).Up(RAlt).Up(LCtrl, scan: 0x21D).Got);
+
+    public void Adding_ctrl_to_a_dictation_does_not_talk()
+        var b = Dictating();
+        Assert.Equal("DictateDown Mask DictateAborted", b.Down(LAlt).Down(Win).Down(LCtrl, 100).Up(LCtrl).Up(Win).Up(LAlt).Got);
+
+    public void What_is_still_held_of_the_chord_does_not_repeat_into_windows()
+        var b = Dictating();
+        b.Down(LAlt).Down(Win);
+        for (var i = 0; i < 20; i++) b.Down(Win, 33);
+        b.Up(LAlt);
+        var passed = b.Passed.Count;
+        for (var i = 0; i < 5; i++) b.Down(Win, 33);
+        Assert.Equal(passed, b.Passed.Count);
+        b.Up(Win);
+        Assert.Equal(passed + 1, b.Passed.Count);              // its up does
+        Assert.Equal("DictateDown Mask DictateUp", b.Got);
+        b.Down(Win, 40).Up(Win);                               // and the next press of Win is the owner's own
+        Assert.Equal(passed + 3, b.Passed.Count);
+        Assert.Equal("DictateDown Mask DictateTapped", b.Down(LAlt).Down(Win).Up(Win, 50).Up(LAlt).Got);
+
+    public void Escape_a_click_the_lock_screen_and_a_lost_key_end_it()
+        var b = Dictating();
+        Assert.Equal("DictateDown Mask Escape", b.Down(LAlt).Down(Win).Down(Esc, 500).Up(Esc).Up(Win).Up(LAlt).Got);
+        b.Down(LAlt).Down(Win);
+        b.Watch.Mouse(false, b.Now += 100, false, b.Signals);
+        Assert.Equal("DictateDown Mask DictateAborted", b.Up(Win).Up(LAlt).Got);
+        b.Down(LAlt).Down(Win);
+        b.Watch.Reset(b.Signals);
+        Assert.Equal("DictateDown Mask DictateAborted", b.Got);
+        b.Windows.Clear();
+        b.Down(LAlt).Down(Win).Tick(400);
+        b.Windows.Clear();
+        Assert.Equal("DictateDown Mask DictateUp", b.Tick(100).Got);
+        Assert.False(b.Watch.Holding);
+
+    public void A_single_dictation_key_is_kept_from_windows()
+        var b = Dictating("f13");
+        Assert.Equal("DictateDown DictateUp", b.Down(F13).Down(F13, 500).Down(F13, 33).Up(F13, 100).Got);
+        Assert.Equal("DictateDown DictateTapped", b.Down(F13).Up(F13, 100).Got);
+        Assert.Empty(b.Passed);
+
+    public void A_key_does_one_thing_only_and_paused_nothing()
+        Assert.Equal("TalkDown TalkUp", Dictating("rightctrl").Down(RCtrl).Up(RCtrl, 600).Got);
+        Assert.Equal("TypeBox Mask", Dictating("alt+ctrl+space").Down(LCtrl).Down(LAlt).Down(Space).Up(Space).Up(LAlt).Up(LCtrl).Got);
+        Assert.Equal("", new Board(dictate: []).Down(LAlt).Down(Win).Up(Win, 600).Up(LAlt).Got);
+        var b = Dictating();
+        b.Watch.Configure(["rightctrl"], "", b.Signals, off: true, dictateKeys: ["alt+win"]);
+        Assert.Equal("", b.Down(LAlt).Down(Win).Up(Win, 600).Up(LAlt).Got);
+
+    public void Changing_the_keys_in_the_middle_ends_the_dictation_as_one()
+        var b = Dictating();
+        b.Down(LAlt).Down(Win);
+        b.Watch.Configure(["rightctrl"], "", b.Signals);
+        Assert.Equal("DictateDown Mask DictateAborted", b.Got);
+
+    public void Which_key_is_taken()
+        var s = new Settings();
+        Assert.Equal(KeyRole.Talk, KeyRoles.Other(s, "win+ctrl", KeyRole.Dictate));
+        Assert.Equal(KeyRole.Dictate, KeyRoles.Other(s, "alt+win", KeyRole.Talk));
+        Assert.Equal(KeyRole.Dictate, KeyRoles.Other(s, "win+alt", KeyRole.Type));
+        Assert.Equal(KeyRole.Type, KeyRoles.Other(s, "ctrl+alt+space", KeyRole.Talk));
+        Assert.Null(KeyRoles.Other(s, "alt+win", KeyRole.Dictate));
+        Assert.Null(KeyRoles.Other(s, "rightctrl", KeyRole.Talk));
+        Assert.Null(KeyRoles.Other(s, "f13", KeyRole.Dictate));
+        Assert.Equal(["alt+win", "f13"], KeyRoles.With(s, "f13", KeyRole.Dictate).DictateKeys);
+        Assert.Equal(["alt+win"], KeyRoles.With(s, "alt+win", KeyRole.Dictate).DictateKeys);
+        Assert.Equal("f14", KeyRoles.With(s, "f14", KeyRole.Type).TypeKey);
+        Assert.Equal("f14", KeyRoles.With(s, "f14", KeyRole.Talk).TalkKeys[^1]);
 }

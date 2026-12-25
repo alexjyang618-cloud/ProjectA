@@ -9,6 +9,11 @@ internal sealed class FakeKeys : IKeys
     public event Action? TypeBox; public event Action? Escape; public event Action? TookOver;
     public volatile bool ActingNow;
     public bool Acting { get => ActingNow; set => ActingNow = value; }
+    public event Action? DictateDown; public event Action? DictateUp; public event Action? DictateTapped; public event Action? DictateAborted;
+    public void DownToDictate() => DictateDown?.Invoke();
+    public void UpFromDictate() => DictateUp?.Invoke();
+    public void TapToDictate() => DictateTapped?.Invoke();
+    public void AbortDictate() => DictateAborted?.Invoke();
     public void Down() => TalkDown?.Invoke();
     public void Up() => TalkUp?.Invoke();
     public void Tap() => TalkTapped?.Invoke();
