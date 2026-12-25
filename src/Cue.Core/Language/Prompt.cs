@@ -87,6 +87,7 @@ public sealed partial class Prompt : IPrompt
         var ring = input.Way != Way.None;
         if (ring && input.First) sb.Append(ShowMe.Line).Append('\n');
         if (ring && input.Picture is not null) sb.Append(ShowMe.InPicture).Append('\n');
+        if (input.Pointer is { } pointer) sb.Append(Pointing.Line(pointer, screen, input.Picture, input.First));
         sb.Append(input.First ? "REQUEST: " : "Go on with the REQUEST: ").Append(Clean.Line(input.Request, 4_000));
         return sb.ToString();
     }

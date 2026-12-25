@@ -68,6 +68,7 @@ public sealed partial class Eyes : IEyes, IDisposable
     {
         watch.Dispose();
         helper.Dispose();
+        pointing.Dispose();
         Wake.Quiet();
     }
 
@@ -89,6 +90,7 @@ public sealed partial class Eyes : IEyes, IDisposable
         public volatile Sides? Sides;
         public volatile Recognised.Kept Drawn = Recognised.Kept.Nothing;
         public volatile Node? Focus;
+        public volatile Under? Under;
         public volatile IReadOnlyList<Box> Vaults = [];
         public readonly List<Node> Nodes = [];
         public Box Frame;
@@ -180,6 +182,7 @@ public sealed partial class Eyes : IEyes, IDisposable
             // The rest of a screen stands a hair further down than its beginning, so that the two are told apart and put together.
             ScrolledTo = edges?.At + (later is { } l2 ? 0.01 * Math.Clamp((l2.Next - edges!.Box.Y) / Math.Max(1, edges.Box.H), 0.01, 1) : 0),
             TextWhole = words is not null && rest is null && Extent.Covers(d.Reach, edges),
+            Pointer = secret ? null : Rest(d, controls, drawn),
             Blocked = d.Blocked, Partial = d.Partial || picked.Cut || drawn.Count > 0 && d.Drawn.Cut, ReadMs = d.Clock.Elapsed.TotalMilliseconds,
         };
         var reload = nodes.FirstOrDefault(n => n.Type == Kind.Button && n.Web && n.Box.Y < d.Frame.Y + 130 * d.Scale
@@ -271,6 +274,7 @@ public sealed partial class Eyes : IEyes, IDisposable
         }
         if (Stop()) return;
 
+        var pointer = AskPointer(d, ui, front);
         var views = front.WebViews();
         var web = views.Any(v => Choose.Area(Choose.Meet(Bounds(v), d.Frame)) > 0.5 * Choose.Area(d.Frame));
         // Never all of the time: the text comes after.
@@ -314,6 +318,7 @@ public sealed partial class Eyes : IEyes, IDisposable
         var waited = Stopwatch.StartNew();
         if (extent is not null && Task.WhenAny(extent.Task).Wait(Extent.WaitMs) && extent.Task.IsCompletedSuccessfully) d.Edges = extent.Task.Result;
         if (across is not null && Task.WhenAny(across).Wait(Math.Max(0, Extent.WaitMs - (int)waited.ElapsedMilliseconds)) && across.IsCompletedSuccessfully) d.Sides = across.Result;
+        if (pointer is not null) Task.WhenAny(pointer).Wait(Math.Max(0, PointerMs - (int)drawingFor.ElapsedMilliseconds));
         if (drawing is null) return;
         var room = Math.Min(DrawnMs - drawingFor.ElapsedMilliseconds, limitMs - 100 - d.Clock.ElapsedMilliseconds);
         if (Task.WhenAny(drawing).Wait((int)Math.Max(0, room)) && drawing.IsCompletedSuccessfully) d.Drawn = drawing.Result;

@@ -309,6 +309,7 @@ public sealed class Keys : IKeys, IDisposable
         GetCursorPos(out var at);
         var moved = at.X != cursor.X || at.Y != cursor.Y;
         cursor = at;
+        Screen.PointerWatch.See(at.X, at.Y);
         if (moved) { lastSeen = (uint)Environment.TickCount; }
         else if (GetLastInputInfo(ref info) && unchecked((int)(info.Time - lastSeen)) > 1500 && now - lastInstall > 10_000) Install();
         // And without any sign every ten minutes: it takes no time, and a hook that is gone means a dead talk key.
@@ -335,6 +336,7 @@ public sealed class Keys : IKeys, IDisposable
             // Typing into Cue's own box or settings is not a takeover.
             keep = watch.Key(k->VkCode, k->ScanCode, down, now, (acting || guiding) && Pid(GetForegroundWindow()) != Environment.ProcessId, signals);
             if (signals.Count > 0) { touch = new(TouchKind.Key); Raise(); Send(WM_SETTLE); }
+            else if (down && !keep) Screen.PointerWatch.Key(k->VkCode);
         }
         catch (Exception e) { Log.Error("keys", e); }       // an exception out of a hook ends the program
         return keep ? 1 : CallNextHookEx(keyboard, code, wParam, lParam);

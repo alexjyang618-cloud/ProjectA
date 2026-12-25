@@ -142,6 +142,14 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
     public bool Muted, Dark, Locked;
     /// <summary>As it was before Cue could recognise words in a picture.</summary>
     public bool Blind;
+    /// <summary>As it was before Cue said where the pointer is.</summary>
+    public static bool NoPointer;
+    /// <summary>In scenarios that say nothing of it the pointer lies on some control in the middle, moved there lately by chance.</summary>
+    public static bool StrayPointer;
+    /// <summary>What the owner's mouse pointer rests on: the first control whose name begins with this, and so many of them further on.</summary>
+    public (string Label, int Skip)? Pointer;
+    /// <summary>Or a text of the page that is no control.</summary>
+    public string? PointerText;
     public string Clipboard = "";
     /// <summary>The file that was cut in Explorer.</summary>
     public string? Cut;
@@ -185,6 +193,7 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
             var controls = items.Select((c, i) => new Control(i + 1, c.Role, c.Label, new Box(20, 40 + 24 * i, 220, 20), c.On, c.Value is { Length: > 80 } v ? v[..80].ReplaceLineEndings(" ") : c.Value?.ReplaceLineEndings(" "), c.Key == f.Focus)).ToList();
             var painted = f.Blocked || Blind ? [] : f.Drawn().ToList();
             var drawn = painted.Select((c, i) => new Control(controls.Count + i + 1, Control.Words, c.Label, new Box(400, 40 + 24 * i, 10 * c.Label.Length, 20))).ToList();
+            var under = NoPointer ? null : Pointer is not { } p ? StrayPointer && PointerText is null && controls.Count > 0 ? controls[controls.Count / 2] : null : controls.Concat(drawn).Where(c => c.Label.StartsWith(p.Label, StringComparison.Ordinal)).Skip(p.Skip).FirstOrDefault();
             reads.Add(controls, Tuple.Create(f, (List<Item>)[.. items, .. painted]));
             return new ScreenState
             {
@@ -193,6 +202,7 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
                 MoreAbove = f.Hidden?.Above > 0, MoreBelow = f.Hidden?.Below > 0, TextWhole = text && f.TextWhole,
                 MoreLeft = f.Beside?.Left > 0, MoreRight = f.Beside?.Right > 0,
                 ScrolledTo = f.ScrolledTo,
+                Pointer = under is not null ? new Pointed(under.Box.MidX, under.Box.MidY, under.N) : PointerText is { } words && !NoPointer ? new Pointed(800, 500, null, "text", words) : null,
             };
         }
     }
