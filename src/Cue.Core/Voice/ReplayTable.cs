@@ -3,21 +3,39 @@ using System.Text;
 
 namespace Cue.Core.Voice;
 
-/// <summary>What the replay was asked for: --replay PATH [--out FILE] [--whole] [--threads N] [--models DIR].</summary>
+/// <summary>What the replay was asked for: --replay PATH [--out FILE] [--whole] [--threads N] [--models DIR]
+/// [--beam] [--hotwords "Dia/Outlook" [--hot-score N]].</summary>
 public sealed record ReplayOptions(string Path, string? Out = null, bool Whole = false, int? Threads = null, string? Models = null)
 {
-    public const string Usage = "Say what to play: a folder with .wav files or one of them. Options: --whole, --threads N (1 to 64), --out FILE, --models DIR.";
+    /// <summary>With a made voice it put more names right than 1.5 and invented none. At 4, or at 3 with a dozen names, the search wrote names over and over.</summary>
+    public const float UsualScore = 2f;
+
+    /// <summary>Beam search instead of the greedy one that Cue uses live. Hotwords need it.</summary>
+    public bool Beam { get; init; }
+    /// <summary>Names with "/" between them, as the recogniser wants them.</summary>
+    public string? Hotwords { get; init; }
+    public float HotScore { get; init; } = UsualScore;
+
+    /// <summary>How the sound is made into words, for the head of the table.</summary>
+    public string Decoding => Hotwords is not null ? string.Create(CultureInfo.InvariantCulture, $"beam search with hotwords, score {HotScore}: {Hotwords}")
+        : Beam ? "beam search without hotwords" : "greedy search, as live";
+
+    public const string Usage = "Say what to play: a folder with .wav files or one of them. Options: --whole, --threads N (1 to 64), --out FILE, --models DIR, --beam, --hotwords \"Dia/Outlook\", --hot-score N (above 0, up to 20).";
 
     /// <summary>Null when the words make no sense.</summary>
     public static ReplayOptions? Parse(IReadOnlyList<string> args)
     {
         var o = new ReplayOptions("");
+        var scored = false;
         for (var i = 0; i < args.Count; i++)
         {
             var next = i + 1 < args.Count ? args[i + 1] : null;
             switch (args[i])
             {
                 case "--whole": o = o with { Whole = true }; continue;
+                case "--beam": o = o with { Beam = true }; continue;
+                case "--hotwords" when Names(next) is { } names: o = o with { Beam = true, Hotwords = names }; break;
+                case "--hot-score" when float.TryParse(next, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var score) && score is > 0 and <= 20: (o, scored) = (o with { HotScore = score }, true); break;
                 case "--out" when next is not null: o = o with { Out = next }; break;
                 case "--models" when next is not null: o = o with { Models = next }; break;
                 case "--threads" when int.TryParse(next, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n is >= 1 and <= 64: o = o with { Threads = n }; break;
@@ -26,8 +44,12 @@ public sealed record ReplayOptions(string Path, string? Out = null, bool Whole =
             }
             i++;
         }
-        return o.Path.Length > 0 ? o : null;
+        return o.Path.Length > 0 && (!scored || o.Hotwords is not null) ? o : null;
     }
+
+    /// <summary>Null without a name, and with a sign that the recogniser takes for a score or a note of its own.</summary>
+    private static string? Names(string? s) =>
+        s is null || s.IndexOfAny([':', '#', '@']) >= 0 || s.Split('/', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) is not { Length: > 0 } names ? null : string.Join('/', names);
 }
 
 /// <summary>The results as text: a line of numbers for each take, and the words under it, because those can be long.</summary>
@@ -35,8 +57,9 @@ public static class ReplayTable
 {
     private static string F(FormattableString s) => s.ToString(CultureInfo.InvariantCulture);
 
-    public static string Head(bool whole) =>
-        "Times in the sound are seconds. \"last ms\": the decode the final words came from. "
+    public static string Head(bool whole, string decoding) =>
+        $"Decoding: {decoding}.\n"
+        + "Times in the sound are seconds. \"last ms\": the decode the final words came from. "
         + (whole ? "\"whole ms\": all of the sound at once, with a second of silence before and after it. \"ms/s\": whole ms for each second of that.\n"
                  : "\"ms/s\": last ms for each second of sound in that decode.\n")
         + F($"\n{"take",-28}{"length",8}{"voice",16}  {"end",-18}{"last ms",8}{(whole ? "whole ms" : ""),10}{"ms/s",7}  result\n");
