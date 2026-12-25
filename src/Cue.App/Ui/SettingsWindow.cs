@@ -203,6 +203,8 @@ public sealed class SettingsWindow : Window
                 Parts.Slider("Quiet before sending", 0.4, 3, 0.1, Now.SilenceMs / 1000.0, v => v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " seconds", v => Change(s => s with { SilenceMs = (int)Math.Round(v * 1000) }))),
             Parts.Row("Keep listening after an answer", Parts.Note("For about six seconds a follow-up needs no key. Windows shows its microphone sign meanwhile, and Cue may take words from the room for a request."),
                 Switch(Now.OpenMic, on => Change(s => s with { OpenMic = on }))),
+            Parts.Row("Finish my word when I let go early", Parts.Note("Cue listens up to half a second longer when the key comes up in the middle of a word. A television in the room can then add a word."),
+                Switch(Now.RunOn, on => Change(s => s with { RunOn = on }))),
             OwnWordsBox.Make(() => Now, Change));
     }
 

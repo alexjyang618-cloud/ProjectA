@@ -31,6 +31,8 @@ public sealed record Settings
     public IReadOnlyList<string> Words { get; init; } = [];
     /// <summary>After an answer Cue listens for a few seconds more, so that a follow-up needs no key.</summary>
     public bool OpenMic { get; init; }
+    /// <summary>The key came up in the middle of a word: listen until that word is over, 0.6 s at most.</summary>
+    public bool RunOn { get; init; }
 
     /// <summary>Spoken answers: "always", "tapped" (only after hands-free) or "never".</summary>
     public string Speak { get; init; } = "always";

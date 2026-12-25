@@ -26,15 +26,18 @@ public sealed class Listener : IDisposable
     public const int PauseMs = 128;
     /// <summary>After the last sound of a voice this much still belongs to it: a soft "s", or the gap before a last "t". Every clip that covers the end stops here.</summary>
     public const int EdgeMs = 128;
-    /// <summary>The key often comes up before the last word is over. Recording goes on this long at most, less when it is quiet; longer only while the owner still talks (<see cref="Cutting.RunOnMs"/>).</summary>
+    /// <summary>The key often comes up before the last word is over. Recording goes on this long at most, less when it is quiet; longer only for a word that is being said (<see cref="Cutting.RunOnMs"/>).</summary>
     public const int TailMs = 280;
     /// <summary>After <see cref="FinishAsync"/> no take hears longer than this, whatever the microphone does.</summary>
     public const int LongestTailMs = Cutting.UsualRunOnMs + 200;
     /// <summary>
     /// After <see cref="TailMs"/> only the owner keeps the take going, and not a television or a song: as loud as this share of the
-    /// owner's loudest in this take, and this much above the quietest moments of it. The gate itself lets in 18 dB below the owner.
+    /// owner's loudest in this take, this share of the loudest moment just before the key came up, and this much above the quietest
+    /// moments of the take. The gate itself lets in 18 dB below the owner.
     /// </summary>
-    private const float OwnerShare = 0.25f, AboveRoom = 2.5f;
+    private const float OwnerShare = 0.25f, LatelyShare = 0.4f, AboveRoom = 2.5f;
+    /// <summary>"Just before": 0.4 s, a word or two.</summary>
+    private const int LatelyFrames = 12;
     public const int GiveUpMs = 6000, MostMs = 120_000;
     /// <summary>Hands-free: extra silence after words that want more, such as "what's the weather in".</summary>
     public const int ThinkMs = 900;
@@ -217,8 +220,9 @@ public sealed class Listener : IDisposable
             if (!finishing)
             {
                 (finishing, releasedAt, releasedTicks) = (true, heard, Stopwatch.GetTimestamp());
-                ownerLine = Math.Max(owner * OwnerShare, Room() * AboveRoom);
-                midWord = spoke && heard == lastVoice && loudness[^1] >= ownerLine;
+                ownerLine = Math.Max(Math.Max(owner * OwnerShare, loudness.TakeLast(LatelyFrames).DefaultIfEmpty().Max() * LatelyShare), Room() * AboveRoom);
+                midWord = cutting.RunOnMs > TailMs && spoke && heard == lastVoice && loudness[^1] >= ownerLine;
+                lastOwner = heard;
                 if (Over()) Enough();
             }
         }
@@ -342,12 +346,10 @@ public sealed class Listener : IDisposable
         // The sound of the moment the key came up arrives one or two buffers later.
         var after = heard - releasedAt;
         var quiet = heard - lastVoice;
-        // The owner let go in the middle of a word or of a sentence, and still talks: until their voice pauses.
-        // A gap before a "d" or an "f" is no pause. Who was silent, or only a television, waits no longer for that.
-        var pause = midWord ? Ms(cutting.PauseMs) : Ms(EdgeMs);
-        var talks = spoke && heard - lastOwner < pause;
-        return after >= Ms(cutting.RunOnMs) || after >= Ms(TailMs) && !talks || heard >= Ms(MostMs)
-            || (spoke ? quiet >= Ms(200) || (after >= Frame && quiet >= pause) : after >= Ms(100));
+        // The word that was being said is over at its first dip, and from then on everything is as it is without this.
+        if (heard - lastOwner >= Ms(cutting.PauseMs)) midWord = false;
+        return after >= Ms(midWord ? cutting.RunOnMs : TailMs) || heard >= Ms(MostMs)
+            || (spoke ? quiet >= Ms(200) || (after >= Frame && quiet >= Ms(EdgeMs)) : after >= Ms(100));
     }
 
     /// <summary>How loud the room is without the owner: a steady song or a fan in the gaps between the words.</summary>

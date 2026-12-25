@@ -226,7 +226,7 @@ public sealed class Ears : IEars, IOpenEars, IKeyEars, IDisposable
     {
         var s = settings();
         var voice = voices is { } model ? new DoubleGate(model, ownerLevel) : null;
-        var listener = new Listener(Decode, voice is null ? new EnergyGate() : voice, s.SilenceMs, handsFree);
+        var listener = new Listener(Decode, voice is null ? new EnergyGate() : voice, s.SilenceMs, handsFree, Cutting.For(s));
         var take = new Take(listener, voice) { Tape = s.KeepTakes && Takes is not null ? new(handsFree, s.SilenceMs, s.MicMode, voice is null ? 0 : ownerLevel, voice is null) : null };
         if (take.Tape is { } tape) { listener.Partial += tape.Showed; listener.Ended += tape.Ended; }
         listener.Partial += words => { if (IsCurrent(take)) Partial?.Invoke(words); };
