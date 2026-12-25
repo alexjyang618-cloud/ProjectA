@@ -35,6 +35,8 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
         public KeptTake? About;
         /// <summary>Opened after an answer, without a key.</summary>
         public bool Open;
+        /// <summary>Only while Cue learns the owner's voice, and only for a take with the key held.</summary>
+        public VoiceSample? Sample { get; init; }
     }
 
     private readonly Func<Settings> settings;
@@ -65,6 +67,8 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
     internal Func<IReadOnlyList<string>> Scenes { get; init; } = () => [];
     /// <summary>Where the last takes are kept while the owner has that switched on.</summary>
     internal TakeStore? Takes { get; init; }
+    /// <summary>What Cue knows of the owner's voice, for the open microphone; nothing while "Only my voice" is off.</summary>
+    internal OwnVoice? Own { get; init; }
 
     internal Ears(Func<Settings> settings, SpeechModels models, OtherSound? others = null, IMic? mic = null)
     {
@@ -133,7 +137,7 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
             Reload();
             var take = New(handsFree);
             current = take;
-            mic.Start(take.Tape is { } tape ? sound => { tape.Hear(sound); take.Listener.Hear(sound); } : take.Listener.Hear, why =>
+            mic.Start(Sampled(take, take.Tape is { } tape ? sound => { tape.Hear(sound); take.Listener.Hear(sound); } : take.Listener.Hear), why =>
             {
                 // Under the lock: a tap may be turning this very take into a hands-free one.
                 bool alone;
@@ -162,7 +166,7 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
             Write(Interlocked.Exchange(ref lingering, null));
             var take = New(true);
             take.Open = true;
-            var door = new OpenMic(take.Voice!, ownerLevel, take.Listener, take.Tape);
+            var door = new OpenMic(take.Voice!, ownerLevel, take.Listener, take.Tape, Own?.Ask());
             door.Began += () =>
             {
                 lock (gate) { if (!ReferenceEquals(current, take)) return; if (others is not null) others.Listening = true; }
@@ -215,12 +219,17 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
     }
     private void OnSession(object sender, SessionSwitchEventArgs e) { if (e.Reason == SessionSwitchReason.SessionUnlock) Wake(); }
 
+    /// <summary>The same, and beside it what is needed to learn the owner's voice, if the owner wants that.</summary>
+    private static Action<ReadOnlySpan<float>> Sampled(Take take, Action<ReadOnlySpan<float>> hear) =>
+        take.Sample is { } sample ? sound => { sample.Hear(sound); hear(sound); } : hear;
+
     private Take New(bool handsFree)
     {
         var s = settings();
         var voice = voices is { } model ? new DoubleGate(model, ownerLevel) : null;
         var listener = new Listener(Decode, voice is null ? new EnergyGate() : voice, s.SilenceMs, handsFree);
-        var take = new Take(listener, voice) { Tape = s.KeepTakes && Takes is not null ? new(handsFree, s.SilenceMs, s.MicMode, voice is null ? 0 : ownerLevel, voice is null) : null };
+        var take = new Take(listener, voice) { Tape = s.KeepTakes && Takes is not null ? new(handsFree, s.SilenceMs, s.MicMode, voice is null ? 0 : ownerLevel, voice is null) : null,
+            Sample = !handsFree && s is { OpenMic: true, OnlyMyVoice: true } && Own is not null ? new() : null };
         if (take.Tape is { } tape) { listener.Partial += tape.Showed; listener.Ended += tape.Ended; }
         listener.Partial += words => { if (IsCurrent(take)) Partial?.Invoke(words); };
         listener.Level += level => { if (IsCurrent(take)) Level?.Invoke(level); };
@@ -296,6 +305,8 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
             if (take.Tape is not null && take.Failure is null) lingering = take;
         }
         if (takeProblem is not null) Tell();
+        // Whoever holds the key is the owner. A tap may have been one word, and after it anybody could be talking.
+        if (words.Length > 0 && !take.Open && !take.Listener.HandsFree) _ = Own?.Learn(take.Sample?.Said(take.Listener.Voiced));
         var given = words;
         try { given = NameRepair.Fix(words, Apps(), Scenes(), settings().Words); }
         catch (Exception e) { Log.Error("ears", e); }
@@ -506,6 +517,7 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
         SystemEvents.PowerModeChanged -= OnPower;
         SystemEvents.SessionSwitch -= OnSession;
         Cancel();
+        Own?.Dispose();
         mic.Dispose();
         // A decode or the loading may still run on another thread; Dispose of the engines waits for a decode, not longer.
         Task.Run(() => { try { loading.Wait(3000); } catch (AggregateException) { } Unload(); }).Wait(4000);

@@ -66,6 +66,9 @@ public interface ISettingsModel : IMicrophoneModel
     /// <summary>A new check of which sound of the microphone is understood best, or why there cannot be one now.</summary>
     Task<(Cue.Core.Voice.SoundCheck? Check, string? Problem)> SoundCheckAsync();
 
+    /// <summary>How far Cue is with "Only my voice", as a sentence. Empty while that is off.</summary>
+    string OwnVoice => "";
+
     /// <summary>Voices of this PC, best first. Id is what goes into Settings.Voice.</summary>
     Task<IReadOnlyList<Choice>> VoicesAsync();
     /// <summary>Speaks the text with a voice that is not saved yet. Interrupts itself.</summary>

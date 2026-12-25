@@ -213,7 +213,8 @@ public sealed class SettingsWindow : Window
         FillDictate();
         var (takes, count) = Takes();
         var names = new MisheardBox(model);
-        refresh = () => { if (recorder is null) Problem(); count(); names.Fill(); };
+        var (mine, know) = OnlyMine();
+        refresh = () => { if (recorder is null) Problem(); count(); names.Fill(); know(); };
         return Page("Talking", "Hold a talk key while you speak. Or tap it, speak, and stop.",
             Parts.Tall("Talk keys", Parts.Note("Each of these works. A key you add here stops doing its usual job."), keys, hint, test),
             Parts.Tall("Dictation keys", Parts.Note("Hold one and speak: Cue types your words where the cursor is. It uses nothing of your Claude plan. Say \"new line\" or \"new paragraph\" for a break."), dictate, dictateHint),
@@ -225,7 +226,8 @@ public sealed class SettingsWindow : Window
             Parts.Tall("After a tap, send when it is quiet for", Parts.Note("Longer if Cue cuts you off, shorter if it waits too long."),
                 Parts.Slider("Quiet before sending", 0.4, 3, 0.1, Now.SilenceMs / 1000.0, v => v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " seconds", v => Change(s => s with { SilenceMs = (int)Math.Round(v * 1000) }))),
             Parts.Row("Keep listening after an answer", Parts.Note("For about six seconds a follow-up needs no key. Windows shows its microphone sign meanwhile, and Cue may take words from the room for a request."),
-                Switch(Now.OpenMic, on => Change(s => s with { OpenMic = on }))),
+                Switch(Now.OpenMic, on => { Change(s => s with { OpenMic = on }); know(); })),
+            mine,
             OwnWordsBox.Make(() => Now, Change),
             names.Row);
     }
@@ -278,6 +280,31 @@ public sealed class SettingsWindow : Window
         row.Child = new StackPanel { Children = { beside, below } };
         Count();
         return (row, Count);
+    }
+
+    /// <summary>The switch under "Keep listening after an answer", there while that is on, and how far Cue is with it.</summary>
+    private (Border Row, Action Know) OnlyMine()
+    {
+        var state = Parts.Note("");
+        AutomationProperties.SetLiveSetting(state, AutomationLiveSetting.Polite);
+        state.Margin = new(0, 10, 0, 0);
+        Border row = null!;
+        void Know()
+        {
+            row.Visibility = Now.OpenMic ? Visibility.Visible : Visibility.Collapsed;
+            var words = Now.OnlyMyVoice ? model.OwnVoice : "";
+            state.Visibility = words.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (state.Text == words) return;
+            state.Text = words;
+            if (words.Length > 0) Parts.Announce(state);
+        }
+        row = Parts.Row("Only my voice", Parts.Note($"After an answer, a voice also has to sound like yours. For that Cue downloads a small model ({Core.Voice.ModelFiles.Speaker.SizeText}) and learns from the requests you hold the talk key for. It keeps numbers that describe your voice, no sound and no words, on this PC and nowhere else. Switching this off, or the switch above, deletes them."),
+            Switch(Now.OnlyMyVoice, on => { Change(s => s with { OnlyMyVoice = on }); Know(); }));
+        var beside = row.Child;
+        row.Child = null;
+        row.Child = new StackPanel { Children = { beside, state } };
+        Know();
+        return (row, Know);
     }
 
     private CheckBox Switch(bool on, Action<bool> changed) => Parts.Switch(on, () => !Calm, changed);
