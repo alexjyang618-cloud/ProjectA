@@ -287,7 +287,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
 
     private void ClickAt(int x, int y, ClickKind kind, AppWindow? front, CancellationToken ct, HeldKey held = HeldKey.None)
     {
-        var under = Under(x, y);
+        var under = WindowUnder(x, y);
         Pointer?.FlyTo(x, y);
         Sender.Glide(x, y, GlideMs, ct);
         Pause(12, ct);
@@ -302,7 +302,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
         }
     }
 
-    private static nint Under(int x, int y) => GetAncestor(WindowFromPoint(new POINT { X = x, Y = y }), GA_ROOT);
+    private static nint WindowUnder(int x, int y) => GetAncestor(WindowFromPoint(new POINT { X = x, Y = y }), GA_ROOT);
 
     /// <summary>
     /// The pointer needs a moment to get there, and a notification that comes up meanwhile never gets to the front. So one more look at what lies
@@ -314,7 +314,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
         MayClickAt(x, y, front);
         if (front is { IsDesktop: false }) return;
         // Any window was right, or the desktop: then the one that was there, or a tip or menu of the same program.
-        var now = Under(x, y);
+        var now = WindowUnder(x, y);
         if (now != was && !AppWindow.Own(was) && Pid(now) != Pid(was)) throw new MissedException($"{AppWindow.Of(now, wait: false)?.App ?? "another window"} came up over that spot, so I did not click");
     }
 
@@ -913,7 +913,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
         var end = Visible(b, front);
         if (end.W < 3 || end.H < 3) throw new MissedException($"{Quote(to)} is out of view");
         int ex = (int)Math.Floor(end.MidX), ey = (int)Math.Floor(end.MidY);
-        var under = Under(start.X, start.Y);
+        var under = WindowUnder(start.X, start.Y);
         Pointer?.FlyTo(start.X, start.Y);
         Sender.Glide(start.X, start.Y, GlideMs, ct);
         eyes.BeforeActing();
