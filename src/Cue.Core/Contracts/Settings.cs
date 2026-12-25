@@ -58,6 +58,8 @@ public sealed record Settings
     /// <summary>For weather and "near me". Empty: ask once.</summary>
     public string HomePlace { get; init; } = "";
     public string OwnerName { get; init; } = "";
+    /// <summary>Where quick notes go ("note: call the bank"): the folder of an Obsidian vault or any other. Empty: not chosen yet. "off": Claude gets such sentences.</summary>
+    public string NotesFolder { get; init; } = "";
     public bool StartWithWindows { get; init; }
     public bool ReducedMotion { get; init; }
     public bool Onboarded { get; init; }

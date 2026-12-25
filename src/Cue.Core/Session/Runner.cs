@@ -156,6 +156,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             switch (instant.Act)
             {
                 case InstantAct.ForgetJobs: t.Recent.Clear(); return Say("Okay, I forgot what we did. What you told me to remember stays.");
+                case InstantAct.Note or InstantAct.ReadNotes or InstantAct.UndoNote: return await NotesAsync(instant.Act).ConfigureAwait(false);
                 case InstantAct.CancelTimers: return Say(CancelTimers(instant.Timers ?? new TimerPick("timer", "", false)));
                 // "How much time is left?" with no timer running may be about the film, the battery or the meeting.
                 case InstantAct.TimersLeft when t.Timers.All.Count == 0 && !AboutTimers().IsMatch(run.Request): return null;

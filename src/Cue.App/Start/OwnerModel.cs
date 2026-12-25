@@ -108,6 +108,8 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
         return (string?)null;
     });
 
+    public Task<IReadOnlyList<Cue.Core.Notes.Vault>> VaultsAsync() => conductor.Notes?.VaultsAsync() ?? Task.FromResult<IReadOnlyList<Cue.Core.Notes.Vault>>([]);
+
     public Task<string?> StartWithWindowsAsync(bool on) => Task.Run(() =>
     {
         var problem = Autostart.Set(on);
