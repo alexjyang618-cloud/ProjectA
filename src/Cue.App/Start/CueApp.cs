@@ -96,14 +96,15 @@ internal sealed class CueApp : IDisposable
         tray.Talk += conductor.Talk;
         tray.Type += conductor.Type;
         tray.OpenScene += OpenScene;
+        tray.WrapScene += WrapScene;
         tray.Pause += Pause;
         tray.OpenSettings += ShowSettings;
         tray.Fix += Fix;
         tray.Quit += () => Quit?.Invoke();
 
-        model = new OwnerModel(this, ui, home, brain, ledger, models, ears, mouth, keys, scenes, conductor, meter, log.Folder);
+        model = new OwnerModel(this, ui, home, brain, ledger, models, ears, mouth, keys, scenes, conductor, meter, log.Folder) { Director = director };
         home.Changed += OnSettings;
-        ledger.Changed += Show; brain.HealthChanged += _ => Show(); ears.Changed += Show; models.Changed += Show; keys.HealthChanged += Show; scenes.Changed += Show;
+        ledger.Changed += Show; brain.HealthChanged += _ => Show(); ears.Changed += Show; models.Changed += Show; keys.HealthChanged += Show; scenes.Changed += Show; director.Changed += Show;
         models.Progress += OnProgress;
         // At the very first start the list comes a second after Claude's first process, which was told of no apps.
         shell.AppsChanged += () => brain.Warm(Tier.Quick);
@@ -140,6 +141,8 @@ internal sealed class CueApp : IDisposable
     }
 
     public void OpenScene(string name) => _ = conductor.SubmitAsync($"open the {name} scene");
+
+    public void WrapScene() => _ = conductor.SubmitAsync("wrap up this scene");
 
     // ---- windows ----
 
@@ -274,7 +277,7 @@ internal sealed class CueApp : IDisposable
     {
         if (closed) return;
         var s = home.Now;
-        tray.Update(new TrayState(scenes.Names, UsageToday(), paused, Problem(), KeyWords.Either(s.TalkKeys), KeyWords.Say(s.TypeKey), waiting));
+        tray.Update(new TrayState(scenes.Names, UsageToday(), paused, Problem(), KeyWords.Either(s.TalkKeys), KeyWords.Say(s.TypeKey), waiting, director.Current));
         model?.Tell();
     }
 

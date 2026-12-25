@@ -75,7 +75,7 @@ public static class SceneItems
         foreach (var raw in items)
         {
             if (IsNoise(raw)) continue;
-            var item = raw with { Title = Name(raw), Slot = raw.Place is null ? raw.Slot : null };
+            var item = raw with { Title = Name(raw), Slot = raw.Place is null ? raw.Slot : null, Window = 0 };
             var at = kept.FindIndex(k => Key(k) == Key(item));
             if (at < 0) { kept.Add(item); continue; }
             // The same page in two windows: one window with the tabs of both.

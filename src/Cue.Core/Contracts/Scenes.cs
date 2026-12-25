@@ -19,6 +19,8 @@ public sealed record SceneItem
     public int MoreTabs { get; init; }
     /// <summary>The browser profile of the window ("Default", "Profile 1"), when the browser has more than one. A page of the school account does not open in the private one.</summary>
     public string Profile { get; init; } = "";
+    /// <summary>Which window it was at the last look, or 0. Only known right after a look, never saved. It tells the scene's own window when its page or document has changed.</summary>
+    public long Window { get; init; }
 }
 
 public sealed record SceneMood
@@ -29,6 +31,8 @@ public sealed record SceneMood
     public string Music { get; init; } = "";
     /// <summary>Accent colour of the title card, "#RRGGBB".</summary>
     public string Accent { get; init; } = "";
+    /// <summary>The owner switched the sound, dark mode and music of this scene off. The values stay, to be switched on again.</summary>
+    public bool Off { get; init; }
 }
 
 public sealed record Scene

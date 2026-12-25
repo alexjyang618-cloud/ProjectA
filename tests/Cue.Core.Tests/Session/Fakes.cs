@@ -248,6 +248,12 @@ internal sealed class FakeScenes : ISceneRunner
     public Task<StepResult> WrapAsync(string name, CancellationToken ct) => Call("wrap " + name);
     public Task<StepResult> WrapAsync(string name, bool close, CancellationToken ct) => Call((close ? "close " : "wrap ") + name);
     public Task<StepResult> DeleteAsync(string name, CancellationToken ct) => Call("delete " + name);
+    public readonly Dictionary<string, string> Moods = [];
+    public string? Taken;
+    public string? Replaces(string name) => name == Taken ? name : null;
+    public string MoodOf(string name) => Moods.GetValueOrDefault(name, "");
+    public Task<StepResult> MoodAsync(string name, string part, CancellationToken ct) => Call($"mood {name}: {part}");
+    public Task<StepResult> BackAsync(string name, CancellationToken ct) => Call("back " + name);
     public void Stage(string name) => Calls.Enqueue("stage " + name);
     public void Put(Step.Put put) => Calls.Enqueue("put " + put.What);
     public Task<StepResult> CurtainAsync(string text, CancellationToken ct) => Call("curtain " + text, ct);
