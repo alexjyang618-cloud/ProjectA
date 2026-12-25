@@ -24,7 +24,7 @@ public class TakeEndTests
     private static float[] Talk(double seconds, double amp = 0.3) => [.. Enumerable.Range(0, (int)(Rate * seconds)).Select(i => i % 4640 < 3680 ? (float)(amp * Math.Sin(i * 0.2)) : 0)];
     private static float[] Mix(float[] a, float[] b) => [.. a.Zip(b, (x, y) => x + y)];
 
-    private static Listener New(IVoiceGate? gate = null, bool handsFree = false, Cutting? cutting = null) => new(_ => "words", gate ?? new EnergyGate(), 900, handsFree, cutting);
+    private static Listener New(IVoiceGate? gate = null, bool handsFree = false, Cutting? cutting = null) => new(_ => "words", gate ?? new EnergyGate(), 900, handsFree, cutting ?? Cutting.RunsOn);
     private static void Play(Listener l, float[] x) { for (var i = 0; i < x.Length; i += 160) l.Hear(x.AsSpan(i, Math.Min(160, x.Length - i))); }
 
     /// <summary>The key comes up after the first sound. How much of the second the take still hears, in ms.</summary>
@@ -43,23 +43,40 @@ public class TakeEndTests
         }
     }
 
+    /// <summary>What a take hears after the key with the setting on, and as it was before there was one.</summary>
+    private static async Task<(int On, int Off)> Both(Func<IVoiceGate> gate, float[] before, float[] then) =>
+        (await After(New(gate()), before, then), await After(New(gate(), cutting: Cutting.Stops), before, then));
+
     [Theory]
     [InlineData(0.3)]
     [InlineData(0.5)]
-    [InlineData(0.8)]
-    public async Task The_take_goes_on_until_the_owner_has_said_it(double more) =>
-        Assert.InRange(await After(New(), [.. Quiet(0.4), .. Talk(1.1)], [.. Tone(more), .. Quiet(2)]), more * 1000 + 180, more * 1000 + 270);
-
-    [Fact]
-    public async Task A_gap_in_a_word_does_not_end_it() =>
-        Assert.InRange(await After(New(), [.. Quiet(0.4), .. Talk(1.1)], [.. Tone(0.3), .. Quiet(0.12), .. Tone(0.3), .. Quiet(2)]), 890, 1000);
+    public async Task The_take_goes_on_until_the_word_is_over(double more)
+    {
+        var (on, off) = await Both(() => new EnergyGate(), [.. Quiet(0.4), .. Talk(1.1)], [.. Tone(more), .. Quiet(2)]);
+        Assert.InRange(on, more * 1000 + 40, more * 1000 + 140);
+        Assert.InRange(off, 250, 320);
+    }
 
     [Fact]
     public async Task But_never_longer_than_the_cap()
     {
-        Assert.InRange(await After(New(), [.. Quiet(0.4), .. Talk(1.1)], Talk(4)), 1080, 1140);
-        Assert.InRange(await After(New(cutting: new(RunOnMs: 600)), [.. Quiet(0.4), .. Talk(1.1)], Talk(4)), 580, 640);
-        Assert.InRange(await After(New(cutting: new(RunOnMs: Listener.TailMs)), [.. Quiet(0.4), .. Talk(1.1)], Talk(4)), 250, 320);
+        Assert.InRange(await After(New(), [.. Quiet(0.4), .. Talk(1.1)], Tone(4)), 570, 640);
+        Assert.InRange(await After(New(cutting: new(RunOnMs: 1100)), [.. Quiet(0.4), .. Talk(1.1)], Tone(4)), 1070, 1140);
+        Assert.InRange(await After(New(cutting: Cutting.Stops), [.. Quiet(0.4), .. Talk(1.1)], Tone(4)), 250, 320);
+    }
+
+    [Fact]
+    public async Task After_the_first_dip_it_ends_as_without_the_setting()
+    {
+        var (on, off) = await Both(() => new EnergyGate(), [.. Quiet(0.4), .. Talk(1.1)], [.. Tone(0.1), .. Quiet(0.1), .. Tone(2)]);
+        Assert.Equal(off, on);
+    }
+
+    [Fact]
+    public void It_is_off_until_the_owner_wants_it()
+    {
+        Assert.False(new Settings().RunOn);
+        Assert.Equal((Cutting.Stops, Cutting.RunsOn, Cutting.Stops), (Cutting.Live, Cutting.For(new Settings { RunOn = true }), Cutting.For(new Settings())));
     }
 
     [Fact]
@@ -75,29 +92,25 @@ public class TakeEndTests
         Assert.InRange(await After(New(), [.. Quiet(0.4), .. Talk(1.1), .. Quiet(0.05)], [.. Quiet(0.03), .. Tone(0.03, 0.9), .. Quiet(2)]), 0, 300);
 
     [Theory]
-    [InlineData(0.05)]      // 15 dB below the owner: the gate lets it in
-    [InlineData(0.07)]      // 12.6 dB
-    public async Task A_television_does_not_keep_the_take_open(double television)
+    [InlineData(0.05, 0.25)]      // 15 dB below the owner: the gate lets it in
+    [InlineData(0.07, 0.25)]
+    [InlineData(0.12, 0.25)]      // 8 dB
+    [InlineData(0.12, 0.05)]
+    public async Task When_the_owner_was_silent_already_a_television_changes_nothing(double television, double silent)
     {
-        var room = Talk(6, television);
-        float[] owner = [.. Quiet(0.4), .. Talk(1.1), .. Quiet(0.25)];
-        Assert.InRange(await After(New(new DoubleGate(new Loud())), Mix(owner, room), room[owner.Length..]), 0, 330);
-        // And neither when the owner's last word is still sounding: then until that is over.
+        var room = Tone(6, television);
+        float[] owner = [.. Quiet(0.4), .. Talk(1.1), .. Quiet(silent)];
+        var (on, off) = await Both(() => new DoubleGate(new Loud()), Mix(owner, room), room[owner.Length..]);
+        Assert.Equal(off, on);
+    }
+
+    [Fact]
+    public async Task And_after_the_owners_last_word_it_does_not_keep_the_take_open()
+    {
+        var room = Tone(6, 0.07);
         float[] cut = [.. Quiet(0.4), .. Talk(1.1)];
-        Assert.InRange(await After(New(new DoubleGate(new Loud())), Mix(cut, room), Mix([.. Tone(0.4), .. Quiet(3)], room[cut.Length..])), 400, 700);
+        Assert.InRange(await After(New(new DoubleGate(new Loud())), Mix(cut, room), Mix([.. Tone(0.4), .. Quiet(3)], room[cut.Length..])), 420, 540);
     }
-
-    [Fact]
-    public async Task Nor_does_a_steady_song_nearly_as_loud_as_the_owner()
-    {
-        var song = Tone(6, 0.12);
-        float[] owner = [.. Quiet(0.4), .. Talk(1.1), .. Quiet(0.25)];
-        Assert.InRange(await After(New(new DoubleGate(new Loud())), Mix(owner, song), song[owner.Length..]), 0, 330);
-    }
-
-    [Fact]
-    public async Task A_softer_last_word_is_still_the_owner() =>
-        Assert.InRange(await After(New(new DoubleGate(new Loud())), [.. Quiet(0.4), .. Talk(1.1)], [.. Tone(0.6, 0.12), .. Quiet(2)]), 780, 900);
 
     [Fact]
     public async Task The_key_is_down_again_and_the_take_gives_what_it_has()

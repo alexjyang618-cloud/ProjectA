@@ -15,7 +15,7 @@ public static class ReplaySweep
     public static string Settings(string decoding, IReadOnlyList<Cutting> cuttings, IReadOnlyList<IReadOnlyList<Replayed>> all)
     {
         var s = new StringBuilder($"Decoding: {decoding}.\n"
-            + "Run-on: how long a take goes on after the key while the owner still talks, and pause: the silence that says they have stopped. Front and behind: silence around each clip. All in ms.\n"
+            + "Run-on: how long a take goes on at most when the key came up in the middle of a word, and pause: the dip that ends it. 280 is without it. Front and behind: silence around each clip. All in ms.\n"
             + "\"as live\": takes with the same words as setting A. \"as then\": with the words that Cue wrote down when it recorded them. \"wrong\": words that differ from the .txt beside a take.\n"
             + "\"after key\": how much sound was taken after the end, in ms, in the middle and at most.\n");
         s.Append(F($"\n{"",-4}{"run-on",7}{"pause",7}{"front",7}{"behind",7}{"as live",10}{"as then",10}{"wrong",12}{"after key",14}{"last ms",9}\n"));

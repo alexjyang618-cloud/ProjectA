@@ -43,6 +43,9 @@ public sealed record Settings
     /// </summary>
     public bool OnlyMyVoice { get; init; }
 
+    /// <summary>The key came up in the middle of a word: listen until that word is over, 0.6 s at most.</summary>
+    public bool RunOn { get; init; }
+
     /// <summary>Spoken answers: "always", "tapped" (only after hands-free) or "never".</summary>
     [OneOf("always", "tapped", "never")]
     public string Speak { get; init; } = "always";

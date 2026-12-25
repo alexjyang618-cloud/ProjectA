@@ -26,7 +26,7 @@ public sealed record ReplayOptions(string Path, string? Out = null, bool Whole =
     public string Decoding => Hotwords is not null ? string.Create(CultureInfo.InvariantCulture, $"beam search with hotwords, score {HotScore}: {Hotwords}")
         : Beam ? "beam search without hotwords" : "greedy search, as live";
 
-    public const string Usage = "Say what to play: a folder with .wav files or one of them. Options: --whole, --threads N (1 to 64), --out FILE, --models DIR, --beam, --hotwords \"Dia/Outlook\", --hot-score N (above 0, up to 20), and to compare settings --run-on MS,MS (0 to 3000), --pause MS,MS (100 to 200), --front MS,MS and --behind MS,MS (0 to 2000), such as --run-on 280,700,1100 --front 500,1000.";
+    public const string Usage = "Say what to play: a folder with .wav files or one of them. Options: --whole, --threads N (1 to 64), --out FILE, --models DIR, --beam, --hotwords \"Dia/Outlook\", --hot-score N (above 0, up to 20), and to compare settings --run-on MS,MS (0 to 3000), --pause MS,MS (30 to 200), --front MS,MS and --behind MS,MS (0 to 2000), such as --run-on 280,700,1100 --front 500,1000.";
 
     /// <summary>Null when the words make no sense.</summary>
     public static ReplayOptions? Parse(IReadOnlyList<string> args)
@@ -44,7 +44,7 @@ public sealed record ReplayOptions(string Path, string? Out = null, bool Whole =
                 case "--hotwords" when Names(next) is { } names: o = o with { Beam = true, Hotwords = names }; break;
                 case "--hot-score" when float.TryParse(next, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var score) && score is > 0 and <= 20: (o, scored) = (o with { HotScore = score }, true); break;
                 case "--run-on" when Times(next, 3000) is { } times: runOn = times; break;
-                case "--pause" when Times(next, 200) is { } times && times.All(t => t >= 100): pause = times; break;
+                case "--pause" when Times(next, 200) is { } times && times.All(t => t >= 30): pause = times; break;
                 case "--front" when Times(next, 2000) is { } times: front = times; break;
                 case "--behind" when Times(next, 2000) is { } times: behind = times; break;
                 case "--out" when next is not null: o = o with { Out = next }; break;

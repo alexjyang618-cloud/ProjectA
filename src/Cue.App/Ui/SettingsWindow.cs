@@ -228,6 +228,8 @@ public sealed class SettingsWindow : Window
             Parts.Row("Keep listening after an answer", Parts.Note("For about six seconds a follow-up needs no key. Windows shows its microphone sign meanwhile, and Cue may take words from the room for a request."),
                 Switch(Now.OpenMic, on => { Change(s => s with { OpenMic = on }); know(); })),
             mine,
+            , Parts.Row("Finish my word when I let go early", Parts.Note("Cue listens up to half a second longer when the key comes up in the middle of a word. A television in the room can then add a word."),
+                Switch(Now.RunOn, on => Change(s => s with { RunOn = on }))),
             OwnWordsBox.Make(() => Now, Change),
             names.Row);
     }
