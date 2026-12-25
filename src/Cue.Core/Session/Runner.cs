@@ -37,21 +37,26 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
     /// <summary>The router knows these words by themselves.</summary>
     public bool Plain(string words, ScreenState screen) => tools.Router.Match(words, screen) is not null;
 
-    /// <summary>"Cancel that", right after a timer was set: the words that say so. Null: it means what it always does.</summary>
-    public string? Undo(string words) => tools.Router.UndoTimer(words);
+    /// <summary>"Cancel that", right after a timer was set or a note taken: the words that say so. Null: it means what it always does.</summary>
+    public string? Undo(string words) => tools.Router.UndoTimer(words) ?? tools.Router.UndoNote(words);
 
     /// <summary>
     /// "Turn it down" or "what time is it" while a longer request runs: plain commands that touch no window can be done beside it.
     /// Null: it is not one of those.
     /// </summary>
-    public Func<IRunHost, CancellationToken, Task<RunEnd?>>? Beside(string words)
+    /// <param name="began">When the running request began. Null: none runs just now.</param>
+    public Func<IRunHost, CancellationToken, Task<RunEnd?>>? Beside(string words, DateTime? began = null)
     {
         if (tools.Router.Match(words, null) is not { Act: not InstantAct.ReadAloud } instant || instant.Act == InstantAct.Routine || instant.Steps.Any(s => s is not (Step.Volume or Step.Media or Step.Brightness or Step.Timer or Step.Remind or Step.Say or Step.System { What: Pc.SystemWord.CallOffShutdown }))) return null;
+        if (began is { } since && tools.Router.Loose(instant, words, since)) return null;
         return async (quiet, ct) =>
         {
+            var before = tools.Timers.Touched;
             using var glance = new Glance(tools.Eyes, tools.Time);
             // With rules of its own: they start over at other words, and would forget what the long request must not give away.
-            return await new Job(tools with { Safety = new Language.Safety { Hours24 = () => tools.Clock.Hours24 } }, quiet, new Run(0, words, true), glance, ct).BesideAsync(instant).ConfigureAwait(false);
+            var end = await new Job(tools with { Safety = new Language.Safety { Hours24 = () => tools.Clock.Hours24 } }, quiet, new Run(0, words, true), glance, ct).BesideAsync(instant).ConfigureAwait(false);
+            if (began is not null && tools.Timers.Touched is { } now && now != before) tools.Router.Aside = now.At;
+            return end;
         };
     }
 

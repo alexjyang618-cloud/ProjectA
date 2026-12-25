@@ -52,6 +52,22 @@ public class PutBackTests
     }
 
     [Fact]
+    public async Task What_was_done_since_is_what_undo_means_but_an_answer_undoes_nothing()
+    {
+        var pc = new Pc();
+        using var rig = pc.Rig;
+        await pc.Do(new Step.Type(1, "New words"), new Step.Done());
+        await pc.Rig.Ask("volume 20");
+        pc.Rig.Brain.Then(new Step.Say("The volume was 50 before."));
+        await pc.Rig.Ask("undo that");
+        Assert.False(pc.Restored);
+        await pc.Do(new Step.Type(1, "Newer words"), new Step.Done());
+        await pc.Rig.Ask("what time is it");
+        await pc.Rig.Ask("undo that");
+        Assert.True(pc.Restored);
+    }
+
+    [Fact]
     public async Task What_the_owner_changed_since_stays()
     {
         var pc = new Pc(); using var rig = pc.Rig;

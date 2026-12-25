@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Cue.Core.Notes;
 
 namespace Cue.Core.Session;
 
@@ -12,7 +13,37 @@ public sealed partial class Router
     private bool Running => Timers is { All.Count: > 0 };
 
     /// <summary>The timer was the last thing between Cue and the owner: at most the request that set it came since.</summary>
-    private bool TimerTalk => Timers?.Touched is { } t && clock.Now - t.At < TimerMemory && recent.All.Count(e => e.At >= t.At) <= (t.Rang ? 0 : 1);
+    private bool TimerTalk => Timers?.Touched is { } t && clock.Now - t.At < TimerMemory && recent.All.Count(e => e.At >= t.At) <= (t.Rang || t.At == Aside ? 0 : 1);
+
+    /// <summary>When a timer was changed beside a request that ran. That request, once it is over, is what was talked of last.</summary>
+    internal DateTime? Aside { get; set; }
+
+    /// <summary>The timer that was the last thing between Cue and the owner, and still runs or is paused.</summary>
+    private TimerItem? Spoke => TimerTalk && Timers is { Touched: { Rang: false } t } timers ? timers.All.FirstOrDefault(x => x.Id == t.Id && !x.Reminder) : null;
+
+    /// <summary>What "keep going", "again" or "go on" would continue here, by when it was last spoken of: a paused timer or a scrolled page. Null: nothing.</summary>
+    internal DateTime? GoesOnFrom(string words)
+    {
+        var low = Spoken.Phrase(Spoken.Clean(words));
+        if (low is "again" or "keep going" && lastScroll is { } s && clock.Now - s.At <= ScrollMemory) return s.At;
+        return Spoke is { Paused: true } && Resuming().IsMatch(low) ? Timers!.Touched!.Value.At : null;
+    }
+
+    /// <summary>"Pause it" is about the timer that was just spoken of: when that was. Null: it is not.</summary>
+    internal DateTime? PausesTimer(string words) => Spoke is { Paused: false } && Pausing().IsMatch(Spoken.Phrase(Spoken.Clean(words))) ? Timers!.Touched!.Value.At : null;
+
+    /// <summary>
+    /// "Undo that" and "make it fifteen" while a request runs are about that request, unless the timer came after it or the words name what
+    /// they mean.
+    /// </summary>
+    internal bool Loose(Instant instant, string words, DateTime began) => instant.Act switch
+    {
+        InstantAct.UndoForget => true,
+        InstantAct.UndoNote => NoteWords.TakesBackAnything(words),
+        InstantAct.Timers or InstantAct.CancelTimers => !Naming().IsMatch(words) && (Pronoun().IsMatch(words) || !Unit().IsMatch(words))
+            && !(Timers?.Touched is { } t && t.At >= began) && !(Timers?.Desk.Pending is { } p && p.At >= began),
+        _ => false,
+    };
 
     private static Instant Ask(TimerOp op, TimerPick pick, TimeSpan? by = null, double? bare = null) => new([], InstantAct.Timers) { Ask = new(op, pick, by) { Bare = bare } };
 
@@ -20,12 +51,21 @@ public sealed partial class Router
     internal string? UndoTimer(string words) => TimerTalk && Timers is { Touched: { Rang: false } t } timers && timers.All.FirstOrDefault(x => x.Id == t.Id) is { } item
         && Undo().IsMatch(Spoken.Phrase(Spoken.Clean(words))) ? $"cancel that {item.Kind}" : null;
 
-    private void TimerRules()
+    /// <summary>Before the rules for music, scrolling and new timers: these words are about a timer only because it was just spoken of.</summary>
+    private void TimerTalks()
     {
-        // Cue has asked which one: "the pasta one", "the first", "both".
+        // Cue has asked which one: "the pasta one", "the first", "both". "The ten minute timer" is an answer then, and no new timer.
         When(".+", (_, now) => Timers?.Desk.Pending is { } open && recent.All.Count(e => e.At >= open.At) <= 1 && TimerWords.Target(now.Low, answer: true) is { } which && Timers.Desk.Knows(open.Ask, which) is { } pick
             ? Ask(open.Ask.Op, pick, open.Ask.By, open.Ask.Bare) : null);
+        When("(?<go>.+)", (m, _) => Spoke is { Paused: true } && Resuming().IsMatch(m.Groups["go"].Value) ? Ask(TimerOp.Resume, That) : null);
+        When("(?<it>.+)", (m, _) => PausesTimer(m.Groups["it"].Value) is not null ? Ask(TimerOp.Pause, That) : null);
+        When("(restart|reset) (it|that|this)|start (it|that) (over|again|over again)|start over", (_, _) => Spoke is not null ? Ask(TimerOp.Restart, That) : null);
+    }
 
+    private static readonly TimerPick That = AnyTimer with { Which = TimerWhich.That };
+
+    private void TimerRules()
+    {
         // "cancel the timer", "stop the ten minute timer", "delete the reminder to call mom", "turn the pasta timer off"
         When("(cancel|stop|delete|clear|remove|turn off|shut off|switch off|end|kill|get rid of|dismiss) (?<t>.+)|(turn|shut|switch) (?<t>.+(timer|alarm|reminder)s?) off", (m, _) =>
             Meant(m.Groups["t"].Value) is { } pick ? new Instant([], InstantAct.CancelTimers, pick) : null);
@@ -102,6 +142,11 @@ public sealed partial class Router
     }
 
     [GeneratedRegex(@"^(cancel|cancel (that|it)|undo( that| it)?|delete (that|it)|take (that|it) back|turn (that|it) off)$")] private static partial Regex Undo();
+    [GeneratedRegex(@"^(pause|hold|freeze) (it|that|this)$")] private static partial Regex Pausing();
+    [GeneratedRegex(@"^(resume|unpause|un pause|continue|go on|carry on|keep going|(resume|unpause|continue|start) (it|that|this)( again)?)$")] private static partial Regex Resuming();
+    [GeneratedRegex(@"\b(timers?|alarms?|reminders?|countdown|snooze|notes?)\b", RegexOptions.IgnoreCase)] private static partial Regex Naming();
+    [GeneratedRegex(@"\b(it|that|this|instead|meant?)\b", RegexOptions.IgnoreCase)] private static partial Regex Pronoun();
+    [GeneratedRegex(@"\b(minutes?|seconds?|hours?)\b", RegexOptions.IgnoreCase)] private static partial Regex Unit();
     [GeneratedRegex(@"^(a|an|any|one)( of my| of the)? ")] private static partial Regex Some();
     [GeneratedRegex(@"^(add|give me|give it|i need|i want|make it|let me have|put on|just|maybe) ")] private static partial Regex Bringing();
 }

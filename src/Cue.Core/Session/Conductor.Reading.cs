@@ -20,12 +20,14 @@ public sealed partial class Conductor
 
     private Narrator? reading;
     private ITimer? shelf, unheard;
+    /// <summary>When the text was last spoken of: it began, was paused, or was told to go on.</summary>
+    private DateTime readAt;
 
     bool IRunHost.ReadAloud(Run run, ReadingText text)
     {
         if (voice is not IReadsAloud) return false;
         // Before the end of the request is posted, which then finds it here.
-        box.Post(() => { if (!closed && active?.Run == run) reading = new Narrator(text, time); });
+        box.Post(() => { if (!closed && active?.Run == run) { reading = new Narrator(text, time); readAt = clock.Now; } });
         return true;
     }
 
@@ -53,10 +55,28 @@ public sealed partial class Conductor
     {
         if (reading is not { } r || ReadWords.Order(string.Join(' ', Spoken.Tokens(words))) is not { } order || !r.Takes(order)) return false;
         // "Shall I look up the other one too?" "Go on."
-        if (order == ReadOrder.GoOn && Recent.JustAsked) return false;
+        if (order == ReadOrder.GoOn && Recent.JustAsked || Newer(r, order, words)) return false;
         r.Do(order);
+        if (order is ReadOrder.Pause or ReadOrder.GoOn) readAt = clock.Now;
         if (r.Phase == ReadPhase.Paused) ShowPaused(r); else Hide();
         return true;
+    }
+
+    /// <summary>
+    /// "Go on" and "again" fit more than a text: a job that paused, a timer that was paused, a page that was scrolled, music. What was
+    /// spoken of last is meant.
+    /// </summary>
+    private bool Newer(Narrator r, ReadOrder order, string words)
+    {
+        // "Pause it", when the text stands still already.
+        if (order == ReadOrder.Pause) return r.Phase == ReadPhase.Paused && router.PausesTimer(words) is { } set && set >= readAt;
+        if (order is not (ReadOrder.GoOn or ReadOrder.Again)) return false;
+        if (router.GoesOnFrom(words) is { } at && at >= readAt) return true;
+        if (order != ReadOrder.GoOn) return false;
+        if (FollowUp.GoOn(words) && Left(words) is { } left && left.At > readAt) return true;
+        // Nothing shows the pause any more: "play" is for the music, and so is "resume" when the music was what the owner paused last.
+        var low = Spoken.Phrase(Spoken.Clean(words));
+        return r.Folded && (low == "play" || low is "resume" or "continue" or "unpause" && Recent.All.LastOrDefault() is { } last && last.At > readAt && Spoken.Clean(last.Request).StartsWith("pause", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>The stage is free. True: the text has it now.</summary>

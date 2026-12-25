@@ -58,6 +58,11 @@ public sealed partial class OldText(TimeProvider time)
         }
     }
 
+    /// <summary>How long ago the text was replaced. Null: none is kept.</summary>
+    internal TimeSpan? Age { get { lock (gate) return entry is { } e ? time.GetElapsedTime(e.At) : null; } }
+    /// <summary>The words can only mean a text: "the old wording".</summary>
+    internal static bool Named(string words) => SaysText().IsMatch(words);
+
     /// <summary>The step for these words, or null when they are about something else, or another window is in front.</summary>
     internal Step? For(string words, ScreenState? screen)
     {
