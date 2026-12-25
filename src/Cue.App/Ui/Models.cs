@@ -35,6 +35,9 @@ public sealed record FactRow(string Id, string Text);
 /// <summary>A name that Cue puts right by itself after the owner's yes. Sure: it no longer asks. Id finds it again.</summary>
 public sealed record NameRow(string Id, string Heard, string Meant, bool Sure);
 
+/// <summary>A routine: its name, and its steps with their numbers, one on each line.</summary>
+public sealed record RoutineRow(string Name, string Steps);
+
 public interface ISettingsModel : IMicrophoneModel
 {
     /// <summary>The settings in force.</summary>
@@ -79,6 +82,9 @@ public interface ISettingsModel : IMicrophoneModel
 
     /// <summary>The Obsidian vaults on this PC, for quick notes.</summary>
     Task<IReadOnlyList<Cue.Core.Notes.Vault>> VaultsAsync();
+
+    Task<IReadOnlyList<RoutineRow>> RoutinesAsync();
+    Task<string?> DeleteRoutineAsync(string name);
 
     /// <summary>Turns starting with Windows on or off in Windows itself, and in the settings. Null when it worked, else why not.</summary>
     Task<string?> StartWithWindowsAsync(bool on);

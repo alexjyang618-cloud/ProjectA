@@ -8,7 +8,7 @@ namespace Cue.Evals;
 /// A brain that knows the answers: it plays the solution each scenario brings along. It shows that every scenario can be done
 /// on the pretend desktop, and that every check sees the difference between done and not done.
 /// </summary>
-internal sealed class ScriptedBrain(ScriptedPrompt prompt, Func<string, Turn[]> solution) : IBrain
+internal sealed class ScriptedBrain(ScriptedPrompt prompt, Func<string, Turn[]> solution, string aside = "none") : IBrain
 {
     public BrainHealth Health { get; } = new(BrainState.Ready);
     public event Action<BrainHealth>? HealthChanged { add { } remove { } }
@@ -24,6 +24,7 @@ internal sealed class ScriptedBrain(ScriptedPrompt prompt, Func<string, Turn[]> 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         public async IAsyncEnumerable<string> SendAsync(BrainTurn sent, [EnumeratorCancellation] CancellationToken ct)
         {
+            if (!sent.Text.StartsWith("turn ", StringComparison.Ordinal)) { await Task.Yield(); foreach (var line in brain.Aside.Split('\n')) yield return line; yield break; }
             var input = brain.Input(sent.Text);
             var turns = brain.Solution(input.Request);
             var steps = turn < turns.Length ? turns[turn](input) : [new Step.Done()];
@@ -35,6 +36,7 @@ internal sealed class ScriptedBrain(ScriptedPrompt prompt, Func<string, Turn[]> 
     }
 
     private TurnInput Input(string text) => prompt.Take(text);
+    private string Aside => aside;
     private Turn[] Solution(string request) => solution(request);
 }
 

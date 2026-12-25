@@ -39,7 +39,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
     /// </summary>
     public Func<IRunHost, CancellationToken, Task<RunEnd?>>? Beside(string words)
     {
-        if (tools.Router.Match(words, null) is not { } instant || instant.Steps.Any(s => s is not (Step.Volume or Step.Media or Step.Brightness or Step.Timer or Step.Remind or Step.Say))) return null;
+        if (tools.Router.Match(words, null) is not { } instant || instant.Act == InstantAct.Routine || instant.Steps.Any(s => s is not (Step.Volume or Step.Media or Step.Brightness or Step.Timer or Step.Remind or Step.Say))) return null;
         return async (quiet, ct) =>
         {
             using var glance = new Glance(tools.Eyes, tools.Time);
@@ -164,6 +164,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 case InstantAct.UndoForget: return Say(t.Book.Restore() switch { 0 => "There is nothing to bring back.", 1 => "Okay, I know that again.", var n => $"Okay, I know all {n} things again." });
                 case InstantAct.ForgetName when instant.Pair is { } pair: t.Names?.Remove(pair); return Say($"Okay. When I hear “{pair.Heard}”, I no longer take it for {pair.Meant}.");
                 case InstantAct.Note or InstantAct.ReadNotes or InstantAct.UndoNote: return await NotesAsync(instant.Act).ConfigureAwait(false);
+                case InstantAct.Routine: return await RoutineAsync(instant.Routine!).ConfigureAwait(false);
                 case InstantAct.CancelTimers: return Say(CancelTimers(instant.Timers ?? new TimerPick("timer", "", false)));
                 // "How much time is left?" with no timer running may be about the film, the battery or the meeting.
                 case InstantAct.TimersLeft when t.Timers.All.Count == 0 && !AboutTimers().IsMatch(run.Request): return null;

@@ -107,6 +107,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
         public bool Over;
         /// <summary>The owner said it, with a key or without, and did not type it.</summary>
         public bool Spoken;
+        /// <summary>The first step of a routine: whoever waits for it waits for all of them.</summary>
+        public bool Long;
         public readonly TaskCompletionSource Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -125,7 +127,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         Facts = new FactBook(folders, clock);
         Timers = new Timers(folders, clock, time);
         Names = new NameBook(folders, clock);
-        var router = new Router(() => shell.Apps, scenes, Recent, clock, Names, () => (shell as IKnowsBrowser)?.Browser) { ForgotAt = () => Facts.Forgot };
+        router = new Router(() => shell.Apps, scenes, Recent, clock, Names, () => (shell as IKnowsBrowser)?.Browser) { ForgotAt = () => Facts.Forgot, Routines = Routines = new RoutineBook(folders, clock) };
         if (safety is Language.Safety asks) asks.Known = () => Facts.All.Count;
         runner = new Runner(new Tools(eyes, hands, shell, brain, prompt, reader, safety, policy, scenes, clock, settings, router, Timers, Facts, Recent, time, Names), this);
 
@@ -145,12 +147,13 @@ public sealed partial class Conductor : IRunHost, IDisposable
     /// <summary>Misheard app names that the owner has put right.</summary>
     public NameBook Names { get; }
     public RecentTalk Recent { get; }
+    public RoutineBook Routines { get; }
 
     /// <summary>What shows the owner where to click. Without it Claude is told that it cannot show anything.</summary>
     public IRing? Ring { get; set; }
 
     /// <summary>A request is running. From any thread.</summary>
-    public bool Busy => Volatile.Read(ref active) is not null;
+    public bool Busy => Volatile.Read(ref active) is not null || Volatile.Read(ref going) is not null;
     /// <summary>The owner is talking, so the stage belongs to their words. From any thread.</summary>
     public bool Listening => Volatile.Read(ref listen) is not null;
 
@@ -196,6 +199,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         typing = on;
         if (on) active?.Run.Gate.Pause(); else if (listen is null) active?.Run.Gate.Resume();
+        if (!on) NextStep();
     });
 
     /// <summary>How far a scene is, from the part that sets it up. While the owner talks or is asked something, the stage is theirs.</summary>
@@ -231,6 +235,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
             closed = true;
             if (listen is not null) DropListening();
             if (active is { } a) Close(a, "Cue was closed");
+            EndRoutine();
             hide?.Dispose(); margin?.Dispose();
             Recent.Clear();
             Fade();
@@ -298,6 +303,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         if (on) { heard = true; return; }
         if (!heard) return;
         saying = false;
+        if (NextStep()) return;
         if (!reply) { OpenSoon(RoomIsQuiet); return; }
         reply = false;
         // Whoever is typing the answer keeps the box.
@@ -342,6 +348,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         // Also what a locked screen and sleep call.
         Fade();
         if (active is { } a) { Close(a, "the owner stopped it"); Rest(new Show { Mode = Mode.Answer, Heard = a.Run.Request, Line = "Stopped.", Trail = a.Run.Trail }); }
+        else if (EndRoutine() is { } r) Rest(new Show { Mode = Mode.Answer, Heard = r.Routine.Name, Line = "Stopped." });
         else Hide();
     });
 
@@ -429,6 +436,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
             Render(Current(a));
             a.Run.Gate.Resume();
         }
+        else if (NextStep()) { }
         else if (parked is { } p) Rest(p, answer: true);
         else Hide();
         parked = null;
@@ -544,23 +552,28 @@ public sealed partial class Conductor : IRunHost, IDisposable
                 Rest(new Show { Mode = Mode.Answer, Heard = a.Run.Request, Line = "Stopped.", Trail = a.Run.Trail });
                 return null;
             }
+            if (MeansRoutine(a, words, open)) { glance?.Dispose(); Back(false); return null; }
             if (open && !Router.Replaces(words) && runner.Beside(words) is { } beside) { Lines.Began(words, spoken is not null, 0); glance?.Dispose(); Back(false); _ = Task.Run(() => BesideAsync(beside)); return null; }
             // "Tell Mia I'm on my way" and, while that is being typed, "and open my calendar": nobody took the first one back. And "no,
             // tell Sam instead" only makes sense together with it. Claude gets both, with what is done already.
             // While the ring waits only what is said about it belongs to it: "I don't see it". Anything else is new, and ends it.
-            if (a.Question is null && (!a.Run.Settled || a.Guide is { Over: false } && Language.ShowMe.About(words)) && a.Run.Request.Length < LongestJoined && !(Router.Replaces(words) && runner.Plain(words, a.Run.Screen)))
+            if (a.Question is null && (!a.Run.Settled || a.Guide is { Over: false } && Language.ShowMe.About(words)) && a.Run.Request.Length < LongestJoined && !(Router.Replaces(words) && (runner.Plain(words, a.Run.Screen) || Named(words) is not null)))
             {
                 Close(a, null);
                 Lines.Began(words, spoken is not null, count + 1, a.Run.Request);
-                var both = Begin(Run.Joined(a.Run.Request, words), handsFree, glance, a.Run, words);
+                var both = Begin(Run.Joined(a.Run.Request, words), handsFree, glance, a.Run, words, routine: a.Run.Routine);
                 both.Spoken = spoken is not null;
+                if (going is { } g && g.Now == a) g.Now = both;
                 return both;
             }
+            if (going is { } cut) LeftOff(cut);
             Close(a, a.Question is { } left ? $"was asked \"{Words.Cut(left.What, 80)}\" and said something new instead" : a.Run.Settled ? "" : "the owner said something new, so it stopped there", taken: Router.Replaces(words));
         }
+        else if (going is not null && BetweenSteps(words)) { glance?.Dispose(); return null; }
         // After "Shall I open Paint instead?" an "okay" is an answer, and Claude has to hear it.
         else if (Router.IsStop(words) || Router.IsNod(words) && !Recent.JustAsked) { glance?.Dispose(); Hush(); Hide(); return null; }
         Lines.Began(words, spoken is not null, count + 1);
+        if (Named(words) is { } routine) return StartRoutine(routine, words, handsFree, glance, spoken is not null);
         var begun = Begin(words, handsFree, glance, left: FollowUp.GoOn(words, out var more) ? Left(words) : null, more: more.Length > 0 ? words : "");
         begun.Spoken = spoken is not null;
         return begun;
@@ -604,14 +617,14 @@ public sealed partial class Conductor : IRunHost, IDisposable
 
     // ---- requests --------------------------------------------------------------------------------------------------
 
-    private Active Begin(string words, bool handsFree, Glance? glance, Run? unfinished = null, string added = "", Work? left = null, string more = "")
+    private Active Begin(string words, bool handsFree, Glance? glance, Run? unfinished = null, string added = "", Work? left = null, string more = "", string routine = "")
     {
         var speak = settings().Speak;
-        var run = new Run(++count, words, speak == "always" || (speak == "tapped" && handsFree), handsFree) { Era = unfinished?.Era ?? Recent.Era };
+        var run = new Run(++count, words, speak == "always" || (speak == "tapped" && handsFree), handsFree) { Era = unfinished?.Era ?? Recent.Era, Routine = routine };
         run.Way = unfinished is null ? Language.ShowMe.Of(words, Recent.Way) : Language.ShowMe.Of(added, unfinished.Left, goesOn: true);
         if (unfinished is not null) run.Continue(unfinished, added);
         if (left is not null) run.MayGoOn(left, more);
-        var a = active = new Active(run);
+        var a = active = new Active(run) { Long = routine.Length > 0 && unfinished is null };
         staging = null;
         if (glance is null) { glance = new Glance(eyes, time); glance.Start(again: false); }
         Render(run.Show());
@@ -634,7 +647,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
         catch (Exception e) { Log.Error("run", e); end = RunEnd.Fail(Runner.TookWrong); }
         glance.Dispose();
         box.Post(() => Ended(a, end));
-        a.Finished.TrySetResult();
+        // For whoever waits, a routine is one request: it is finished with its last step.
+        if (!a.Long) a.Finished.TrySetResult();
     }
 
     private void Ended(Active a, RunEnd end)
@@ -647,6 +661,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
             EndKind.Declined => (Ending.Declined, "the owner said no"), EndKind.Stopped => (Ending.Stopped, "stopped"), _ => (Ending.Done, ""),
         };
         Record(a.Run, ending, why);
+        if (going is { } g && g.Now == a) { StepOver(g, a, end); return; }
         if (end.Kind == EndKind.Quiet) { if (listen is null) { newest = null; Hide(); } return; }
         var failed = end.Kind == EndKind.Failed;
         var last = a.Run.Show() with { Mode = failed ? Mode.Error : Mode.Answer, Line = end.Line };
@@ -667,6 +682,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private void Close(Active a, string? why, bool taken = false)
     {
         LetGo(a);
+        if (why is not null) EndRoutine();
         Hush();
         // Settled: only the last word was missing.
         if (why is not null) Record(a.Run, a.Run.Settled ? Ending.Done : taken ? Ending.Declined : Ending.Stopped, why);
