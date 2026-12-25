@@ -1544,6 +1544,70 @@ public static class UiChecks
         return (left == 0, $"{n} pictures{(left > 0 ? "; the microphone was not let go" : "")}");
     }
 
+    /// <summary>
+    /// The window that finds the best sound of the microphone, from the button in the settings to the one that uses it, with a
+    /// pretend microphone; light and dark, then with trouble, and closed in the middle.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> TheBestSoundIsFound(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var wrong = new List<string>();
+        try
+        {
+            foreach (var palette in new[] { Palette.Light, Palette.Night })
+            {
+                Theme.Forced = palette;
+                string File(string name) => System.IO.Path.Combine(outDir, $"sound-check-{(palette.Dark ? "dark" : "light")}-{name}.png");
+                var model = new PretendSettings();
+                var settings = new SettingsWindow(model);
+                settings.Show();
+                await Task.Delay(300);
+                async Task<SoundCheckWindow> Open() { Click(settings, "Find the best sound"); await Task.Delay(300); return settings.OwnedWindows.OfType<SoundCheckWindow>().Single(); }
+                async Task<bool> Until(Window w, Func<string, bool> button)
+                {
+                    for (var i = 0; i < 300; i++) { if (Inside<Button>(w).Any(b => b.Content is string s && button(s))) return true; await Task.Delay(50); }
+                    return false;
+                }
+
+                var window = await Open();
+                Window(File("1-begin"), window, 1);
+                Click(window, "Start");
+                await Task.Delay(500);
+                Window(File("2-reading"), window, 1);
+                if (!model.KeysPaused) wrong.Add("the talk key still works while the owner reads");
+                if (!await Until(window, s => s.StartsWith("Use ", StringComparison.Ordinal))) wrong.Add("no button to use the best sound");
+                else
+                {
+                    Window(File("3-result"), window, 1);
+                    if (model.KeysPaused || model.Sounds.Open) wrong.Add("the keys or the microphone stayed as they were for the reading");
+                    if (model.Settings.MicMode != "default") wrong.Add("the sound changed before the owner said so");
+                    Click(window, "Use Speech");
+                    await Task.Delay(300);
+                    if (model.Settings.MicMode != "speech") wrong.Add("the sound was not changed");
+                    if (Inside<ComboBox>(settings).All(c => (c.SelectedItem as ComboBoxItem)?.Content as string != "Windows setting for speech")) wrong.Add("the settings show the old sound");
+                }
+
+                model.Sounds = new() { Trouble = "No microphone was found." };
+                window = await Open();
+                Click(window, "Start");
+                if (!await Until(window, s => s == "Try again")) wrong.Add("trouble is not told");
+                Window(File("4-trouble"), window, 1);
+                window.Close();
+
+                model.Sounds = new();
+                window = await Open();
+                Click(window, "Start");
+                await Task.Delay(400);
+                window.Close();
+                await Task.Delay(400);
+                if (model.KeysPaused || model.Sounds.Open) wrong.Add("closed in the middle, it held on to the keys or the microphone");
+                settings.Close();
+            }
+        }
+        finally { Theme.Forced = null; }
+        return (wrong.Count == 0, wrong.Count == 0 ? "8 pictures" : string.Join("; ", wrong.Distinct()));
+    }
+
     /// <summary>Every step of the welcome window in each of its states, light and dark.</summary>
     public static async Task<(bool Ok, string Note)> WelcomePictures(string outDir)
     {
@@ -1976,6 +2040,8 @@ public static class UiChecks
         public void Press(bool down) => TalkKey?.Invoke(down);
         public string? KeyProblem => null;
         public bool KeysPaused { get; set; }
+        public PretendCheckMicrophone Sounds { get; set; } = new() { Best = "speech" };
+        public Task<(Cue.Core.Voice.SoundCheck? Check, string? Problem)> SoundCheckAsync() => Task.FromResult<(Cue.Core.Voice.SoundCheck?, string?)>((Sounds.Check(Settings.MicMode), null));
         public int KeptTakes { get; private set; } = 7;
         public void OpenTakes() { }
         public Task<string?> DeleteTakesAsync() { KeptTakes = 0; return Task.FromResult<string?>(null); }
