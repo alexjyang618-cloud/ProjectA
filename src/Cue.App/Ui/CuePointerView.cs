@@ -22,13 +22,15 @@ internal sealed class CuePointerView : FrameworkElement
 
     public CuePointerView()
     {
+        // The children first: WPF asks for them as soon as a property of the view is set, which is inside this constructor.
+        all = new(this) { ripple, body };
         IsHitTestVisible = false;
         // Sized and turned around the tip.
         body.Transform = new TransformGroup { Children = { size, turn, place } };
-        all = new(this) { ripple, body };
     }
 
-    protected override int VisualChildrenCount => all.Count;
+    // WPF may ask before the constructor has come to its first line.
+    protected override int VisualChildrenCount => all?.Count ?? 0;
     protected override Visual GetVisualChild(int index) => all[index];
 
     /// <summary>Other colours.</summary>
