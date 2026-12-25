@@ -77,7 +77,7 @@ public static partial class ReadWords
     private const string Loud = "aloud|out loud|out|loud|loudly|to me|back to me|for me|with your voice";
     private const string Pages = "page|web ?page|website|site|article|document|doc|post|blog post|story|essay|paper|pdf|chapter|file|screen|window";
 
-    [GeneratedRegex("^(please |just )?(start |begin )?read(ing)?(?<how> (" + Loud + "))*(?<how> me)?( (" +
+    [GeneratedRegex("^(please |just )?(start |begin )?read(ing)?(?<how> (" + Loud + "))*(?<how> me)?( (?<thing>" +
         "(?<it>it|that)|(?<selection>(the |my |this )?(selection|selected (text|part|words?|paragraphs?|lines?|bit)|highlighted (text|part|words?|paragraphs?|lines?|bit))|(what|the text|the part)( that)?( is|s| i|ive| ive| have| i have| i've)* (selected|highlighted|marked))" +
         "|(?<answer>(your|the|that|this) (last )?(answer|reply|response|summary)( of yours)?|what you( just)? (said|wrote|found))" +
         "|(?<part>(this|that|the|these|those) (paragraphs?|sentences?|section|part|passage|bit|lines?|words?|message|comment|quote|definition))" +

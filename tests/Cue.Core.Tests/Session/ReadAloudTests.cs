@@ -308,12 +308,11 @@ public class ReadAloudTests
     public async Task After_a_long_job_it_waits_to_be_asked()
     {
         using var rig = await Reading(1);
-        rig.Pc.Hold = new();
-        rig.Brain.Then(new Step.Click(1), new Step.Done());
+        rig.Brain.Then(new Step.Ask("Under which name?")).Then(new Step.Say("Saved."));
         rig.Speak("save it for me in here");
-        await rig.Until(() => rig.Pc.Started.Count == 1);
+        await rig.Until(() => rig.Stage.Questions.Count == 1);
         rig.Time.Advance(TimeSpan.FromMinutes(4));
-        rig.Pc.Hold!.SetResult();
+        rig.Stage.Answer.SetResult("Notes");
         await rig.Until(() => !rig.Conductor.Busy);
         await rig.Until(() => Shown(rig, Conductor.PausedLine), "the pause", 50);
         Assert.Single(rig.Stage.Readings);
