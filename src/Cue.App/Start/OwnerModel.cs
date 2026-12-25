@@ -116,6 +116,8 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
         if (conductor.Names.All.FirstOrDefault(p => p.Heard == id) is { } pair) conductor.Names.Remove(pair);
     });
 
+    public Task<IReadOnlyList<Cue.Core.Notes.Vault>> VaultsAsync() => conductor.Notes?.VaultsAsync() ?? Task.FromResult<IReadOnlyList<Cue.Core.Notes.Vault>>([]);
+
     public Task<string?> StartWithWindowsAsync(bool on) => Task.Run(() =>
     {
         var problem = Autostart.Set(on);
