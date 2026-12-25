@@ -284,7 +284,7 @@ public static partial class StepParser
         if (!quoted) what = what.TrimEnd('.').TrimEnd();
         if (what.Length == 0) return null;
         // Taught as "system cuesettings", and written as something to open now and then. No app has that name.
-        if (Pc.Words.Squash(what) is "cuesettings" or "cuessettings") return new Step.System("cuesettings");
+        if (Pc.Words.Squash(what) is "cuesettings" or "cuessettings" or "settingscuesettings") return new Step.System("cuesettings");
         return WebLink().IsMatch(what) ? new Step.Go(what) : new Step.Open(what);
     }
 

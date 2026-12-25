@@ -73,6 +73,7 @@ public class SwitchWordsTests
         Assert.Equal(new Step.Volume(null, VolumeMove.Up), StepParser.Parse("system volume up"));
         Assert.Equal(new Step.System("output Jabra Link"), StepParser.Parse("system output \"Jabra Link\""));
         Assert.Equal(new Step.System("cuesettings"), StepParser.Parse("open \"cuesettings\""));
+        Assert.Equal(new Step.System("cuesettings"), StepParser.Parse("open \"settings:cuesettings\""));
         Assert.Equal(new Step.Open("settings:sound"), StepParser.Parse("open \"settings:sound\""));
         Assert.Null(StepParser.Parse("system shutdown in 10 minutes"));
     }
