@@ -77,6 +77,9 @@ public interface ISettingsModel : IMicrophoneModel
     IReadOnlyList<NameRow> Names { get; }
     Task ForgetNameAsync(string id);
 
+    /// <summary>The Obsidian vaults on this PC, for quick notes.</summary>
+    Task<IReadOnlyList<Cue.Core.Notes.Vault>> VaultsAsync();
+
     /// <summary>Turns starting with Windows on or off in Windows itself, and in the settings. Null when it worked, else why not.</summary>
     Task<string?> StartWithWindowsAsync(bool on);
     /// <summary>Whether Windows starts Cue now, as Windows itself says it. Null: not known.</summary>

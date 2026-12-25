@@ -1998,6 +1998,8 @@ public static class UiChecks
         public Task<string?> ForgetAsync(string id) => Task.FromResult<string?>(null);
         public IReadOnlyList<NameRow> Names => Empty ? [] : [new("1", "via", "Dia", true), new("2", "theater", "Dia", false)];
         public Task ForgetNameAsync(string id) => Task.CompletedTask;
+
+        public Task<IReadOnlyList<Cue.Core.Notes.Vault>> VaultsAsync() => Task.FromResult<IReadOnlyList<Cue.Core.Notes.Vault>>(Empty ? [] : [new(@"C:\Users\alex\Brain", "Brain"), new(@"C:\Users\alex\Work", "Work")]);
         public Task<string?> StartWithWindowsAsync(bool on) => Task.FromResult<string?>(null);
         public BrainHealth Claude => new(BrainState.Ready);
         public Task CheckClaudeAsync() => Task.CompletedTask;

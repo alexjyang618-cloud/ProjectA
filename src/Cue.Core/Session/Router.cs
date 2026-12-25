@@ -5,7 +5,7 @@ using Cue.Core.Scenes;
 
 namespace Cue.Core.Session;
 
-public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs, UndoForget , ForgetName }
+public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs, UndoForget , ForgetName , Note, ReadNotes, UndoNote }
 
 /// <summary>Which timers a request means. Kind is "timer", "reminder" or "alarm"; Label is a word of its name, or empty.</summary>
 public sealed record TimerPick(string Kind, string Label, bool All)
@@ -92,6 +92,8 @@ public sealed partial class Router
     /// <param name="screen">What is in front, or null when it is not known yet. Commands that depend on it then give null.</param>
     public Instant? Match(string words, ScreenState? screen)
     {
+        // Before everything else: a note may say anything, and be long.
+        if (Noted(words) is { } note) { lastScroll = null; return note; }
         // "No, volume ten": what comes after it is the command.
         var text = Spoken.Clean(Correcting().Replace(Spoken.Clean(words), ""));
         if (text.Length is 0 or > 200) return null;
