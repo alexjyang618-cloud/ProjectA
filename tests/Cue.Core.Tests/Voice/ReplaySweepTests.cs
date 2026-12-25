@@ -61,7 +61,7 @@ public class ReplaySweepTests
         Assert.Equal([Cutting.Live], ReplayOptions.Parse(["f"])!.Cuttings);
         Assert.Equal([Cutting.Live, new(280)], ReplayOptions.Parse(["f", "--run-on", "280"])!.Cuttings);
         Assert.Equal([Cutting.Live, new(280), new(280, FrontMs: 1000), new(FrontMs: 1000)], ReplayOptions.Parse(["--front", "500, 1000", "--run-on", "280,1100", "f"])!.Cuttings);
-        Assert.Equal([Cutting.Live, new(PauseMs: 130)], ReplayOptions.Parse(["f", "--pause", "130,200"])!.Cuttings);
+        Assert.Equal([Cutting.Live, new(PauseMs: 130), new(PauseMs: 160)], ReplayOptions.Parse(["f", "--pause", "130,160,200"])!.Cuttings);
         Assert.Equal([Cutting.Live, new(BehindMs: 0)], ReplayOptions.Parse(["f", "--behind", "0,320"])!.Cuttings);
         var most = string.Join(',', Enumerable.Range(1, ReplayOptions.MostCuttings));
         foreach (var bad in new string[][] { ["f", "--run-on"], ["f", "--run-on", ""], ["f", "--run-on", "1,,2"], ["f", "--run-on", "-1"], ["f", "--run-on", "3001"], ["f", "--front", "2001"], ["f", "--pause", "90"], ["f", "--pause", "300"], ["f", "--behind", "x"], ["f", "--run-on", most] })

@@ -20,8 +20,8 @@ public class TakeEndTests
         var random = new Random(1);
         return [.. Enumerable.Range(0, (int)(Rate * seconds)).Select(_ => (float)(random.NextDouble() * 0.002 - 0.001))];
     }
-    /// <summary>Words of 200 ms with 90 ms between them.</summary>
-    private static float[] Talk(double seconds, double amp = 0.3) => [.. Enumerable.Range(0, (int)(Rate * seconds)).Select(i => i % 4640 < 3200 ? (float)(amp * Math.Sin(i * 0.2)) : 0)];
+    /// <summary>Words of 230 ms with 60 ms between them, as syllables have.</summary>
+    private static float[] Talk(double seconds, double amp = 0.3) => [.. Enumerable.Range(0, (int)(Rate * seconds)).Select(i => i % 4640 < 3680 ? (float)(amp * Math.Sin(i * 0.2)) : 0)];
     private static float[] Mix(float[] a, float[] b) => [.. a.Zip(b, (x, y) => x + y)];
 
     private static Listener New(IVoiceGate? gate = null, bool handsFree = false, Cutting? cutting = null) => new(_ => "words", gate ?? new EnergyGate(), 900, handsFree, cutting);
@@ -49,6 +49,10 @@ public class TakeEndTests
     [InlineData(0.8)]
     public async Task The_take_goes_on_until_the_owner_has_said_it(double more) =>
         Assert.InRange(await After(New(), [.. Quiet(0.4), .. Talk(1.1)], [.. Tone(more), .. Quiet(2)]), more * 1000 + 180, more * 1000 + 270);
+
+    [Fact]
+    public async Task A_gap_in_a_word_does_not_end_it() =>
+        Assert.InRange(await After(New(), [.. Quiet(0.4), .. Talk(1.1)], [.. Tone(0.3), .. Quiet(0.12), .. Tone(0.3), .. Quiet(2)]), 890, 1000);
 
     [Fact]
     public async Task But_never_longer_than_the_cap()

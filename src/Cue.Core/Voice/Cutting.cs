@@ -5,7 +5,7 @@ namespace Cue.Core.Voice;
 /// on real takes.
 /// </summary>
 /// <param name="RunOnMs">The key is up and the owner still talks: the take goes on until their voice pauses, and this long at most.</param>
-/// <param name="PauseMs">And their voice has paused when it was silent this long. Words have gaps of a tenth of a second in them, before a "t" or a "p".</param>
+/// <param name="PauseMs">And their voice has paused when it was silent this long. With 130 a take ended in the gap of "more f...riendly" (measured).</param>
 /// <param name="FrontMs">Silence before every clip: the recogniser needs a run-in, or "Close" comes out as "Pose". More brought nothing, soft noise instead of silence neither (measured).</param>
 /// <param name="BehindMs">Silence behind every clip: without it the recogniser drops or bends the last word.</param>
 public sealed record Cutting(int RunOnMs = Cutting.UsualRunOnMs, int PauseMs = 200, int FrontMs = 500, int BehindMs = 320)
