@@ -259,7 +259,7 @@ public sealed partial class SceneHost : ISceneHost, ISceneHostExtras, IMoodHost,
                 // Another part of the scene started the browser meanwhile, and this page came back with it.
                 if (await FindOpenAsync(item, key, ct) is { } back) return (back, "", plan.Note);
             }
-            if (item.Kind != PutKind.App && OneWindow.Is(plan.Window.Exe) && await JoinAsync(item, key, plan, name, ct) is { } joined) return joined;
+            if (item.Kind != PutKind.App && OneWindow.Is(plan.Window.Exe) && await JoinAsync(item, key, plan, name, ct) is { } joined) return (joined.Window, joined.Problem, plan.Note);
             var before = Desk.Windows(untitled: true).Select(w => w.Handle).ToHashSet();
             var failed = await Limited.Sta<string?>("start", TimeSpan.FromSeconds(6), null, () => Start(plan, name), ct);
             if (failed is not null) return (null, failed, null);

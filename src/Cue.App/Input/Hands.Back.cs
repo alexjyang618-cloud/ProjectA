@@ -81,7 +81,7 @@ public sealed partial class Hands
         // The click may have opened a list, or the real field somewhere else.
         if ((uia.Again(field) ?? field) is not { Password: false } ready || !FieldText.Holds(ready.Value, step.What.Wrote, place.After)) throw new MissedException(changed);
         eyes.BeforeActing();
-        SelectAll(ready, ct);
+        SelectAll(ready, front, ct);
         Enter(old, ready, front, PasteFrom, ct, write: true, old: ready.Value);
         for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < 700; Pause(40, ct))
             if (uia.Again(ready) is not { Values: true, Value: var now } || FieldText.Same(now, old)) return StepResult.Did("put the old text back");
