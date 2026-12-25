@@ -145,6 +145,8 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
     public string? Microphone { get => home.Now.Microphone; set => home.Change(s => s with { Microphone = value }); }
     public void OpenMicrophonePrivacy() => Open("ms-settings:privacy-microphone", "");
 
+    public Task<(SoundCheck? Check, string? Problem)> SoundCheckAsync() => Task.Run(ears.NewSoundCheck);
+
     public int KeptTakes => ears.Takes?.Count ?? 0;
     public void OpenTakes() => _ = Task.Run(() => { if (ears.Takes is { } t) { Directory.CreateDirectory(t.Folder); Open("explorer.exe", $"\"{t.Folder}\""); } });
     public Task<string?> DeleteTakesAsync() => Task.Run(() => ears.Takes?.Clear() != false ? null : (string?)"Some of them are open in another program. Close it, then delete them again.");

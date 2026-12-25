@@ -54,6 +54,9 @@ public interface ISettingsModel : IMicrophoneModel
     /// <summary>Null when all are gone, else why not.</summary>
     Task<string?> DeleteTakesAsync();
 
+    /// <summary>A new check of which sound of the microphone is understood best, or why there cannot be one now.</summary>
+    Task<(Cue.Core.Voice.SoundCheck? Check, string? Problem)> SoundCheckAsync();
+
     /// <summary>Voices of this PC, best first. Id is what goes into Settings.Voice.</summary>
     Task<IReadOnlyList<Choice>> VoicesAsync();
     /// <summary>Speaks the text with a voice that is not saved yet. Interrupts itself.</summary>

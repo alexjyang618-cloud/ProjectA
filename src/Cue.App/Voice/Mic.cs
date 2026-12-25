@@ -110,6 +110,9 @@ internal sealed class Mic : IMic
         command.Set();
     }
 
+    /// <summary>This device would not open in that mode, so the usual one is in its place.</summary>
+    internal bool Refuses(string mode) => refused == mode;
+
     private Take? Wanted { get { lock (gate) return wanted; } }
 
     // ---- the thread -----------------------------------------------------------------------------------------------
