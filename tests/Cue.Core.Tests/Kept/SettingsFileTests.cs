@@ -1,7 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 
-namespace Cue.Core.Tests.Kept;
+namespace Cue.Core.Tests.KeptFiles;
 
 public sealed class SettingsFileTests : IDisposable
 {

@@ -315,7 +315,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
         if (front is { IsDesktop: false }) return;
         // Any window was right, or the desktop: then the one that was there, or a tip or menu of the same program.
         var now = Under(x, y);
-        if (now != was && !AppWindow.Own(was) && Pid(now) != Pid(was)) throw new MissedException($"{AppWindow.Of(now, wait: false)?.App ?? "another window"} came up over that spot, so I did not click"); Pointer?.Click(); }
+        if (now != was && !AppWindow.Own(was) && Pid(now) != Pid(was)) throw new MissedException($"{AppWindow.Of(now, wait: false)?.App ?? "another window"} came up over that spot, so I did not click");
     }
 
     private static string Pressed(ClickKind kind, HeldKey held) =>
