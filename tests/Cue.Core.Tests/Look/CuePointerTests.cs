@@ -367,6 +367,79 @@ public class CuePointerTests
         Assert.Equal((489, 291, 1), (m.Pose.X, m.Pose.Y, m.Pose.Share));
     }
 
+    // ---- at a line that goes around less than the control ----
+
+    /// <summary>As the ring has it: a heart of 24 in a button of 40, and the line around it 3 further out. In pixels from the button's corner.</summary>
+    private static Outline Heart(double scale, double size = 24, double at = 8) =>
+        Outline.Rounded(new((at - Tracer.Off) * scale, (at - Tracer.Off) * scale, (size + 2 * Tracer.Off) * scale, (size + 2 * Tracer.Off) * scale), 8 * scale);
+
+    [Theory, MemberData(nameof(Scales))]
+    public void At_a_traced_shape_it_stands_by_the_shape_and_off_its_line(double scale)
+    {
+        foreach (var (screen, x, y) in new[] { (Screen, 700.0, 400.0), (LeftOfIt, -1300.0, -40.0) })
+        {
+            var button = new Box(x, y, 40 * scale, 40 * scale);
+            var line = Heart(scale);
+            var heart = PointerSpot.Shown(button, line, scale);
+            Assert.True(Math.Abs(heart.X - (x + 8 * scale)) < 0.01 && Math.Abs(heart.Y - (y + 8 * scale)) < 0.01 && Math.Abs(heart.W - 24 * scale) < 0.01 && Math.Abs(heart.H - 24 * scale) < 0.01, $"{heart}");
+            var spot = PointerSpot.At(heart, default, screen, scale, x);
+            Assert.Equal(45, spot.Heading);
+            // The line is 2.5 thick with a hairline of 1 on either side.
+            var away = line.To(1, x, y).Away((spot.X, spot.Y));
+            Assert.InRange(away, 3 * scale, 14 * scale);
+            // By the box of the button it would stand almost as far off again.
+            var box = PointerSpot.At(button, default, screen, scale, x);
+            Assert.True(line.To(1, x, y).Away((box.X, box.Y)) > away + 8 * scale);
+        }
+        Assert.Equal(new Box(1, 2, 3, 4), PointerSpot.Shown(new(1, 2, 3, 4), null, scale));
+    }
+
+    [Fact]
+    public void A_shape_that_is_found_while_it_flies_turns_it_there_and_one_that_comes_later_leaves_it_at_rest()
+    {
+        var button = new Box(400, 300, 40, 40);
+        var heart = PointerSpot.Shown(button, Heart(1), 1);
+        var m = Fresh();
+        m.Point(button, default, Orb);
+        m.Step(0.1);
+        m.Point(button, default, Orb, heart);
+        Run(m);
+        Assert.Equal((441, 299, 135), (m.Pose.X, m.Pose.Y, m.Pose.Heading));
+        // The heart fills when the owner's pointer comes near, or is lost and found: it holds still.
+        foreach (var next in new Box[] { new(406, 306, 28, 28), new(410, 310, 20, 20), heart })
+        {
+            m.Point(button, default, Orb, next);
+            Assert.False(m.Moving);
+        }
+        // The round ground of the button lights up, and the new line would run through it.
+        m.Point(button, default, Orb, button);
+        Assert.True(m.Moving);
+        Run(m);
+        Assert.Equal((449, 291, 135), (m.Pose.X, m.Pose.Y, m.Pose.Heading));
+    }
+
+    [Fact]
+    public void The_shape_goes_along_with_its_control_and_the_next_ring_is_another_one()
+    {
+        var button = new Box(400, 300, 40, 40);
+        var m = Fresh();
+        m.Point(button, default, Orb, PointerSpot.Shown(button, Heart(1), 1)); Run(m);
+        var lower = button with { Y = 500 };
+        m.Point(lower, default, Orb, PointerSpot.Shown(lower, Heart(1), 1)); Run(m);
+        Assert.Equal((441, 499), (m.Pose.X, m.Pose.Y));
+        // The ring says that it is over before the next one says where it is. Then the words of that count, and it flies in an arc.
+        m.Pointed();
+        var top = new Box(1200, 30, 40, 40);
+        var words = new Box(1140, 86, 160, 36);
+        m.Point(top, new(1140, 21, 160, 101), Orb);
+        Assert.InRange(Run(m), 0.4, 0.75);
+        Assert.False(m.Target.Body(1).Hits(words));
+        m.Hide();
+        m.Point(top, default, Orb, new(1210, 40, 10, 10));
+        Run(m);
+        Assert.True(m.Dark);
+    }
+
     [Fact]
     public void To_a_monitor_with_another_scale_and_negative_places()
     {

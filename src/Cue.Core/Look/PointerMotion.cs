@@ -29,7 +29,7 @@ public sealed class PointerMotion(Func<double, double, (Box Screen, double Scale
     private bool open, here, clicked, shows, pointing;
     private Going going;
     private PointerSpot target;
-    private Box control;
+    private Box control, shown;
 
     /// <summary>Reduced motion: it is there or not, and nothing travels.</summary>
     public bool Calm { get; set; }
@@ -89,17 +89,23 @@ public sealed class PointerMotion(Func<double, double, (Box Screen, double Scale
 
     /// <summary>The owner is shown this control. Called again whenever the control moves.</summary>
     /// <param name="all">The ring and its words together.</param>
-    public void Point(Box at, Box all, (double X, double Y) orb)
+    /// <param name="thing">What the line goes around, which may be less than the control. Null: all of it.</param>
+    public void Point(Box at, Box all, (double X, double Y) orb, Box? thing = null)
     {
-        if (!open || at.Empty || pointing && at == control) return;
+        var what = thing ?? at;
+        if (!open || at.Empty || pointing && at == control && what == shown) return;
         var (screen, scale) = monitor(at.MidX, at.MidY);
+        // The line found a better shape. On its way it goes there; once it rests it holds still, unless the new line would run through it.
+        if (pointing && at == control && flight is null && !Outgrown(what, shown, 3 * scale)) return;
         var moved = pointing && here;
         var from = here || share > 0 ? x : orb.X;
-        (control, shows, pointing, clicked, ripple) = (at, true, true, false, null);
+        (control, shown, shows, pointing, clicked, ripple) = (at, what, true, true, false, null);
         // While the ring glides after its control its words are not yet where they will be.
-        var spot = PointerSpot.At(at, moved ? default : PointerSpot.Words(at, all, scale), screen, scale, from, moved ? target : null);
+        var spot = PointerSpot.At(what, moved ? default : PointerSpot.Words(at, all, scale), screen, scale, from, moved ? target : null);
         Start(spot, orb, (far, to) => moved ? Flight.Straight(x, y, to.X, to.Y, 0.15, Push.X, Push.Y) : Flight.Arc(x, y, to.X, to.Y, scale, screen, Push.X, Push.Y));
     }
+
+    private static bool Outgrown(Box now, Box was, double by) => now.X < was.X - by || now.Y < was.Y - by || now.Right > was.Right + by || now.Bottom > was.Bottom + by;
 
     /// <summary>The ring is gone. It rests, and flies on from here to the next one.</summary>
     public void Pointed() => pointing = false;

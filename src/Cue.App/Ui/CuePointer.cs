@@ -23,7 +23,7 @@ internal sealed class CuePointer : IPointer, IDisposable
     private Ring? ring;
 
     // Only on the UI thread.
-    private bool frames, gone;
+    private bool frames, gone, refused;
     private TimeSpan lastFrame;
 
     /// <param name="orb">The monitor that the orb hangs on: it comes from there.</param>
@@ -52,10 +52,10 @@ internal sealed class CuePointer : IPointer, IDisposable
     // ---- from any thread ----
 
     public void Begin() => Post(motion.Begin);
-    public void FlyTo(int x, int y) => Post(() => { if (On) motion.FlyTo(x, y, Orb); });
-    public void Follow(int x, int y, int ms) => Post(() => { if (On) motion.Follow(x, y, ms / 1000.0, Orb); });
+    public void FlyTo(int x, int y) => Post(() => { if (On) { view.Wear(false, null); motion.FlyTo(x, y, Orb); } });
+    public void Follow(int x, int y, int ms) => Post(() => { if (On) { view.Wear(false, null); motion.Follow(x, y, ms / 1000.0, Orb); } });
     public void Click() => Post(motion.Click);
-    public void Rest(Box place) => Post(() => { if (On) motion.Rest(place, Orb); });
+    public void Rest(Box place) => Post(() => { if (On) { view.Wear(false, null); motion.Rest(place, Orb); } });
     public void End() => Post(() => motion.End(Orb));
     public void Hide() => Post(motion.Hide);
 
@@ -67,11 +67,20 @@ internal sealed class CuePointer : IPointer, IDisposable
     private void OnPlaced(RECT all) => Tell(() =>
     {
         if (all.Width <= 0) motion.Pointed();
-        else if (On && ring?.Now is { } control) motion.Point(control, In(all), Orb);
+        else if (On && ring is { Goal: { } control } r) { view.Wear(true, r.Ground); motion.Point(control, In(all), Orb, r.Shown); }
     });
 
     /// <summary>It is wanted, and Windows leaves it out of pictures of the screen: a place under it would be missing for Claude otherwise.</summary>
-    private bool On => settings().CuePointer && (window.Unseen || !Stage.HideFromCapture);
+    private bool On
+    {
+        get
+        {
+            if (!settings().CuePointer) return false;
+            if (window.Unseen || !Stage.HideFromCapture || window.Shroud()) return true;
+            if (!refused) { refused = true; Log.Info("pointer", "Windows does not leave its window out of pictures of the screen, so Cue's pointer stays away"); }
+            return false;
+        }
+    }
 
     private bool Calm => settings().ReducedMotion || !(Stage.Moves ?? SystemParameters.ClientAreaAnimation);
 
@@ -177,7 +186,7 @@ internal sealed class CuePointer : IPointer, IDisposable
             hwnd = new WindowInteropHelper(this).EnsureHandle();
             SetWindowLongPtr(hwnd, GWL_EXSTYLE, (nint)((long)GetWindowLongPtr(hwnd, GWL_EXSTYLE) | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST));
             // Before it is ever up: a step takes a picture of the screen right before it presses, and hiding a window only then costs two frames.
-            Unseen = UiNative.Hide(hwnd, Stage.HideFromCapture);
+            Shroud();
             HwndSource.FromHwnd(hwnd)?.AddHook((nint h, int m, nint w, nint l, ref bool handled) =>
             {
                 // WPF resizes the window to Windows' suggestion. It is put back where it belongs afterwards.
@@ -186,9 +195,11 @@ internal sealed class CuePointer : IPointer, IDisposable
             });
         }
 
+        public bool Shroud() => Unseen = UiNative.Hide(hwnd, Stage.HideFromCapture);
+
         public void Appear()
         {
-            Unseen = UiNative.Hide(hwnd, Stage.HideFromCapture);
+            Shroud();
             Show();
             place = default;                                // WPF may have moved it to where it thinks the window is
         }

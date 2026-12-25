@@ -203,8 +203,7 @@ internal sealed class RingView : Canvas
         using var dc = layer.Visual.RenderOpen();
         if (share <= 0) return;
         var now = Theme.Now;
-        // The blue that is seen on what lies below it, which need not be what Windows' mode says: a dark player on a light desktop.
-        var on = now.HighContrast || layer.Dark is not { } dark ? now : dark ? Palette.Night : Palette.Light;
+        var on = Theme.On(layer.Dark);
         var way = Way(line.Part(share), share >= 1);
         if (!now.HighContrast)
         {
