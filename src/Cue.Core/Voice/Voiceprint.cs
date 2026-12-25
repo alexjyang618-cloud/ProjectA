@@ -18,10 +18,9 @@ public sealed class Voiceprint
     /// <summary>From the first word to the last. A shorter request says too little about who it was.</summary>
     public const int LeastMs = 1500;
     /// <summary>
-    /// Two takes this near each other are one voice. Lower than the bar for a stranger who wants in, because a single take is a rougher
-    /// picture than the middle of several. Measured (docs/MEASUREMENTS.md).
+    /// Two takes this near each other are one voice: 99 of 100 pairs of the same voice are, and 3 of 100 of two voices (docs/MEASUREMENTS.md).
     /// </summary>
-    internal const float Agree = 0.35f;
+    internal const float Agree = 0.42f;
 
     private readonly List<float[]> takes = [];          // each of length 1, oldest first
     private float[]? middle;

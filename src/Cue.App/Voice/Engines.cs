@@ -260,7 +260,7 @@ internal sealed class NaturalVoice : IDisposable
 
 /// <summary>
 /// The small model behind "Only my voice": turns some sound of somebody talking into numbers that are near each other for one voice
-/// and further apart for two. Loaded only while that switch is on. About 25 ms for a second of sound.
+/// and further apart for two. Loaded only while that switch is on. 15 to 30 ms for the first words (measured).
 /// </summary>
 internal sealed class SpeakerModel : IVoiceModel
 {

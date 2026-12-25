@@ -455,6 +455,29 @@ public static class VoiceChecks
         return (ok, $"{who}, {(double)speech.Length / Sound.Rate:0.0} s of speech, model loaded in {loadMs} ms, whole decode {wholeMs} ms on {Environment.ProcessorCount} threads; {string.Join("; ", notes)}");
     }
 
+    /// <summary>"Only my voice" with the real model: learned from one speaker of the natural voice, asked about that one and another.</summary>
+    public static async Task<(bool Ok, string Note)> OwnVoiceIsKnownFromAnother(string outDir)
+    {
+        if (!await Models.Value.InstallAsync(ModelKind.Voice)) return (false, "the voice is not there");
+        var file = Path.Combine(outDir, "voice-check.bin");
+        using var voice = new NaturalVoice(Models.Value.VoiceFolder, 4);
+        float[] Say(string text, int who) => Resampler.All(voice.Make(text, who, 1), voice.Rate);
+        var on = true;
+        using var own = new OwnVoice(file, () => on, new SpeakerSource(Models.Value));
+        await own.Settle().WaitAsync(TimeSpan.FromMinutes(3));
+        foreach (var words in new[] { "Open my thesis and put it on the left side.", "What's the weather like in Boston tomorrow?", "Archive the email from Dana and open the next one.", "Remind me to call the dentist in twenty minutes." })
+            await own.Learn(Say(words, 0));
+        var status = own.Status;
+        if (own.Ask() is not { } ask) return (false, $"not known: [{status}]");
+        var clock = Stopwatch.StartNew();
+        var same = await ask(Say("And send it to Mia too, please.", 0)[..(int)(1.2 * Sound.Rate)]);
+        var other = await ask(Say("And send it to Mia too, please.", 5)[..(int)(1.2 * Sound.Rate)]);
+        on = false;
+        await own.Settle().WaitAsync(TimeSpan.FromSeconds(30));
+        var gone = !File.Exists(file) && !Directory.Exists(Models.Value.FolderOf(ModelKind.Speaker));
+        return (same >= OpenMic.Own && other < OpenMic.Own && gone, $"the same {same:0.00}, another {other:0.00}, [{status}], all gone afterwards: {gone}, {clock.ElapsedMilliseconds} ms with speaking");
+    }
+
     public static async Task<(bool Ok, string Note)> SilenceGivesNoWords(string outDir)
     {
         if (!await Models.Value.InstallAsync(ModelKind.Hearing)) return (false, "the model is not there");

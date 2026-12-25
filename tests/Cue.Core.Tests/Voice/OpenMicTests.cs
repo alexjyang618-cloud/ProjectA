@@ -200,10 +200,10 @@ public class OpenMicTests
         Assert.InRange(brief.At, 1.55, 1.8);
         Assert.InRange(Assert.Single(brief.Asked), 0.6, 0.9);
         // Too short to tell. Said once more, both together are asked about, without the silence between them.
-        var second = Known(s => Task.FromResult<float?>(s > 1 ? 0.8f : 0.2f), Quiet(1000), Tone(450, Owner * 0.6), Quiet(1200), Tone(450, Owner * 0.6), Quiet(5000));
+        var second = Known(s => Task.FromResult<float?>(s > 1.2 ? 0.8f : 0.2f), Quiet(1000), Tone(450, Owner * 0.6), Quiet(1200), Tone(450, Owner * 0.6), Quiet(5000));
         Assert.Equal("yes", second.Said);
         Assert.InRange(second.At, 2.7, 3.4);
-        Assert.InRange(second.Asked[^1], 1.0, 1.4);
+        Assert.InRange(second.Asked[^1], 1.2, 1.6);
         // And never said again: the window is over when it always is.
         var once = Known(Always(0.2f), Quiet(1000), Tone(450, Owner * 0.6), Quiet(9000));
         Assert.Equal("no", once.Said);
