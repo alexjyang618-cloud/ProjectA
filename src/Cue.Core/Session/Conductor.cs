@@ -25,6 +25,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private readonly Runner runner;
     private readonly Dictation dictation;
 
+    private readonly OldText old;
+
     private readonly Mailbox box = new("conductor");
     private readonly Lane mic = new("ears"), mouth = new("voice");
     private readonly object acting = new();
@@ -133,8 +135,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
         Timers = new Timers(folders, clock, time);
         Names = new NameBook(folders, clock);
         router = new Router(() => shell.Apps, scenes, Recent, clock, Names, () => (shell as IKnowsBrowser)?.Browser) { ForgotAt = () => Facts.Forgot, Routines = Routines = new RoutineBook(folders, clock), Timers = Timers };
-        if (safety is Language.Safety asks) asks.Known = () => Facts.All.Count;
-        runner = new Runner(new Tools(eyes, hands, shell, brain, prompt, reader, safety, policy, scenes, clock, settings, router, Timers, Facts, Recent, time, Names), this);
+        if (safety is Language.Safety asks) asks.Known = () => Facts.All.Count { Old = old = new OldText(time) };
+        runner = new Runner(new Tools(eyes, hands, shell, brain, prompt, reader, safety, policy, scenes, clock, settings, router, Timers, Facts, Recent, time, Names) { Old = old }, this);
         dictation = new Dictation(hands, shell, time);
 
         keys.TalkDown += OnTalkDown; keys.TalkUp += OnTalkUp; keys.TalkTapped += OnTapped; keys.TalkAborted += OnAborted;

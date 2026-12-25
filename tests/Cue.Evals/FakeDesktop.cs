@@ -14,6 +14,12 @@ internal sealed record Item(string Key, string Role, string Label)
     /// <summary>What a drop-down offers. Seen only once it is open, or when something is asked for that is not there.</summary>
     public IReadOnlyList<string>? Options { get; init; }
     public Action<string>? Choose { get; init; }
+    /// <summary>A click with Ctrl or Shift held. Null: this control does not care about keys.</summary>
+    public Action<HeldKey>? Held { get; init; }
+    /// <summary>What a tip says while the pointer rests here.</summary>
+    public string? Tip { get; init; }
+    /// <summary>What else happens then, such as a menu that opens.</summary>
+    public Action? Rest { get; init; }
 }
 
 /// <summary>A place for text, with a cursor at its end and an optional selection.</summary>
@@ -232,9 +238,14 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
                 case Step.Click c:
                     if (At(c.N) is not { } item) return Done(StepResult.Miss("that control is gone"));
                     if (item.Field is not null || item.Role == "password") f.Focus = item.Key;
+                    if (c.Held != HeldKey.None && item.Held is { } several) { several(c.Held); return Done(StepResult.Did($"{c.Held.ToString().ToLowerInvariant()}+clicked {item.Label}")); }
                     item.Click?.Invoke();
                     if (c.Kind == ClickKind.Double) item.Click?.Invoke();
                     return Done(StepResult.Did($"clicked {item.Label}"));
+                case Step.Hover h:
+                    if (At(h.N) is not { } rested) return Done(StepResult.Miss("that control is gone"));
+                    rested.Rest?.Invoke();
+                    return Done(StepResult.Did($"rested the pointer on \"{rested.Label}\"", rested.Tip));
                 case Step.Type { N: { } n } t:
                     if (At(n) is not { } into) return Done(StepResult.Miss("that field is gone"));
                     // The click that should bring the cursor there opens the list, and the text has nowhere to go.
@@ -244,17 +255,29 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
                     // The cursor gets there by a click, which also closes a list that is open.
                     into.Click?.Invoke();
                     if (into.Field is { Many: false } line) line.Selected = line.Text;
-                    return Done(f.TypeHere(t.Text));
+                    return Done(Over(f, () => f.TypeHere(t.Text)));
                 case Step.Pick p: return Done(Pick(f, At(p.N), p.Option));
                 case Step.Check k: return Done(Check(At(k.N), k.On));
-                case Step.Type t: return Done(f.TypeHere(t.Text));
-                case Step.Write w: return Done(f.TypeHere(w.Text));
+                case Step.Type t: return Done(Over(f, () => f.TypeHere(t.Text)));
+                case Step.Write w: return Done(Over(f, () => f.TypeHere(w.Text)));
+                case Step.PutBack { What: { Place: Field at } what }:
+                    if (at.Text != what.Wrote) return Done(StepResult.Miss("You have changed that text since, so I left it as it is"));
+                    at.Set(what.Old);
+                    return Done(StepResult.Did("put the old text back"));
                 case Step.Key k: return Done(f.Press(string.Join('+', k.Keys)));
                 case Step.Scroll { Page: true } s: return Done(StepResult.Did(f.Paged(s.Notches > 0) ? $"scrolled {(s.Notches > 0 ? "down" : "up")} one page" : $"nothing was scrolled: this is the {(s.Notches > 0 ? "end" : "beginning")}"));
                 case Step.Scroll s: f.Scrolled(s.Notches, s.ToEnd); return Done(StepResult.Did(s.Notches > 0 ? "scrolled down" : "scrolled up"));
                 default: return Done(StepResult.Miss("that does not work here"));
             }
         }
+    }
+
+    /// <summary>What was selected is written over, and can be put back. Here that is all of the field, before and after.</summary>
+    private static StepResult Over(FakeWindow f, Func<StepResult> type)
+    {
+        if (f.Focused?.Field is not { Selected.Length: > 0 } field) return type();
+        var old = field.Text;
+        return type() is { Ok: true } did ? did with { Was = new Replaced(old, field.Text, field) } : StepResult.Miss("it was not typed");
     }
 
     /// <summary>As the real hands do it: a name that is not there brings the names that are.</summary>

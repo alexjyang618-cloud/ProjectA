@@ -5,8 +5,19 @@ namespace Cue.Core;
 /// <param name="Took">What a Pick really chose, as the entry itself is written.</param>
 public sealed record StepResult(bool Ok, string Fact, string? Data = null, bool Moved = false, string? Took = null)
 {
+    /// <summary>The text that a Type or Write took the place of, when it is known and can be written back.</summary>
+    public Replaced? Was { get; init; }
     public static StepResult Did(string fact, string? data = null) => new(true, fact, data);
     public static StepResult Miss(string why) => new(false, why);
+}
+
+/// <summary>What stood in a field before Cue wrote over it. Only in memory, never in the log and never told to Claude.</summary>
+/// <param name="Place">The hands know with this which field it was, and nobody else looks into it.</param>
+/// <param name="Part">A part of a longer text was replaced, not all that the field holds.</param>
+public sealed record Replaced(string Old, string Wrote, object? Place = null, bool Part = false)
+{
+    // A result ends up in messages and in logs of tests.
+    public override string ToString() => "Replaced";
 }
 
 /// <summary>Reads the screen. Calls are safe from any thread and never throw for a missing or hung window: they return what they have.</summary>

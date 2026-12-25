@@ -42,6 +42,8 @@ public sealed partial class Router
     internal Timers? Timers { get; init; }
     private readonly List<(Regex When, Func<Match, Now, object?> Then)> rules = [];
     private (DateTime At, int Notches)? lastScroll;
+    /// <summary>What Cue wrote over last. Null: nobody keeps it.</summary>
+    public OldText? Old { get; init; }
 
     private sealed record Now(ScreenState? Screen, string Low, string Text)
     {
@@ -206,6 +208,8 @@ public sealed partial class Router
     {
         // Right after Cue forgot something, and with nothing done since, it means that.
         When("undo|undo (that|it|this)|(bring|get) (it|that|them|those|everything) back|remember (it|that|them) again", (_, _) => ForgotAt?.Invoke() is { } at && recent.All.Count(e => e.At >= at) <= 1 ? new Instant([], InstantAct.UndoForget) : null);
+        // The text that Cue replaced a moment ago goes back into its field. Everything else that can be undone is Ctrl+Z, or for Claude.
+        When(OldText.Asked, (_, now) => Old?.For(now.Low, now.Screen));
         // Right after Cue did something, "undo" may mean that, and that is not always Ctrl+Z.
         When("undo|undo (that|it|this)", (_, _) => recent.All.LastOrDefault() is { } last && clock.Now - last.At < TimeSpan.FromSeconds(60) ? null : new Step.Key(["ctrl", "z"]));
         When("redo|redo (that|it|this)", new Step.Key(["ctrl", "y"]));

@@ -10,8 +10,10 @@ public enum Slot { Full, Left, Right, TopLeft, TopRight, BottomLeft, BottomRight
 public abstract record Step
 {
     // ---- controls in the front window ----
-    /// <summary>click 4 "Save" | double 4 "x" | right 4 "x"</summary>
-    public sealed record Click(int N, string? Label = null, ClickKind Kind = ClickKind.Single) : Step;
+    /// <summary>click 4 "Save" | double 4 "x" | right 4 "x" | click 4 "b.pdf" ctrl | click 9 "z.pdf" shift: with that key held, to choose several.</summary>
+    public sealed record Click(int N, string? Label = null, ClickKind Kind = ClickKind.Single, HeldKey Held = HeldKey.None) : Step;
+    /// <summary>hover 4 "Insert": rests the pointer on a control and presses nothing. The next turn shows what came up: a tip, a menu, a preview.</summary>
+    public sealed record Hover(int N, string? Label = null) : Step;
     /// <summary>type 4 "text" (into control 4) | type "text" (where the cursor is). \n in quotes is a line break.</summary>
     public sealed record Type(int? N, string Text) : Step;
     /// <summary>pick 7 "Canada" | pick 7 "Country" "Canada": chooses an entry of a drop-down, or a suggestion of a field, without a click before it.</summary>
@@ -31,7 +33,7 @@ public abstract record Step
     /// <summary>drag 3 7: press on control 3, let go on control 7.</summary>
     public sealed record Drag(int From, int To) : Step;
     /// <summary>point 640 210 "red play button": clicks a place in the newest picture, in picture pixels.</summary>
-    public sealed record Point(int X, int Y, string Name, ClickKind Kind = ClickKind.Single) : Step;
+    public sealed record Point(int X, int Y, string Name, ClickKind Kind = ClickKind.Single, HeldKey Held = HeldKey.None) : Step;
 
     /// <summary>
     /// show 12 "Click Layer": a ring around control 12 with these words beside it, until the owner has done it. show 640 210 "Click here": the
@@ -129,11 +131,19 @@ public abstract record Step
     public sealed record Hard : Step;
     public sealed record Done : Step;
 
+    /// <summary>
+    /// "Put it back": the text that Cue replaced goes into its field again. It comes from the owner's words alone (Session/OldText.cs) and
+    /// never from Claude: the step language has no word for it.
+    /// </summary>
+    public sealed record PutBack(Replaced What) : Step { public override string ToString() => "PutBack"; }
+
     /// <summary>The turn is over after this step, and Claude gets another turn that holds its result.</summary>
-    public bool NeedsTurn => this is Look or Read or See or Wait or Find or Search or Calc or Run or Clipboard or Weather or Ask or Hard or Scene { Act: SceneAct.List };
+    public bool NeedsTurn => this is Look or Read or See or Wait or Find or Search or Calc or Run or Clipboard or Weather or Ask or Hard or Hover or Scene { Act: SceneAct.List };
 }
 
 public enum ClickKind { Single, Double, Right }
+/// <summary>A key that is down during a click.</summary>
+public enum HeldKey { None, Ctrl, Shift }
 public enum VolumeMove { Set, Up, Down, Mute, Unmute }
 /// <summary>How often a reminder comes back.</summary>
 public enum Repeat { Once, Daily, Weekdays, Weekly, Monthly }

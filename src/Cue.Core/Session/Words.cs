@@ -57,8 +57,8 @@ internal static class Words
     {
         Step.Look or Step.Read or Step.See or Step.Clipboard => Core.Doing.Reading,
         Step.Find or Step.Search or Step.Web or Step.Weather => Core.Doing.Searching,
-        Step.Click or Step.Pick or Step.Check or Step.Point or Step.Drag => Core.Doing.Clicking,
-        Step.Type or Step.Write or Step.Key => Core.Doing.Typing,
+        Step.Click or Step.Pick or Step.Check or Step.Point or Step.Drag or Step.Hover => Core.Doing.Clicking,
+        Step.Type or Step.Write or Step.Key or Step.PutBack => Core.Doing.Typing,
         Step.Run => Core.Doing.Command,
         Step.Scene or Step.Stage or Step.Put or Step.Curtain => Core.Doing.Scene,
         Step.Wait => Core.Doing.Slow,
@@ -69,6 +69,8 @@ internal static class Words
     public static string Doing(Step step, ScreenState seen) => step switch
     {
         Step.Click c => $"Clicking {Label(c.N, seen, Name(c.Label, "a button"))}",
+        Step.Hover h => $"Pointing at {Label(h.N, seen, Name(h.Label, "a button"))}",
+        Step.PutBack => "Putting the old text back",
         Step.Type { N: { } n } => $"Typing into {Label(n, seen, "the field")}",
         Step.Type or Step.Write => "Typing",
         Step.Pick p => $"Choosing {Q(p.Option)}",
@@ -115,6 +117,9 @@ internal static class Words
     public static string Did(Step step, ScreenState seen) => step switch
     {
         Step.Click { Kind: ClickKind.Right } c => $"Right-clicked {Label(c.N, seen, Name(c.Label, "a button"))}",
+        Step.Click { Held: not HeldKey.None } c => $"{c.Held}+clicked {Label(c.N, seen, Name(c.Label, "a button"))}",
+        Step.Hover h => $"Pointed at {Label(h.N, seen, Name(h.Label, "a button"))}",
+        Step.PutBack => "The old text is back",
         Step.Click c => $"Clicked {Label(c.N, seen, Name(c.Label, "a button"))}",
         Step.Type { N: { } n } => $"Typed into {Label(n, seen, "the field")}",
         Step.Type or Step.Write => "Typed the text",
