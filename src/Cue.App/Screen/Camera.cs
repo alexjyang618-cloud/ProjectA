@@ -109,6 +109,23 @@ internal static class Camera
         return Stretch(canvas, larger) ? new(Opaque(larger), larger.W, larger.H, area, print) : null;
     }
 
+    /// <summary>
+    /// The pixels of a small place as they are on the screen, to find the shape of a control in them: 0x00RRGGBB, row by row. Null when Windows
+    /// refuses, or when a window of Cue lies over it that cannot be left out. It is never encoded, kept or sent.
+    /// </summary>
+    public static (uint[] Pixels, int W, int H, Box Area)? Crop(Box wanted)
+    {
+        var area = Whole(Choose.Meet(wanted, VirtualDesktop));
+        if (area.W < 8 || area.H < 8 || area.W * area.H > MostPixels) return null;
+        using var canvas = new Canvas((int)area.W, (int)area.H);
+        using var gone = new WithoutUs();
+        if (gone.Stayed.Any(b => b.Hits(area)) || !Copy(canvas, area)) return null;
+        var pixels = new uint[canvas.W * canvas.H];
+        var from = canvas.Pixels;
+        for (var i = 0; i < pixels.Length; i++) pixels[i] = from[i] & 0xFFFFFF;
+        return (pixels, canvas.W, canvas.H, area);
+    }
+
     /// <summary>GDI leaves the fourth byte empty, which others read as "nothing to see here".</summary>
     private static byte[] Opaque(Canvas c)
     {
