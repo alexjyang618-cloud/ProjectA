@@ -48,6 +48,28 @@ public interface IRing
     event Action<bool>? Sight;
 }
 
+/// <summary>
+/// Cue's own pointer: a picture that shows where Cue acts. It never moves the pointer of Windows, takes no click and is left out of
+/// pictures of the screen. Calls come from any thread, return at once and never throw, so no step waits for it. In screen pixels.
+/// </summary>
+public interface IPointer
+{
+    /// <summary>A request begins. Outside of one it does not come up.</summary>
+    void Begin();
+    /// <summary>Cue is about to press here.</summary>
+    void FlyTo(int x, int y);
+    /// <summary>Cue drags something there, and the pointer of Windows takes this long.</summary>
+    void Follow(int x, int y, int ms);
+    /// <summary>The press.</summary>
+    void Click();
+    /// <summary>Cue goes on in this field, by the keyboard.</summary>
+    void Rest(Box place);
+    /// <summary>The request is over.</summary>
+    void End();
+    /// <summary>It was stopped, or the owner took over: gone at once.</summary>
+    void Hide();
+}
+
 /// <summary>Apps, windows, files, sound and the rest of Windows.</summary>
 public interface IShell
 {

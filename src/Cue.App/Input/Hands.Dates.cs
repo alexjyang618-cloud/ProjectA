@@ -23,6 +23,7 @@ public sealed partial class Hands
         if (WhenText.Kinds([.. found.Select(p => (p.Node.Name, p.Most))]) is not { } kinds)
             return node.Type == Kind.Group ? null : throw new MissedException($"{Quote(control)} is made of parts that I do not know. Click the part you mean, then type its number");
         var parts = found.Select(p => p.Node).ToList();
+        ShowWork(node, front);
         eyes.BeforeActing();
 
         var body = text.TrimEnd('\n').Trim();

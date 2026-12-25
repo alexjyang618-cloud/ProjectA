@@ -151,6 +151,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
 
     /// <summary>What shows the owner where to click. Without it Claude is told that it cannot show anything.</summary>
     public IRing? Ring { get; set; }
+    /// <summary>Shows where Cue acts. It is up during a request at the most.</summary>
+    public IPointer? Pointer { get; set; }
 
     /// <summary>A request is running. From any thread.</summary>
     public bool Busy => Volatile.Read(ref active) is not null || Volatile.Read(ref going) is not null;
@@ -625,6 +627,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         if (unfinished is not null) run.Continue(unfinished, added);
         if (left is not null) run.MayGoOn(left, more);
         var a = active = new Active(run) { Long = routine.Length > 0 && unfinished is null };
+        Pointer?.Begin();
         staging = null;
         if (glance is null) { glance = new Glance(eyes, time); glance.Start(again: false); }
         Render(run.Show());
@@ -655,6 +658,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         if (active != a) return;
         LetGo(a);
+        Pointer?.End();
         var (ending, why) = end.Kind switch
         {
             EndKind.Failed => (Ending.Failed, "failed: " + end.Line), EndKind.Paused => (Ending.Paused, "paused: " + end.Line),
@@ -683,6 +687,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         LetGo(a);
         if (why is not null) EndRoutine();
+        Pointer?.Hide();
         Hush();
         // Settled: only the last word was missing.
         if (why is not null) Record(a.Run, a.Run.Settled ? Ending.Done : taken ? Ending.Declined : Ending.Stopped, why);
