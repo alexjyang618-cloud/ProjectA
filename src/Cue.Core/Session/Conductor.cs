@@ -23,6 +23,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private readonly IVoiceOut voice; private readonly IStage stage; private readonly IAsker asker; private readonly IClock clock; private readonly Func<Settings> settings;
     private readonly TimeProvider time;
     private readonly Runner runner;
+    private readonly Dictation dictation;
 
     private readonly Mailbox box = new("conductor");
     private readonly Lane mic = new("ears"), mouth = new("voice");
@@ -76,6 +77,10 @@ public sealed partial class Conductor : IRunHost, IDisposable
         public bool Voiced;
         /// <summary>Open: the stage shows it.</summary>
         public bool Shown;
+        /// <summary>The dictation key began it: the words are written at the cursor (Conductor.Dictate.cs).</summary>
+        public bool Dictates;
+        /// <summary>With <see cref="Next"/>: it is the dictation key that is down again.</summary>
+        public bool NextDictates;
         /// <summary>The owner used the mouse or keyboard meanwhile.</summary>
         public bool Touched;
         public string Heard = "";
@@ -130,9 +135,11 @@ public sealed partial class Conductor : IRunHost, IDisposable
         router = new Router(() => shell.Apps, scenes, Recent, clock, Names, () => (shell as IKnowsBrowser)?.Browser) { ForgotAt = () => Facts.Forgot, Routines = Routines = new RoutineBook(folders, clock), Timers = Timers };
         if (safety is Language.Safety asks) asks.Known = () => Facts.All.Count;
         runner = new Runner(new Tools(eyes, hands, shell, brain, prompt, reader, safety, policy, scenes, clock, settings, router, Timers, Facts, Recent, time, Names), this);
+        dictation = new Dictation(hands, shell, time);
 
         keys.TalkDown += OnTalkDown; keys.TalkUp += OnTalkUp; keys.TalkTapped += OnTapped; keys.TalkAborted += OnAborted;
         keys.TypeBox += OnTypeBox; keys.Escape += OnEscape; keys.TookOver += OnTookOver;
+        keys.DictateDown += OnDictateDown; keys.DictateUp += OnDictateUp; keys.DictateTapped += OnDictateTapped; keys.DictateAborted += OnDictateAborted;
         ears.Partial += OnPartial; ears.Level += OnLevel; ears.Finished += OnFinished;
         if (ears is IOpenEars open) open.Voiced += OnVoiced;
         Timers.Rang += OnRang; Timers.Rings.Changed += OnRings; Timers.Rings.Chime += OnChime; keys.Escape += OnRingEscape;
@@ -228,6 +235,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         keys.TalkDown -= OnTalkDown; keys.TalkUp -= OnTalkUp; keys.TalkTapped -= OnTapped; keys.TalkAborted -= OnAborted;
         keys.TypeBox -= OnTypeBox; keys.Escape -= OnEscape; keys.TookOver -= OnTookOver;
+        keys.DictateDown -= OnDictateDown; keys.DictateUp -= OnDictateUp; keys.DictateTapped -= OnDictateTapped; keys.DictateAborted -= OnDictateAborted;
         ears.Partial -= OnPartial; ears.Level -= OnLevel; ears.Finished -= OnFinished;
         if (ears is IOpenEars open) open.Voiced -= OnVoiced;
         Timers.Rang -= OnRang; Timers.Rings.Changed -= OnRings; Timers.Rings.Chime -= OnChime; keys.Escape -= OnRingEscape;
@@ -235,6 +243,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         box.Post(() =>
         {
             closed = true;
+            StopWriting();
             if (listen is not null) DropListening();
             if (active is { } a) Close(a, "Cue was closed");
             EndRoutine();
@@ -249,6 +258,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
 
     private void OnTalkDown() => box.Post(() =>
     {
+        if (TalkEndsDictation()) return;
         // The microphone was open by itself. Now the owner says that they mean Cue: from here it is a take like any other.
         if (listen is { Open: true, Finishing: false } open)
         {
@@ -345,6 +355,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private void OnEscape() => box.Post(() =>
     {
         if (listen is not null) DropListening();
+        StopWriting();
         parked = null; reply = false;
         Hush();
         // Also what a locked screen and sleep call.
@@ -372,7 +383,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private Tier FirstTier() => settings().Power == "best" ? Tier.Smart : Tier.Quick;
 
     /// <param name="about">What Cue asked, when it is the one who starts listening.</param>
-    private void StartListening(string? about = null)
+    /// <param name="dictates">For the dictation key: nobody asks Claude, so neither the screen is read nor a process loaded.</param>
+    private void StartListening(string? about = null, bool dictates = false)
     {
         if (closed) return;
         if (listen is not null) DropListening();
@@ -387,10 +399,11 @@ public sealed partial class Conductor : IRunHost, IDisposable
         active?.Run.Gate.Pause();
         // Right Ctrl may only have been a part of Ctrl+C: then the answer that was being read comes back.
         if (active is null) parked = resting;
-        var l = listen = new Listen(false, new Glance(eyes, time)) { Asked = active?.Question, About = about ?? "" };
+        var l = listen = new Listen(false, new Glance(eyes, time)) { Asked = active?.Question, About = about ?? "", Dictates = dictates };
         hide?.Dispose();
         ShowListening(l);
         mic.Run(() => ears.Start(false), _ => box.Post(() => Deaf(l)));
+        if (dictates) { Cap(l, LongestHold); return; }
         l.Glance.Start(again: true);
         _ = Task.Run(() => Warm(l, FirstTier()));
         Cap(l, LongestHold);
@@ -450,6 +463,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         if (l.HandsFree && l.Heard.Length == 0 && words.Length > 0) Cap(l, LongestTap);
         l.Heard = words;
         ShowListening(l);
+        if (l.Dictates) return;
         if (!l.Searcher && brain is IWebSearch web && LooksUp().IsMatch(words)) { l.Searcher = true; _ = Task.Run(web.WarmSearch); }
         // An involved request can start its stronger model while the owner still talks.
         var way = Language.ShowMe.Of(words, Recent.Way) != Way.None;
@@ -504,12 +518,13 @@ public sealed partial class Conductor : IRunHost, IDisposable
         Take(l, words);
         // The key is down again: what the owner says now is added. A tap adds nothing.
         if (!l.Next || listen is not null) return;
-        StartListening();
+        if (l.NextDictates) StartDictating(); else StartListening();
         if (listen is { } more) more.Again = true;
     }
 
     private void Take(Listen l, string words)
     {
+        if (l.Dictates) { WriteDown(l, words.Trim()); return; }
         // Nobody pressed a key: a word that says nothing is nothing, and there is no message about it.
         if (l.Open && IsNothing(words) && !Timers.Rings.Loud) { Shut(l); return; }
         listen = null;

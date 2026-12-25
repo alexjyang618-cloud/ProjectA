@@ -220,4 +220,9 @@ public interface IKeys
     /// </summary>
     bool Guiding { get => false; set { } }
     event Action<Touch>? Touched { add { } remove { } }
+    /// <summary>The same four for a dictation key: what is said is written at the cursor.</summary>
+    event Action? DictateDown { add { } remove { } }
+    event Action? DictateUp { add { } remove { } }
+    event Action? DictateTapped { add { } remove { } }
+    event Action? DictateAborted { add { } remove { } }
 }

@@ -133,6 +133,26 @@ internal static class PageText
     /// <summary>The start of what a field holds, asked in the other way: as text and not as a value.</summary>
     public static string InField(Node field) => field.Password || !field.Texts ? "" : Own(field, 2000).Text;
 
+    /// <summary>
+    /// The few characters right before the cursor, or before what is selected. "" when the text begins there, null when the app does not say.
+    /// </summary>
+    public static string? BeforeCursor(Node field, int most)
+    {
+        if (field.Password || Uia.Pattern<IUIAutomationTextPattern>(field.Element, UIA_PatternIds.UIA_TextPatternId) is not { } text) return null;
+        try
+        {
+            if (text.GetSelection() is not { Length: 1 } ranges) return null;
+            var range = ranges.GetElement(0).Clone();
+            range.MoveEndpointByRange(TextPatternRangeEndpoint.TextPatternRangeEndpoint_End, range, TextPatternRangeEndpoint.TextPatternRangeEndpoint_Start);
+            var moved = range.MoveEndpointByUnit(TextPatternRangeEndpoint.TextPatternRangeEndpoint_Start, TextUnit.TextUnit_Character, -most);
+            if (moved == 0) return "";
+            var before = range.GetText(2 * most);
+            // It went back over something that has no letters, such as a picture: that says nothing.
+            return string.IsNullOrEmpty(before) ? null : before;
+        }
+        catch (Exception e) when (Uia.Known(e)) { return null; }
+    }
+
     /// <summary>A document's own text: all of it when it is short, else what is on screen and then what follows.</summary>
     private static (string Text, Reach? Reach) Own(Node node, int most)
     {

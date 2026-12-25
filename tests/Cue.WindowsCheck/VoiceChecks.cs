@@ -46,6 +46,10 @@ public static class VoiceChecks
             Keys.TypeBox += () => Note("type");
             Keys.Escape += () => Note("esc");
             Keys.TookOver += () => Note("took");
+            Keys.DictateDown += () => Note("dictate");
+            Keys.DictateUp += () => Note("dictated");
+            Keys.DictateTapped += () => Note("dictate-tap");
+            Keys.DictateAborted += () => Note("dictate-abort");
         }
 
         public async Task<string> Got(int settleMs = 250)
@@ -189,6 +193,36 @@ public static class VoiceChecks
         var (same, note) = Same("down up | down tap | down up", $"{held} | {tapped} | {repeated}");
         return (same && !afterHold && !afterTap && !afterRepeats, $"{note}; Start opened after the hold: {afterHold}, after the tap: {afterTap}, after a hold with key repeat: {afterRepeats} (Win alone opens it here: {opens}), front: {FrontProcess()}");
     }
+
+    /// <summary>
+    /// Alt+Win dictates. Alt alone would open the menu bar and Win alone Start, and then the words would go there: so they are written
+    /// right after the keys came up, and must stand in Notepad.
+    /// </summary>
+    public static Task<(bool Ok, string Note)> KeysAltWinDictates(string outDir) => ScreenInputChecks.WithNotepad(outDir, "I think", async (hwnd, _) =>
+    {
+        using var rig = new Rig(new Settings());
+        await ScreenInputChecks.Hands.DoAsync(new Step.Key(["ctrl", "end"]), await ScreenInputChecks.Eyes.LookAsync(false, default), null, default);
+        async Task<StepResult> Write(string heard) => await ScreenInputChecks.Hands.DoAsync(new Step.Write(DictatedText.From(heard)) { Dictated = true }, ScreenState.None, null, default);
+        await Press(600, LeftAlt, LeftWin);
+        var first = await Write("That we should go.");
+        var held = await rig.Got();
+        await Press(80, LeftWin, LeftAlt);
+        var second = await Write("Is that right? New line.");
+        var tapped = await rig.Got();
+        // As a real keyboard does it: the last key repeats for as long as it is held, here longer than the other one.
+        Down(LeftAlt);
+        for (var i = 0; i < 20; i++) { Down(LeftWin); await Task.Delay(33); if (i == 15) Up(LeftAlt); }
+        Up(LeftWin);
+        var third = await Write("The end.");
+        var repeated = await rig.Got(1200);
+        var start = StartIsOpen();
+        if (start) await Press(30, Escape);
+        const string text = "I think that we should go. Is that right?\nThe end.";
+        await Cue.WindowsCheck.Rig.UntilAsync(() => ScreenInputChecks.TextOf(hwnd).ReplaceLineEndings("\n").TrimEnd() == text, 3);
+        var got = ScreenInputChecks.TextOf(hwnd).ReplaceLineEndings("\n").TrimEnd();
+        var (same, note) = Same("dictate dictated | dictate dictate-tap | dictate dictated", $"{held} | {tapped} | {repeated}");
+        return (same && !start && got == text, $"{note}; Start opened: {start}; {first.Fact}; {second.Fact}; {third.Fact}; Notepad has [{got.Replace("\n", " / ")}]");
+    });
 
     /// <summary>Esc with Ctrl held opens Start. Whoever changes their mind while holding the talk key must not get that.</summary>
     public static async Task<(bool Ok, string Note)> KeysEscapeWhileHolding(string outDir)
