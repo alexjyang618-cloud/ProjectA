@@ -63,7 +63,7 @@ public sealed partial class Safety
     /// <summary>Called for a plain click only: no key, no place in a picture, no entry of a list.</summary>
     private Verdict Repeated(Step.Click step, ScreenState seen, Verdict v)
     {
-        if (v.Ruling != Ruling.Ask || asking != Risk.Submit || step.Kind != ClickKind.Single || !ManyItems) return v;
+        if (v.Ruling != Ruling.Ask || asking != Risk.Submit || step.Kind != ClickKind.Single || step.Held != HeldKey.None || !ManyItems) return v;
         if (seen.Find(step.N) is not { } c || !PlainSubmit(c, seen) || PageOf(seen) is not { } page) return v;
         var button = page + "\n" + RiskyWords.Fold(c.Label);
         var filled = Entered(page);

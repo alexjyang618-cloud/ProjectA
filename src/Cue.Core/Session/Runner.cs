@@ -6,7 +6,11 @@ namespace Cue.Core.Session;
 
 /// <summary>What a runner works with. The conductor makes one and keeps it.</summary>
 internal sealed record Tools(IEyes Eyes, IHands Hands, IShell Shell, IBrain Brain, IPrompt Prompt, IStepReader Reader, ISafety Safety, ITierPolicy Policy,
-    ISceneRunner? Scenes, IClock Clock, Func<Settings> Settings, Router Router, Timers Timers, FactBook Book, RecentTalk Recent, TimeProvider Time);
+    ISceneRunner? Scenes, IClock Clock, Func<Settings> Settings, Router Router, Timers Timers, FactBook Book, RecentTalk Recent, TimeProvider Time)
+{
+    /// <summary>What Cue wrote over last, for "put it back". Null: nobody keeps it.</summary>
+    public OldText? Old { get; init; }
+}
 
 /// <summary>
 /// Carries out one request: at once when the router knows it, otherwise turn by turn with Claude. Steps run while Claude is
@@ -162,7 +166,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 case InstantAct.TimersLeft: return Say(t.Timers.All.Count == 0 ? "No timer is running." : Left(t.Timers.All));
             }
             // Only steps in the front window need to know the screen. The rest does not wait for it.
-            var touches = instant.Steps.Any(s => s is Step.Key or Step.Scroll or Step.Focus or Step.Close or Step.Snap or Step.Minimize);
+            var touches = instant.Steps.Any(s => s is Step.PutBack or Step.Key or Step.Scroll or Step.Focus or Step.Close or Step.Snap or Step.Minimize);
             planned = now = run.Screen = touches ? await glance.TakeAsync(Token).ConfigureAwait(false) : latest ?? ScreenState.None;
             instantly = true;
             foreach (var step in instant.Steps)
@@ -534,6 +538,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             if (Theirs) step = Meant(step);
             switch (step)
             {
+                case Step.PutBack p: return await PutBackAsync(p).ConfigureAwait(false);
                 case Step.Show s: return await ShowAsync(s).ConfigureAwait(false);
                 case var its when Theirs && Acts(its): return await InsteadAsync(its).ConfigureAwait(false);
                 case Step.Done when run.Walk && WalkOver() is { } over: return over;
@@ -697,7 +702,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             var owns = run.Acting || (hands && !instantly && aimed is not (Step.Curtain or Step.Scene));
             acted |= owns;
             host.Acting(run, true, owns);
-            var target = aimed switch { Step.Click c => on.Find(c.N), Step.Type { N: { } n } => on.Find(n), Step.Pick p => on.Find(p.N), Step.Check k => on.Find(k.N), _ => null };
+            var target = aimed switch { Step.Click c => on.Find(c.N), Step.Type { N: { } n } => on.Find(n), Step.Pick p => on.Find(p.N), Step.Check k => on.Find(k.N), Step.Hover h => on.Find(h.N), _ => null };
             var before = now;
             run.Under = Words.Doing(aimed, on);
             run.Walk = false;
@@ -708,6 +713,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             // In a text it takes away a letter. Anywhere else it may delete a file or a message, and bring up a question.
             if (aimed is Step.Key { Keys: [.., "delete"] } && on.Controls.FirstOrDefault(c => c.Focused) is not { IsField: true }) effect = Effect.Large;
             if (result.Moved && effect != Effect.None) effect = Effect.Large;
+            t.Old?.After(run.Id, aimed, target, effect, on, result);
             if (effect != Effect.None) fresh = false;
             // A click that the app never answered may have arrived all the same, and so it stays used up.
             if (result is { Ok: false, Moved: false } && !(aimed is Step.Click && Unanswered().IsMatch(result.Fact))) t.Safety.Missed(aimed, on);
@@ -788,6 +794,11 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                     var (control, why) = Aim.Named(c.N, c.Label, planned);
                     if (control is null) return new(null, planned, why!);
                     return await AgainAsync(control).ConfigureAwait(false) is { } click ? new(c with { N = click.N }, now) : Gone("click");
+
+                case Step.Hover h:
+                    var (rested, unknown) = Aim.Named(h.N, h.Label, planned);
+                    if (rested is null) return new(null, planned, unknown!);
+                    return await AgainAsync(rested).ConfigureAwait(false) is { } under ? new(h with { N = under.N }, now) : Gone("hover");
 
                 case Step.Type { N: { } into } type:
                     if (planned.Find(into) is not { } field) return new(null, planned, $"control {into} is not on the list");
@@ -919,7 +930,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             switch (step)
             {
                 case Step.Clipboard when Copying: return CopiedAsync(step, on);
-                case Step.Click or Step.Type or Step.Pick or Step.Check or Step.Key or Step.Scroll or Step.Drag or Step.Point or Step.Write:
+                case Step.Click or Step.Type or Step.Pick or Step.Check or Step.Key or Step.Scroll or Step.Drag or Step.Point or Step.Write or Step.Hover or Step.PutBack:
                     if (on.Blocked) return Task.FromResult(StepResult.Miss($"{Words.Cut(on.App, 40)} runs as administrator, so Windows does not let me control it"));
                     return LimitedAsync(ct => t.Hands.DoAsync(step, on, picture, ct), Longest(step));
                 case Step.Timer x: return Task.FromResult(SetTimer(x));

@@ -68,6 +68,8 @@ public sealed partial class Hands(Eyes eyes) : IHands
     {
         _ when Away() => throw new MissedException("Windows shows a permission question or the lock screen, and no program can click or type there. The owner has to answer it first"),
         Step.Click c => Click(c, seen, ct),
+        Step.Hover h => Hover(h, seen, ct),
+        Step.PutBack b => PutBack(b, seen, ct),
         Step.Type t => Type(t, seen, ct),
         Step.Pick p => Pick(p, seen, ct),
         Step.Check c => Check(c, seen, ct),
@@ -138,7 +140,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
 
     /// <summary>The control as it is now: found again when the page rebuilt it, and scrolled into view.</summary>
     /// <param name="patient">Waits a moment for one that is greyed out: the states of a country come when the country is chosen.</param>
-    private Node Live(ScreenState seen, Control control, AppWindow front, CancellationToken ct, bool patient = false)
+    private Node Live(ScreenState seen, Control control, AppWindow front, CancellationToken ct, bool patient = false, bool greyed = false)
     {
         // The numbers belong to the window that was read. What came up over it since has numbers of its own.
         if (seen.Handle != 0 && front.Hwnd != (nint)seen.Handle) throw new MissedException($"{front.App} opened another window since. Look again first");
@@ -155,7 +157,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
         ct.ThrowIfCancellationRequested();
         if (Visible(now, front) is { W: < 3 } or { H: < 3 }) now = IntoView(now, ct) ?? now;
         for (var clock = Stopwatch.StartNew(); patient && !now.Enabled && clock.ElapsedMilliseconds < 600; now = uia.Again(now) ?? now) Pause(40, ct);
-        if (!now.Enabled) throw new MissedException($"{Quote(control)} is greyed out right now");
+        if (!now.Enabled && !greyed) throw new MissedException($"{Quote(control)} is greyed out right now");
         return now;
     }
 
@@ -242,21 +244,22 @@ public sealed partial class Hands(Eyes eyes) : IHands
         var control = Named(seen, step.N, step.Label);
         var front = InFront(seen, ct);
         var node = Live(seen, control, front, ct);
-        var did = step.Kind switch { ClickKind.Double => "double-clicked", ClickKind.Right => "right-clicked", _ => "clicked" };
+        var did = Pressed(step.Kind, step.Held);
         var place = Clickable(node, front, ct, out var cover);
         // Half under the edge of its list, or under a header that stays in place: a little scrolling frees it.
         if (place is null && !node.Popup && IntoView(node, ct) is { } moved) { node = moved; place = Clickable(node, front, ct, out cover); }
         // The open list of a drop-down is a window of its own, and the page behind it claims its entries too. Chosen without the mouse,
         // an entry is only marked and not taken.
         if (place is not { Sure: true } && node.Type == Kind.ListItem && OnOpenList(node, front) is { } entry) place = (entry.X, entry.Y, true);
-        if (place is not { Sure: true } && step.Kind == ClickKind.Single)
+        // Without the mouse no key can be held: it would let go of what is chosen.
+        if (place is not { Sure: true } && step is { Kind: ClickKind.Single, Held: HeldKey.None })
         {
             eyes.BeforeActing();
             if (Use(node, ct)) return StepResult.Did($"{did} {Quote(control)}");
         }
         if (place is { } at)
         {
-            ClickAt(at.X, at.Y, step.Kind, front, ct);
+            ClickAt(at.X, at.Y, step.Kind, front, ct, step.Held);
             return StepResult.Did($"{did} {Quote(control)}");
         }
         if (cover == "out of view" && !front.IsDesktop && Choose.Meet(node.Box, Bounds(front.Hwnd)) is { W: >= 3, H: >= 3 })
@@ -273,15 +276,18 @@ public sealed partial class Hands(Eyes eyes) : IHands
         return front.Popups().Contains(GetAncestor(WindowFromPoint(new POINT { X = x, Y = y }), GA_ROOT)) ? (x, y) : null;
     }
 
-    private void ClickAt(int x, int y, ClickKind kind, AppWindow? front, CancellationToken ct)
+    private void ClickAt(int x, int y, ClickKind kind, AppWindow? front, CancellationToken ct, HeldKey held = HeldKey.None)
     {
         Sender.Glide(x, y, GlideMs, ct);
         Pause(12, ct);
         eyes.BeforeActing();
         ct.ThrowIfCancellationRequested();
         if (front is not null && !StillThere(front)) throw new MissedException("another window came to the front, so I did not click");
-        using (new LetThrough(x, y)) Sender.Click(x, y, kind == ClickKind.Double ? 2 : 1, kind == ClickKind.Right);
+        using (new LetThrough(x, y)) Sender.Click(x, y, kind == ClickKind.Double ? 2 : 1, kind == ClickKind.Right, held switch { HeldKey.Ctrl => KeyCodes.Ctrl, HeldKey.Shift => KeyCodes.Shift, _ => 0 });
     }
+
+    private static string Pressed(ClickKind kind, HeldKey held) =>
+        kind switch { ClickKind.Double => "double-clicked", ClickKind.Right => "right-clicked", _ => held == HeldKey.None ? "clicked" : held.ToString().ToLowerInvariant() + "+clicked" };
 
     private int GlideMs
     {
@@ -350,8 +356,8 @@ public sealed partial class Hands(Eyes eyes) : IHands
         int x = (int)Math.Floor(sx), y = (int)Math.Floor(sy);
         MayClickAt(x, y, front);
         // A click in another window brings that one forward, so only a click in the front window checks for it.
-        ClickAt(x, y, step.Kind, front, ct);
-        var did = step.Kind switch { ClickKind.Double => "double-clicked", ClickKind.Right => "right-clicked", _ => "clicked" };
+        ClickAt(x, y, step.Kind, front, ct, step.Held);
+        var did = Pressed(step.Kind, step.Held);
         return StepResult.Did($"{did} at {step.X} {step.Y}{(step.Name.Length > 0 ? $", {Quote(step.Name)}" : "")}");
     }
 
@@ -370,8 +376,8 @@ public sealed partial class Hands(Eyes eyes) : IHands
         ct.ThrowIfCancellationRequested();
         int x = (int)Math.Floor(box.MidX), y = (int)Math.Floor(box.MidY);
         MayClickAt(x, y, front);
-        ClickAt(x, y, step.Kind, front, ct);
-        return StepResult.Did($"{step.Kind switch { ClickKind.Double => "double-clicked", ClickKind.Right => "right-clicked", _ => "clicked" }} {Quote(words)}");
+        ClickAt(x, y, step.Kind, front, ct, step.Held);
+        return StepResult.Did($"{Pressed(step.Kind, step.Held)} {Quote(words)}");
     }
 
     /// <summary>Nothing of another program lies over this point.</summary>
@@ -423,9 +429,10 @@ public sealed partial class Hands(Eyes eyes) : IHands
             if (text.Length == 0)
             {
                 eyes.BeforeActing();
+                var gone = WrittenOver(field, front, whole: true);
                 SelectAll(field, ct);
                 Sender.Chord(0x2E);
-                return StepResult.Did($"emptied {Quote(control)}");
+                return Noted(StepResult.Did($"emptied {Quote(control)}"), gone, "");
             }
             if (control.Role != "textarea" && (field.Value.Length > 0 || field.Type != Kind.Edit && node.Value.Length > 0))
             {
@@ -441,9 +448,10 @@ public sealed partial class Hands(Eyes eyes) : IHands
             field = Cursor(front, ct);
         }
         eyes.BeforeActing();
+        var under = WrittenOver(field, front, replaced);
         Enter(text, field, front, PasteFrom, ct, old: replaced ? field?.Value : null);
         var count = new System.Globalization.StringInfo(text.TrimEnd('\n')).LengthInTextElements;
-        return StepResult.Did($"typed {count} character{(count == 1 ? "" : "s")}{where}{(replaced ? ", replacing what was there" : "")}{(text.EndsWith('\n') ? ", then Enter" : "")}");
+        return Noted(StepResult.Did($"typed {count} character{(count == 1 ? "" : "s")}{where}{(replaced ? ", replacing what was there" : "")}{(text.EndsWith('\n') ? ", then Enter" : "")}"), under, text);
     }
 
     /// <summary>
@@ -500,10 +508,11 @@ public sealed partial class Hands(Eyes eyes) : IHands
         var field = Cursor(front, ct);
         var selected = field is not null && PageText.Selection(field) is not null || seen.Selection is not null && front.Hwnd == (nint)seen.Handle;
         eyes.BeforeActing();
+        var under = WrittenOver(field, front, false);
         // A last line break here is the end of the block, not an Enter that would send a message.
         Enter(text.TrimEnd('\n'), field, front, WritePasteFrom, ct, write: true);
         var words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
-        return StepResult.Did(selected ? $"replaced the selected text with {words} word{(words == 1 ? "" : "s")}" : $"wrote {words} word{(words == 1 ? "" : "s")} at the cursor");
+        return Noted(StepResult.Did(selected ? $"replaced the selected text with {words} word{(words == 1 ? "" : "s")}" : $"wrote {words} word{(words == 1 ? "" : "s")} at the cursor"), under, text);
     }
 
     /// <summary>Puts the cursor into a field: a click, like the owner would, and the direct way when that did not do it.</summary>

@@ -23,6 +23,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private readonly IVoiceOut voice; private readonly IStage stage; private readonly IAsker asker; private readonly IClock clock; private readonly Func<Settings> settings;
     private readonly TimeProvider time;
     private readonly Runner runner;
+    private readonly OldText old;
 
     private readonly Mailbox box = new("conductor");
     private readonly Lane mic = new("ears"), mouth = new("voice");
@@ -122,8 +123,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
         Recent = new RecentTalk(clock);
         Facts = new FactBook(folders, clock);
         Timers = new Timers(folders, clock, time);
-        var router = new Router(() => shell.Apps, scenes, Recent, clock);
-        runner = new Runner(new Tools(eyes, hands, shell, brain, prompt, reader, safety, policy, scenes, clock, settings, router, Timers, Facts, Recent, time), this);
+        var router = new Router(() => shell.Apps, scenes, Recent, clock) { Old = old = new OldText(time) };
+        runner = new Runner(new Tools(eyes, hands, shell, brain, prompt, reader, safety, policy, scenes, clock, settings, router, Timers, Facts, Recent, time) { Old = old }, this);
 
         keys.TalkDown += OnTalkDown; keys.TalkUp += OnTalkUp; keys.TalkTapped += OnTapped; keys.TalkAborted += OnAborted;
         keys.TypeBox += OnTypeBox; keys.Escape += OnEscape; keys.TookOver += OnTookOver;
