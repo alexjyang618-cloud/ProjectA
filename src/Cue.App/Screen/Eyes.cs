@@ -180,6 +180,7 @@ public sealed partial class Eyes : IEyes, IDisposable
             // The rest of a screen stands a hair further down than its beginning, so that the two are told apart and put together.
             ScrolledTo = edges?.At + (later is { } l2 ? 0.01 * Math.Clamp((l2.Next - edges!.Box.Y) / Math.Max(1, edges.Box.H), 0.01, 1) : 0),
             TextWhole = words is not null && rest is null && Extent.Covers(d.Reach, edges),
+            OwnText = words is null ? 0 : d.Reach?.End ?? 0,
             Blocked = d.Blocked, Partial = d.Partial || picked.Cut || drawn.Count > 0 && d.Drawn.Cut, ReadMs = d.Clock.Elapsed.TotalMilliseconds,
         };
         var reload = nodes.FirstOrDefault(n => n.Type == Kind.Button && n.Web && n.Box.Y < d.Frame.Y + 130 * d.Scale

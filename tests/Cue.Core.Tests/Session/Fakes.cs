@@ -254,7 +254,7 @@ internal sealed class FakeScenes : ISceneRunner
     public void Abandon() => Calls.Enqueue("abandon");
 }
 
-internal sealed class FakeStage : IStage, IAsker, IVoiceOut, ISpeaks
+internal sealed partial class FakeStage : IStage, IAsker, IVoiceOut, ISpeaks
 {
     public event Action<bool>? Speaking;
     /// <summary>The voice has said everything.</summary>

@@ -5,7 +5,7 @@ using Cue.Core.Scenes;
 
 namespace Cue.Core.Session;
 
-public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs }
+public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs, ReadAloud }
 
 /// <summary>Which timers a request means. Kind is "timer", "reminder" or "alarm"; Label is a word of its name, or empty.</summary>
 public sealed record TimerPick(string Kind, string Label, bool All)
@@ -15,7 +15,11 @@ public sealed record TimerPick(string Kind, string Label, bool All)
 }
 
 /// <summary>A request that needs no AI: steps to run at once, or something only Cue itself can do.</summary>
-public sealed record Instant(IReadOnlyList<Step> Steps, InstantAct Act = InstantAct.None, TimerPick? Timers = null);
+public sealed record Instant(IReadOnlyList<Step> Steps, InstantAct Act = InstantAct.None, TimerPick? Timers = null)
+{
+    /// <summary>For <see cref="InstantAct.ReadAloud"/>.</summary>
+    public Voice.ReadWish? Read { get; init; }
+}
 
 /// <summary>
 /// Commands that run without Claude: exact, safe phrases with one meaning, as speech recognition writes them. Anything with a
@@ -107,6 +111,7 @@ public sealed partial class Router
     private void Rules()
     {
         Sound(); Tabs(); Scrolling(); Editing(); Scenes(); Windows(); Machine(); Clocks(); Talk(); Places();
+        Reading();
     }
 
     // Letters used below: (?<n>...) is a number in words or digits.
