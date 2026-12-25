@@ -62,7 +62,8 @@ public static partial class TabPages
         {
             // Without a bar the page's own word counts, but only together with the list: a private window leaves nothing in it.
             address = null;
-            foreach (var page in strip.Pages)
+            // Where only the list says that a window is not private, the page itself has to be in it, not a chat beside it.
+            foreach (var page in strip.MustAgree ? strip.Pages.Take(1) : strip.Pages)
             {
                 if (newest.FirstOrDefault(v => Addresses.Same(v.Url, page.Url)) is not { } listed) continue;
                 address = listed.Url;

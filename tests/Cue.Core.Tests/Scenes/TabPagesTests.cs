@@ -165,6 +165,9 @@ public class TabPagesTests
         Assert.Null(open.Address);
         Assert.Empty(open.Behind);
         Assert.Equal(2, open.Unknown);
+        // A page beside it that the list does have changes nothing.
+        var beside = Dia(new("Secret", "https://secret.example/"), "Secret", "B") with { Pages = [new("Secret", "https://secret.example/"), new("B", "https://b.example/")] };
+        Assert.Null(TabPages.Read(beside, [V("B", "https://b.example/")], Now).Address);
     }
 
     [Fact]
