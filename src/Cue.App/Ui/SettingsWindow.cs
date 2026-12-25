@@ -581,7 +581,7 @@ public sealed class SettingsWindow : Window
         BrainState.Starting => "Looking for Claude Code.",
         BrainState.NotInstalled => "Claude Code is not installed on this PC yet.",
         BrainState.SignedOut => "Claude Code is installed but not signed in.",
-        BrainState.LimitReached => "Your plan's limit is reached" + (h.LimitResets is { } t ? $". It resets at {t.ToLocalTime():HH:mm}." : " for now."),
+        BrainState.LimitReached => "Your plan's limit is reached" + (h.LimitResets is { } t ? $". It resets at {t.ToLocalTime():t}." : " for now."),
         BrainState.Offline => "This PC is offline. Cue needs the internet to reach Claude.",
         _ => "Claude Code does not answer. Run claude in a terminal to see why.",
     };

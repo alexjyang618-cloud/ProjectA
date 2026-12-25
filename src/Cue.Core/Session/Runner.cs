@@ -33,6 +33,9 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
     /// <summary>The router knows these words by themselves.</summary>
     public bool Plain(string words, ScreenState screen) => tools.Router.Match(words, screen) is not null;
 
+    /// <summary>"Cancel that", right after a timer was set: the words that say so. Null: it means what it always does.</summary>
+    public string? Undo(string words) => tools.Router.UndoTimer(words);
+
     /// <summary>
     /// "Turn it down" or "what time is it" while a longer request runs: plain commands that touch no window can be done beside it.
     /// Null: it is not one of those.
@@ -44,7 +47,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         {
             using var glance = new Glance(tools.Eyes, tools.Time);
             // With rules of its own: they start over at other words, and would forget what the long request must not give away.
-            return await new Job(tools with { Safety = new Language.Safety() }, quiet, new Run(0, words, true), glance, ct).BesideAsync(instant).ConfigureAwait(false);
+            return await new Job(tools with { Safety = new Language.Safety { Hours24 = () => tools.Clock.Hours24 } }, quiet, new Run(0, words, true), glance, ct).BesideAsync(instant).ConfigureAwait(false);
         };
     }
 
@@ -166,10 +169,12 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 case InstantAct.ForgetName when instant.Pair is { } pair: t.Names?.Remove(pair); return Say($"Okay. When I hear “{pair.Heard}”, I no longer take it for {pair.Meant}.");
                 case InstantAct.Note or InstantAct.ReadNotes or InstantAct.UndoNote: return await NotesAsync(instant.Act).ConfigureAwait(false);
                 case InstantAct.Routine: return await RoutineAsync(instant.Routine!).ConfigureAwait(false);
-                case InstantAct.CancelTimers: return Say(CancelTimers(instant.Timers ?? new TimerPick("timer", "", false)));
+                case InstantAct.CancelTimers: return Say(t.Timers.Desk.Cancel(instant.Timers ?? new TimerPick("timer", "", false)));
+                case InstantAct.Timers: return instant.Ask is { } ask && t.Timers.Desk.Do(ask) is { } told ? Say(told) : null;
+                case InstantAct.TimersLeft when instant.Timers is { } which: return Say(t.Timers.Desk.LeftOf(which));
                 // "How much time is left?" with no timer running may be about the film, the battery or the meeting.
                 case InstantAct.TimersLeft when t.Timers.All.Count == 0 && !AboutTimers().IsMatch(run.Request): return null;
-                case InstantAct.TimersLeft: return Say(t.Timers.All.Count == 0 ? "No timer is running." : Left(t.Timers.All));
+                case InstantAct.TimersLeft: return Say(t.Timers.All.Count == 0 ? "No timer is running." : t.Timers.Desk.Left(t.Timers.All));
             }
             // Only steps in the front window need to know the screen. The rest does not wait for it.
             var touches = instant.Steps.Any(s => s is Step.Key or Step.Scroll or Step.Focus or Step.Close or Step.Snap or Step.Minimize);
@@ -183,22 +188,6 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 if (flow == Flow.Again) return null;
             }
             return Finished();
-        }
-
-        private string Left(IReadOnlyList<TimerItem> items)
-        {
-            var at = t.Clock.Now;
-            return string.Join(". ", items.Take(5).Select(x => (x.Label.Length > 0 ? x.Label + ": " : x.Reminder ? "Reminder: " : "") + (x.Reminder ? Spoken.Say(x.At, at) + (x.Every == Repeat.Once ? "" : ", " + Spoken.Say(x.Every)) : Spoken.Say(x.At - at) + " left"))) + ".";
-        }
-
-        private string CancelTimers(TimerPick pick)
-        {
-            var mine = pick.Of(t.Timers.All);
-            if (mine.Count == 0) return pick.Label.Length > 0 ? $"There is no {pick.Label} {pick.Kind}." : $"There is no {pick.Kind}.";
-            if (mine.Count > 1 && !pick.All) return $"There are {mine.Count}: {Left(mine)} Say which one, or \"cancel all {pick.Kind}s\".";
-            foreach (var item in mine) t.Timers.Cancel(item.Id);
-            if (mine.Count > 1) return $"All {mine.Count} {pick.Kind}s are off.";
-            return mine[0].Label is { Length: > 0 } label and not "Alarm" ? $"The {pick.Kind} for {label} is off." : $"The {pick.Kind} is off.";
         }
 
         private static Step Renumbered(Step step, ScreenState then, ScreenState now)
@@ -325,7 +314,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
 
         /// <summary>The owner's facts and what is set to ring: "make it fifteen" does not say that it means the timer.</summary>
         private List<string> Known() =>
-            [.. t.Book.Texts, .. t.Timers.All.Take(10).Select(x => $"{Spoken.Upper(x.Kind)}{(x.Label.Length > 0 ? $" \"{x.Label}\"" : "")} is set for {x.At:yyyy-MM-dd HH:mm}{(x.Every == Repeat.Once ? "" : " and " + Spoken.Say(x.Every))}{(x.Label.Length > 0 ? "" : $" (cancel \"{x.Kind}\")")}")];
+            [.. t.Book.Texts, .. t.Timers.Desk.Known()];
 
         private TimeSpan Patience => tier switch { Tier.Quick => TimeSpan.FromSeconds(30), Tier.Smart => TimeSpan.FromSeconds(60), _ => TimeSpan.FromSeconds(120) };
 
@@ -937,7 +926,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                     return LimitedAsync(ct => t.Hands.DoAsync(step, on, picture, ct), Longest(step));
                 case Step.Timer x: return Task.FromResult(SetTimer(x));
                 case Step.Remind x: return Task.FromResult(SetReminder(x));
-                case Step.Cancel x: return Task.FromResult(CancelTimer(x.Which));
+                case Step.Cancel x: return Task.FromResult(t.Timers.Desk.CancelFor(x.Which));
                 case Step.Remember x: return Task.FromResult(Told(t.Book.Remember(x.Fact)));
                 case Step.Forget x: return Task.FromResult(Told(t.Book.Forget(x.About)));
                 case Step.Scene or Step.Stage or Step.Put or Step.Curtain: return SceneAsync(step);
@@ -975,32 +964,17 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         private StepResult SetTimer(Step.Timer x)
         {
             if (x.In < TimeSpan.FromSeconds(1) || x.In > TimeSpan.FromDays(7)) return StepResult.Miss("a timer can run from one second to seven days");
-            if (t.Timers.Add(t.Clock.Now + x.In, x.Label, false, x.In) is null) return StepResult.Miss("there are too many timers already");
+            if (t.Timers.Add(t.Clock.Now, x.Label, false, x.In, after: x.In) is null) return StepResult.Miss("there are too many timers already");
             return StepResult.Did($"set a timer for {Spoken.Say(x.In)}");
         }
 
         private StepResult SetReminder(Step.Remind x)
         {
             var now = t.Clock.Now;
-            var at = x.Every == Repeat.Once ? x.At : Timers.Next(x.At, x.Every, now);
+            var at = x.Every == Repeat.Once ? x.At : Timers.Next(x.At, x.Every, now, TimerDesk.DayOf(run.OwnersWords, x.At));
             if (at <= now) return StepResult.Miss($"that time has already passed; it is {now:yyyy-MM-dd HH:mm} now");
-            if (t.Timers.Add(at, x.Label, true, null, x.Every) is null) return StepResult.Miss("there are too many reminders already");
-            return StepResult.Did($"set a reminder {Spoken.Say(at, now)}{(x.Every == Repeat.Once ? "" : ", " + Spoken.Say(x.Every))}");
-        }
-
-        private StepResult CancelTimer(string which)
-        {
-            var all = t.Timers.All;
-            var name = which.Trim();
-            var every = name.Equals("all", StringComparison.OrdinalIgnoreCase);
-            var mine = every ? all : [.. all.Where(i => i.Label.Equals(name, StringComparison.OrdinalIgnoreCase))];
-            if (mine.Count == 0 && name.Length > 0) mine = [.. all.Where(i => i.Label.Contains(name, StringComparison.OrdinalIgnoreCase))];
-            if (mine.Count == 0) mine = [.. all.Where(i => name.StartsWith(i.Kind, StringComparison.OrdinalIgnoreCase) || name.Length == 0)];
-            if (mine.Count == 0) mine = [.. all.Where(i => name.Contains(i.At.ToString("HH:mm"), StringComparison.Ordinal))];
-            // Two timers with one name: the owner most likely means that name, but which one is a guess.
-            if (mine.Count == 0 || mine.Count > 1 && !every) return StepResult.Miss($"{(mine.Count == 0 ? "nothing" : "more than one")} is called \"{Words.Cut(name, 40)}\"; set are: {string.Join("; ", all.Take(10).Select(i => i.Label.Length > 0 ? $"{i.Kind} \"{i.Label}\"" : $"a {i.Kind} without a name"))}");
-            foreach (var item in mine) t.Timers.Cancel(item.Id);
-            return StepResult.Did(mine.Count > 1 ? $"turned off all {mine.Count} timers and reminders" : $"turned off the {mine[0].Kind}{(mine[0].Label is { Length: > 0 } label and not "Alarm" ? " " + label : "")}");
+            if (t.Timers.Add(at, x.Label, true, x.In, x.Every, x.In, x.Every == Repeat.Monthly ? TimerDesk.DayOf(run.OwnersWords, x.At) ?? x.At.Day : null) is null) return StepResult.Miss("there are too many reminders already");
+            return StepResult.Did($"set a reminder {Spoken.Say(at, t.Clock)}{(x.Every == Repeat.Once ? "" : ", " + Spoken.Say(x.Every))}");
         }
 
         /// <summary>What the book refuses is for the owner to hear, not for Claude to try again.</summary>

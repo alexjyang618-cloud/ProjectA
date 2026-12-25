@@ -221,13 +221,44 @@ public static class UiChecks
             One("typing", v => v.Enter(Box("", "find the pdf my landlord sent in March and open it next to the lease"), OrbLook.Rest));
             One("asking-words", v => v.Enter(Box("Which Sam do you mean, Sam Ortiz or Sam Lindqvist?", ""), OrbLook.Waiting));
             One("toast", v => v.Say("Pasta", "Your 10 minute timer is done.", () => { }));
+            One("ringing", v => v.Say("Timers", "Pasta, at 5:30 PM\n10 minute timer, at 5:31 PM", () => { }, [("Stop", true, () => { }), ("Snooze 5 minutes", false, () => { })]));
             One("toast-over-stage", v =>
             {
                 v.Enter(StageActs.For(new() { Mode = Mode.Acting, Line = "Opening chapter3.docx" }, v, null), OrbLook.Scene);
                 v.Say("Call mom", "You asked me to remind you at 17:30. This is a longer reminder, to see how two or three lines of text sit in the small panel above the stage.", () => { });
             });
         }
-        return Task.FromResult((true, "10 pictures"));
+        return Task.FromResult((true, "12 pictures"));
+    }
+
+    /// <summary>What rings stays, comes back after another message, tells which button was pressed, and goes when it is told to. Nothing sounds.</summary>
+    public static async Task<(bool Ok, string Note)> WhatRingsStays(string outDir)
+    {
+        Stage.HideFromCapture = false;
+        var wrong = new List<string>();
+        var pressed = new List<bool>();
+        using var stage = new Stage(Dispatcher.CurrentDispatcher, () => new Settings { Sounds = false });
+        stage.RingAnswered += pressed.Add;
+        for (var i = 0; i < 400 && stage.View.Act is null; i++) await Task.Delay(5);
+        bool Says(string text) => Inside<TextBlock>(stage.View).Any(t => t.Text == text);
+        stage.Ringing(new("Timer", "Pasta"));
+        await Task.Delay(700);
+        if (!stage.View.NoteUp || !Says("Pasta")) wrong.Add("it did not come");
+        stage.Toast("Cue", "Something else.");
+        await Task.Delay(700);
+        if (!Says("Something else.")) wrong.Add("another message did not come over it");
+        for (var i = 0; i < 100 && !Says("Pasta"); i++) await Task.Delay(100);
+        if (!stage.View.NoteUp || !Says("Pasta")) wrong.Add("it did not come back after another message");
+        foreach (var word in new[] { "Snooze 5 minutes", "Stop" })
+            if (Inside<Button>(stage.View).FirstOrDefault(b => System.Windows.Automation.AutomationProperties.GetName(b) == word) is { } b) b.RaiseEvent(new(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); else wrong.Add($"there is no button \"{word}\"");
+        if (!pressed.SequenceEqual([true, false])) wrong.Add("the buttons said " + string.Join(", ", pressed));
+        stage.Ringing(new("Timer", "Pasta. It rang at 5:30 PM.", Quiet: true));
+        await Task.Delay(1500);
+        if (!stage.View.NoteUp) wrong.Add("it went when it fell silent");
+        stage.Ringing(null);
+        await Task.Delay(1500);
+        if (stage.View.NoteUp || !stage.Asleep) wrong.Add($"it did not go: {stage.Restless}");
+        return (wrong.Count == 0, wrong.Count == 0 ? "it stays, comes back and goes" : string.Join("; ", wrong));
     }
 
     /// <summary>The title card on its veil, light and dark, over a white and a black desktop: short, long and very long names.</summary>
