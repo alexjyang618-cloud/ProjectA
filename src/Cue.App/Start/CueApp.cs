@@ -117,7 +117,9 @@ internal sealed class CueApp : IDisposable
         if (home.Now.StartWithWindows) _ = Task.Run(Autostart.Refresh);
         if (!home.Now.Onboarded) ShowWelcome();
         else if (!quiet) stage.Toast("Cue is ready", HowToAsk());
-        if (home.Now.Onboarded && Place.Temporary && folders == DataFolders.Default)
+        if (home.Trouble is { } trouble) stage.Toast("Settings", trouble);
+        if (Place.Standing == Cue.Core.Pc.Standing.Older && folders == DataFolders.Default) OlderStarted();
+        if (home.Now.Onboarded && Place.Temporary && Place.Standing == Cue.Core.Pc.Standing.Newer && folders == DataFolders.Default)
             _ = Task.Run(() => { if (!Place.Settle()) stage.Toast("Cue", "Cue could not copy itself to your programs. Check that the disk is not full, restart the PC and start this Cue again."); });
         if (home.Now.SpeechWanted && !(models.Installed && models.VoiceInstalled)) model.SetUpSpeech();
         Log.Info("start", "all parts are up");
@@ -138,6 +140,9 @@ internal sealed class CueApp : IDisposable
     {
         if (welcome is not null || !home.Now.Onboarded) ShowWelcome(); else conductor.Type();
     }
+
+    /// <summary>An older Cue was started, this one or one that knocked and went: the owner may take it for an update.</summary>
+    public void OlderStarted() => stage.Toast("A newer Cue is installed", "You started an older one" + (Place.Settled is { } v ? $". Installed is {string.Join('.', v.Split('.').Take(3))}" : "") + ", and it changed nothing. Start Cue from the Start menu, and delete the old file.");
 
     public void OpenScene(string name) => _ = conductor.SubmitAsync($"open the {name} scene");
 

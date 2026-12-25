@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Cue.Core;
+using Cue.Core.Pc;
 
 namespace Cue.App.Start;
 
@@ -19,6 +21,18 @@ internal static class Place
     /// <summary>This copy runs from Downloads, from a temporary folder or straight from a zip.</summary>
     public static bool Temporary { get; } = Passing(Here);
 
+    /// <summary>This Cue beside the settled one, as it was at the start. Only asked of a copy in a passing place; what runs from anywhere else changes nothing there.</summary>
+    public static Standing Standing { get; } = Temporary ? Builds.Compare(CueApp.Version, VersionOf(Path.Combine(Programs, Exe))) : Standing.Same;
+
+    /// <summary>The number of the settled Cue, or null.</summary>
+    public static string? Settled => VersionOf(Path.Combine(Programs, Exe));
+
+    internal static string? VersionOf(string exe)
+    {
+        try { return File.Exists(exe) ? FileVersionInfo.GetVersionInfo(exe).FileVersion : null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error("place", e); return null; }
+    }
+
     /// <summary>The Cue that Windows should start: the settled copy when there is one, else this one.</summary>
     public static string Home => Temporary && File.Exists(Path.Combine(Programs, Exe)) ? Path.Combine(Programs, Exe) : Environment.ProcessPath ?? Path.Combine(Here, Exe);
 
@@ -37,11 +51,12 @@ internal static class Place
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or COMException or InvalidOperationException) { Log.Error("place", e); return false; }
         }
         // Without room for a copy the Start menu still gets the Cue that is there.
-        var copied = !Temporary || Try(() => Copy(Here, Programs));
+        // An older copy than the settled one stays a guest.
+        var copied = !Temporary || Standing != Standing.Newer || Try(() => Copy(Here, Programs));
         var linked = Try(() => Link(Shortcut, Home));
         // "Start with Windows" may have been switched on before there was a copy.
         Autostart.Refresh();
-        if (copied && linked) Log.Info("place", Temporary ? "settled in the programs folder" : "in the Start menu");
+        if (copied && linked) Log.Info("place", Temporary && Standing == Standing.Newer ? "settled in the programs folder" : "in the Start menu");
         return copied && linked;
     }
 

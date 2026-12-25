@@ -122,7 +122,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
         Recent = new RecentTalk(clock);
         Facts = new FactBook(folders, clock);
         Timers = new Timers(folders, clock, time);
-        var router = new Router(() => shell.Apps, scenes, Recent, clock);
+        var router = new Router(() => shell.Apps, scenes, Recent, clock) { ForgotAt = () => Facts.Forgot };
+        if (safety is Language.Safety asks) asks.Known = () => Facts.All.Count;
         runner = new Runner(new Tools(eyes, hands, shell, brain, prompt, reader, safety, policy, scenes, clock, settings, router, Timers, Facts, Recent, time), this);
 
         keys.TalkDown += OnTalkDown; keys.TalkUp += OnTalkUp; keys.TalkTapped += OnTapped; keys.TalkAborted += OnAborted;

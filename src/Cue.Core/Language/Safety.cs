@@ -52,6 +52,9 @@ public sealed partial class Safety : ISafety
     /// <summary>In a request that goes on with an older one: what the owner said since then.</summary>
     private Func<string>? sinceThen;
 
+    /// <summary>How many facts Cue knows about the owner, for the question before all of them go.</summary>
+    internal Func<int>? Known { get; set; }
+
     public void Begin() { lock (gate) { Reset(); sinceThen = null; } }
     public void GoesOn(Func<string> now) { lock (gate) sinceThen = now; }
 
@@ -175,6 +178,9 @@ public sealed partial class Safety : ISafety
             // Facts come back in every later request, so nothing on a page may write one.
             case Step.Remember r when AddressRules.SecretLike(r.Fact): return Refuse("That looks like a password or key, so I didn't keep it.");
             case Step.Remember r when AddressRules.SaidShare(r.Fact, request) < 0.4: return Ask("Remember this about you?", Clean.Shown(r.Fact, 400));
+            // Every fact at once is asked about, also when the owner said so: "forget everything" may have been about the last job.
+            case Step.Forget f when Session.FactBook.Everything(f.About) && Known?.Invoke() is not 0:
+                return Ask(Known?.Invoke() switch { null => "Forget everything I know about you?", 1 => "Forget the one thing I know about you?", var n => $"Forget all {n} things I know about you?" }, "Right afterwards, “undo that” brings it back.");
             case Step.Forget f when !ForgetWords().IsMatch(request): return Ask($"Forget what I know about “{Shown(f.About)}”?");
             // It speaks up later, when nobody remembers where it came from.
             case Step.Remind r when !RemindWords().IsMatch(request) && AddressRules.SaidShare(r.Label, request) < 0.4: return Ask($"Remind you of this at {r.At:HH:mm} on {r.At:MMMM d}?", Clean.Shown(r.Label, 400));

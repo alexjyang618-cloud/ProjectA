@@ -5,7 +5,7 @@ using Cue.Core.Scenes;
 
 namespace Cue.Core.Session;
 
-public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs }
+public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs, UndoForget }
 
 /// <summary>Which timers a request means. Kind is "timer", "reminder" or "alarm"; Label is a word of its name, or empty.</summary>
 public sealed record TimerPick(string Kind, string Label, bool All)
@@ -30,6 +30,8 @@ public sealed partial class Router
     private readonly ISceneRunner? scenes;
     private readonly IClock clock;
     private readonly RecentTalk recent;
+    /// <summary>When Cue forgot something that it can still bring back.</summary>
+    internal Func<DateTime?>? ForgotAt { get; set; }
     private readonly List<(Regex When, Func<Match, Now, object?> Then)> rules = [];
     private (DateTime At, int Notches)? lastScroll;
 
@@ -184,6 +186,8 @@ public sealed partial class Router
 
     private void Editing()
     {
+        // Right after Cue forgot something, and with nothing done since, it means that.
+        When("undo|undo (that|it|this)|(bring|get) (it|that|them|those|everything) back|remember (it|that|them) again", (_, _) => ForgotAt?.Invoke() is { } at && recent.All.Count(e => e.At >= at) <= 1 ? new Instant([], InstantAct.UndoForget) : null);
         // Right after Cue did something, "undo" may mean that, and that is not always Ctrl+Z.
         When("undo|undo (that|it|this)", (_, _) => recent.All.LastOrDefault() is { } last && clock.Now - last.At < TimeSpan.FromSeconds(60) ? null : new Step.Key(["ctrl", "z"]));
         When("redo|redo (that|it|this)", new Step.Key(["ctrl", "y"]));

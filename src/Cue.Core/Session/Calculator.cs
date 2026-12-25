@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace Cue.Core.Session;
 
@@ -6,12 +7,11 @@ namespace Cue.Core.Session;
 /// The calc step: "(1200 + 1850 + 600) / 3", "sum(12.50, 8, 3.20) * 1.2", "avg(4, 8)". The quick model adds up five numbers from a
 /// screen wrongly now and then; this does not. Null when it is no sum.
 /// </summary>
-internal static class Calculator
+internal static partial class Calculator
 {
     public static string? Solve(string text)
     {
-        // Thousands: 1,200 is one number, but sum(1, 200) has two.
-        var s = System.Text.RegularExpressions.Regex.Replace(text, @"(?<=\d),(?=\d{3}(?!\d))", "").Replace('×', '*').Replace('÷', '/').Replace('−', '-').Replace("$", "").Replace("€", "").Replace("£", "").Replace("=", "");
+        var s = Joined(text).Replace('×', '*').Replace('÷', '/').Replace('−', '-').Replace("$", "").Replace("€", "").Replace("£", "").Replace("=", "");
         var at = 0;
         try
         {
@@ -22,6 +22,30 @@ internal static class Calculator
         catch (OverflowException) { return null; }
         catch (DivideByZeroException) { return null; }
     }
+
+    /// <summary>
+    /// Thousands: "1,200 + 300" has two numbers, and so has "sum(450,300)", because in a list a comma stands between two numbers. Only
+    /// where the other commas of a list are plainly different, as in "sum(1,200, 300)", does the narrow one belong to a number.
+    /// </summary>
+    private static string Joined(string text)
+    {
+        // The bracket each place is in: where it begins, and whether it holds a list.
+        var open = new Stack<(int At, bool List)>();
+        var inside = new (int At, bool List)[text.Length];
+        var wide = new HashSet<int>();
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '(') { open.Push((i, ListName().IsMatch(text.AsSpan(0, i)))); continue; }
+            if (text[i] == ')') { open.TryPop(out _); continue; }
+            inside[i] = open.TryPeek(out var now) ? now : (-1, false);
+            if (text[i] == ';' || text[i] == ',' && i + 1 < text.Length && (char.IsWhiteSpace(text[i + 1]) || text[i + 1] is '$' or '€' or '£')) wide.Add(inside[i].At);
+        }
+        return Thousands().Replace(text, m => inside[m.Index] is (var at, true) && !wide.Contains(at) ? m.Value : m.Value.Replace(",", ""));
+    }
+
+    [GeneratedRegex(@"(?<![\d.,])\d{1,3}(?:,\d{3})+(?!\d)")] private static partial Regex Thousands();
+    /// <summary>Those that take several numbers. A root has one, and nobody rounds to 200 places.</summary>
+    [GeneratedRegex(@"\b(?:sum|avg|average|mean|min|max)\s*$", RegexOptions.IgnoreCase)] private static partial Regex ListName();
 
     private static void Skip(string s, ref int at) { while (at < s.Length && char.IsWhiteSpace(s[at])) at++; }
     private static bool End(string s, ref int at) { Skip(s, ref at); return at == s.Length; }

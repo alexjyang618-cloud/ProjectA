@@ -11,16 +11,20 @@ public sealed record Settings
     /// Many new laptops have a Copilot key where right Ctrl was, so both are there from the start.
     /// Hold to talk and let go, or tap and just talk (it stops when you do).
     /// </summary>
+    [Keys]
     public IReadOnlyList<string> TalkKeys { get; init; } = ["rightctrl", "copilot", "ctrl+win"];
     /// <summary>Opens the box with a text cursor.</summary>
+    [Keys]
     public string TypeKey { get; init; } = "ctrl+alt+space";
     public string? Microphone { get; init; }
     /// <summary>After a tap: this much silence ends the request.</summary>
+    [Within(200, 10_000)]
     public int SilenceMs { get; init; } = 900;
     /// <summary>
     /// How Windows prepares the microphone's sound: "default" (as for any program), "speech" (Windows' own setting for speech
     /// recognition) or "raw" (no effects of the laptop's maker at all). Which one the recogniser hears best differs per laptop.
     /// </summary>
+    [OneOf("default", "speech", "raw")]
     public string MicMode { get; init; } = "default";
     /// <summary>
     /// Keeps the sound of the last 20 requests, and what was heard in each, in a folder on this PC, so that hearing can be
@@ -33,8 +37,10 @@ public sealed record Settings
     public bool OpenMic { get; init; }
 
     /// <summary>Spoken answers: "always", "tapped" (only after hands-free) or "never".</summary>
+    [OneOf("always", "tapped", "never")]
     public string Speak { get; init; } = "always";
     public string Voice { get; init; } = "";
+    [Within(0.5, 3)]
     public double VoiceSpeed { get; init; } = 1.1;
     public bool Sounds { get; init; } = true;
     /// <summary>Turn other programs down while the owner talks and, a little, while Cue speaks. Music from the same laptop drowns speech otherwise.</summary>
@@ -47,12 +53,17 @@ public sealed record Settings
     public bool WebSearch { get; init; } = true;
 
     /// <summary>"auto" picks per request. "saver" stays on the quick model. "best" starts on the smart one.</summary>
+    [OneOf("auto", "saver", "best")]
     public string Power { get; init; } = "auto";
     /// <summary>Per tier: a Claude Code model alias or full id. Aliases follow new releases by themselves.</summary>
+    [Needed]
     public string QuickModel { get; init; } = "haiku";
+    [Needed]
     public string SmartModel { get; init; } = "sonnet";
+    [Needed]
     public string DeepModel { get; init; } = "opus";
     /// <summary>When a day's usage passes this (in API-price dollars; a plan is not billed this), Cue stays on the quick model until midnight. 0: no limit.</summary>
+    [Within(0, 1_000_000)]
     public double DailySoftLimit { get; init; } = 3;
 
     /// <summary>For weather and "near me". Empty: ask once.</summary>
@@ -64,32 +75,26 @@ public sealed record Settings
     /// <summary>The owner started the download of the speech models and did not stop it. Then it goes on at the next start.</summary>
     public bool SpeechWanted { get; init; }
 
-    private static readonly JsonSerializerOptions Options = new()
+    /// <summary>What a newer Cue wrote and this one does not know. It goes back into the file as it was.</summary>
+    [JsonExtensionData] public Dictionary<string, JsonElement>? Unknown { get; init; }
+
+    internal static readonly JsonSerializerOptions Options = new()
     {
         WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, AllowTrailingCommas = true,
         ReadCommentHandling = JsonCommentHandling.Skip, DefaultIgnoreCondition = JsonIgnoreCondition.Never,
     };
 
-    /// <summary>A missing or broken file gives the defaults; a broken one is kept beside it as settings.broken.json.</summary>
-    public static Settings Load(string folder)
-    {
-        var path = Path.Combine(folder, "settings.json");
-        try { if (File.Exists(path)) return JsonSerializer.Deserialize<Settings>(File.ReadAllText(path), Options) ?? new(); }
-        catch (Exception e) when (e is JsonException or NotSupportedException)
-        {
-            try { File.Copy(path, Path.Combine(folder, "settings.broken.json"), true); } catch (IOException) { }
-        }
-        catch (IOException) { }
-        return new();
-    }
+    /// <summary>
+    /// A missing file gives the defaults, a broken one what was there before it, and a value that makes no sense the default for that
+    /// one setting. What was broken is kept beside it as settings.broken.json.
+    /// </summary>
+    public static Settings Load(string folder) => Read(folder).Settings;
 
-    public void Save(string folder)
-    {
-        Directory.CreateDirectory(folder);
-        var path = Path.Combine(folder, "settings.json");
-        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(this, Options));
-        File.Move(path + ".tmp", path, true);
-    }
+    /// <summary>The same, with what was wrong.</summary>
+    public static SettingsRead Read(string folder) => SettingsFile.Read(folder);
+
+    /// <summary>The version before stays as settings.json.bak. Throws when the disk refuses for longer than a moment.</summary>
+    public void Save(string folder) => Session.SmallFile.WriteWhole(SettingsFile.PathIn(folder), JsonSerializer.SerializeToUtf8Bytes(this, Options));
 }
 
 /// <summary>Where Cue keeps its files. Tests point it somewhere else.</summary>
