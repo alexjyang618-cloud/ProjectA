@@ -66,7 +66,10 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     public Way Left => Rang ? Way.Theirs : Way;
 
     /// <summary>The owner's own words: the request and the answers to Cue's questions. The only text safety rules trust.</summary>
-    public string OwnersWords => answers.Count == 0 ? Request : Request + "\n" + string.Join('\n', answers.Select(a => a.Answer));
+    public string OwnersWords => Named(answers.Count == 0 ? Request : Request + "\n" + string.Join('\n', answers.Select(a => a.Answer)));
+    private string Named(string words) => Routine.Length == 0 ? words : RoutineWords.NoYes(words);
+    /// <summary>"Focus time, 2 of 3" when this is a step of a routine: the words are the owner's, but they were said when it was made. Else empty.</summary>
+    public string Routine { get; init; } = "";
 
     public void Did(string what) => trail = [.. trail.TakeLast(39), what];
     /// <summary>A note is Claude's own memory of the job, such as the whole list it copies. Everything else is one step.</summary>
@@ -293,7 +296,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     /// <summary>Claude is shown 4,000 characters of a request. The newest words must be among them, so the old ones give way.</summary>
     public static string Joined(string request, string words) => $"{Words.Cut(request, Math.Max(200, 3_900 - words.Length)).TrimEnd(' ', '.', ',')}. {Spoken.Upper(words)}";
 
-    public Show Show() => new() { Mode = Mode, Heard = Request, Line = Line, Card = Card, Trail = Trail, Tier = Tier, Doing = Doing, Yours = Walk };
+    public Show Show() => new() { Mode = Mode, Heard = Routine.Length > 0 ? $"{Routine}: {Request}" : Request, Line = Line, Card = Card, Trail = Trail, Tier = Tier, Doing = Doing, Yours = Walk };
 
     /// <summary>True for the first caller only: a request is written into the history once.</summary>
     public bool Record() => Interlocked.Exchange(ref recorded, 1) == 0;

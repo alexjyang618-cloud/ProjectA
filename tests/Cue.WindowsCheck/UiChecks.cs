@@ -1956,6 +1956,9 @@ public static class UiChecks
         public Task<string?> DeleteSceneAsync(string name) { Deleted++; return Task.FromResult<string?>(null); }
         public Task<IReadOnlyList<FactRow>> FactsAsync() => Task.FromResult<IReadOnlyList<FactRow>>(Empty ? [] : [new("1", "My sister's name is Jenny, and she lives in Portland."), new("2", "I write my thesis in Word, in the folder Documents\\Thesis, and Professor Hall wants chapter 3 before the end of January.")]);
         public Task<string?> ForgetAsync(string id) => Task.FromResult<string?>(null);
+        public Task<IReadOnlyList<RoutineRow>> RoutinesAsync() => Task.FromResult<IReadOnlyList<RoutineRow>>(Empty ? [] : [new("Focus time", "1. open my thesis scene\n2. volume 20\n3. turn on do not disturb"), new("Good night", "1. pause the music\n2. lock the PC")]);
+        public int RoutinesDeleted { get; private set; }
+        public Task<string?> DeleteRoutineAsync(string name) { RoutinesDeleted++; return Task.FromResult<string?>(null); }
         public Task<string?> StartWithWindowsAsync(bool on) => Task.FromResult<string?>(null);
         public BrainHealth Claude => new(BrainState.Ready);
         public Task CheckClaudeAsync() => Task.CompletedTask;

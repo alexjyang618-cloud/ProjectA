@@ -32,6 +32,9 @@ public sealed record SceneRow(string Name, string About, string Accent = "");
 /// <summary>What Cue remembers about the owner. Id is any text that finds it again.</summary>
 public sealed record FactRow(string Id, string Text);
 
+/// <summary>A routine: its name, and its steps with their numbers, one on each line.</summary>
+public sealed record RoutineRow(string Name, string Steps);
+
 public interface ISettingsModel : IMicrophoneModel
 {
     /// <summary>The settings in force.</summary>
@@ -69,6 +72,9 @@ public interface ISettingsModel : IMicrophoneModel
 
     Task<IReadOnlyList<FactRow>> FactsAsync();
     Task<string?> ForgetAsync(string id);
+
+    Task<IReadOnlyList<RoutineRow>> RoutinesAsync();
+    Task<string?> DeleteRoutineAsync(string name);
 
     /// <summary>Turns starting with Windows on or off in Windows itself, and in the settings. Null when it worked, else why not.</summary>
     Task<string?> StartWithWindowsAsync(bool on);

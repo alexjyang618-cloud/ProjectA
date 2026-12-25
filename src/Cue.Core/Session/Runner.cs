@@ -39,7 +39,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
     /// </summary>
     public Func<IRunHost, CancellationToken, Task<RunEnd?>>? Beside(string words)
     {
-        if (tools.Router.Match(words, null) is not { } instant || instant.Steps.Any(s => s is not (Step.Volume or Step.Media or Step.Brightness or Step.Timer or Step.Remind or Step.Say))) return null;
+        if (tools.Router.Match(words, null) is not { } instant || instant.Act == InstantAct.Routine || instant.Steps.Any(s => s is not (Step.Volume or Step.Media or Step.Brightness or Step.Timer or Step.Remind or Step.Say))) return null;
         return async (quiet, ct) =>
         {
             using var glance = new Glance(tools.Eyes, tools.Time);
@@ -156,6 +156,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             switch (instant.Act)
             {
                 case InstantAct.ForgetJobs: t.Recent.Clear(); return Say("Okay, I forgot what we did. What you told me to remember stays.");
+                case InstantAct.Routine: return await RoutineAsync(instant.Routine!).ConfigureAwait(false);
                 case InstantAct.CancelTimers: return Say(CancelTimers(instant.Timers ?? new TimerPick("timer", "", false)));
                 // "How much time is left?" with no timer running may be about the film, the battery or the meeting.
                 case InstantAct.TimersLeft when t.Timers.All.Count == 0 && !AboutTimers().IsMatch(run.Request): return null;

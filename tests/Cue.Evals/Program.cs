@@ -83,7 +83,7 @@ internal static class Program
         var prompt = new ScriptedPrompt();
         // Every request of a scenario has its own words, so they tell which part of the solution is next.
         Turn[] Solution(string request) => lazy ? [_ => [new Step.Say("Done."), new Step.Done()]] : s.Solution[Array.FindIndex(s.Requests, r => r == request || r.StartsWith(Scenario.Meanwhile, StringComparison.Ordinal) && request.EndsWith(r[(Scenario.Meanwhile.Length + 1)..], StringComparison.Ordinal)) is >= 0 and var at ? at : ^1];
-        return new(new ScriptedBrain(prompt, Solution), prompt, new ScriptedReader(), () => new ScriptedSafety(), new ScriptedPolicy());
+        return new(new ScriptedBrain(prompt, Solution, lazy ? "none" : s.Aside), prompt, new ScriptedReader(), () => new ScriptedSafety(), new ScriptedPolicy());
     }
 
     /// <summary>The solution of a long job works, only the runner did not let it finish. Said aloud, so that it is not taken for a pass of the runner.</summary>

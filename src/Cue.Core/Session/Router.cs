@@ -5,7 +5,7 @@ using Cue.Core.Scenes;
 
 namespace Cue.Core.Session;
 
-public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs }
+public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs, Routine }
 
 /// <summary>Which timers a request means. Kind is "timer", "reminder" or "alarm"; Label is a word of its name, or empty.</summary>
 public sealed record TimerPick(string Kind, string Label, bool All)
@@ -15,7 +15,7 @@ public sealed record TimerPick(string Kind, string Label, bool All)
 }
 
 /// <summary>A request that needs no AI: steps to run at once, or something only Cue itself can do.</summary>
-public sealed record Instant(IReadOnlyList<Step> Steps, InstantAct Act = InstantAct.None, TimerPick? Timers = null);
+public sealed record Instant(IReadOnlyList<Step> Steps, InstantAct Act = InstantAct.None, TimerPick? Timers = null, RoutineAsk? Routine = null);
 
 /// <summary>
 /// Commands that run without Claude: exact, safe phrases with one meaning, as speech recognition writes them. Anything with a
@@ -79,11 +79,16 @@ public sealed partial class Router
         return Yes().IsMatch(s) ? true : null;
     }
 
+    /// <summary>The owner's routines, for "when I say ..." and what else is said about them. Null: there are none in this Cue. Running one is the conductor's.</summary>
+    public RoutineBook? Routines { get; set; }
+
     // ---- matching ----
 
     /// <param name="screen">What is in front, or null when it is not known yet. Commands that depend on it then give null.</param>
     public Instant? Match(string words, ScreenState? screen)
     {
+        // Before the rest: "when I say focus time, ..." is long, and is full of words that are commands.
+        if (Routines is { } book && RoutineWords.Read(words, book) is { } routine) return new Instant([], InstantAct.Routine, Routine: routine);
         // "No, volume ten": what comes after it is the command.
         var text = Spoken.Clean(Correcting().Replace(Spoken.Clean(words), ""));
         if (text.Length is 0 or > 200) return null;
