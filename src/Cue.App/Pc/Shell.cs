@@ -9,7 +9,7 @@ namespace Cue.App.Pc;
 /// Apps, windows, files, sound and the rest of Windows. Safe to call from any thread. Every step ends within its limit, whatever
 /// another program does: a miss says in one sentence what went wrong. Only cancelling throws (OperationCanceledException).
 /// </summary>
-public sealed class Shell : IShell, IDisposable
+public sealed class Shell : IShell, IKnowsBrowser, IDisposable
 {
     private readonly AppIndex apps;
     private readonly Forecast forecast;
@@ -37,6 +37,8 @@ public sealed class Shell : IShell, IDisposable
     }
 
     public IReadOnlyList<string> Apps => apps.Names;
+    /// <summary>Asked each time: the owner may choose another one while Cue runs.</summary>
+    string? IKnowsBrowser.Browser => PcNative.HandlerOf("https") is { Length: > 0 } exe ? exe : null;
 
     /// <summary>An app was installed or removed, or the first scan is done. Comes from a worker thread.</summary>
     public event Action? AppsChanged;

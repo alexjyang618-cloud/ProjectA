@@ -192,7 +192,8 @@ public sealed class SettingsWindow : Window
             c => { Change(s => s with { MicMode = c.Id }); meter.Start(); });
         Fill();
         var (takes, count) = Takes();
-        refresh = () => { if (recorder is null) Problem(); count(); };
+        var names = new MisheardBox(model);
+        refresh = () => { if (recorder is null) Problem(); count(); names.Fill(); };
         return Page("Talking", "Hold a talk key while you speak. Or tap it, speak, and stop.",
             Parts.Tall("Talk keys", Parts.Note("Each of these works. A key you add here stops doing its usual job."), keys, hint, test),
             Parts.Row("Key for typing instead", Parts.Note("Opens a box for a request in writing."), type),
@@ -203,7 +204,8 @@ public sealed class SettingsWindow : Window
                 Parts.Slider("Quiet before sending", 0.4, 3, 0.1, Now.SilenceMs / 1000.0, v => v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " seconds", v => Change(s => s with { SilenceMs = (int)Math.Round(v * 1000) }))),
             Parts.Row("Keep listening after an answer", Parts.Note("For about six seconds a follow-up needs no key. Windows shows its microphone sign meanwhile, and Cue may take words from the room for a request."),
                 Switch(Now.OpenMic, on => Change(s => s with { OpenMic = on }))),
-            OwnWordsBox.Make(() => Now, Change));
+            OwnWordsBox.Make(() => Now, Change),
+            names.Row);
     }
 
     /// <summary>The switch that keeps the last requests with their sound, what is there now, and the way to be rid of it.</summary>
