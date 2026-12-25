@@ -23,7 +23,22 @@ internal static partial class ShowMe
     /// The clicks are the owner's without a doubt, so a click of Claude's is a slip and is shown in place of done. "Where is the budget
     /// review?" is none of these: to answer it a mail may have to be opened.
     /// </summary>
-    public static bool Theirs(string words) => (Shown().IsMatch(words) || Mark().IsMatch(words) || Where().IsMatch(words) && Things().IsMatch(words)) && !DoIt().IsMatch(words);
+    public static bool Theirs(string words) => (Shown().IsMatch(words) || Mark().IsMatch(words) || Where().IsMatch(words) && Things().IsMatch(words)) && !DoIt().IsMatch(words) && !Ordered(words);
+
+    /// <summary>
+    /// "Open Spotify and then show me where the search is": what stands before the asking is an order to Cue, which it carries out itself.
+    /// So not every click is the owner's, and Claude decides which part is done and which is shown.
+    /// </summary>
+    public static bool Ordered(string words) => Asking(words) is > 0 and var at && Order().IsMatch(words[..at]);
+
+    /// <summary>Where the asking begins in the words, or -1.</summary>
+    private static int Asking(string words)
+    {
+        var first = -1;
+        foreach (var m in (ReadOnlySpan<Match>)[Shown().Match(words), Where().Match(words), Mark().Match(words)])
+            if (m.Success && (first < 0 || m.Index < first)) first = m.Index;
+        return first;
+    }
 
     /// <summary>Who does the clicking, from the owner's words. The one source for the prompt, the model and what the runner lets through.</summary>
     /// <param name="before">What the request before was.</param>
@@ -45,7 +60,8 @@ internal static partial class ShowMe
     /// </summary>
     public static bool Opens(string words, string what)
     {
-        if (Opening().Match(words) is not { Success: true } m) return false;
+        // "Open Spotify and show me where the search is" asks Cue to open it. Only an opening that is asked about is the owner's.
+        if (Opening().Match(words, Math.Max(0, Asking(words))) is not { Success: true } m) return false;
         var rest = Session.Spoken.Tokens(m.Groups[1].Value);
         var page = what.StartsWith("settings:", StringComparison.OrdinalIgnoreCase) ? what[9..].Replace('-', ' ') : null;
         string[] names = page is not null ? [page + " settings", "settings"] : [Session.Words.Thing(what), what];
@@ -110,6 +126,9 @@ internal static partial class ShowMe
     private static partial Regex Opening();
     [GeneratedRegex(@"\bwhere (?:do|can|would|should) i\b|\b" + Thing + @"\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Things();
+    /// <summary>Everything before the asking, when it is an order of two words or more that ends in "and", "then" or "after that".</summary>
+    [GeneratedRegex(@"^\W*(?:(?:hey|okay|ok|so|um|uh|please|cue|can you|could you|would you|will you)[ ,]+)*\w+(?: [\w'’.-]+)+,? (?:and then|and after that|and|then|after that|afterwards)[ ,]+(?:(?:please|can you|could you|just)[ ,]+)*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Order();
     [GeneratedRegex(@"\bthat (?:was|is) (?:it|all)\b|\bthat['’]s (?:it|all)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex End();
     [GeneratedRegex(@"^(?:click|press|open|choose|pick|select|tap)(?: on)?(?: the)? ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -123,13 +142,13 @@ internal static partial class ShowMe
     /// Only with a thing that is clicked: to highlight a paragraph, or to draw a circle around a face, is work in an app. And not when it is
     /// only the first half of an order: "find the save button and click it".
     /// </summary>
-    [GeneratedRegex(@"^(?!.*\b(?:and|then) )(?:(?:hey|okay|ok|so|um|uh|please|cue|can you|could you|would you|will you)[ ,]+)*(?:(?:outline|highlight|circle|find|locate|spot|point (?:me )?(?:at|to|out)) (?:me )?|(?:draw|put) (?:an? )?(?:\w+ )?(?:ring|circle|outline|box|line) (?:around|on|over) )(?:the|a|my|that) (?:\w+ ){0,3}" + Seen + @"(?: (?:for me|here|please|on (?:this|the|my) (?:\w+ )?(?:page|screen|site|post|window|app)))*[ .?!]*$|\bwhich (?:one|icon|button|symbol|of (?:these|those|them)) (?:is|was) (?:the|my) (?:\w+ ){0,3}" + Seen + @"\b|\bwhich (?:icon|button|symbol) is for \w+|\b(?:tell me|show me|know|see|find out|say|remember|asking|wondering)[ ,]+where (?:the|a|my|that|this) (?:\w+ ){0,4}" + Thing + @" (?:is|are|was|went)\b|\bwhere (?:was|were) (?:the|my) (?:\w+ ){0,4}" + Thing + @"\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^|\b(?:and then|and|then)[ ,]+)(?:(?:hey|okay|ok|so|um|uh|please|cue|can you|could you|would you|will you)[ ,]+)*(?:(?:outline|highlight|circle|find|locate|spot|point (?:me )?(?:at|to|out)) (?:me )?|(?:draw|put) (?:an? )?(?:\w+ )?(?:ring|circle|outline|box|line) (?:around|on|over) )(?:the|a|my|that) (?:\w+ ){0,3}" + Seen + @"(?: (?:for me|here|please|on (?:this|the|my) (?:\w+ )?(?:page|screen|site|post|window|app)))*[ .?!]*$|\bwhich (?:one|icon|button|symbol|of (?:these|those|them)) (?:is|was) (?:the|my) (?:\w+ ){0,3}" + Seen + @"\b|\bwhich (?:icon|button|symbol) is for \w+|\b(?:tell me|show me|know|see|find out|say|remember|asking|wondering)[ ,]+where (?:the|a|my|that|this) (?:\w+ ){0,4}" + Thing + @" (?:is|are|was|went)\b|\bwhere (?:was|were) (?:the|my) (?:\w+ ){0,4}" + Thing + @"\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Mark();
     /// <summary>What can be pointed at with one word more than <see cref="Thing"/>, and without what a page of text has too.</summary>
-    private const string Seen = @"(?:button|icon|menu|switch|toggle|checkbox|slider|tab|symbol)";
+    private const string Seen = @"(?:button|icon|menu|switch|toggle|checkbox|slider|tab|symbol|search (?:bar|box|field))";
 
     // "How do you say where is the train station in French" asks for words. So the "where" begins the request, or something the owner wants told.
-    [GeneratedRegex(@"(?:^(?:(?:hey|okay|ok|so|and|um|uh|please|cue)[ ,]+)*|\b(?:tell me|show me|find out|know|see|find)[ ,]+)where(?:'s|’s| is| are| i| do i| can i| would i| should i| did (?:\w+ ){1,3}(?:put|hide|go))\b|\bi (?:can't|can’t|cannot|don't|don’t) (?:find|see) (?:the|a|my|any) (?:\w+ ){0,4}" + Thing + @"\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^(?:(?:hey|okay|ok|so|and|um|uh|please|cue)[ ,]+)*|\b(?:tell me|show me|find out|know|see|find)[ ,]+)where(?:'s|’s| is| are| i| do i| can i| would i| should i| did (?:\w+ ){1,3}(?:put|hide|go))\b|\btell me[ ,]+where to (?:click|press|tap|type|search|look|enter|change|set|adjust|turn|switch|toggle|select|choose|pick|sign|log|upload|save|export|edit|add|write|paste)\b|\bi (?:can't|can’t|cannot|don't|don’t) (?:find|see) (?:the|a|my|any) (?:\w+ ){0,4}" + Thing + @"\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Where();
 
     [GeneratedRegex(@"^(?:(?:okay|ok|yes|yep|alright|and|so)\s)*(?:done|i(?:m| am) done|did it|i did(?: it| that)?|i(?:ve| have) (?:done|clicked)(?: it| that)?|i clicked(?: it| that| on it)?|clicked(?: it)?|next(?: step| one| please)?|whats next|what is next|what now|now what|and now|then what|and then|keep going|go on|carry on|continue)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

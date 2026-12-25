@@ -37,6 +37,8 @@ public sealed class RingTests
         await Pass(rig, 3600);
         Assert.Equal(all, rig.Stage.Chimes);
         Assert.NotNull(rig.Stage.Ring);
+        // The voice has a thread of its own, and the clock of this test does not wait for it.
+        await rig.Until(() => !rig.Stage.Said.IsEmpty, "the spoken line", stepMs: 0);
         Assert.Equal(["Timer: Pasta"], rig.Stage.Said);
         Assert.Single(rig.Stage.Toasts);
     }

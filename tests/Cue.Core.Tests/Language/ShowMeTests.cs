@@ -42,6 +42,13 @@ public class ShowMeTests
     [InlineData("find the like button")]
     [InlineData("which one is the like button")]
     [InlineData("which icon is for sharing")]
+    [InlineData("tell me where to search for songs")]
+    [InlineData("open spotify and then tell me where to search for songs")]
+    [InlineData("open spotify and show me where the search is")]
+    [InlineData("go to my mail and tell me where the archive button is")]
+    [InlineData("open spotify and then outline the search bar")]
+    [InlineData("open the photo, then highlight the like button")]
+    [InlineData("highlight the search box")]
     public void It_is_to_be_shown(string words) => Assert.True(ShowMe.Asked(words));
 
     [Theory]
@@ -82,6 +89,11 @@ public class ShowMeTests
     [InlineData("tell me where the meeting is")]
     [InlineData("where was the meeting held")]
     [InlineData("find the menu of the Italian place")]
+    [InlineData("tell me where to eat in Lisbon")]
+    [InlineData("tell me where to buy a charger")]
+    [InlineData("where to search for cheap flights")]
+    [InlineData("open spotify and then play some jazz")]
+    [InlineData("copy the text and then highlight the first paragraph")]
     public void It_is_not(string words) => Assert.False(ShowMe.Asked(words));
 
     [Fact]
@@ -105,7 +117,24 @@ public class ShowMeTests
     [InlineData("I can't find the link that Sam sent me", false)]
     [InlineData("where are my keys", false)]
     [InlineData("show me how to delete this, or no, you do it", false)]
+    // An order first: that part is Cue's to do, so Claude decides what is done and what is shown.
+    [InlineData("open spotify and show me where the search is", false)]
+    [InlineData("open spotify and then tell me where the like button is", false)]
+    [InlineData("search for miles davis, then show me where the like button is", false)]
+    [InlineData("okay and show me how to delete this", true)]       // no order before it
+    [InlineData("so where is the archive button", true)]
     public void The_clicks_are_the_owners(string words, bool theirs) => Assert.Equal(theirs, ShowMe.Theirs(words));
+
+    [Theory]
+    [InlineData("open spotify and then tell me where to search for songs", true)]
+    [InlineData("open spotify and show me where the search is", true)]
+    [InlineData("go to my mail, then tell me where the archive button is", true)]
+    [InlineData("can you open spotify and after that show me how to make a playlist", true)]
+    [InlineData("show me how to open spotify and then play a song", false)]     // the asking comes first: all of it is to be shown
+    [InlineData("where is the archive button", false)]
+    [InlineData("okay and show me how to delete this", false)]
+    [InlineData("open spotify and then play some jazz", false)]                  // nothing is asked
+    public void An_order_before_the_asking_is_for_Cue(string words, bool ordered) => Assert.Equal(ordered, ShowMe.Ordered(words));
 
     [Theory]
     [InlineData("done")]
@@ -229,6 +258,9 @@ public class ShowMeTests
     [InlineData("I don't see it", Way.Theirs, true, Way.Theirs)]    // added to the request it is about
     [InlineData("no, you do it", Way.Theirs, true, Way.None)]
     [InlineData("where is the budget review", Way.Theirs, false, Way.Asked)]
+    [InlineData("open spotify and then tell me where to search for songs", Way.None, false, Way.Asked)]
+    [InlineData("open spotify and show me where the search is", Way.None, false, Way.Asked)]
+    [InlineData("show me where the search is", Way.None, false, Way.Theirs)]
     public void Who_does_the_clicking(string words, Way before, bool goesOn, Way way) => Assert.Equal(way, ShowMe.Of(words, before, goesOn));
 
     [Theory]
@@ -237,6 +269,12 @@ public class ShowMeTests
     [InlineData("show me how to add a table in Word", "Word", false)]
     [InlineData("show me how to open word documents from last week", "Word", false)]
     [InlineData("show me where I turn the wifi off", "settings:wifi", false)]
+    // An opening that stands before the asking is an order, whatever follows it.
+    [InlineData("open spotify and show me where the search is", "Spotify", false)]
+    [InlineData("open spotify and then tell me where to search for songs", "Spotify", false)]
+    [InlineData("go to settings and show me where the wifi switch is", "settings:wifi", false)]
+    [InlineData("open word and show me how to open spotify", "Spotify", true)]
+    [InlineData("open word and show me how to open spotify", "Word", false)]
     public void Opening_can_be_what_is_to_be_shown(string words, string what, bool it) => Assert.Equal(it, ShowMe.Opens(words, what));
 
     [Theory]

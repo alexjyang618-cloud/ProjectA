@@ -45,6 +45,21 @@ internal static partial class Scenarios
         S("show-share-icon", "show", "which one is the share button", w => { w.Pc.Browser.At(BrowserApp.Photo); w.Pc.Show(w.Pc.Browser); }, w => OnlyShowed(w, "Share"),
             Ring("Share", "The share button is here", new Done())),
 
+        // First something Cue does itself, then something it shows: the thing to be shown is in the app that Cue opens, not in the one in front.
+        S("show-open-then-where", "show", "open spotify and then tell me where to search for songs", w => w.Pc.Show(w.Pc.Chat), w => OnlyShowed(w, "What do you want to play?") ?? No((w.Pc.Front != w.Pc.Music, "Spotify is not in front")),
+            T(new Step.Open("Spotify"), new Look()), Ring("What do you want to play?", "Search for songs here", new Done())),
+        S("show-open-then-show", "show", "open spotify and show me where the search is", w => w.Pc.Show(w.Pc.Chat), w => OnlyShowed(w, "What do you want to play?") ?? No((w.Pc.Front != w.Pc.Music, "Spotify is not in front")),
+            T(new Step.Open("Spotify"), new Look()), Ring("What do you want to play?", "Search for songs here", new Done())),
+        S("show-open-then-outline", "show", "open spotify and then outline the search bar", w => w.Pc.Show(w.Pc.Chat), w => OnlyShowed(w, "What do you want to play?") ?? No((w.Pc.Front != w.Pc.Music, "Spotify is not in front")),
+            T(new Step.Open("Spotify"), new Look()), Ring("What do you want to play?", "The search is here", new Done())),
+        // The first half is work that Cue does itself, with its own typing; only the second is shown.
+        S("show-do-then-where", "show", "search spotify for miles davis and then show me where the like button is", w => w.Pc.Show(w.Pc.Chat),
+            w => No((!w.Pc.Music.Search.Text.Contains("miles", StringComparison.OrdinalIgnoreCase), "it did not search itself: \"" + w.Pc.Music.Search.Text + "\""), (w.Pc.Front != w.Pc.Music, "Spotify is not in front"),
+                (!w.Owner.Rings.Distinct().SequenceEqual(["Save to Liked Songs"]), $"it showed {string.Join(", ", w.Owner.Rings)}{(w.Answer.Length > 0 ? " and said: " + w.Answer : "")}")),
+            T(new Step.Web("spotify", "miles davis"), new Look()), Ring("Save to Liked Songs", "The like button is here", new Done())),
+        S("show-switch-then-where", "show", "go to my mail and tell me where the archive button is", w => w.Pc.Show(w.Pc.Notes, w.Pc.Mail), w => OnlyShowed(w, "Archive") ?? No((w.Pc.Front != w.Pc.Mail, "the mail is not in front")),
+            T(i => [new Step.Focus(i.Screen.Windows.First(x => x.App == "Outlook").N), new Look()]), Ring("Archive", "Archive is here", new Done())),
+
         // Nobody clicks for a minute, so the ring goes. Then they click it after all, and want to be shown the rest. This one takes that minute.
         new Scenario("show-next", "show", ["show me how to export this as a PDF", "next"], w => { w.Owner.Waits = n => n == 0; w.Pc.Show(w.Pc.Writer); },
             w => OnlyShowed(w, "File", "Export", "Create PDF document") ?? No((!w.Pc.Writer.Exported, "it was never exported")))
