@@ -132,8 +132,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
         Facts = new FactBook(folders, clock);
         Timers = new Timers(folders, clock, time);
         Names = new NameBook(folders, clock);
-        router = new Router(() => shell.Apps, scenes, Recent, clock, Names, () => (shell as IKnowsBrowser)?.Browser) { ForgotAt = () => Facts.Forgot, Routines = Routines = new RoutineBook(folders, clock) };
-        if (safety is Language.Safety asks) asks.Known = () => Facts.All.Count { Timers = Timers };
+        router = new Router(() => shell.Apps, scenes, Recent, clock, Names, () => (shell as IKnowsBrowser)?.Browser) { ForgotAt = () => Facts.Forgot, Routines = Routines = new RoutineBook(folders, clock), Timers = Timers };
+        if (safety is Language.Safety asks) asks.Known = () => Facts.All.Count;
         runner = new Runner(new Tools(eyes, hands, shell, brain, prompt, reader, safety, policy, scenes, clock, settings, router, Timers, Facts, Recent, time, Names), this);
         dictation = new Dictation(hands, shell, time);
 
@@ -314,8 +314,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         if (on) { heard = true; return; }
         if (!heard) return;
-        saying = false;
-        if (NextStep()) return; ringLine = "";
+        saying = false; ringLine = "";
+        if (NextStep()) return;
         if (!reply) { OpenSoon(RoomIsQuiet); return; }
         reply = false;
         // Whoever is typing the answer keeps the box.
