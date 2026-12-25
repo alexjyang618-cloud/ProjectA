@@ -41,6 +41,7 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
         conductor.Began += words => Heard?.Invoke(words);
         conductor.Facts.Changed += Tell;
         conductor.Names.Changed += Tell;
+        conductor.Routines.Changed += Tell;
         if (ears.Takes is { } takes) takes.Changed += Tell;
         models.Progress += OnProgress;
     }
@@ -117,6 +118,9 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
     });
 
     public Task<IReadOnlyList<Cue.Core.Notes.Vault>> VaultsAsync() => conductor.Notes?.VaultsAsync() ?? Task.FromResult<IReadOnlyList<Cue.Core.Notes.Vault>>([]);
+
+    public Task<IReadOnlyList<RoutineRow>> RoutinesAsync() => Task.FromResult<IReadOnlyList<RoutineRow>>([.. conductor.Routines.All.Select(r => new RoutineRow(r.Name, string.Join('\n', r.Steps.Select((s, i) => $"{i + 1}. {s}"))))]);
+    public Task<string?> DeleteRoutineAsync(string name) => Task.Run(() => conductor.Routines.Remove(name));
 
     public Task<string?> StartWithWindowsAsync(bool on) => Task.Run(() =>
     {

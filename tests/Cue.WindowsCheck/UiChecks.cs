@@ -2000,6 +2000,10 @@ public static class UiChecks
         public Task ForgetNameAsync(string id) => Task.CompletedTask;
 
         public Task<IReadOnlyList<Cue.Core.Notes.Vault>> VaultsAsync() => Task.FromResult<IReadOnlyList<Cue.Core.Notes.Vault>>(Empty ? [] : [new(@"C:\Users\alex\Brain", "Brain"), new(@"C:\Users\alex\Work", "Work")]);
+
+        public Task<IReadOnlyList<RoutineRow>> RoutinesAsync() => Task.FromResult<IReadOnlyList<RoutineRow>>(Empty ? [] : [new("Focus time", "1. open my thesis scene\n2. volume 20\n3. turn on do not disturb"), new("Good night", "1. pause the music\n2. lock the PC")]);
+        public int RoutinesDeleted { get; private set; }
+        public Task<string?> DeleteRoutineAsync(string name) { RoutinesDeleted++; return Task.FromResult<string?>(null); }
         public Task<string?> StartWithWindowsAsync(bool on) => Task.FromResult<string?>(null);
         public BrainHealth Claude => new(BrainState.Ready);
         public Task CheckClaudeAsync() => Task.CompletedTask;

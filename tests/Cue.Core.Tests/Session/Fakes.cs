@@ -146,6 +146,9 @@ internal sealed class FakeBrain(FakePrompt prompt) : IBrain, IWebSearch
     public Func<string, string> Found = _ => "";
     public Task<string> SearchAsync(string words, CancellationToken ct) => Task.Run(() => Found(words), ct);
     public int Searchers;
+    /// <summary>What Claude says to a question that is no turn of a request, and those questions.</summary>
+    public Func<string, string> Aside = _ => "";
+    public readonly ConcurrentQueue<string> Asides = new();
     public void WarmSearch() => Interlocked.Increment(ref Searchers);
 
     private readonly ConcurrentQueue<Func<TurnInput, IEnumerable<object>>> script = new();
@@ -176,6 +179,8 @@ internal sealed class FakeBrain(FakePrompt prompt) : IBrain, IWebSearch
         public ValueTask DisposeAsync() { Interlocked.Increment(ref brain.Disposed); return ValueTask.CompletedTask; }
         public async IAsyncEnumerable<string> SendAsync(BrainTurn turn, [EnumeratorCancellation] CancellationToken ct)
         {
+            // A question of its own, that no prompt was made for.
+            if (!turn.Text.StartsWith("turn ", StringComparison.Ordinal)) { brain.Asides.Enqueue(turn.Text); await Task.Yield(); foreach (var line in brain.Aside(turn.Text).Split('\n')) yield return line; yield break; }
             TurnInput input;
             lock (prompt.Turns) input = prompt.Turns[int.Parse(turn.Text.Split(' ')[1])];
             brain.Pictures.Enqueue(turn.Picture);
