@@ -26,7 +26,9 @@ public class PromptTests
         Assert.Equal(text, Prompt.System(new Settings(), ["Notepad", "Word", "Spotify"]));
         Assert.DoesNotContain('\r', text);
         Assert.DoesNotContain(DateTime.Now.ToString("yyyy-MM-dd"), text);
-        Assert.DoesNotContain(DateTime.Now.DayOfWeek.ToString(), text);
+        // The day belongs to each request. One weekday stands in the rules for good, in an example, so on that day of the week
+        // "today's is not in it" would be wrong: no other one is.
+        Assert.Equal(["Friday"], System.Text.RegularExpressions.Regex.Matches(text, "Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday").Select(m => m.Value));
         Assert.EndsWith("Installed apps (names only): Notepad, Spotify, Word", text);
         // Settings that Claude has no use for change nothing.
         Assert.Equal(text, Prompt.System(new Settings { Voice = "x", SilenceMs = 5, DailySoftLimit = 1, Power = "best" }, apps));

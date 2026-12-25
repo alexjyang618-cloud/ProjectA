@@ -181,7 +181,7 @@ Sound lives in memory for the length of a request. Only with `Settings.KeepTakes
 - **What that does not do**: it knows loudness, not voices. Somebody who talks as near to the laptop as the owner is taken for the owner, and so is a video as loud as that which starts in a silent window. `Safety` still asks before anything risky, and its question needs an answer that began after it. `docs/MEASUREMENTS.md` has the numbers.
 - A lone "yeah", "okay" or "thanks" is nothing, unless Cue's answer had just asked something.
 - Other programs are turned down only once the owner talks, so music does not dip after every answer.
-- The talk key means "I am talking to you": the window becomes an ordinary take, and what was said already stays. Esc closes the window and the answer. The typing box closes it too.
+- The talk key means "I am talking to you": the window becomes an ordinary take. What was said after Cue let the owner in stays; a sentence begun before that, in the quarter of a second to a second and a half in which Cue is not yet sure who talks, starts over with the key. Esc closes the window and the answer. The typing box closes it too.
 - Whatever goes wrong with the microphone in a window is no message: nobody had asked for it.
 - The next request counts as one after a tap (`HandsFree`), because no key was held: "Speak answers: after a tap" speaks its answer, and an open question of Cue's opens the microphone.
 
@@ -201,7 +201,9 @@ Sound lives in memory for the length of a request. Only with `Settings.KeepTakes
 - That clip goes from the key press (after a tap from 0.64 s before the first voice) to 128 ms after the last voice, with 0.5 s of silence in front and 0.32 s behind. Without the run-in "Close" became "Pose"; without the silence behind, last words bend.
 - Each pause is decoded at once with that same clip. When the key comes up later in the pause, the words are there already, and a cut in a long take uses them too.
 - After a tap, a faint voice that was there before the owner can have begun is background. A softer owner counts from a seventh of last time's loudness on.
-- A microphone that was slow to open once stays prepared: opened, not recording.
+- A silence of five seconds or more in the middle of a take, with the key held, is in no clip: what was said before it is finished with the words of its pause, and the next clip begins 0.64 s before the voice comes back.
+- A microphone that was slow to open once stays prepared: opened, not recording. It is prepared anew after sleep. Whether Windows would show it as in use is not judged while the level meter of the settings records, because Windows keeps one entry for the whole program.
+- While takes are kept, the tape and the microphone stop 1.2 s after the listener has all its sound, also when the recogniser is not done by then.
 
 ## Projects and folders
 

@@ -289,6 +289,19 @@ public class ListenerTests
     }
 
     [Fact]
+    public async Task A_long_silence_with_the_key_held_is_in_no_clip()
+    {
+        var p = new Pretend();
+        var empty = 0;
+        using var l = new Listener(x => { var words = p.Decode(x); if (words.Length == 0) Interlocked.Increment(ref empty); return words; }, new EnergyGate());
+        Play(l, Words(24), Quiet(30), Words(6), Quiet(7), Words(3));        // seven seconds of talk, half a minute to think, two more, and again
+        Assert.Equal(33, (await End(l)).Split(' ').Length);
+        Assert.Equal(0, empty);
+        // Seven seconds of talk with the silence around every clip, and nothing of the thinking.
+        Assert.True(p.Clips.Max() < 9, $"longest clip {p.Clips.Max()} s");
+    }
+
+    [Fact]
     public void Levels_come_about_thirty_times_a_second()
     {
         using var l = new Listener(new Pretend().Decode, new EnergyGate());

@@ -39,6 +39,8 @@ public sealed class Listener : IDisposable
     private const int FrontMs = 500;
     /// <summary>Longer takes are cut at a pause and the finished part is not decoded again: keeps time and memory level.</summary>
     private const int LongMs = 10_000, LongestMs = 16_000;
+    /// <summary>A silence this long in the middle of a take is left out of every clip: the owner was thinking, with the key held.</summary>
+    private const int GapMs = 5000;
     /// <summary>The model invents "Yeah." and "Okay." for clips under half a second, so short ones get silence behind them.</summary>
     private const int ShortestMs = 1000;
 
@@ -62,7 +64,7 @@ public sealed class Listener : IDisposable
     private int lastVoice;                  // where the latest voice ended
     private readonly List<int> pauses = new();       // where the clip of each pause ends, for cutting long takes
     private readonly Dictionary<int, string> ready = new();     // the words up to such an end: a cut there needs no decode of its own
-    private readonly Queue<int> cuts = new();        // where the take is cut, not decoded yet
+    private readonly Queue<(int At, bool Silent)> cuts = new();     // where the take is cut, not decoded yet; silent: nobody spoke in that part
     private int cutAt;                      // the latest cut, or where the take begins
     private bool pauseNoted;
 
@@ -144,6 +146,7 @@ public sealed class Listener : IDisposable
             speaking = speaking ? recent >= 2 : recent >= 3;
             if (voice && speaking)
             {
+                if (spoke && heard - Frame - lastVoice >= Ms(GapMs)) Gap();
                 voiced++;
                 lastVoice = heard;
                 pauseNoted = false;
@@ -252,8 +255,10 @@ public sealed class Listener : IDisposable
         if (cancelled) return (Job.Stop, [], 0);
         while (cuts.TryDequeue(out var cut))
         {
-            if (!ready.TryGetValue(cut, out var text)) return (Job.Cut, Clip(from, cut), cut);
-            Cut(cut, text);
+            // A part in which nobody spoke has no words, and the recogniser would invent some.
+            if (cut.Silent) { Cut(cut.At, ""); continue; }
+            if (!ready.TryGetValue(cut.At, out var text)) return (Job.Cut, Clip(from, cut.At), cut.At);
+            Cut(cut.At, text);
         }
         // Sound past the edge would only make this clip another one than the last.
         var end = spoke ? Math.Min(heard, lastVoice + Ms(EdgeMs)) : heard;
@@ -299,8 +304,23 @@ public sealed class Listener : IDisposable
         var cut = pauses.LastOrDefault(p => p - cutAt >= Ms(LongMs) / 2);
         if (cut == 0 && heard - cutAt > Ms(LongestMs)) cut = Quietest(cutAt + Ms(LongMs) / 2, heard - Ms(800));
         if (cut == 0) return;
-        cuts.Enqueue(cut);
+        cuts.Enqueue((cut, false));
         cutAt = cut;
+        pauses.Clear();
+    }
+
+    /// <summary>
+    /// The owner goes on after a long silence. What was said before it is finished, with the words that its pause was decoded
+    /// to, and the silence belongs to no clip: the next one begins a little before the voice, as the first one does. Without
+    /// this the whole silence would be decoded in front of the next words, piece by piece, while the owner waits.
+    /// </summary>
+    private void Gap()
+    {
+        var (end, next) = (lastVoice + Ms(EdgeMs), heard - 4 * Frame - Ms(LeadMs));
+        if (next <= Math.Max(end, cutAt)) return;
+        if (lastVoice > cutAt) cuts.Enqueue((end, false));
+        cuts.Enqueue((next, true));
+        cutAt = next;
         pauses.Clear();
     }
 

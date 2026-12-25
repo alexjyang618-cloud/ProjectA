@@ -66,6 +66,9 @@ internal sealed class Mic : IMic
     private volatile string? openId, refused;       // refused: a mode this device does not have
     private string? namedId;
     private volatile bool changed;
+    private bool running;                   // this one records right now
+    /// <summary>How many microphones of this program record right now: the one for requests, and the level meter of the settings.</summary>
+    private static int recording;
 
     /// <summary>Why recording does not work now, as a sentence for the owner, or null.</summary>
     public string? Problem { get; private set; }
@@ -118,10 +121,13 @@ internal sealed class Mic : IMic
             try
             {
                 if (Wanted is { } take) { Record(take); continue; }
-                if (changed || !looked) { changed = false; Prepare(); }
+                // Back to the top after it: a key press that came meanwhile has used up the signal that the wait below needs.
+                if (changed || !looked) { changed = false; Prepare(); continue; }
                 if (unsure)
                 {
                     if (command.WaitOne(700)) continue;     // time for Windows to write down that recording stopped
+                    // Windows keeps one entry for the whole program, and Cue's own level meter records too: no telling until it is off.
+                    if (Volatile.Read(ref recording) > 0) continue;
                     unsure = false;
                     // Opened anew and not recorded from, a device is usually not listed. Prepare finds out.
                     if (client is not null && WindowsSaysInUse()) { Prepare(); continue; }
@@ -166,6 +172,8 @@ internal sealed class Mic : IMic
         {
             command.WaitOne(700);           // time for Windows to write down who uses the microphone
             if (Wanted is not null) return;
+            // The level meter in the settings is recording: what Windows says now is about that. Asked again when it is off.
+            if (Volatile.Read(ref recording) > 0) { unsure = true; return; }
             if (!WindowsSaysInUse()) return;
             Log.Info("mic", "is not kept prepared: Windows would show it as in use");
             pace.ListedInUse();
@@ -194,6 +202,7 @@ internal sealed class Mic : IMic
             {
                 resampler!.Reset();
                 client!.Start();
+                if (!running) { running = true; Interlocked.Increment(ref recording); }
                 var opened = clock.ElapsedMilliseconds;
                 // Only an opening without trouble says how quick the device is.
                 if (first && tries == 0 && pace.Opened(opened)) Log.Info("mic", "was slow to open: stays prepared from now on");
@@ -232,11 +241,19 @@ internal sealed class Mic : IMic
         try
         {
             client.Stop();
+            Stopped();
             client.Reset();
             if (pace.Keep || Wanted is not null) { unsure = true; return; }
         }
         catch (Exception e) { Log.Error("mic", e); }
         Close();
+    }
+
+    private void Stopped()
+    {
+        if (!running) return;
+        running = false;
+        Interlocked.Decrement(ref recording);
     }
 
     private void Fail(Take take, string why)
@@ -360,6 +377,7 @@ internal sealed class Mic : IMic
     {
         var c = client;
         (client, capture, openId) = (null, null, null);
+        Stopped();
         if (c is null) return;
         try { c.Stop(); } catch (Exception e) when (e is System.Runtime.InteropServices.COMException or InvalidOperationException) { }
         try { c.Dispose(); } catch (Exception e) { Log.Error("mic", e); }

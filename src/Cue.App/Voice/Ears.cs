@@ -206,7 +206,13 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
     }
 
     // Right after sleep or the lock screen a request is likely, and nobody waits yet.
-    private void OnPower(object sender, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Resume) Wake(); }
+    private void OnPower(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode != PowerModes.Resume) return;
+        Wake();
+        // A microphone that was kept prepared before the sleep may give no sound after it, and the first words would be lost finding that out.
+        mic.Refresh();
+    }
     private void OnSession(object sender, SessionSwitchEventArgs e) { if (e.Reason == SessionSwitchReason.SessionUnlock) Wake(); }
 
     private Take New(bool handsFree)
@@ -274,6 +280,7 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
         var words = "";
         // The microphone goes off as soon as the last word can have come in, also when the recogniser needs longer.
         _ = Task.Delay(Listener.TailMs + 200).ContinueWith(_ => Rest(take), TaskScheduler.Default);
+        if (take.Tape is not null) _ = Task.Delay(Listener.TailMs + 200 + TapeTailMs).ContinueWith(_ => Enough(take), TaskScheduler.Default);
         try { words = await take.Listener.FinishAsync().WaitAsync(TimeSpan.FromSeconds(take.Listener.Length.TotalSeconds + 25)); }
         catch (TimeoutException) { Log.Info("ears", "the recogniser did not answer"); take.Tape?.Ended(TakeEnd.Failed); take.Listener.Cancel(); }
         lock (gate)
@@ -303,6 +310,20 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
     private const int TapeTailMs = 1200;
 
     private void Rest(Take take) { lock (gate) if (ReferenceEquals(current, take)) Quiet(take); }
+
+    /// <summary>
+    /// The tape has had its second, and the recogniser is still not done, as while it loads. The owner was promised a second
+    /// and no more, so the tape and the microphone stop here; the words are written beside the sound when they are out.
+    /// </summary>
+    private void Enough(Take take)
+    {
+        lock (gate)
+        {
+            if (!ReferenceEquals(current, take)) return;
+            take.Tape?.Seal();
+            StopMic();
+        }
+    }
 
     /// <summary>
     /// Listening is over. Other programs get their sound back, and the microphone goes off unless a tape wants its tail.
@@ -353,7 +374,8 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
     /// <summary>The take is over: its sound goes to the disk in the background, if it was kept at all.</summary>
     private void Keep(Take? take, string heard, string given)
     {
-        if (take?.Tape is { } tape && tape.Close(heard, given, mic.Facts) is { } about) _ = Takes?.KeepAsync(tape, about);
+        // Without any sound there is nothing to play again: a window after an answer that the key or Esc closed before anybody was let in.
+        if (take?.Tape is { } tape && tape.Close(heard, given, mic.Facts) is { } about && !tape.Empty) _ = Takes?.KeepAsync(tape, about);
     }
 
     /// <summary>On the listener's thread. Waits for the recogniser when the owner was faster than its loading.</summary>
