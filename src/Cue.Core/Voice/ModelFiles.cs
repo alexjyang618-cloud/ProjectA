@@ -1,7 +1,7 @@
 // Adapted from OsmoDive (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
 namespace Cue.Core.Voice;
 
-public enum ModelKind { Hearing, Voice }
+public enum ModelKind { Hearing, Voice, Speaker }
 
 /// <summary>One file of a model, pinned by size and SHA-256. Any of the addresses gives the same bytes.</summary>
 public sealed record ModelFile(string Name, long Size, string Sha256, params string[] Urls);
@@ -21,6 +21,7 @@ public static class ModelFiles
 {
     private const string Parakeet = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/84b478d541cdbf0c296a7ab5f1e20a6f8f998114/";
     private const string Supertonic = "https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-tts-int8-2026-03-06/resolve/5dec5897b86e2b293790eedb5e1f561a3295651f/";
+    private const string Speakers = "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98/";
     private const string Releases = "https://github.com/k2-fsa/sherpa-onnx/releases/download/";
 
     public const string Gate = "silero_vad.onnx";
@@ -55,7 +56,14 @@ public static class ModelFiles
     new(Releases + "tts-models/sherpa-onnx-supertonic-tts-int8-2026-03-06.tar.bz2", 84_692_981, "8c74359f63edd5045d47747f65331f0f6dbcbc91d7e898dd756d631295fe3259",
         "sherpa-onnx-supertonic-tts-int8-2026-03-06"));
 
-    public static ModelPack For(ModelKind kind) => kind == ModelKind.Hearing ? Hearing : Voice;
+    /// <summary>WeSpeaker CAM++ (VoxCeleb): tells one voice from another. Only fetched while the owner wants "Only my voice".</summary>
+    public static readonly ModelPack Speaker = new(ModelKind.Speaker, "wespeaker-campplus-en", "The voice check",
+    [
+        new("speaker.onnx", 29_281_675, "00eddc01af58afef93d870df1138e41711619b4b7c1c505b48106ee003daa833",
+            Releases + "speaker-recongition-models/wespeaker_en_voxceleb_CAM++.onnx", Speakers + "wespeaker_en_voxceleb_CAM++.onnx"),
+    ]);
+
+    public static ModelPack For(ModelKind kind) => kind switch { ModelKind.Hearing => Hearing, ModelKind.Speaker => Speaker, _ => Voice };
 
     /// <summary>Written last into a finished folder, with this text in it. A half-made folder never counts.</summary>
     public const string Marker = "installed.txt";

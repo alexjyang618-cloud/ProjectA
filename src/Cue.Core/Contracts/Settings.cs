@@ -37,6 +37,11 @@ public sealed record Settings
     public IReadOnlyList<string> Words { get; init; } = [];
     /// <summary>After an answer Cue listens for a few seconds more, so that a follow-up needs no key.</summary>
     public bool OpenMic { get; init; }
+    /// <summary>
+    /// And then only the owner's own voice counts, not any that is as loud. Needs a small model, and learns the voice from the requests the
+    /// talk key is held for. Off, or while <see cref="OpenMic"/> is off: no model, and nothing is known about the voice.
+    /// </summary>
+    public bool OnlyMyVoice { get; init; }
 
     /// <summary>Spoken answers: "always", "tapped" (only after hands-free) or "never".</summary>
     [OneOf("always", "tapped", "never")]
