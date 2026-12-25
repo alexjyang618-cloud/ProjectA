@@ -21,6 +21,8 @@ public sealed class Tray : IDisposable
     public event Action? Talk;
     public event Action? Type;
     public event Action<string>? OpenScene;
+    /// <summary>The open scene is to be put away.</summary>
+    public event Action? WrapScene;
     public event Action<bool>? Pause;
     public event Action? OpenSettings;
     /// <summary>The line about a problem was clicked.</summary>
@@ -86,8 +88,15 @@ public sealed class Tray : IDisposable
         talk.Text = "Talk"; talk.ShortcutKeyDisplayString = works ? "Hold " + state.TalkKey : ""; talk.Enabled = !state.Paused;
         type.Text = "Type"; type.ShortcutKeyDisplayString = works ? state.TypeKey : "";
         scenes.DropDownItems.Clear();
+        if (state.OpenNow is { } now)
+        {
+            scenes.DropDownItems.Add(new Forms.ToolStripMenuItem($"{Short(now, 40).Replace("&", "&&")} is open") { Enabled = false, Padding = new(6, 4, 6, 4) });
+            scenes.DropDownItems.Add(Item("Wrap up", () => WrapScene?.Invoke()));
+            scenes.DropDownItems.Add(new Forms.ToolStripSeparator());
+        }
         foreach (var name in state.Scenes.Take(20)) scenes.DropDownItems.Add(Item(Short(name, 48).Replace("&", "&&"), () => OpenScene?.Invoke(name)));
         if (state.Scenes.Count == 0) scenes.DropDownItems.Add(new Forms.ToolStripMenuItem("No scenes yet. Say \"save this as a scene\".") { Enabled = false });
+        if (state.Scenes.Count > 20) scenes.DropDownItems.Add(Item($"{state.Scenes.Count - 20} more in Settings", () => OpenSettings?.Invoke()));
         ((Forms.ToolStripDropDownMenu)scenes.DropDown).ShowImageMargin = false;
         usage.Text = state.UsageToday; usage.Visible = state.UsageToday.Length > 0;
         pause.Text = state.Paused ? "Resume" : "Pause";

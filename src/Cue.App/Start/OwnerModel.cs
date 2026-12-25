@@ -75,7 +75,13 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
 
     public Task<IReadOnlyList<DayUse>> UsageAsync() => Task.Run<IReadOnlyList<DayUse>>(() => [.. ledger.Days(7).OrderBy(d => d.Day).Select(d => new DayUse(d.Day, d.Requests, d.Dollars))]);
 
-    public Task<IReadOnlyList<SceneRow>> ScenesAsync() => Task.Run<IReadOnlyList<SceneRow>>(() => [.. scenes.All.Select(s => new SceneRow(s.Name, About(s), s.Mood.Accent))]);
+    public Task<IReadOnlyList<SceneRow>> ScenesAsync() => Task.Run<IReadOnlyList<SceneRow>>(() => [.. scenes.All.Select(s => new SceneRow(s.Name, About(s), s.Mood.Accent, MoodWords.Line(s.Mood), !s.Mood.Off, Director?.Current is { } open && SceneNames.Same(open, s.Name)))]);
+
+    /// <summary>Knows which scene is open.</summary>
+    internal SceneDirector? Director { get; init; }
+    public void WrapScene() => app.WrapScene();
+    public Task<string?> SceneMoodAsync(string name, bool on) => Task.Run(async () =>
+        Director is null ? null : await Director.MoodAsync(name, on ? "on" : "off", CancellationToken.None) is { Ok: false } r ? r.Fact : null);
 
     private static string About(Scene s)
     {
@@ -87,18 +93,7 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
 
     public void OpenScene(string name) => app.OpenScene(name);
 
-    public Task<string?> RenameSceneAsync(string from, string to) => Task.Run(() =>
-    {
-        to = to.Trim();
-        if (to.Length == 0) return "A scene needs a name.";
-        if (scenes.Get(from) is not { } scene) return "That scene is gone.";
-        if (to.Equals(from, StringComparison.Ordinal)) return null;
-        var same = to.Equals(from, StringComparison.OrdinalIgnoreCase);
-        if (!same && scenes.Get(to) is not null) return $"There is a scene called {to} already.";
-        if (!scenes.Save(scene with { Name = to })) return "The scene could not be saved under that name.";
-        if (!same) scenes.Delete(from);
-        return (string?)null;
-    });
+    public Task<string?> RenameSceneAsync(string from, string to) => Task.Run(() => scenes.Rename(from, to));
 
     public Task<string?> DeleteSceneAsync(string name) => Task.Run(() => scenes.Delete(name) ? null : (string?)"The scene could not be deleted.");
 

@@ -223,6 +223,7 @@ public sealed partial class Router
     private void Scenes()
     {
         if (scenes is null) return;
+        SceneMoods();
         object? Open(Match m, Now _) => Named(m.Groups["s"].Value) is { } name ? new Step.Scene(SceneAct.Open, name) : null;
         When("(open|start|set|load|launch|begin|switch to|go to|bring up|resume|show)( up)? (the |my )?(?<s>.+?) (scene|setup|set up)|(open|start|load|switch to) (the )?scene (?<s>.+)|(?<s>.+) scene|set the (scene|stage) for (the |my )?(?<s>.+)", Open);
         // Heard or said a little differently ("my thesis" for "PhD thesis"), but clearly about a scene.

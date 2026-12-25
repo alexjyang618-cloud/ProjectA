@@ -104,6 +104,8 @@ internal static class Words
         Step.Scene { Act: SceneAct.Save } s => $"Saving {Q(s.Name)}",
         Step.Scene { Act: SceneAct.Wrap } => "Wrapping up",
         Step.Scene { Act: SceneAct.Delete } s => $"Deleting {Q(s.Name)}",
+        Step.Scene { Act: SceneAct.Mood } s => $"Changing {Q(s.Name)}",
+        Step.Scene { Act: SceneAct.Back } s => $"Bringing back {Q(s.Name)}",
         Step.Stage s => $"Setting up {Q(s.Name)}",
         Step.Put => "Setting up",
         Step.Curtain => "Almost there",
@@ -154,6 +156,8 @@ internal static class Words
         Step.Scene { Act: SceneAct.Save } s => $"Saved the scene {Q(s.Name)}",
         Step.Scene { Act: SceneAct.Wrap } s => s.Name.Length == 0 ? "Wrapped up" : $"Wrapped up {Q(s.Name)}",
         Step.Scene { Act: SceneAct.Delete } s => $"Deleted the scene {Q(s.Name)}",
+        Step.Scene { Act: SceneAct.Mood } s => $"Changed the scene {Q(s.Name)}",
+        Step.Scene { Act: SceneAct.Back } s => $"Brought back the scene {Q(s.Name)}",
         Step.Curtain => "The scene is set",
         _ => "Done",
     };

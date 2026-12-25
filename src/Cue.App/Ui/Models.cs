@@ -27,7 +27,10 @@ public interface IMicrophoneModel
 public sealed record DayUse(DateOnly Day, int Requests, double Dollars);
 
 /// <summary>A scene as the list shows it. About is one short line, such as "5 things, opened 12 times, last on Friday".</summary>
-public sealed record SceneRow(string Name, string About, string Accent = "");
+/// <param name="Mood">What it does to sound and dark mode, in a line, or empty when it does nothing.</param>
+/// <param name="MoodOn">That is not switched off.</param>
+/// <param name="Open">It is the scene that is open now.</param>
+public sealed record SceneRow(string Name, string About, string Accent = "", string Mood = "", bool MoodOn = true, bool Open = false);
 
 /// <summary>What Cue remembers about the owner. Id is any text that finds it again.</summary>
 public sealed record FactRow(string Id, string Text);
@@ -75,6 +78,10 @@ public interface ISettingsModel : IMicrophoneModel
     void OpenScene(string name);
     Task<string?> RenameSceneAsync(string from, string to);
     Task<string?> DeleteSceneAsync(string name);
+    /// <summary>Puts the open scene away, as "that's a wrap" does.</summary>
+    void WrapScene() { }
+    /// <summary>Whether the scene may change the volume, dark mode and music.</summary>
+    Task<string?> SceneMoodAsync(string name, bool on) => Task.FromResult<string?>(null);
 
     Task<IReadOnlyList<FactRow>> FactsAsync();
     Task<string?> ForgetAsync(string id);
@@ -142,5 +149,5 @@ public interface IWelcomeModel : IMicrophoneModel
     void Finish(bool completed);
 }
 
-/// <summary>What the tray menu shows. Problem is a sentence such as "Claude Code is signed out", or null. Waiting: the keys do nothing before the last page of the welcome window.</summary>
-public sealed record TrayState(IReadOnlyList<string> Scenes, string UsageToday, bool Paused = false, string? Problem = null, string TalkKey = "right Ctrl", string TypeKey = "Ctrl+Alt+Space", bool Waiting = false);
+/// <summary>What the tray menu shows. OpenNow is the name of the scene that is open. Problem is a sentence such as "Claude Code is signed out", or null. Waiting: the keys do nothing before the last page of the welcome window.</summary>
+public sealed record TrayState(IReadOnlyList<string> Scenes, string UsageToday, bool Paused = false, string? Problem = null, string TalkKey = "right Ctrl", string TypeKey = "Ctrl+Alt+Space", bool Waiting = false, string? OpenNow = null);

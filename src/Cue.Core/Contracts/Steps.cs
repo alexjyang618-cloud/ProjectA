@@ -95,7 +95,8 @@ public abstract record Step
 
     // ---- scenes ----
     /// <summary>scene open|save|wrap|delete "name" | scene list</summary>
-    public sealed record Scene(SceneAct Act, string Name = "") : Step;
+    /// <param name="Part">Only for Mood, and only from the owner's own words: what is changed, as MoodWords.Changed takes it.</param>
+    public sealed record Scene(SceneAct Act, string Name = "", string Part = "") : Step;
     /// <summary>stage "Laptop shopping": starts building a new scene; the put lines that follow fill it.</summary>
     public sealed record Stage(string Name) : Step;
     /// <summary>put left url "https://..." | put right app "Notion" | put bottom file "C:\..." | put left web google "words"</summary>
@@ -129,5 +130,6 @@ public enum VolumeMove { Set, Up, Down, Mute, Unmute }
 /// <summary>How often a reminder comes back.</summary>
 public enum Repeat { Once, Daily, Weekdays, Weekly, Monthly }
 public enum MediaKey { PlayPause, Play, Pause, Next, Previous }
-public enum SceneAct { Open, Save, Wrap, Delete, List }
+/// <summary>Mood changes what a scene does to the volume and dark mode. Back brings its version before. Claude does not know these two.</summary>
+public enum SceneAct { Open, Save, Wrap, Delete, List, Mood, Back }
 public enum PutKind { Url, App, File, Web }

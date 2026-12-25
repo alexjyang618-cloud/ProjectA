@@ -674,6 +674,9 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             if (t.Safety.NeedsText(aimed, on)) on = await WithTextAsync(on).ConfigureAwait(false);
 
             var verdict = Judged(aimed, on);
+            // The rules do not know the scenes. A name that is taken may be a slip of the tongue, and the old windows would be gone.
+            if (verdict.Ruling == Ruling.Allow && aimed is Step.Scene { Act: SceneAct.Save } save && t.Settings().AskFirst && t.Scenes?.Replaces(save.Name) is { } taken)
+                verdict = new(Ruling.Ask, $"Replace the scene “{Words.Cut(taken, 60)}”?", "It gets the windows that are open now.");
             if (verdict.Ruling == Ruling.Refuse)
             {
                 refusals++; allRefusals++;
@@ -754,7 +757,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             run.Worked(aimed, run.Facts[^1]);
             // "Opened the scene "Thesis", but Notion is not installed": the owner must hear the second half too.
             var but = aimed is Step.Scene or Step.Curtain ? result.Fact.IndexOf(", but ", StringComparison.Ordinal) : -1;
-            if (aimed is Step.Timer or Step.Remind or Step.Cancel or Step.Remember or Step.Forget or Step.Scene { Act: SceneAct.Save or SceneAct.Wrap } || but > 0) run.Did(Spoken.Upper(result.Fact));
+            if (aimed is Step.Timer or Step.Remind or Step.Cancel or Step.Remember or Step.Forget or Step.Scene { Act: SceneAct.Save or SceneAct.Wrap or SceneAct.Mood or SceneAct.Back } || but > 0) run.Did(Spoken.Upper(result.Fact));
             else if (aimed is not (Step.Stage or Step.Put)) run.Did(Words.Did(aimed, on));
             if (result.Data is { } data) { results.Add((Words.Did(aimed, on), data, false)); t.Safety.Gave(data); run.Got(Words.Did(aimed, on), data); if (aimed is Step.Clipboard && Copying && Language.Tables.Is(data)) await CompareAsync(on, data).ConfigureAwait(false); }
             Note(aimed, effect, before);
@@ -1035,6 +1038,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                         SceneAct.Save => await LimitedAsync(ct => scenes.SaveAsync(name, ct), limit).ConfigureAwait(false),
                         // Asked and answered with yes by now.
                         SceneAct.Wrap => await LimitedAsync(ct => scenes.WrapAsync(name, Language.Safety.MeansClose(run.OwnersWords), ct), limit).ConfigureAwait(false),
+                        SceneAct.Mood => await LimitedAsync(ct => scenes.MoodAsync(name, x.Part, ct), limit).ConfigureAwait(false),
+                        SceneAct.Back => await LimitedAsync(ct => scenes.BackAsync(name, ct), limit).ConfigureAwait(false),
                         _ => await LimitedAsync(ct => scenes.DeleteAsync(name, ct), limit).ConfigureAwait(false),
                     };
                 default: return StepResult.Miss("that is not a scene step");

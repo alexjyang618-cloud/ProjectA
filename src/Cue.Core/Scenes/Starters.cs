@@ -7,6 +7,9 @@ namespace Cue.Core.Scenes;
 /// </summary>
 internal static class Starters
 {
+    /// <summary>Still as it came with Cue. The owner has yet to fill it, so what it holds says nothing about what belongs in it.</summary>
+    public static bool Untouched(Scene s) => s.Wrapped is null && All.Any(a => a.Name == s.Name && a.LeftOff == s.LeftOff && SceneBounds.SameParts(a, s));
+
     public static IReadOnlyList<Scene> All { get; } =
     [
         new()
