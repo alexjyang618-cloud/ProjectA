@@ -41,6 +41,7 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
         conductor.Began += words => Heard?.Invoke(words);
         conductor.Facts.Changed += Tell;
         if (ears.Takes is { } takes) takes.Changed += Tell;
+        if (ears.Own is { } own) own.Changed += Tell;
         models.Progress += OnProgress;
     }
 
@@ -148,6 +149,8 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
     public int KeptTakes => ears.Takes?.Count ?? 0;
     public void OpenTakes() => _ = Task.Run(() => { if (ears.Takes is { } t) { Directory.CreateDirectory(t.Folder); Open("explorer.exe", $"\"{t.Folder}\""); } });
     public Task<string?> DeleteTakesAsync() => Task.Run(() => ears.Takes?.Clear() != false ? null : (string?)"Some of them are open in another program. Close it, then delete them again.");
+
+    public string OwnVoice => ears.Own?.Status ?? "";
 
     // ---- speech ----
 

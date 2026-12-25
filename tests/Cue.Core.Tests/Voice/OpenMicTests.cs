@@ -142,4 +142,110 @@ public class OpenMicTests
         Assert.InRange(last.Count(v => Math.Abs(v) > Owner * 0.3), word.Count(v => Math.Abs(v) > Owner * 0.3) - 20, word.Length);
         Assert.True(Sound.Rms(last.AsSpan(0, Sound.Rate / 5)) < 0.001f);
     }
+
+    // ---- "Only my voice": loud enough, and then as near to the owner's voice as the pretend model says ----
+
+    /// <summary>Plays the sounds; the model answers with 'near' and is told how many seconds it was given.</summary>
+    private static (string Said, double At, List<double> Asked) Known(Func<double, Task<float?>> near, params float[][] sounds)
+    {
+        using var l = new Listener(_ => "", new Ear(), 900, true);
+        var (said, heard) = ("", 0);
+        List<double> asked = [];
+        var m = new OpenMic(new Ear(), Owner, l, null, x => { asked.Add(x.Length / (double)Sound.Rate); return near(asked[^1]); });
+        m.Began += () => said += "yes";
+        m.Nobody += () => said += "no";
+        var all = sounds.SelectMany(s => s).ToArray();
+        for (; heard < all.Length && said.Length == 0; heard += 160) m.Hear(all.AsSpan(heard, Math.Min(160, all.Length - heard)));
+        return (said, heard / (double)Sound.Rate, asked);
+    }
+
+    private static Func<double, Task<float?>> Always(float? near) => _ => Task.FromResult(near);
+
+    [Fact]
+    public void A_voice_like_the_owners_is_let_in_after_the_first_words_and_any_other_is_not()
+    {
+        var own = Known(Always(0.8f), Quiet(1000), Tone(3000, Owner * 0.6), Quiet(5000));
+        Assert.Equal("yes", own.Said);
+        Assert.InRange(own.At, 1.55, 1.75);
+        Assert.Single(own.Asked);
+        // As loud, and asked as often as it takes to be sure, but then no more until the next pause.
+        var other = Known(Always(0.1f), Quiet(1000), Tone(4000, Owner * 0.6), Quiet(5000));
+        Assert.Equal("no", other.Said);
+        Assert.Equal(OpenMic.AskMs.Length, other.Asked.Count);
+        Assert.InRange(other.Asked[^1], 2.2, 2.6);
+        Assert.Equal(other.Asked.Order(), other.Asked);
+    }
+
+    [Fact]
+    public void Who_is_not_loud_enough_is_not_even_asked_about()
+    {
+        var far = Known(Always(1f), Quiet(500), Tone(2500, Owner * 0.35), Quiet(400), Tone(3000, Owner * 0.1), Quiet(3000));
+        Assert.Equal("no", far.Said);
+        Assert.Empty(far.Asked);
+    }
+
+    [Fact]
+    public void More_words_can_settle_it()
+    {
+        var sure = Known(s => Task.FromResult<float?>(s > 1.4 ? OpenMic.Own : OpenMic.Own - 0.01f), Quiet(1000), Tone(3000, Owner * 0.6), Quiet(5000));
+        Assert.Equal("yes", sure.Said);
+        Assert.InRange(sure.At, 2.4, 2.7);
+    }
+
+    [Fact]
+    public void A_short_phrase_is_asked_about_when_it_is_over()
+    {
+        var brief = Known(Always(0.8f), Quiet(1000), Tone(450, Owner * 0.6), Quiet(5000));
+        Assert.Equal("yes", brief.Said);
+        Assert.InRange(brief.At, 1.55, 1.8);
+        Assert.InRange(Assert.Single(brief.Asked), 0.6, 0.9);
+        // Too short to tell. Said once more, both together are asked about, without the silence between them.
+        var second = Known(s => Task.FromResult<float?>(s > 1 ? 0.8f : 0.2f), Quiet(1000), Tone(450, Owner * 0.6), Quiet(1200), Tone(450, Owner * 0.6), Quiet(5000));
+        Assert.Equal("yes", second.Said);
+        Assert.InRange(second.At, 2.7, 3.4);
+        Assert.InRange(second.Asked[^1], 1.0, 1.4);
+        // And never said again: the window is over when it always is.
+        var once = Known(Always(0.2f), Quiet(1000), Tone(450, Owner * 0.6), Quiet(9000));
+        Assert.Equal("no", once.Said);
+        Assert.InRange(once.At, 5.95, 6.1);
+        var late = Known(Always(0.2f), Quiet(5700), Tone(450, Owner * 0.6), Quiet(9000));
+        Assert.Equal("no", late.Said);
+        Assert.InRange(late.At, 6.8, 7.0);
+    }
+
+    [Fact]
+    public void Another_voice_first_does_not_lock_the_owner_out()
+    {
+        List<int> calls = [];
+        var after = Known(_ => { calls.Add(1); return Task.FromResult<float?>(calls.Count > OpenMic.AskMs.Length ? 0.9f : 0f); },
+            Quiet(400), Tone(2600, Owner * 0.6), Quiet(2100), Tone(1500, Owner * 0.6), Quiet(3000));
+        Assert.Equal("yes", after.Said);
+        Assert.InRange(after.At, 5.6, 5.9);
+    }
+
+    [Fact]
+    public void When_it_cannot_be_told_or_takes_too_long_loudness_decides()
+    {
+        Assert.Equal("yes", Known(Always(null), Quiet(1000), Tone(2000, Owner * 0.6)).Said);
+        Assert.Equal("yes", Known(_ => Task.FromException<float?>(new InvalidOperationException()), Quiet(1000), Tone(2000, Owner * 0.6)).Said);
+        var never = new TaskCompletionSource<float?>();
+        var stuck = Known(_ => never.Task, Quiet(1000), Tone(900, Owner * 0.6), Quiet(9000));
+        Assert.Equal("yes", stuck.Said);
+        Assert.InRange(stuck.At, 3.0, 3.3);
+        Assert.Single(stuck.Asked);
+    }
+
+    [Fact]
+    public void With_it_the_listener_gets_the_same_sound_from_the_first_word_on()
+    {
+        TimeSpan Length(Func<float[], Task<float?>>? near)
+        {
+            using var l = new Listener(_ => "", new Ear(), 900, true);
+            var m = new OpenMic(new Ear(), Owner, l, null, near);
+            var all = Quiet(2000).Concat(Tone(2000, Owner * 0.6)).ToArray();
+            for (var at = 0; at < all.Length; at += 160) m.Hear(all.AsSpan(at, 160));
+            return l.Length;
+        }
+        Assert.Equal(Length(null).TotalSeconds, Length(_ => Task.FromResult<float?>(0.8f)).TotalSeconds, 0.04);
+    }
 }
