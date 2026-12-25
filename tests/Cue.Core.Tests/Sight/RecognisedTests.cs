@@ -128,6 +128,15 @@ public class RecognisedTests
     [InlineData("Save", "Safe", false)]
     [InlineData("Pay the invoice 4712 by Friday", "Pay the invoice 4713 by Friday", false)]
     [InlineData("Undo", "Redo", false)]
+    [InlineData("Approve invoice 1001", "Approve invoice 1011", false)]
+    [InlineData("Open invoice 10234", "Open invoice 11234", false)]
+    [InlineData("Approve vendor A", "Approve vendor B", false)]
+    [InlineData("Message to Joe Smith", "Message to Jon Smith", false)]
+    [InlineData("Sync is now active", "Sync is not active", false)]
+    [InlineData("You can edit this page", "You can't edit this page", false)]
+    [InlineData("Mail", "Mall", false)]
+    [InlineData("Pay lnvoice 1001", "Pay Invoice 1001", true)]
+    [InlineData("De1ete account", "Delete account", true)]
     [InlineData("", "", false)]
     public void The_same_words(string a, string b, bool same) => Assert.Equal(same, Recognised.Same(a, b));
 }

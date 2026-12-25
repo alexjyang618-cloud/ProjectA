@@ -99,14 +99,30 @@ internal static class RiskyWords
         return all;
     }
 
-    private static readonly Lazy<Dictionary<string, string>> Misread = new(() =>
+    /// <summary>Words that decide nothing alone, but beside "your card will be charged".</summary>
+    private static readonly string[] Vague = ["continue", "proceed", "yes", "ok", "okay", "next", "done", "finish", "apply", "leave", "disable", "deactivate", "turn", "off"];
+    private static readonly Lazy<(Dictionary<string, string> Meant, HashSet<string> Known)> Misread = new(() =>
     {
         var all = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var p in Phrases.Keys) all.TryAdd(Sight.Recognised.Key(p), p);
-        return all;
+        // A word that is a phrase by itself comes before one that is only a part of some.
+        List<string> words = [.. Phrases.Keys.OrderBy(p => p.Count(c => c == ' ')).SelectMany(p => p.Split(' ')).Concat(Vague).Where(w => w.Length > 1)];
+        foreach (var w in words) all.TryAdd(Loose(w), w);
+        return (all, [.. words]);
     });
-    /// <summary>The phrase that a line from a picture may be: "De1ete", "lnstall". Null: none.</summary>
-    public static string? MeantBy(string label) => Misread.Value.GetValueOrDefault(Sight.Recognised.Key(label));
+
+    /// <summary>
+    /// The name that a line from a picture may be, each word for itself: "De1ete account", "lnstall", "5end". Null: it is read as it stands.
+    /// Only for a second judgement beside the first, so a wrong guess costs a question.
+    /// </summary>
+    public static string? MeantBy(string label)
+    {
+        var words = Fold(label).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        // An i can be the l of "PubIish" by the time it is folded, and an l the i of "lnstall".
+        var meant = words.Select(w => w.Any(char.IsAsciiLetter) && !Misread.Value.Known.Contains(w) && Misread.Value.Meant.TryGetValue(Loose(w), out var word) ? word : w).ToArray();
+        return meant.SequenceEqual(words) ? null : string.Join(' ', meant);
+    }
+
+    private static string Loose(string word) => string.Concat(word.Select(c => c switch { '0' => 'o', '1' or 'l' => 'i', '5' => 's', '8' => 'b', 'c' => 'e', _ => c })).Replace("rn", "m", StringComparison.Ordinal);
 
     /// <summary>Allowed without a question when the owner's words name it.</summary>
     public static bool Soft(Risk risk) => risk is Risk.Grant or Risk.Share or Risk.Call;

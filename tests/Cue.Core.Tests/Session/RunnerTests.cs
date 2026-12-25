@@ -409,6 +409,9 @@ public class RunnerTests
         Assert.Equal(1, Aim.Named(1, "Dana Reyes", twice).Control?.N);
         // A control without a name can be called anything, but not by the name of another.
         var nameless = Screens.Of("Mail", "mail.exe", 100, "Mail", ("button", ""), ("button", "Send"));
+        // Among words from a picture as well, and there one line may only look like another.
+        var drawn = Screens.Of("Depot", "depot.exe", 1, "Depot") with { Drawn = [new(1, Control.Words, "Pay lnvoice 7", default), new(2, Control.Words, "Pay Invoice 7", default), new(3, Control.Words, "Uninsta11", default)] };
+        Assert.Equal((2, 3), (Aim.Named(1, "Pay Invoice 7", drawn).Control?.N, Aim.Named(3, "Uninstall", drawn).Control?.N));
         Assert.Equal((1, 2), (Aim.Named(1, "Attach", nameless).Control?.N, Aim.Named(1, "Send", nameless).Control?.N));
         // A long name is shown cut short, and written like that it is still longer than the other.
         var longer = Screens.Of("Files", "files.exe", 100, "Files", ("row", "Minutes of the meeting in December about the budget of next year and the travel costs"), ("row", "Minutes"));

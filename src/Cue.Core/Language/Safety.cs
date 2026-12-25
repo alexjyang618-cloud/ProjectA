@@ -89,7 +89,7 @@ public sealed partial class Safety : ISafety
         switch (step)
         {
             case Step.Click { Kind: not ClickKind.Right } c when seen.Find(c.N) is { IsField: false } at:
-                return at.Role == Control.Words && (asks || Unclear(at.Label, "button")) || at.Role == "button" && SubmitName(at.Label) && Many() || Unclear(at.Label.Length > 0 ? at.Label : c.Label ?? "", at.Role) || asks && at.Role == "button" || c.Kind == ClickKind.Double && Listed(at);
+                return at.Role == Control.Words && (asks || Unclear(at.Label, "button") || RiskyWords.MeantBy(at.Label) is { } meant && Unclear(meant, "button")) || at.Role == "button" && SubmitName(at.Label) && Many() || Unclear(at.Label.Length > 0 ? at.Label : c.Label ?? "", at.Role) || asks && at.Role == "button" || c.Kind == ClickKind.Double && Listed(at);
             case Step.Pick p: return Unclear(p.Option, "listitem") || Unclear(p.Option, "menuitem") || seen.Find(p.N) is { } list && Unclear(list.Label, list.Role);
             case Step.Check k when seen.Find(k.N) is { } box: return Unclear(box.Label.Length > 0 ? box.Label : k.Label ?? "", box.Role);
             case Step.Point p: return asks || Unclear(p.Name, "button");
@@ -556,7 +556,7 @@ public sealed partial class Safety : ISafety
     private static char? Letter(IReadOnlyList<string> keys) => keys[^1] is [>= 'a' and <= 'z' and var c] && (keys.Count == 1 || keys.Count == 2 && keys[0] == "alt") ? c : null;
     /// <summary>Of the lines in a picture only those that are such a name and nothing else: a letter full of the word "send" has no button.</summary>
     private static IEnumerable<Control> Buttons(ScreenState seen, params Risk[] risks) => seen.Controls.Where(c => c.Role is "button" or "" && risks.Contains(RiskyWords.Of(c.Label, c.Role).Risk))
-        .Concat(seen.Drawn.Where(c => RiskyWords.Of(c.Label, "button") is var by && risks.Contains(by.Risk) && by.Phrase == RiskyWords.Fold(c.Label)));
+        .Concat(seen.Drawn.Where(c => (RiskyWords.MeantBy(c.Label) ?? c.Label) is var name && RiskyWords.Of(name, "button") is var by && risks.Contains(by.Risk) && by.Phrase == RiskyWords.Fold(name)));
 
     // ---- commands ----
 

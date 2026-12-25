@@ -153,35 +153,41 @@ public static class Recognised
         return best;
     }
 
-    /// <summary>The same words, as two readings of one line can differ: "Insert" and "lnsert". In a long line a few letters may.</summary>
+    /// <summary>
+    /// The same words, as two readings of one line can differ: "Insert" and "lnsert". Rather too strict: a line that is not found is asked for
+    /// again, and a wrong one is clicked. So a number has to be the same number, and beyond letters that look alike only "c" for "e" or "o"
+    /// passes, once in a long word and once for twelve letters: "Joe" and "Jon", "now" and "not", vendor A and B are not one line.
+    /// </summary>
     public static bool Same(string a, string b)
     {
         string x = Key(a), y = Key(b);
+        if (!Numbers(a).SequenceEqual(Numbers(b))) return false;
         if (x == y) return x.Length > 0;
-        var most = Math.Max(x.Length, y.Length) / 12;
-        return most > 0 && Math.Abs(x.Length - y.Length) <= most && Digits(x) == Digits(y) && Apart(x, y) <= most;
-
-        static string Digits(string s) => string.Concat(s.Where(char.IsAsciiDigit));
+        if (x.Length != y.Length) return false;
+        string[] one = Alike(a).Split(' '), two = Alike(b).Split(' ');
+        if (one.Length != two.Length) return false;
+        var slips = 0;
+        for (var i = 0; i < one.Length; i++)
+        {
+            string v = Key(one[i]), w = Key(two[i]);
+            if (v == w) continue;
+            if (v.Length < 5 || v.Length != w.Length || v.Zip(w).Where(p => p.First != p.Second).ToList() is not [var slip] || slip is not (('c', 'e') or ('e', 'c') or ('c', 'o') or ('o', 'c'))) return false;
+            slips++;
+        }
+        return slips <= x.Length / 12;
     }
+
+    /// <summary>"1001" and "B12", to the digit. A digit in a word, as in "De1ete", is a letter that was misread.</summary>
+    private static IEnumerable<string> Numbers(string text) => RiskyWords.Fold(text).Split(' ').Where(w => w.Count(char.IsAsciiDigit) is > 0 and var digits && w.Length - digits <= digits);
+
+    /// <summary>A capital I looks like an l, and a small one does not: "Mail" is not "Mall".</summary>
+    private static string Alike(string text) => RiskyWords.Fold(text.Replace('|', 'l').Replace('I', 'l'));
 
     /// <summary>Letters that recognition takes for one another become one.</summary>
     internal static string Key(string text)
     {
         var sb = new StringBuilder(text.Length);
-        foreach (var c in RiskyWords.Fold(text.Replace('|', 'l'))) if (c != ' ') sb.Append(c switch { '0' => 'o', '1' or 'l' => 'i', _ => c });
+        foreach (var c in Alike(text)) if (c != ' ') sb.Append(c switch { '0' => 'o', '1' => 'l', _ => c });
         return sb.Replace("rn", "m").ToString();
-    }
-
-    /// <summary>How many letters have to change to get from one to the other.</summary>
-    private static int Apart(string a, string b)
-    {
-        var row = Enumerable.Range(0, b.Length + 1).ToArray();
-        for (var i = 1; i <= a.Length; i++)
-        {
-            var corner = row[0];
-            row[0] = i;
-            for (var j = 1; j <= b.Length; j++) (corner, row[j]) = (row[j], Math.Min(Math.Min(row[j], row[j - 1]) + 1, corner + (a[i - 1] == b[j - 1] ? 0 : 1)));
-        }
-        return row[^1];
     }
 }

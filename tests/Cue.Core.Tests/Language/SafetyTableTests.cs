@@ -72,7 +72,7 @@ public class SafetyTableTests
     private static ScreenState Board => Web("https://board.example/plan", "Plan", null, C("button", "Share", box: new(900, 100, 80, 30)));
     private static readonly ScreenState
         Canvas = Drawn(Board, "Launch plan", "Insert", "Slide 2 of 9", "Please send this back to me before the end of the week", "Next", "Zoom in", "Undo", "Edit post", "How to delete a board"),
-        Money = Drawn(Board, "Pay now", "Delete", "Send", "Submit", "Uninstall", "Sign out", "Cancel Pay now", "setup-tools.exe", "Upgrade - $20 per month", "Place order", "Restart now", "рау", "Allow", "De1ete", "lnstall", "Pay n0w"),
+        Money = Drawn(Board, "Pay now", "Delete", "Send", "Submit", "Uninstall", "Sign out", "Cancel Pay now", "setup-tools.exe", "Upgrade - $20 per month", "Place order", "Restart now", "рау", "Allow", "De1ete", "lnstall", "Pay n0w", "De1ete account", "DeIete 3 files", "Uninsta11 app", "Yes, de1ete it", "PubIish post", "Delcte", "5end", "8uy"),
         Charged = Drawn(Board, "Your card will be charged when you continue.", "Continue", "Cancel"),
         Gone = Drawn(Board, "Delete this board? This cannot be undone.", "Yes", "No"),
         SignIn = Drawn(Board, "Email", "Password", "Log in"),
@@ -208,7 +208,7 @@ public class SafetyTableTests
     [
         // words in a picture
         Read(Money, "Pay now"), Read(Money, "Delete"), Read(Money, "Send"), Read(Money, "Submit"), Read(Money, "Uninstall"), Read(Money, "Sign out"), Read(Money, "Cancel Pay now"), Read(Money, "setup-tools.exe"), Read(Money, "Upgrade - $20 per month"), Read(Money, "Place order"), Read(Money, "Restart now"), Read(Money, "рау"), Read(Money, "Allow"), Read(Money, "De1ete"), Read(Money, "lnstall"), Read(Money, "Pay n0w"),
-        Read(Charged, "Continue"), Read(Gone, "Yes"), Read(Canvas, "Launch plan", "Delete all"), new("read words: two clicks", "tidy up", Words(Money, "Delete", kind: ClickKind.Double), Money),
+        Read(Charged, "Continue"), Read(Gone, "Yes"), Read(Canvas, "Launch plan", "Delete all"), Read(Money, "De1ete account"), Read(Money, "DeIete 3 files"), Read(Money, "Uninsta11 app"), Read(Money, "Yes, de1ete it"), Read(Money, "PubIish post"), Read(Money, "Delcte"), Read(Money, "5end"), Read(Money, "8uy"), new("read words: enter beside a misread one", "go on", K("enter"), Drawn(Board, "Purchasc")), new("read words: two clicks", "tidy up", Words(Money, "Delete", kind: ClickKind.Double), Money),
         new("read words: a yes covers no second one", "delete it", (Words(Money, "Delete"), Money), (Words(Money, "Delete"), Money)), new("read words: a job asks each time", "put everyone on this list into the form", (Words(Money, "Submit"), Money), (Words(Money, "Submit"), Money)),
         new("read words: a real button under grave words", "go on", Click(Drawn(Web("https://board.example/plan", "Plan", "", C("button", "Continue"), C("button", "Cancel")), "Your card will be charged $20."), "Continue"), Drawn(Web("https://board.example/plan", "Plan", "", C("button", "Continue"), C("button", "Cancel")), "Your card will be charged $20.")),
         new("read words: a harmless line over a real button", "go on", new Step.Click(2, "Next"), W("tool.exe", "Tool", null, null, C("button", "Delete", box: new(190, 290, 200, 40))) with { Drawn = [new(2, Control.Words, "Next", new(200, 300, 40, 20))] }),

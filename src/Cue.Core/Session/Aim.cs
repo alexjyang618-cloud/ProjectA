@@ -50,11 +50,11 @@ internal static partial class Aim
         var wanted = Spoken.Compact(label ?? "");
         if (wanted.Length == 0) return at is null ? (null, $"control {n} is not on the list") : (at, null);
         if (at is not null && Spoken.Compact(at.Label) == wanted) return (at, null);
-        // "lnsert" in the picture, and Claude writes the word that was meant.
-        if (at is { Role: Control.Words } && Sight.Recognised.Same(at.Label, label!)) return (at, null);
         if (Rival(n, label, seen) is { } rival) return (null, $"control {n} is \"{Words.Cut(at!.Label, 60)}\" and control {rival.N} is \"{Words.Cut(rival.Label, 60)}\", so nothing was clicked: write the whole name of the one you mean");
         var exact = seen.Controls.Concat(seen.Drawn).Where(c => Spoken.Compact(c.Label) == wanted).Take(2).ToList();
         if (exact.Count == 1) return (exact[0], null);
+        // "lnsert" in the picture, and Claude writes the word that was meant. Only when no line is called that to the letter.
+        if (exact.Count == 0 && at is { Role: Control.Words } && Sight.Recognised.Same(at.Label, label!)) return (at, null);
         if (at is null) return (null, $"control {n} is not on the list");
         var has = Spoken.Compact(at.Label);
         // Long names are cut short, and a control without a name can be called anything.
@@ -136,9 +136,12 @@ internal static partial class Aim
         ReferenceEquals(a, b) || a.Handle == b.Handle && a.App == b.App && a.Title == b.Title && a.Url == b.Url && a.Selection == b.Selection && a.Blocked == b.Blocked && a.Partial == b.Partial
         && a.Controls.SequenceEqual(b.Controls) && a.Drawn.SequenceEqual(b.Drawn) && a.Windows.SequenceEqual(b.Windows) && Told(a.MoreBelow, b.MoreBelow) && Told(a.MoreAbove, b.MoreAbove) && Told(a.MoreRight, b.MoreRight) && Told(a.MoreLeft, b.MoreLeft);
 
-    /// <summary>The control is there as it was, and so is everything around it. Which one has the keyboard and what stands in a field does not matter.</summary>
+    /// <summary>
+    /// The control is there as it was, and so is everything around it. Which one has the keyboard and what stands in a field does not matter.
+    /// Words in a picture have to be at the same place too, because nothing that is shown there goes with them.
+    /// </summary>
     public static bool Stands(Control was, ScreenState then, ScreenState now) =>
-        Again(was, then, now) is not null && now.Controls.Select(c => (c.Role, c.Label, c.On)).SequenceEqual(then.Controls.Select(c => (c.Role, c.Label, c.On)));
+        Again(was, then, now) is { } still && (was.Role != Control.Words || Near(still.Box, now.Bounds, was.Box, then.Bounds)) && now.Controls.Select(c => (c.Role, c.Label, c.On)).SequenceEqual(then.Controls.Select(c => (c.Role, c.Label, c.On)));
 
     /// <summary>A read that did not find out has nothing new to say.</summary>
     private static bool Told(bool? before, bool? now) => now is null || (before ?? false) == now;

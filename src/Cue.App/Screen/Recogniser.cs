@@ -32,9 +32,11 @@ internal static class Recogniser
     {
         if (Engine.Value is not { } engine || picture.W > OcrEngine.MaxImageDimension || picture.H > OcrEngine.MaxImageDimension || !One.Wait(mostMs)) return null;
         Task<OcrResult>? work = null;
-        var bitmap = SoftwareBitmap.CreateCopyFromBuffer(picture.Bgra.AsBuffer(), BitmapPixelFormat.Bgra8, picture.W, picture.H, BitmapAlphaMode.Premultiplied);
+        SoftwareBitmap? bitmap = null;
+        // Everything from here on is inside: a turn that is never given back would end the recognition until Cue starts again.
         try
         {
+            bitmap = SoftwareBitmap.CreateCopyFromBuffer(picture.Bgra.AsBuffer(), BitmapPixelFormat.Bgra8, picture.W, picture.H, BitmapAlphaMode.Premultiplied);
             work = engine.RecognizeAsync(bitmap).AsTask();
             if (!work.Wait(mostMs)) return null;
             var result = work.Result;
@@ -47,8 +49,8 @@ internal static class Recogniser
         finally
         {
             // One that takes too long still has the picture and its turn until it ends.
-            if (work is null or { IsCompleted: true }) { bitmap.Dispose(); One.Release(); }
-            else _ = work.ContinueWith(t => { _ = t.Exception; bitmap.Dispose(); One.Release(); }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            if (work is null or { IsCompleted: true }) { try { bitmap?.Dispose(); } finally { One.Release(); } }
+            else _ = work.ContinueWith(t => { _ = t.Exception; try { bitmap?.Dispose(); } finally { One.Release(); } }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
     }
 }
