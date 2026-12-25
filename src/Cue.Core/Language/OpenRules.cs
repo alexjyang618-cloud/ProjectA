@@ -20,6 +20,16 @@ internal static partial class OpenRules
         "chrome.exe", "msedge.exe", "firefox.exe", "dia.exe", "winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe", "onenote.exe", "spotify.exe", "slack.exe", "discord.exe", "teams.exe", "zoom.exe", "code.exe", "vlc.exe",
     };
 
+    /// <summary>
+    /// What else lies in the Windows folder and only shows a window when it is started without anything behind it. Everything that is
+    /// not named here is asked about: logoff.exe ends the session, and others change the system or run what they find.
+    /// </summary>
+    private static readonly HashSet<string> Shows = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "dxdiag.exe", "msinfo32.exe", "resmon.exe", "perfmon.exe", "winver.exe", "sndvol.exe", "mstsc.exe", "narrator.exe", "cleanmgr.exe", "dfrgui.exe", "colorcpl.exe", "dccw.exe", "psr.exe", "eudcedit.exe",
+        "regedit.exe", "wordpad.exe", "wmplayer.exe", "systempropertiesadvanced.exe", "devicepairingwizard.exe", "displayswitch.exe", "quickassist.exe", "fontview.exe", "hh.exe", "winhlp32.exe", "useraccountcontrolsettings.exe",
+    };
+
     public static Verdict Check(string what, Given given, string request)
     {
         var text = what.Trim();
@@ -65,6 +75,7 @@ internal static partial class OpenRules
         if (script) return new(Ruling.Ask, $"Run the script {Clean.Line(name, 60)}?", shown);
         if (program && Remover().IsMatch(name)) return new(Ruling.Ask, $"Start {Clean.Line(name, 60)}? It installs or removes programs.", shown);
         if (program && !Installed().IsMatch(text.Replace('/', '\\'))) return new(Ruling.Ask, Loose(text) ? $"Start {Clean.Line(name, 60)}? It is a program from a download." : $"Start the program {Clean.Line(name, 60)}?", shown);
+        if (program && WindowsFolder().IsMatch(text.Replace('/', '\\')) && (Loose(text) || !Own.Contains(name) && !Shows.Contains(name))) return new(Ruling.Ask, $"Start {Clean.Line(name, 60)}? It is a part of Windows and may do something at once.", shown);
         if (Macros.Contains(Extension(text)) && Loose(text)) return new(Ruling.Ask, $"Open {Clean.Line(name, 60)}? It is a download that can hold macros.", shown);
         return Verdict.Allow;
     }
@@ -95,6 +106,8 @@ internal static partial class OpenRules
     [GeneratedRegex(@"^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|127\.)|\.(?:local|lan|home|internal)$", RegexOptions.IgnoreCase)] private static partial Regex HomeAddress();
     [GeneratedRegex(@"^""?(?:.*[\\/])?(?:cmd|powershell|pwsh|wt|wsl|bash|mshta|wscript|cscript|rundll32|regsvr32|msiexec|certutil|python|pythonw|py|node|conhost|forfiles|schtasks|wmic|curl|ssh|explorer)(?:\.exe)?""?\s+.*[-/\\:|&;""'$(]", RegexOptions.IgnoreCase | RegexOptions.Singleline)] private static partial Regex Launcher();
     [GeneratedRegex(@"^(?:[a-z]:|%systemdrive%)\\(?:program files(?: \(x86\))?|windows|programdata\\microsoft\\windows\\start menu)\\(?!.*\.\.)|^%(?:programfiles(?:\(x86\))?|systemroot|windir)%\\(?!.*\.\.)|^[a-z]:\\users\\[^\\]+\\appdata\\local\\(?:programs|microsoft\\windowsapps|discord|slack|spotify)\\(?!.*\.\.)", RegexOptions.IgnoreCase)] private static partial Regex Installed();
+    /// <summary>Windows itself, however the path gets there. Explorer lies at its top.</summary>
+    [GeneratedRegex(@"^(?:(?:[a-z]:|%systemdrive%)\\+windows|%(?:systemroot|windir)%)\\", RegexOptions.IgnoreCase)] private static partial Regex WindowsFolder();
     [GeneratedRegex(@"\\(?:downloads|temp|tmp|inetcache|content\.outlook|desktop)(?:\\|$)|^%te?mp%|\$env:te?mp|^downloads\\", RegexOptions.IgnoreCase)] private static partial Regex LooseFolder();
     [GeneratedRegex(@"\.(?:exe|msi|msix|appx|appinstaller|scr|pif|bat|cmd|ps1|vbs|hta|reg|jar|iso|lnk)[""”)]?(?:$|[\s,;(])|,\s*(?:application|anwendung|aplicaci[oó]n|applicazione|windows installer package|windows batch file|windows powershell script)\b", RegexOptions.IgnoreCase)] private static partial Regex ProgramName();
     [GeneratedRegex(@"^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$", RegexOptions.IgnoreCase)] private static partial Regex SiteName();

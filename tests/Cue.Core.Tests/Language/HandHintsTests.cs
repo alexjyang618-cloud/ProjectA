@@ -129,5 +129,45 @@ public class SeveralChosenTests
     [Fact] public void What_was_chosen_before_counts() { var s = Files(7, "b.pdf"); Names(Question((C(4, HeldKey.Ctrl), s)), "bd"); }
     [Fact] public void A_new_read_of_the_window_forgets_nothing() { Names(Question((C(1), Files()), (C(3, HeldKey.Ctrl), Files())), "ac"); Names(Question((C(1), Files()), (C(3, HeldKey.Shift), Files())), "abc"); }
     [Fact] public void Another_window_does() => Names(Question((C(1), Files()), (C(3, HeldKey.Ctrl), Files(8))), "c");
+    private static string Pressed(params Step[] steps)
+    {
+        var (safety, s) = (new Safety(), Files());
+        foreach (var step in steps) safety.Check(step, s, new Picture([], 800, 600, new Box(0, 0, 800, 600), true), "tidy up", new Settings());
+        return safety.Check(new Step.Key(["delete"]), s, null, "tidy up", new Settings()).What;
+    }
+    /// <summary>Nobody can say which files these choose before the window is read again. The question must not name just the first.</summary>
+    [Fact]
+    public void After_a_key_or_a_place_in_the_picture_no_single_name_stands_for_all()
+    {
+        Assert.Equal("Delete “a.pdf”?", Pressed(C(1)));
+        Assert.Equal("Delete what is selected?", Pressed(C(1), new Step.Key(["ctrl", "a"])));
+        Assert.Equal("Delete what is selected?", Pressed(C(1), new Step.Key(["shift", "end"])));
+        Assert.Equal("Delete what is selected?", Pressed(C(1), new Step.Type(null, "d")));
+        Assert.Equal("Delete what is selected?", Pressed(C(1), new Step.Point(10, 90, "e.pdf", Held: HeldKey.Shift)));
+        Assert.Equal("Delete “b.pdf”?", Pressed(C(1), new Step.Key(["ctrl", "a"]), C(2)));
+    }
+    [Fact]
+    public void Many_files_are_counted_all()
+    {
+        var s = Files() with { Controls = [.. Enumerable.Range(1, 35).Select(i => new Control(i, "listitem", $"{i}.pdf", new Box(0, 20 * i, 100, 20))), new Control(36, "button", "Delete", new Box(300, 0, 60, 20))] };
+        foreach (var last in new Step[] { new Step.Key(["delete"]), new Step.Click(36, "Delete") })
+        {
+            var safety = new Safety();
+            foreach (var step in new[] { C(1), C(35, HeldKey.Shift) }) safety.Check(step, s, null, "tidy up", new Settings());
+            var v = safety.Check(last, s, null, "tidy up", new Settings());
+            Assert.Equal("Delete these 35 things?", v.What);
+            Assert.Contains("and 15 more", v.Detail);
+        }
+    }
+    /// <summary>The first file scrolled away before the Shift+click: what lies between has no name here.</summary>
+    [Fact]
+    public void A_range_that_begins_out_of_sight_says_at_least()
+    {
+        var after = Files() with { Controls = [.. Files().Controls.Skip(2)] };
+        var safety = new Safety();
+        safety.Check(C(1), Files(), null, "tidy up", new Settings());
+        safety.Check(C(4, HeldKey.Shift), after, null, "tidy up", new Settings());
+        Assert.StartsWith("Delete at least these ", safety.Check(new Step.Key(["delete"]), after, null, "tidy up", new Settings()).What);
+    }
     [Fact] public void Without_a_known_start_it_counts_from_the_top() { var s = Files(); Names(Question((C(3, HeldKey.Shift), s)), "abc"); }
 }

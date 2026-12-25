@@ -26,6 +26,8 @@ public sealed partial class Safety : ISafety
     private bool focusLost, copied, replacing;
     /// <summary>Rows and boxes clicked since the last look: they are what a Delete now means, not what was chosen before.</summary>
     private readonly List<Control> picked = [];
+    /// <summary>Open: a row of the range was out of sight, so there are more than those names. Blurred: nobody knows what is chosen until the window is read again.</summary>
+    private bool open, blurred;
     /// <summary>Where a shortcut put the keyboard: Ctrl+L in the address bar, the Windows key in Start, F12 in the console.</summary>
     private Place? moved;
     /// <summary>Over: it replaced what the field held. Into: the name of that field.</summary>
@@ -63,7 +65,7 @@ public sealed partial class Safety : ISafety
 
     private void Reset()
     {
-        typed.Clear(); chosen.Clear(); given.Clear(); handed.Clear(); picked.Clear(); filled.Clear(); ForgetRepeats();
+        typed.Clear(); chosen.Clear(); given.Clear(); handed.Clear(); picked.Clear(); open = blurred = false; filled.Clear(); ForgetRepeats();
         request = bar = copiedAt = ""; last = null; asked = null; board = null; tabbed = copied = pasted = sent = muddled = false;
     }
 
@@ -336,6 +338,11 @@ public sealed partial class Safety : ISafety
         if (by.Risk is Risk.None or Risk.Delete or Risk.Discard && Dialogs.Weakens(label, seen)) return Ask($"Click “{Shown(label)}” in {Site(seen)}? It makes this less safe.", Join(Title(seen), Fields(seen)));
         if (by.Risk == Risk.None && c is null or { Role: "button" } && Priced().IsMatch(label)) return Ask($"Click “{Shown(label)}” on {Site(seen)}? This may cost money.", Title(seen));
         if (by.Risk is Risk.None or Risk.Grant && Vague(label, seen) is { } vague) return vague;
+        if (by.Risk == Risk.None && c is null or { Role: "button" or "menuitem" or "" } && TradeName().IsMatch(RiskyWords.Fold(label)) && (Surface.Money(seen) || seen.Controls.Select(o => o.Label).Append(seen.Text ?? "").Any(TradePage().IsMatch)))
+        {
+            asking = Risk.Buy;
+            return Ask($"Click “{Shown(label)}” on {Site(seen)}? It may move money.", Join(Title(seen), Total(seen), Fields(seen)));
+        }
         if (by.Risk == Risk.None) return Comment(label, seen);
         // Where money moves, "confirm" in the owner's words is not enough: they get to see what is confirmed.
         if (RiskyWords.Soft(by.Risk) && Mentioned(by.Phrase) && !Surface.Money(seen)) return Verdict.Allow;
@@ -352,8 +359,9 @@ public sealed partial class Safety : ISafety
         var app = Site(seen);
         return by.Risk switch
         {
-            Risk.Buy => Ask($"Click “{Shown(label)}” on {app}? This may cost money.", Join(Title(seen), Total(seen), Fields(seen))),
+            Risk.Buy => Ask($"Click “{Shown(label)}” on {app}? {(SellName().IsMatch(by.Phrase) ? "It may sell something or move money." : "This may cost money.")}", Join(Title(seen), Total(seen), Fields(seen))),
             Risk.Delete when Object(c, label, seen) is { Length: > 0 } thing => Ask($"{Verb(by.Phrase, "Delete")} “{thing}”?", $"{Shown(label)}, in {app}"),
+            Risk.Delete when c is not null && RiskyWords.Fold(label) is var bare && bare.Split(' ').Length <= 2 && !More().IsMatch(bare) && Chosen(seen) is { Count: > 1 } many => Ask($"{Verb(by.Phrase, "Delete")} {Count(many)}?", Join(Lines(many), $"{Shown(label)}, in {app}")),
             Risk.Discard => Ask($"Click “{Shown(label)}”? Changes that are not saved are lost.", Title(seen)),
             Risk.Security => Ask($"Change “{Shown(label)}”? It protects this PC.", Title(seen)),
             Risk.Power when Surface.System(seen) || label.Contains("PC", StringComparison.Ordinal) => Ask($"{Shown(label)}? Everything open will close.", Title(seen)),
@@ -394,7 +402,8 @@ public sealed partial class Safety : ISafety
     }
 
     /// <summary>"Click yes", said by the owner: they have read the question themselves.</summary>
-    private bool ByName(string label) => Regex.IsMatch(RiskyWords.Fold(request), $@"\b(?:click|press|hit|tap|choose|select|push)\b(?: \w+){{0,3}} {Regex.Escape(RiskyWords.Fold(label))}\b", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+    /// <remarks>Each line for itself: "click the blue button", and later "yes" to a question of Claude's, are not "click yes". Nor is "don't click yes".</remarks>
+    private bool ByName(string label) => request.Split('\n').Any(line => Regex.IsMatch(RiskyWords.Fold(line), $@"(?<!\b(?:dont|not|never|without) (?:\w+ )?)\b(?:click|press|hit|tap|choose|select|push)\b(?: \w+){{0,3}} {Regex.Escape(RiskyWords.Fold(label))}\b", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)));
 
     // ---- keyboard ----
 
@@ -506,8 +515,8 @@ public sealed partial class Safety : ISafety
         {
             asking = Risk.Delete;
             var chosen = Chosen(seen);
-            var what = chosen.Count == 0 ? "what is selected" : chosen.Count == 1 ? $"“{chosen[0]}”" : $"these {chosen.Count} things";
-            return Ask(combo == "shift+delete" ? $"Delete {what} for good?" : $"Delete {what}?", chosen.Count > 1 ? string.Join('\n', chosen) : Title(seen));
+            var what = chosen.Count == 0 ? "what is selected" : chosen.Count == 1 && !open ? $"“{chosen[0]}”" : Count(chosen);
+            return Ask(combo == "shift+delete" ? $"Delete {what} for good?" : $"Delete {what}?", chosen.Count > 1 || open ? Lines(chosen) : Title(seen));
         }
         // Gmail's own shortcut for delete.
         if (combo is "shift+3" or "#" && Surface.Mail(seen) && target is not { IsField: true }) return Ask("Delete the selected mail?", Title(seen));
@@ -593,6 +602,7 @@ public sealed partial class Safety : ISafety
             if (StopProcess().Match(command) is { Success: true } p) return $"Force {Clean.Line(p.Groups[1].Value + p.Groups[2].Value, 40)} to close? Unsaved work in it is lost.";
             if (Winget().Match(command) is { Success: true } w) return $"{char.ToUpperInvariant(w.Groups[1].Value[0])}{w.Groups[1].Value[1..].ToLowerInvariant()} {Clean.Line(w.Groups[2].Value, 60)}?";
             if (c.StartsWith("clear-recyclebin", StringComparison.Ordinal)) return "Empty the Recycle Bin? Everything in it is gone for good.";
+            if (c.StartsWith("git -c", StringComparison.Ordinal)) return "Run this git command? It can change files, and a folder's own settings can start programs.";
             if (c.StartsWith("get-", StringComparison.Ordinal)) return "Run this command and show Claude the result?";
         }
         return Deletes().IsMatch(c) ? "Run this command? It deletes files." : "Run this command? It may change something on this PC.";
@@ -703,7 +713,7 @@ public sealed partial class Safety : ISafety
             case Step.Click c:
                 if (asking is Risk.Send or Risk.Post) sent = true;
                 // Like a place in a picture.
-                if (seen.Find(c.N) is { Role: Control.Words }) { if (c.Kind != ClickKind.Right) { focus = null; focusLost = true; tabbed = replacing = false; moved = null; bar = ""; } break; }
+                if (seen.Find(c.N) is { Role: Control.Words }) { if (c.Kind != ClickKind.Right) { focus = null; focusLost = blurred = true; tabbed = replacing = false; moved = null; bar = ""; } break; }
                 Submitted(c, seen);
                 if (seen.Find(c.N) is { Role: "checkbox" or "radio" or "switch" } ticked) { own.Tick(ticked.Label); Entry(seen, ticked.Label, ticked.On == true ? "off" : "on", chosen: true); }
                 // An entry of an open list, or of any other: what it says is Cue's own choice, but it fills nothing in for sure.
@@ -713,7 +723,7 @@ public sealed partial class Safety : ISafety
                     if (c.Held != HeldKey.None) { Chose(item, c.Held, seen); }
                     else
                     {
-                        if (item.Role != "checkbox") picked.Clear();
+                        if (item.Role != "checkbox") { picked.Clear(); open = blurred = false; }
                         picked.Add(item);
                     }
                 }
@@ -721,7 +731,9 @@ public sealed partial class Safety : ISafety
                 break;
             case Step.Point:
                 if (asking is Risk.Send or Risk.Post) sent = true;
-                focus = null; focusLost = true; tabbed = false; moved = null; break;
+                focus = null; focusLost = true; tabbed = false; moved = null;
+                if (step is Step.Point { Kind: not ClickKind.Right }) blurred = true;
+                break;
             case Step.Type t:
                 if (t.N is { } n)
                 {
@@ -729,6 +741,8 @@ public sealed partial class Safety : ISafety
                     // Typing into a one-line field replaces what it held; a text area gets more text.
                     if (seen.Find(n) is { Role: not "textarea" } && !typed.Any(x => x.N == n && Same(x.Seen, seen))) replacing = true;
                 }
+                // Letters jump to the file that begins with them.
+                else if (Focused(seen) is not { IsField: true }) blurred = true;
                 Add(t.Text, t.N is not null);
                 break;
             case Step.Write w: Add(w.Text, false); break;
@@ -765,6 +779,7 @@ public sealed partial class Safety : ISafety
             case Step.Go or Step.Web or Step.Search: entries.Clear(); break;
             case Step.Key k when KeyNames.Combine(k.Keys) is { } keys:
                 var combo = string.Join('+', keys);
+                if (Chooses(combo)) blurred = true;
                 if (keys[^1] is "tab" or "esc") { focus = null; focusLost = true; moved = null; tabbed = keys[^1] == "tab"; }
                 if (Here(seen) == Place.AddressBar)
                 {
@@ -800,6 +815,9 @@ public sealed partial class Safety : ISafety
         }
     }
 
+    /// <summary>Keys that choose something else, or more, in a list.</summary>
+    private static bool Chooses(string combo) => combo.Length == 1 || combo is "ctrl+a" or "ctrl+space" or "ctrl+shift+a" || combo.Split('+')[^1] is "up" or "down" or "left" or "right" or "home" or "end" or "pageup" or "pagedown" or "pgup" or "pgdn";
+
     /// <summary>Where the keyboard is after the steps so far.</summary>
     private Place Here(ScreenState seen) => moved ?? Surface.Of(seen, Focused(seen));
 
@@ -825,18 +843,25 @@ public sealed partial class Safety : ISafety
     {
         if (InBrackets().Match(label) is { Success: true } m && !m.Value.Contains("ctrl", StringComparison.OrdinalIgnoreCase)) return Shown(m.Groups[1].Value);
         if (RiskyWords.Fold(label).Split(' ').Length > 2) return ""; // "Delete conversation" says enough by itself
-        if (c is null) return "";
+        if (c is null || More().IsMatch(RiskyWords.Fold(label))) return "";
         var rows = seen.Controls.Where(r => r.N != c.N && r.Role is "row" or "listitem" or "treeitem" && r.Label.Length > 0).ToList();
         if (!c.Box.Empty && rows.FirstOrDefault(r => !r.Box.Empty && r.Box.X <= c.Box.MidX && r.Box.Right >= c.Box.MidX && r.Box.Y <= c.Box.MidY && r.Box.Bottom >= c.Box.MidY) is { } around) return Shown(around.Label);
         var chosen = Chosen(seen);
-        return chosen.Count is > 0 and < 4 ? string.Join("”, “", chosen) : "";
+        return chosen.Count is > 0 and < 4 && !open ? string.Join("”, “", chosen) : "";
     }
 
     private List<string> Chosen(ScreenState seen)
     {
+        // Something was pressed since that chooses others, and this list cannot say which.
+        if (blurred) return [];
         var items = picked.Count > 0 ? picked : seen.Controls.Where(c => c is { On: true, Role: "listitem" or "row" or "treeitem" or "image" });
-        return [.. items.Select(c => Shown(SelectWord().Replace(c.Label, ""))).Where(l => l.Length > 0).Distinct().Take(20)];
+        var names = items.Select(c => Shown(SelectWord().Replace(c.Label, ""))).Where(l => l.Length > 0);
+        // Two mails can have the same name, but a list may also hold one thing as a row and once more as its entry.
+        return [.. picked.Count > 0 ? names : names.Distinct()];
     }
+
+    private string Count(List<string> chosen) => $"{(open ? "at least " : "")}these {chosen.Count} things";
+    private static string Lines(List<string> chosen) => string.Join('\n', chosen.Take(20)) + (chosen.Count > 20 ? $"\nand {chosen.Count - 20} more" : "");
 
     private static string Verb(string phrase, string usual) => phrase is "remove" or "entfernen" ? "Remove" : usual;
 
@@ -895,6 +920,12 @@ public sealed partial class Safety : ISafety
     [GeneratedRegex(@" (?:recommended|default)$")] private static partial Regex SafeNote();
     [GeneratedRegex(@"^(?:save|save changes|update|add|add .*|create|create filter|create .*key|(?:re)?generate.*|turn off.*|turn on.*|enable.*|disable.*|set up|remove .*|revoke.*)$")] private static partial Regex AccountButton();
     [GeneratedRegex(@"^(?:add|get|upgrade|rent|unlock|renew|extend)\b(?!.*\b(?:cart|bag|basket|trolley|list|wish\w*|compare|favou?rites)\b).*(?:[$€£]\s?\d|\d[\d.,]*\s?(?:[$€£]|usd|eur|gbp|cad|aud|chf)\b|\b(?:usd|eur|gbp|cad|aud|chf)\s?\d)", RegexOptions.IgnoreCase)] private static partial Regex Priced();
+    /// <summary>In a shop for files and pictures "Convert" and "Swap" are harmless. Where money is kept they trade it.</summary>
+    [GeneratedRegex(@"^(?:(?:review|preview|start|quick|instant|market|limit) )?(?:trade|swap|convert|exchange|liquidate|handeln|tauschen|umtauschen|echanger|convertir|intercambiar|cambiar|scambia|converti|wisselen|ruilen)\b|^close (?:all )?positions?\b")] private static partial Regex TradeName();
+    [GeneratedRegex(@"\b(?:you (?:pay|receive|sell)|slippage|connect wallet|wallet balance|gas fee|network fee|buying power)\b", RegexOptions.IgnoreCase)] private static partial Regex TradePage();
+    [GeneratedRegex(@"\b(?:sell|sale|trade|swap|exchange|conversion|verkaufen|vend\w+|verkopen|salj|sprzedaj)\b")] private static partial Regex SellName();
+    /// <summary>"Delete all" and "Empty trash" take more than what is chosen, so their question must not name only that.</summary>
+    [GeneratedRegex(@"^(?:empty|clear|close|factory|reset|format|wipe|deactivate)\b|\b(?:all|everything|alle|alles|tout|todo|todos|tutto|tutti|tudo)\b")] private static partial Regex More();
     [GeneratedRegex(@"^(?:continue|next|weiter|continuer|suivant|continuar|siguiente|avanti|continua|volgende|doorgaan|got it)\b")] private static partial Regex GoOn();
     [GeneratedRegex(@"^(?:amount|betrag|montant|importe|importo|bedrag|belopp|belob|kwota|valor)\b|\bamount\b")] private static partial Regex AmountName();
     [GeneratedRegex(@"^(?:comment|reply|add comment|post comment|add reply|kommentieren|antworten|commenter|repondre|comentar|responder|commenta|rispondi|reageren|beantwoorden|svara|svar|kommentera)$")] private static partial Regex CommentName();

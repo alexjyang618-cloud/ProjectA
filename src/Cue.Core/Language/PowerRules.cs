@@ -6,7 +6,7 @@ namespace Cue.Core.Language;
 /// <summary>
 /// Restarting, shutting down, signing out and hibernating: only when the owner's own words speak of it, and only after a question that says
 /// what becomes of the open work. A page that says "restart your PC" gets nothing. Cutting the connections of this PC is asked about when
-/// the owner did not mention them.
+/// the owner did not name them. A mail about a flight, or a page about the internet, names none.
 /// </summary>
 internal static partial class PowerRules
 {
@@ -33,9 +33,9 @@ internal static partial class PowerRules
     private static Regex Named(SystemKind kind) => kind switch { SystemKind.Bluetooth => Bluetooth(), SystemKind.Airplane => Airplane(), _ => Wifi() };
 
     // The languages of RiskyWords. A word too many here only leads to the question.
-    [GeneratedRegex(@"\b(shut\w*|power\w*|restart\w*|re-?boot\w*|hibernat\w*|(turn|switch)\b.*\boff|start\b.*\bagain|(sign|log|signing|logging)\b.*\b(out|off)|(log|sign)(out|off)|turn in|herunterfahren|fahr\w*|neu ?start\w*|abmeld\w*|melde?\b.*\bab|ausschalten|schalt\w*\b.*\baus|ruhezustand|eteindre|éteins|éteindre|red[ée]marr\w*|d[ée]connect\w*|apag\w*|reinici\w*|cerrar sesi[óo]n|deslig\w*|spegn\w*|riavvi\w*|afsluit\w*|sluit\b.*\baf|afmeld\w*|opnieuw|starta om|genstart)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(shut\w*|power(?!point|shell)\w*|restart\w*|re-?boot\w*|hibernat\w*|(turn|switch)\b.*\boff|start\b.*\bagain|(sign|log|signing|logging)\b.*\b(out|off)|(log|sign)(out|off)|turn in|herunterfahren|fahr\w*|neu ?start\w*|abmeld\w*|melde?\b.*\bab|ausschalten|schalt\w*\b.*\baus|ruhezustand|eteindre|éteins|éteindre|red[ée]marr\w*|d[ée]connect\w*|apag\w*|reinici\w*|cerrar sesi[óo]n|deslig\w*|spegn\w*|riavvi\w*|afsluit\w*|sluit\b.*\baf|afmeld\w*|opnieuw|starta om|genstart)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Ending();
-    [GeneratedRegex(@"\b(wi-?fi|wi fi|wireless|wlan|internet|network|offline|radios?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Wifi();
+    [GeneratedRegex(@"\b(wi-?fi|wi fi|wireless|wlan|offline|radios?)\b|\b(off|disconnect\w*|disable|cut|kill)\b.*\b(internet|network)\b|\b(internet|network)\b.*\boff\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Wifi();
     [GeneratedRegex(@"\b(blue ?tooth|radios?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Bluetooth();
-    [GeneratedRegex(@"\b(air ?plane|aeroplane|flight|plane|flugmodus|flugzeugmodus|avion|avi[óo]n|aereo|avi[ãa]o|vliegtuig\w*|offline|radios?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Airplane();
+    [GeneratedRegex(@"\b((air ?plane|aeroplane|flight|plane) mode|flugmodus|flugzeugmodus|mod[oe] (de )?(avion|avi[óo]n|vuelo|avi[ãa]o)|modalit[àa] aereo|vliegtuig\w*|offline|radios?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex Airplane();
 }

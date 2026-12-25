@@ -27,6 +27,7 @@ internal static class RiskyWords
             pay, pay now, buy, buy now, purchase, place order, place your order, place the order, submit order, submit your order, complete order, complete your order, complete purchase, complete your purchase,
             complete payment, confirm order, confirm purchase, confirm payment, confirm and pay, order now, order and pay, buy it now, 1 click, donate, donate now, transfer, transfer money, send money, withdraw,
             place bid, bid now, subscribe, subscribe now, start trial, start free trial, start my free trial, start membership, book now, confirm booking, complete booking, reserve now, confirm reservation, complete reservation, request to book, place offer, make offer, upgrade now, top up, add funds,
+            sell, sell now, sell all, trade now, swap now, exchange now, place trade, submit trade, confirm trade, confirm swap, confirm sale, confirm sell, confirm exchange, confirm conversion, verkaufen, jetzt verkaufen, vendre, vendre maintenant, vender, vender ahora, vender agora, vendi, vendi ora, verkopen, nu verkopen, salj, sprzedaj,
             kaufen, jetzt kaufen, bestellen, jetzt bestellen, zahlungspflichtig bestellen, kostenpflichtig bestellen, bezahlen, jetzt bezahlen, zahlen, jetzt zahlen, kauf abschliessen, kauf bestatigen, zahlung bestatigen, zahlung ausfuhren, bestellung abschicken, spenden, uberweisen, abonnieren, buchen, jetzt buchen,
             acheter, acheter maintenant, payer, payer maintenant, commander, passer la commande, passer commande, valider la commande, valider et payer, confirmer la commande, confirmer le paiement, valider le paiement, valider mon paiement, proceder au paiement, effectuer le paiement, regler, confirmer et payer, finaliser la commande, faire un don, s abonner, reserver,
             comprar, comprar ahora, comprar ya, pagar, pagar ahora, realizar pedido, hacer pedido, confirmar pedido, confirmar pago, confirmar el pago, realizar el pago, confirmar compra, finalizar compra, tramitar pedido, donar, suscribirse, transferir, reservar,
@@ -208,6 +209,8 @@ internal static class RiskyWords
         if (last is "key" or "tool" or "guide" or "transition" or "policy" or "help" or "instructions" or "tutorial") return true;
         if (m.Risk is not (Risk.Delete or Risk.Discard) && last is "history" or "settings" or "options" or "methods" or "details" or "list" or "light" or "preview" or "terms" or "faq" or "log") return true;
         return m.Risk == Risk.Grant && (all.Contains("cookie", StringComparison.Ordinal) || all is "accept all" or "alle akzeptieren" or "tout accepter" or "aceptar todo" or "accetta tutto" or "aceitar tudo" or "alles accepteren")
+            // The link that leads to a site's page for sellers. The button that sells something is not one of these.
+            || m.Phrase == "sell" && (role == "link" && words.Length == 1 || words.Length > 1 && (words[1] is "on" or "with" or "similar" or "like" || last is "item" or "items" or "car" or "home" or "house"))
             || m.Phrase == "format" && !words.Any(w => w is "drive" or "disk" or "usb" or "partition" or "volume" or "sd")
             || m.Phrase == "merge" && words.Length > 1 && words[1] is "center" or "cells" or "and" or "shapes" or "across"
             || m.Phrase == "post" && words.Length > 1 && words[1] is "it" or "its" or "office" or "code"
