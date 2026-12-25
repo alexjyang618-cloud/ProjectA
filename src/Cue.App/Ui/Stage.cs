@@ -12,7 +12,7 @@ namespace Cue.App.Ui;
 /// The overlay: the orb and the text under it. Shows what the conductor renders, asks the owner, and takes typed requests. Every
 /// public member may be called from any thread and returns at once. The windows are made here, at start, and only shown later.
 /// </summary>
-public sealed class Stage : IStage, IAsker, IDisposable
+public sealed partial class Stage : IStage, IAsker, IDisposable
 {
     /// <summary>Leaves Cue's own windows out of screenshots and recordings, so Claude never reads its own words. Tests and demo recordings switch it off.</summary>
     public static bool HideFromCapture { get; set; } = true;
@@ -31,14 +31,12 @@ public sealed class Stage : IStage, IAsker, IDisposable
     public event Action<int, int, int, int>? StopAt;
 
     private static readonly TimeSpan AskLimit = TimeSpan.FromSeconds(45), TypeLimit = TimeSpan.FromSeconds(120), Forgotten = TimeSpan.FromMinutes(3);
-    private const int Remembered = 20;
 
     private readonly Dispatcher ui;
     private readonly Func<Settings> settings;
     private readonly SemaphoreSlim oneQuestion = new(1, 1);
     private readonly Hands hands;
     private readonly Queue<(string Title, string Text)> toasts = new();
-    private readonly List<string> typedBefore = [];
     private StageWindow window = null!;
     private Frost frost = null!;
     private Glow glow = null!;
@@ -52,7 +50,6 @@ public sealed class Stage : IStage, IAsker, IDisposable
     private AnswerKeys? keys;
     private TypeAct? typing;
     private Func<string, TypeAct>? box;     // makes the same box again, for other colours
-    private string draft = "";
     private nint before;                    // the app that had the focus before the typed box took it
     private bool hadFocus, gone;
 
@@ -106,7 +103,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         window.Deactivated += (_, _) => Try("deactivated", () =>
         {
             // A click somewhere else puts the typed box away, as a search box does. The words are kept for the next time.
-            if (typing is not null && question is null && hadFocus) CloseBox(false);
+            if (typing is not null && (question is null || over) && hadFocus) CloseBox(false);
         });
         window.Closing += (_, e) => e.Cancel = !gone;
         Theme.Changed += OnTheme;
@@ -148,7 +145,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
     });
 
     /// <summary>Opens the typed box with the cursor in it. When it is open already, closes it.</summary>
-    public void ToggleTypeBox() => Post("type box", () => { if (typing is not null && question is null) CloseBox(true); else OpenBox(); });
+    public void ToggleTypeBox() => Post("type box", () => { if (typing is not null && (question is null || over)) CloseBox(true); else OpenBox(); });
 
     /// <summary>Opens the typed box with the cursor in it.</summary>
     public void OpenTypeBox() => Post("type box", OpenBox);
@@ -210,7 +207,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         if (question is { } q)
         {
             // The question stays until it is answered. Hidden means the request was stopped: that is a no.
-            if (show.Mode is Mode.Hidden) q.End(null); else Hear(q, show);
+            if (show.Mode is Mode.Hidden) q.End(null); else if (over) TakeOver(q, show); else Hear(q, show);
             return;
         }
         if (typing is not null)
@@ -298,7 +295,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
     /// <summary>The ring around the orb: the time that a question or an answer still has, or how far a scene is.</summary>
     private void Ring()
     {
-        window.View.Share = question is { } q ? q.Left / q.Limit
+        window.View.Share = question is { } q && !over ? q.Left / q.Limit
             : typing is not null || !window.View.Up ? null
             : total > 0 && shown.Mode is Mode.Answer ? Math.Clamp((left - early) / Math.Max(0.1, total - early), 0, 1)
             : shown.Mode is Mode.Acting ? shown.Progress : null;
@@ -442,7 +439,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
 
         if (question is { } q)
         {
-            if (!q.Spoken) q.Left -= dt;         // whoever is saying the answer has time
+            if (!q.Spoken && !over) q.Left -= dt;         // whoever is saying the answer has time
             if (q.Left <= 0) q.End(null);
         }
         else if (typing is null && total > 0)
@@ -553,12 +550,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
         }
         else
         {
-            StartTyping(text =>
-            {
-                var act = new TypeAct(show.Line, text, [], q.End, () => q.End(null));
-                act.Box.TextChanged += (_, _) => q.Left = q.Limit;       // whoever is typing has time
-                return act;
-            }, "");
+            StartTyping(text => AnswerBox(q, text), "");
         }
         if (settings().Sounds) Sounds.Play("ask");
     }
@@ -578,9 +570,13 @@ public sealed class Stage : IStage, IAsker, IDisposable
         question = null;
         // Esc and Enter come back up a moment after they went down; the hook keeps that half too.
         if (keys is { } old) { keys = null; _ = Task.Delay(400).ContinueWith(_ => Post("ask", old.Dispose), TaskScheduler.Default); }
-        if (typing is not null) StopTyping(true);
+        var correcting = over && typing is not null;
+        over = false;
+        if (typing is not null && !correcting) StopTyping(true);
         // Back to what the request was doing. When the last thing asked for was the question itself, it is thinking again.
         if (latest.Mode is Mode.Asking) latest = latest with { Mode = Mode.Thinking, Line = "", Detail = "", Doing = Doing.Nothing };
+        // The box that lies over it stays: the owner is still putting the words right.
+        if (correcting) return;
         Put(latest);
     }
 
@@ -588,15 +584,20 @@ public sealed class Stage : IStage, IAsker, IDisposable
 
     private void OpenBox()
     {
-        if (question is not null) return;
+        if (question is not null) { OpenOver(); return; }
         if (typing is not null) { window.TakeFocus(); typing.Box.Focus(); return; }
-        var view = window.View;
-        view.Calm = Calm;
-        StartTyping(text => new("", text, typedBefore, sent => Try("submit", () => Send(sent)), () => Try("close box", () => CloseBox(true))), draft);
+        TypeRequest();
+    }
+
+    private void TypeRequest()
+    {
+        window.View.Calm = Calm;
+        var (start, past) = Lines.Open();
+        StartTyping(text => new("", text, past, sent => Try("submit", () => Send(sent)), () => Try("close box", () => CloseBox(true))), start);
         Typing?.Invoke(true);
     }
 
-    private void StartTyping(Func<string, TypeAct> make, string text)
+    private void StartTyping(Func<string, TypeAct> make, string text, bool focus = true)
     {
         Rehearsed();
         var fresh = !window.View.Up;
@@ -607,10 +608,11 @@ public sealed class Stage : IStage, IAsker, IDisposable
         kept = false;
         (left, total, early) = (0, 0, 0);
         Unpoint();
-        window.View.Enter(typing, question is null ? OrbLook.Rest : OrbLook.Waiting);
+        window.View.Enter(typing, question is null || over ? OrbLook.Rest : OrbLook.Waiting);
         Ring();
         window.Typing = true;
         Reveal(fresh && !window.View.NoteUp);
+        if (!focus) return;
         window.TakeFocus();
         Focus();
     }
@@ -645,8 +647,9 @@ public sealed class Stage : IStage, IAsker, IDisposable
     private void CloseBox(bool giveBack)
     {
         if (typing is null) return;
-        draft = typing.Box.Text;
+        Lines.Close(typing.Box.Text);
         StopTyping(giveBack);
+        if (over && question is { } q) { Again(q, giveBack); Typing?.Invoke(false); return; }
         // A request may have gone on behind the box.
         Put(latest.Mode is Mode.Listening or Mode.Asking ? new() : latest);
         Typing?.Invoke(false);
@@ -656,10 +659,7 @@ public sealed class Stage : IStage, IAsker, IDisposable
     {
         try
         {
-            typedBefore.Remove(text);
-            typedBefore.Insert(0, text);
-            if (typedBefore.Count > Remembered) typedBefore.RemoveAt(Remembered);
-            draft = "";
+            Lines.Done();
             var target = before;
             StopTyping(true);
             latest = new() { Mode = Mode.Thinking, Heard = text };

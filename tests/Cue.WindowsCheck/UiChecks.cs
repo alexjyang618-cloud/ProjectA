@@ -216,7 +216,7 @@ public static class UiChecks
                 fill(view);
                 return (view, () => view.Settle(1.35, 0, scale));
             });
-            static TypeAct Box(string question, string text) => new(question, text, ["open my thesis scene"], _ => { }, () => { });
+            static TypeAct Box(string question, string text) => new(question, text, new(["open my thesis scene"]), _ => { }, () => { });
             One("typing-empty", v => v.Enter(Box("", ""), OrbLook.Rest));
             One("typing", v => v.Enter(Box("", "find the pdf my landlord sent in March and open it next to the lease"), OrbLook.Rest));
             One("asking-words", v => v.Enter(Box("Which Sam do you mean, Sam Ortiz or Sam Lindqvist?", ""), OrbLook.Waiting));
@@ -1136,7 +1136,8 @@ public static class UiChecks
         var wrong = new List<string>();
         var sent = new List<string>();
         var frontWhenSent = false;
-        stage.Submitted += t => { sent.Add(t); frontWhenSent = other.IsActive; };
+        // As the conductor does.
+        stage.Submitted += t => { sent.Add(t); frontWhenSent = other.IsActive; stage.Lines.Sent(t); stage.Lines.Began(t, spoken: false, sent.Count); };
         // A request that runs holds still from "opened" to "put away" or the line that was sent.
         var typing = new List<bool>();
         stage.Typing += typing.Add;
@@ -1170,10 +1171,49 @@ public static class UiChecks
         await Task.Delay(400);
         if (stage.Visible) wrong.Add("Esc did not close the box");
         if (!typing.SequenceEqual([true, false, true, true, false])) wrong.Add($"the box told {string.Join(", ", typing)}");
+
+        // What was heard is in it, and it lies over a question that waits and is not answered by it.
+        stage.Lines.Began("email pam the report", spoken: true, 7);
+        stage.Render(new() { Mode = Mode.Asking, Heard = "email pam the report", Line = "Send it?", YesNo = true });
+        using var stop = new CancellationTokenSource();
+        var asked = stage.ConfirmAsync("Send it?", null, stop.Token);
+        await Task.Delay(400);
+        stage.ToggleTypeBox();
+        await Task.Delay(400);
+        if ((Acting(stage) as TypeAct)?.Box is not { Text: "email pam the report", CaretIndex: 20, SelectionLength: 0, IsKeyboardFocused: true }) wrong.Add("the heard words are not ready to be put right");
+        Screen(System.IO.Path.Combine(outDir, "live-correcting.png"));
+        stage.ToggleTypeBox();
+        await Task.Delay(400);
+        if (Acting(stage) is not ConfirmAct || asked.IsCompleted) wrong.Add("the question did not come back");
+        stage.ToggleTypeBox();
+        await Task.Delay(400);
+        if (Acting(stage) is TypeAct) Type(stage, "email sam the report"); else wrong.Add("the box did not open over the question again");
+        await Task.Delay(400);
+        if (sent is not [_, "email sam the report"] || asked.IsCompleted) wrong.Add("the corrected words did not arrive, or answered the question");
+        stop.Cancel();
+        if (await asked.WaitAsync(TimeSpan.FromSeconds(2))) wrong.Add("the corrected words said yes");
+        await Task.Delay(300);
+        if (stage.Asking || Acting(stage) is not PillAct) wrong.Add("the old question is still there");
+        // A question for words has a box itself. What was typed there so far is kept, and is no request.
+        stage.Lines.Began("text sam i am late", spoken: true, 8);
+        var which = stage.AskAsync("Which Sam?", default);
+        await Task.Delay(400);
+        if (Acting(stage) is TypeAct answer) answer.Box.Text = "Sam Or";
+        stage.ToggleTypeBox();
+        await Task.Delay(400);
+        if ((Acting(stage) as TypeAct)?.Box.Text != "text sam i am late") wrong.Add("the heard words did not take the place of the answer");
+        stage.ToggleTypeBox();
+        await Task.Delay(400);
+        if (Acting(stage) is not TypeAct { Question: "Which Sam?", Box.Text: "Sam Or" }) wrong.Add("the half answer was lost");
+        else Type(stage, "Sam Ortiz");
+        if (await which.WaitAsync(TimeSpan.FromSeconds(3)) != "Sam Ortiz") wrong.Add("the answer did not arrive");
+        if (sent.Count != 2) wrong.Add("the answer was sent as a request");
+        stage.Render(new());
+        await Task.Delay(300);
         if (!focus) wrong.Add("the box had no focus");
         if (!frontWhenSent) wrong.Add("the app below was not in front again when the line was sent");
         other.Close();
-        return (wrong.Count == 0, wrong.Count == 0 ? "opens focused, keeps, sends, recalls, closes, gives the focus back" : string.Join("; ", wrong));
+        return (wrong.Count == 0, wrong.Count == 0 ? "opens focused, keeps, sends, recalls, closes, gives the focus back, holds what was heard, and lies over a question without answering it" : string.Join("; ", wrong));
     }
 
     /// <summary>Windows goes dark at sunset while something is up: it changes its colours and nothing else. What was typed stays, and a question can still be answered.</summary>
@@ -1983,6 +2023,7 @@ public static class UiChecks
         public void SetUpSpeech() { }
         public void CancelSpeech() { }
         public string TalkKeyName => "Right Ctrl";
+        public string TypeKeyName => "Ctrl+Alt+Space";
         public string MoreTalkKeys => "The Copilot key and Ctrl+Windows work too.";
         public void BeginTryOut() { }
         public void Finish(bool completed) => Finished = completed;

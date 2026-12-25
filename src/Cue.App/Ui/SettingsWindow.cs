@@ -196,7 +196,7 @@ public sealed class SettingsWindow : Window
         refresh = () => { if (recorder is null) Problem(); count(); names.Fill(); };
         return Page("Talking", "Hold a talk key while you speak. Or tap it, speak, and stop.",
             Parts.Tall("Talk keys", Parts.Note("Each of these works. A key you add here stops doing its usual job."), keys, hint, test),
-            Parts.Row("Key for typing instead", Parts.Note("Opens a box for a request in writing."), type),
+            Parts.Row("Key for typing instead", Parts.Note("Opens a box for a request in writing. Right after you spoke, it holds what Cue heard, so you can fix a word. The up arrow goes through your last requests."), type),
             Parts.Tall("Microphone", null, meter),
             Parts.Tall("Sound of the microphone", Parts.Note("If Cue often mishears you, try another one. Which is best differs per laptop."), micMode),
             takes,

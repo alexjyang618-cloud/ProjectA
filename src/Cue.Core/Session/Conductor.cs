@@ -120,6 +120,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
         this.keys = keys; this.ears = ears; this.eyes = eyes; this.brain = brain; this.policy = policy; this.voice = voice; this.stage = stage;
         this.asker = asker; this.clock = clock; this.settings = settings; this.time = time;
         Recent = new RecentTalk(clock);
+        Lines = new RequestLines(time);
+        Recent.Cleared += Lines.Clear;
         Facts = new FactBook(folders, clock);
         Timers = new Timers(folders, clock, time);
         Names = new NameBook(folders, clock);
@@ -180,7 +182,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
             // The box has put the words on the stage already: also "thanks" and "?!" must leave it again.
             typing = reply = false; visible = true;
             Hush();
-            if (Heard(text.Trim(), handsFree: false, glance, touched: false) is { } a) a.Finished.Task.ContinueWith(_ => done.TrySetResult(), TaskScheduler.Default);
+            if (Submitted(text.Trim(), glance) is { } a) a.Finished.Task.ContinueWith(_ => done.TrySetResult(), TaskScheduler.Default);
             else done.TrySetResult();
         });
         return done.Task;
@@ -542,13 +544,14 @@ public sealed partial class Conductor : IRunHost, IDisposable
                 Rest(new Show { Mode = Mode.Answer, Heard = a.Run.Request, Line = "Stopped.", Trail = a.Run.Trail });
                 return null;
             }
-            if (open && !Router.Replaces(words) && runner.Beside(words) is { } beside) { glance?.Dispose(); Back(false); _ = Task.Run(() => BesideAsync(beside)); return null; }
+            if (open && !Router.Replaces(words) && runner.Beside(words) is { } beside) { Lines.Began(words, spoken is not null, 0); glance?.Dispose(); Back(false); _ = Task.Run(() => BesideAsync(beside)); return null; }
             // "Tell Mia I'm on my way" and, while that is being typed, "and open my calendar": nobody took the first one back. And "no,
             // tell Sam instead" only makes sense together with it. Claude gets both, with what is done already.
             // While the ring waits only what is said about it belongs to it: "I don't see it". Anything else is new, and ends it.
             if (a.Question is null && (!a.Run.Settled || a.Guide is { Over: false } && Language.ShowMe.About(words)) && a.Run.Request.Length < LongestJoined && !(Router.Replaces(words) && runner.Plain(words, a.Run.Screen)))
             {
                 Close(a, null);
+                Lines.Began(words, spoken is not null, count + 1, a.Run.Request);
                 var both = Begin(Run.Joined(a.Run.Request, words), handsFree, glance, a.Run, words);
                 both.Spoken = spoken is not null;
                 return both;
@@ -557,6 +560,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         }
         // After "Shall I open Paint instead?" an "okay" is an answer, and Claude has to hear it.
         else if (Router.IsStop(words) || Router.IsNod(words) && !Recent.JustAsked) { glance?.Dispose(); Hush(); Hide(); return null; }
+        Lines.Began(words, spoken is not null, count + 1);
         var begun = Begin(words, handsFree, glance, left: FollowUp.GoOn(words, out var more) ? Left(words) : null, more: more.Length > 0 ? words : "");
         begun.Spoken = spoken is not null;
         return begun;
@@ -673,6 +677,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private void LetGo(Active a)
     {
         active = null; reply = false;
+        Lines.Ended(a.Run.Id);
         lock (acting) { a.Over = true; a.Run.Acting = false; keys.Acting = false; }
     }
 
