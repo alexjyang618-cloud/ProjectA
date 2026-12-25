@@ -20,6 +20,10 @@ namespace Cue.App.Input;
 internal sealed class Paster : IDisposable
 {
     private const int MostBytes = 160_000_000, MostTogether = 256_000_000, ProbeEvery = 40;
+    /// <summary>Whoever holds this has the clipboard. Two trips at once would take each other's text for the owner's.</summary>
+    private static readonly SemaphoreSlim One = new(1, 1);
+    private static int waiting;
+    private static volatile bool ending;
     private static readonly ConcurrentDictionary<nint, Paster> Windows = new();
     private static readonly WndProc Procedure = Handle;
     private static readonly Lazy<bool> Registered = new(() =>
@@ -29,10 +33,6 @@ internal sealed class Paster : IDisposable
         AppDomain.CurrentDomain.ProcessExit += (_, _) => { ending = true; One.Wait(700); };
         return RegisterClassExW(ref cls) != 0;
     });
-    /// <summary>Whoever holds this has the clipboard. Two trips at once would take each other's text for the owner's.</summary>
-    private static readonly SemaphoreSlim One = new(1, 1);
-    private static int waiting;
-    private static volatile bool ending;
 
     /// <summary>Something the owner had copied is lost. One sentence that says so, once each time.</summary>
     public static event Action<string>? Lost;
@@ -104,6 +104,9 @@ internal sealed class Paster : IDisposable
         try { return await One.WaitAsync(ms, ct).ConfigureAwait(false) ? new Turn() : null; }
         finally { Interlocked.Decrement(ref waiting); }
     }
+
+    /// <summary>Right before Cue presses copy or paste keys that were asked for: no trip of its own is under way any more, or this time is over.</summary>
+    public static void Rest(int ms, CancellationToken ct) { if (Enter(ms, ct)) One.Release(); }
 
     private sealed class Turn : IDisposable
     {
@@ -257,6 +260,7 @@ internal sealed class Paster : IDisposable
             if (!ClipboardKeep.MayCopy(whole)) { Log.Info("clipboard", "it could not be given back, so nothing was copied"); return; }
             if (ScreenNative.GetForegroundWindow() != from.Hwnd) return;
             Sender.Chord(KeyCodes.Ctrl, 'C');
+            var mine = Sender.Sent;
             var (clock, watch, last, changed, two) = (Stopwatch.StartNew(), new CopyWatch(ms), before, (long?)null, owed);
             owed = false;
             while (!ending)
@@ -266,7 +270,8 @@ internal sealed class Paster : IDisposable
                 if (GetClipboardSequenceNumber() is var number && number != last) { last = number; changed = now; }
                 // The first moments still show Cue's own keys.
                 bool Down(int vk) => now > 80 && (GetAsyncKeyState(vk) & 0x8000) != 0;
-                var next = watch.Next(now, changed, changed is null ? Asker.Nameless : Who(GetClipboardOwner(), from), Down('C') || Down('X') || Down(KeyCodes.Insert), Down(1) || Down(2) || Down(KeyCodes.Enter));
+                // Cue itself may go on: what comes after its next key or click can be a copy that was asked for.
+                var next = watch.Next(now, changed, changed is null ? Asker.Nameless : Who(GetClipboardOwner(), from), Sender.Sent != mine || Down('C') || Down('X') || Down(KeyCodes.Insert), Down(1) || Down(2) || Down(KeyCodes.Enter));
                 if (next == CopyNext.None) found.TrySetResult(null);
                 if (next == CopyNext.Wait && found.Task.IsCompleted && Volatile.Read(ref waiting) > 0) { owed = true; return; }
                 if (next is CopyNext.Stop or CopyNext.Leave) return;

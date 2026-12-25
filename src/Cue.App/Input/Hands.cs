@@ -743,6 +743,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
         var before = GetForegroundWindow();
         if (!everywhere) InFront(seen, ct);
         else if (Blocked(Pid(before)) && !AppWindow.Own(before)) throw new MissedException("the app in front runs as administrator, and Windows ignores my keys while it is");
+        if ((Has(KeyCodes.Ctrl) || Has(KeyCodes.Shift)) && (Has('C') || Has('X') || Has('V') || Has(KeyCodes.Insert))) { Paster.Rest(2500, ct); if (!everywhere) InFront(seen, ct); }
         eyes.BeforeActing();
         ct.ThrowIfCancellationRequested();
         Sender.Chord([.. keys]);
