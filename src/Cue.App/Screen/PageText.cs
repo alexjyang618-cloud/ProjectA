@@ -16,7 +16,8 @@ internal static class PageText
     public const string Below = "\n\n[Further down, not on screen now:]\n", Above = "\n\n[Further up, not on screen now:]\n";
 
     /// <summary>Whose text was read, and whether it holds everything below and above what is on screen, too.</summary>
-    public sealed record Reach(Box Of, bool Below, bool Above);
+    /// <param name="End">Where the document's own text ends in what was read. 0 for web pages.</param>
+    public sealed record Reach(Box Of, bool Below, bool Above, int End = 0);
 
     /// <summary>The selected text, or null. Never from a password field.</summary>
     public static string? Selection(Node? node)
@@ -63,6 +64,7 @@ internal static class PageText
             reach ??= whole;
             Add(sb, text);
         }
+        if (reach is not null) reach = reach with { End = Math.Min(sb.Length, Most) };
         // Then everything else that is written in the window.
         if (sb.Length < Most - 500 && root is not null && !stop())
             Add(sb, Choose.Join(uia.Pieces(root, false, 1200).Select(p => (p.Text, p.Box)), Math.Min(Most - sb.Length, own.Count > 0 && sb.Length > 200 ? 1500 : Most)));

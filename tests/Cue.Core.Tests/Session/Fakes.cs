@@ -280,7 +280,7 @@ internal sealed class FakeScenes : ISceneRunner
     public void Abandon() => Calls.Enqueue("abandon");
 }
 
-internal sealed class FakeStage : IStage, IAsker, IVoiceOut, ISpeaks, IRingStage
+internal sealed partial class FakeStage : IStage, IAsker, IVoiceOut, ISpeaks, IRingStage
 {
     /// <summary>What rings, as it stands on the stage now. Something new there counts as a toast too, for the tests that only want to see that it came.</summary>
     public volatile RingCard? Ring;

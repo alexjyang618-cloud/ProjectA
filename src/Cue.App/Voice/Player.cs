@@ -22,6 +22,11 @@ internal sealed class Player : IDisposable
     private readonly Action<bool> speaking;
     private readonly TaskCompletionSource over = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private float gain;
+    /// <summary>One for each piece: what to do when it begins to be heard.</summary>
+    private readonly ConcurrentQueue<Action?> starts = new();
+
+    /// <summary>Pieces that nobody has heard any of yet.</summary>
+    public int Waiting => pieces.Count;
 
     /// <summary>Done when the last sound has been heard, after a stop, or when there are no speakers.</summary>
     public Task Over => over.Task;
@@ -33,12 +38,13 @@ internal sealed class Player : IDisposable
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    public void Add(float[] samples)
+    public void Add(float[] samples, Action? begins = null)
     {
         if (samples.Length == 0 || pieces.IsAddingCompleted) return;
         // All voices about equally loud; one gain for the whole utterance, so sentences keep their relation.
         if (gain == 0) gain = Math.Clamp(Math.Min(0.095f / Math.Max(Sound.Rms(samples), 1e-4f), 0.9f / Math.Max(Sound.Peak(samples), 1e-4f)), 0.3f, 3f);
         for (var i = 0; i < samples.Length; i++) samples[i] = Math.Clamp(samples[i] * gain, -0.98f, 0.98f);
+        starts.Enqueue(begins);
         try { pieces.Add(samples); } catch (InvalidOperationException) { }
     }
 
@@ -125,7 +131,10 @@ internal sealed class Player : IDisposable
     private float[]? Next(int wait)
     {
         if (stop.WaitOne(0)) return null;
-        return pieces.TryTake(out var next, wait) && !stop.WaitOne(0) ? next : null;
+        if (!pieces.TryTake(out var next, wait) || stop.WaitOne(0)) return null;
+        // This thread feeds the speakers and does nothing else.
+        if (starts.TryDequeue(out var begins) && begins is not null) _ = Task.Run(begins);
+        return next;
     }
 
     public void Dispose() => Stop();

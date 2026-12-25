@@ -225,7 +225,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     });
 
     /// <summary>The stage went dark by itself. When nothing new came for minutes, what runs is given up: nobody can see it any more.</summary>
-    public void WentDark() { if (Busy) Cancel(); else box.Post(() => resting = follow = null); }
+    public void WentDark() { if (Busy) Cancel(); else box.Post(() => { resting = follow = null; Darkened(); }); }
 
     /// <summary>Stops listening, talking and whatever runs, as Esc does. For the tray menu and for a locked screen.</summary>
     public void Cancel() => OnEscape();
@@ -250,6 +250,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         {
             closed = true;
             StopWriting();
+            EndReading();
             if (listen is not null) DropListening();
             if (active is { } a) Close(a, "Cue was closed");
             EndRoutine();
@@ -326,7 +327,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         if (!heard) return;
         saying = false; ringLine = "";
         if (NextStep()) return;
-        if (!reply) { OpenSoon(RoomIsQuiet); return; }
+        if (!reply) { OpenSoon(RoomIsQuiet); ReadOn(); return; }
         reply = false;
         // Whoever is typing the answer keeps the box.
         if (closed || typing || listen is not null || !ears.Ready || active is not null && active.Question is not { YesNo: false }) return;
@@ -376,6 +377,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         // Also what a locked screen and sleep call.
         Fade();
         var kept = shell.CallOff();
+        EndReading();
         if (active is { } a) { Close(a, "the owner stopped it"); Rest(new Show { Mode = Mode.Answer, Heard = a.Run.Request, Line = "Stopped.", Trail = a.Run.Trail }); }
         else if (EndRoutine() is { } r) Rest(new Show { Mode = Mode.Answer, Heard = r.Routine.Name, Line = "Stopped." });
         else if (kept is not null) Rest(new Show { Mode = Mode.Answer, Line = kept });
@@ -593,6 +595,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
             if (Router.IsStop(words, busy: true))
             {
                 glance?.Dispose();
+                if (Router.IsStop(words)) EndReading();
                 Close(a, "the owner stopped it");
                 Rest(new Show { Mode = Mode.Answer, Heard = a.Run.Request, Line = "Stopped.", Trail = a.Run.Trail });
                 return null;
@@ -615,6 +618,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
             Close(a, a.Question is { } left ? $"was asked \"{Words.Cut(left.What, 80)}\" and said something new instead" : a.Run.Settled ? "" : "the owner said something new, so it stopped there", taken: Router.Replaces(words));
         }
         else if (going is not null && BetweenSteps(words)) { glance?.Dispose(); return null; }
+        else if (Steer(words)) { glance?.Dispose(); return null; }
         // After "Shall I open Paint instead?" an "okay" is an answer, and Claude has to hear it.
         else if (kept is not null) { glance?.Dispose(); Hush(); Rest(new Show { Mode = Mode.Answer, Heard = words, Line = kept }); return null; }
         else if (Router.IsStop(words) || Router.IsNod(words) && !Recent.JustAsked) { glance?.Dispose(); Hush(); Hide(); return null; }
@@ -885,8 +889,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
         mine = hide = time.CreateTimer(_ => box.Post(() => { if (hide is not null && hide == mine) Hide(); }), null, stay, Timeout.InfiniteTimeSpan);
     }
 
-    private void Hide() { if (visible) Render(new Show { Mode = Mode.Hidden }); }
+    private void Hide() { if (GoesOnReading()) return; if (visible) Render(new Show { Mode = Mode.Hidden }); }
 
     /// <summary>Whatever silences Cue also means that the owner does something else now: the microphone does not open after that.</summary>
-    private void Hush() { follow = null; saying = false; ringLine = ""; mouth.Run(voice.Stop); }
+    private void Hush() { reading?.Hold(); follow = null; saying = false; ringLine = ""; mouth.Run(voice.Stop); }
 }

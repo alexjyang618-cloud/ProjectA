@@ -61,6 +61,9 @@ public sealed record ScreenState
     public bool TextWhole { get; init; }
     /// <summary>What the owner's mouse pointer rests on, when it was put there lately and lies over this window. Null: it says nothing.</summary>
     public Pointed? Pointer { get; init; }
+
+    /// <summary>So many letters at the beginning of Text are the document's own. The rest is written around it. 0: a web page, or not known.</summary>
+    public int OwnText { get; init; }
     public double ReadMs { get; init; }
 
     public Control? Find(int n) => n >= 1 && n <= Controls.Count && Controls[n - 1].N == n ? Controls[n - 1] : Controls.FirstOrDefault(c => c.N == n) ?? Drawn.FirstOrDefault(c => c.N == n);

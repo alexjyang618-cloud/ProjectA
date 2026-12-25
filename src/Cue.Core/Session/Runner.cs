@@ -46,7 +46,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
     /// </summary>
     public Func<IRunHost, CancellationToken, Task<RunEnd?>>? Beside(string words)
     {
-        if (tools.Router.Match(words, null) is not { } instant || instant.Act == InstantAct.Routine || instant.Steps.Any(s => s is not (Step.Volume or Step.Media or Step.Brightness or Step.Timer or Step.Remind or Step.Say or Step.System { What: Pc.SystemWord.CallOffShutdown }))) return null;
+        if (tools.Router.Match(words, null) is not { Act: not InstantAct.ReadAloud } instant || instant.Act == InstantAct.Routine || instant.Steps.Any(s => s is not (Step.Volume or Step.Media or Step.Brightness or Step.Timer or Step.Remind or Step.Say or Step.System { What: Pc.SystemWord.CallOffShutdown }))) return null;
         return async (quiet, ct) =>
         {
             using var glance = new Glance(tools.Eyes, tools.Time);
@@ -180,6 +180,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 case InstantAct.TimersLeft when instant.Timers is { } which: return Say(t.Timers.Desk.LeftOf(which));
                 // "How much time is left?" with no timer running may be about the film, the battery or the meeting.
                 case InstantAct.TimersLeft when t.Timers.All.Count == 0 && !AboutTimers().IsMatch(run.Request): return null;
+                case InstantAct.ReadAloud: return await ReadAloudAsync(instant.Read!).ConfigureAwait(false);
                 case InstantAct.TimersLeft: return Say(t.Timers.All.Count == 0 ? "No timer is running." : t.Timers.Desk.Left(t.Timers.All));
             }
             // Only steps in the front window need to know the screen. The rest does not wait for it.

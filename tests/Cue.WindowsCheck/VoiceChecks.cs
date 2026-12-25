@@ -633,6 +633,37 @@ public static class VoiceChecks
         return (all is [(true, _), (false, _)] && first < 500 && quiet < 100 && levels > 10 && ended, $"first sound after {first:0} ms, silent {quiet:0} ms after Stop, {levels} levels, the end came last: {ended}");
     }
 
+    /// <summary>A text of several pieces is read in order, stops at once, starts again in the middle, and tells its end.</summary>
+    public static async Task<(bool Ok, string Note)> MouthReadsAloud(string outDir)
+    {
+        using var mouth = new Mouth(() => new Settings { Voice = "windows" }, Models.Value);
+        await Task.Delay(1500);
+        var text = ReadingText.Of("The first line is short.\nThe second one is short too.\nAnd here is the third of them.\nThis is the end.");
+        async Task<(string Began, ReadEnd? End)> Read(int from, int stopMs)
+        {
+            var began = new ConcurrentQueue<int>();
+            var end = new TaskCompletionSource<ReadEnd>(TaskCreationOptions.RunContinuationsAsynchronously);
+            mouth.Read(text.Pieces, from, 1.5, began.Enqueue, how => end.TrySetResult(how));
+            if (stopMs > 0) { await Task.Delay(stopMs); mouth.Stop(); }
+            var over = await Task.WhenAny(end.Task, Task.Delay(30_000)) == end.Task ? end.Task.Result : (ReadEnd?)null;
+            return (string.Join(' ', began), over);
+        }
+        var all = await Read(0, 0);
+        if (!HasSpeakers()) return (all.End == ReadEnd.Failed, $"no speakers here: {all.End}");
+        var cut = await Read(0, 900);
+        var rest = await Read(2, 0);
+        return (all == ("0 1 2 3", ReadEnd.Done) && cut.End == ReadEnd.Cut && rest == ("2 3", ReadEnd.Done), $"all {all}, cut {cut}, from the third {rest}");
+    }
+
+    /// <summary>The marks that the eyes write into a text are the ones that reading aloud leaves out.</summary>
+    public static Task<(bool Ok, string Note)> VoiceKnowsTheMarksOfAPage(string outDir)
+    {
+        const string line = "This is a sentence that has enough words to be one.";
+        string Of(string text) => MainText.Page(new ScreenState { App = "Edge", Text = text }).Text;
+        var got = Of(Cue.App.Screen.PageText.OnlyDrawn + line + Cue.App.Screen.PageText.Below + "It goes on down here for a while." + Cue.App.Screen.PageText.Above + "And this was before.") + " | " + Of(Cue.App.Screen.PageText.Recognised + line);
+        return Task.FromResult((got == line + "\nIt goes on down here for a while. | " + line, got));
+    }
+
     private static bool HasSpeakers() { using var all = new MMDeviceEnumerator(); return all.HasDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia); }
 
     /// <summary>The volume of another program's sound on the speakers, or null when it plays nothing.</summary>

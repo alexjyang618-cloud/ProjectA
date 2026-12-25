@@ -5,7 +5,7 @@ using Cue.Core.Scenes;
 
 namespace Cue.Core.Session;
 
-public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs, UndoForget, ForgetName, Note, ReadNotes, UndoNote, Routine, Timers }
+public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs, UndoForget, ForgetName, Note, ReadNotes, UndoNote, Routine, Timers, ReadAloud }
 
 /// <summary>Which timers a request means. Kind is "timer", "reminder" or "alarm"; Label is a word of its name, or empty.</summary>
 /// <param name="Length">"The ten minute timer".</param>
@@ -17,6 +17,8 @@ public sealed record Instant(IReadOnlyList<Step> Steps, InstantAct Act = Instant
 {
     /// <summary>With <see cref="InstantAct.Timers"/>: what to do with them.</summary>
     internal TimerAsk? Ask { get; init; }
+    /// <summary>For <see cref="InstantAct.ReadAloud"/>.</summary>
+    public Voice.ReadWish? Read { get; init; }
 }
 
 /// <summary>
@@ -129,6 +131,7 @@ public sealed partial class Router
     private void Rules()
     {
         Sound(); Switches(); Tabs(); Scrolling(); Editing(); Scenes(); Windows(); Machine(); Clocks(); Talk(); Places();
+        Reading();
     }
 
     // Letters used below: (?<n>...) is a number in words or digits.
@@ -441,7 +444,7 @@ public sealed partial class Router
     private static Step? Sum(string text, bool asked) => Sums.Solve(text, asked) is { } s ? new Step.Say($"{Spoken.Upper(s.Question)} is {s.Answer}.") : null;
 
     internal const string Help = """
-        **On screen**: "Reply that I will be there at six", "Click save", "Fill in my address", "Sum up this page"
+        **On screen**: "Reply that I will be there at six", "Click save", "Fill in my address", "Sum up this page", "Read this to me"
         **Apps and windows**: "Open Spotify", "Put this on the left", "Close everything except Word"
         **Find and ask**: "Find the tax PDF from March", "What does this error mean?", "Will it rain tomorrow?"
         **The PC**: "Volume 40", "Dark mode", "How full is my disk?", "Timer for ten minutes"

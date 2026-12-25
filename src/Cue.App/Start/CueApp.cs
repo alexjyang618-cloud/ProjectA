@@ -95,7 +95,7 @@ internal sealed class CueApp : IDisposable
         stage.Lines = conductor.Lines;
         stage.Submitted += text => _ = conductor.SubmitAsync(text);
         stage.Left += conductor.WentDark;
-        stage.Closed += conductor.Cancel;
+        stage.Closed += conductor.PutAway;
         stage.Stopped += conductor.Cancel;
         stage.StopAt += keys.StopAt;
         stage.RingAnswered += conductor.AnswerRing;
