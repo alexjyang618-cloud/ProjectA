@@ -300,7 +300,7 @@ public sealed partial class Eyes : IEyes, IDisposable
         // A page drawn as a picture: what is selected in it can still be had the way the owner would copy it.
         var drawn = withText && page is not null && AppNames.IsDrawn(page.Value) && !Stop();
         if (drawn && d.Selection is null && GetForegroundWindow() == front.Hwnd)
-            d.Selection = Paster.Copy(front.Hwnd, (int)Math.Min(600, limitMs - 400 - d.Clock.ElapsedMilliseconds)) is { } copied && Choose.Tidy(copied, PageText.SelectionMost) is { Length: > 0 } tidy ? tidy : null;
+            d.Selection = Paster.Copy(front, (int)Math.Min(600, limitMs - 400 - d.Clock.ElapsedMilliseconds)) is { } copied && Choose.Tidy(copied, PageText.SelectionMost) is { Length: > 0 } tidy ? tidy : null;
         if (withText && !AppNames.IsSecret(front.Exe) && !Stop())
         {
             var words = PageText.Read(ui, root, popups, nodes, page, d.Focus, d.Frame, Stop, out var reach);

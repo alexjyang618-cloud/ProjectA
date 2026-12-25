@@ -21,9 +21,14 @@ internal static class Sender
 {
     private static readonly ushort[] Modifiers = [0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C];
 
+    private static int sent;
+    /// <summary>Goes up with every key and click of Cue, so whoever waits for the answer to one knows when another followed. From any thread.</summary>
+    public static int Sent => Volatile.Read(ref sent);
+
     private static void Send(List<INPUT> inputs)
     {
         if (inputs.Count == 0) return;
+        Interlocked.Increment(ref sent);
         var all = Release();
         all.AddRange(inputs);
         SendNow(all);
