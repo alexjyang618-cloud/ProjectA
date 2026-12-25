@@ -407,10 +407,8 @@ internal sealed class ConfirmAct : Act
 /// <summary>The typed box, and a question that needs words for an answer.</summary>
 internal sealed class TypeAct : Act
 {
-    private readonly IReadOnlyList<string> past;
+    private readonly PastLines past;
     private readonly TextBlock ghost;
-    private int back = -1;
-    private string draft = "";
 
     public TextBox Box { get; }
     public string Question { get; }
@@ -419,8 +417,8 @@ internal sealed class TypeAct : Act
     public override bool Live => true;
 
     /// <param name="question">Empty for a request of the owner's own.</param>
-    /// <param name="past">Earlier lines, newest first, for the up arrow.</param>
-    public TypeAct(string question, string start, IReadOnlyList<string> past, Action<string> send, Action close)
+    /// <param name="past">Earlier lines, for the up arrow.</param>
+    public TypeAct(string question, string start, PastLines past, Action<string> send, Action close)
     {
         Question = question;
         this.past = past;
@@ -438,7 +436,7 @@ internal sealed class TypeAct : Act
         TextBlock.SetLineHeight(Box, 22);
         if (Box.Style is null) { Box.Background = Brushes.Transparent; Box.Foreground = Now.Ink; Box.CaretBrush = Now.Ink; Box.BorderThickness = new(0); }
         AutomationProperties.SetName(Box, question.Length > 0 ? question : "Type a request for Cue");
-        AutomationProperties.SetHelpText(Box, (question.Length > 0 ? "Enter sends it, Escape skips the question." : "Enter sends it, Escape closes. The up arrow brings back the last one.") + " You can also hold the talk key and say it.");
+        AutomationProperties.SetHelpText(Box, (question.Length > 0 ? "Enter sends it, Escape skips the question." : "Enter sends it, Escape closes. The up arrow goes through your last requests.") + " You can also hold the talk key and say it.");
         ghost = Words(Empty, 15, 22, FontWeights.Normal, Now.Soft);
         ghost.IsHitTestVisible = false;
         ghost.Margin = new(0, 5, 0, 5);
@@ -462,11 +460,13 @@ internal sealed class TypeAct : Act
             {
                 case Key.Enter when !shift: e.Handled = true; Send(); break;
                 case Key.Escape: e.Handled = true; close(); break;
-                case Key.Up when Box.GetLineIndexFromCharacterIndex(Box.CaretIndex) <= 0: e.Handled = Recall(1); break;
-                case Key.Down when back >= 0 && Box.GetLineIndexFromCharacterIndex(Box.CaretIndex) >= Box.LineCount - 1: e.Handled = Recall(-1); break;
+                case Key.Up when Box.GetLineIndexFromCharacterIndex(Box.CaretIndex) <= 0: e.Handled = Recall(true); break;
+                case Key.Down when past.Back && Box.GetLineIndexFromCharacterIndex(Box.CaretIndex) >= Box.LineCount - 1: e.Handled = Recall(false); break;
             }
         };
         Box.CaretIndex = start.Length;
+        // Long words that were heard: the end is where the cursor is.
+        Box.Loaded += (_, _) => Box.ScrollToEnd();
     }
 
     private string Empty => Question.Length > 0 ? "Your answer" : "What should happen?";
@@ -475,14 +475,11 @@ internal sealed class TypeAct : Act
 
     private void Ghost() => ghost.Visibility = Box.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden;
 
-    private bool Recall(int by)
+    private bool Recall(bool back)
     {
-        var to = Math.Clamp(back + by, -1, past.Count - 1);
-        if (to == back) return past.Count > 0;
-        if (back < 0) draft = Box.Text;
-        back = to;
-        Box.Text = back < 0 ? draft : past[back];
-        Box.CaretIndex = Box.Text.Length;
+        if (past.Step(back, Box.Text) is not { } line) return past.Back;
+        Box.Text = line;
+        Box.CaretIndex = line.Length;
         return true;
     }
 }

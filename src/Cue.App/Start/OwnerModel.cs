@@ -181,6 +181,7 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
     // ---- the first try ----
 
     public string TalkKeyName => KeyWords.Say(home.Now.TalkKeys.FirstOrDefault() ?? "rightctrl");
+    public string TypeKeyName => KeyWords.Say(home.Now.TypeKey);
     public string MoreTalkKeys
     {
         get

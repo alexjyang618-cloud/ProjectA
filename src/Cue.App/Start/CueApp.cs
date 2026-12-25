@@ -82,6 +82,7 @@ internal sealed class CueApp : IDisposable
             director, mouth, stage, stage, clock, Now, folders) { Ring = ring = new Ring(ui, eyes, Now) };
         ring.Placed += stage.MakeRoom;
 
+        stage.Lines = conductor.Lines;
         stage.Submitted += text => _ = conductor.SubmitAsync(text);
         stage.Left += conductor.WentDark;
         stage.Closed += conductor.Cancel;
