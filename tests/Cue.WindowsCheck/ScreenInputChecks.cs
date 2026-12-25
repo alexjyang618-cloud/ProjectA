@@ -1255,7 +1255,7 @@ public static class ScreenInputChecks
     });
 
     /// <summary>A window made by PowerShell, in a process of its own: Cue does not touch windows of its own process.</summary>
-    private static async Task<(bool Ok, string Note)> WithScript(string outDir, string title, string script, Func<nint, Task<(bool Ok, string Note)>> check)
+    internal static async Task<(bool Ok, string Note)> WithScript(string outDir, string title, string script, Func<nint, Task<(bool Ok, string Note)>> check)
     {
         Sink(outDir);
         using var process = Process.Start(new ProcessStartInfo("powershell.exe") { ArgumentList = { "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script.ReplaceLineEndings("\r\n"))) }, UseShellExecute = false })!;

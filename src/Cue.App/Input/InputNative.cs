@@ -76,6 +76,14 @@ internal static class InputNative
     [DllImport("kernel32.dll")] public static extern nint GlobalFree(nint mem);
     public const uint GMEM_MOVEABLE = 2;
 
+    /// <summary>A drawing as plain bytes, and back. With no buffer: how many bytes.</summary>
+    [DllImport("gdi32.dll")] public static extern uint GetEnhMetaFileBits(nint drawing, uint size, byte[]? into);
+    [DllImport("gdi32.dll")] public static extern nint SetEnhMetaFileBits(uint size, byte[] data);
+    [DllImport("gdi32.dll")] public static extern bool DeleteEnhMetaFile(nint drawing);
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] public struct GUITHREADINFO { public int cbSize, flags; public nint hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret; public RECT rcCaret; }
+    [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
+
     public delegate nint WndProc(nint hwnd, uint msg, nint wParam, nint lParam);
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     public struct WNDCLASSEXW

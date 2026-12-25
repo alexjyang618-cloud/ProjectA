@@ -161,7 +161,7 @@ public sealed partial class Hands
         {
             var field = eyes.Uia.Focus() is { } f && eyes.Uia.Same(f.Element, node.Element) ? node : IntoField(node, control, front, ct);
             list.Opened();
-            if (field.Value.Length > 0 || field.Type != Kind.Edit && node.Value.Length > 0) SelectAll(field, ct);
+            if (field.Value.Length > 0 || field.Type != Kind.Edit && node.Value.Length > 0) SelectAll(field, front, ct);
             eyes.BeforeActing();
             Enter(wanted, field, front, PasteFrom, ct, old: field.Value);
             // The first list is often one of earlier searches, so a name that is not in it gets the whole time.

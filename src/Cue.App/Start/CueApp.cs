@@ -108,6 +108,7 @@ internal sealed class CueApp : IDisposable
         // At the very first start the list comes a second after Claude's first process, which was told of no apps.
         shell.AppsChanged += () => brain.Warm(Tier.Quick);
         brain.Doubted += words => stage.Toast("Claude Code", words);
+        Input.Paster.Lost += words => stage.Toast("Clipboard", words);
         SystemEvents.SessionSwitch += OnSession;
         SystemEvents.PowerModeChanged += OnPower;
 

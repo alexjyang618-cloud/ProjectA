@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using Cue.App.Screen;
 using Cue.Core;
+using Cue.Core.Pc;
 using Interop.UIAutomationClient;
 using static Cue.App.Screen.ScreenNative;
 
@@ -115,6 +116,12 @@ public sealed partial class Hands(Eyes eyes) : IHands
     {
         var now = GetForegroundWindow();
         return now == front.Hwnd || now != 0 && !AppWindow.Own(now) && Pid(now) == front.Pid;
+    }
+
+    /// <summary>Right before keys that change what is there: up to a second lies between the click into a field and them.</summary>
+    private static void StillOrStop(AppWindow front)
+    {
+        if (!StillThere(front)) throw new MissedException("another window came to the front, so I stopped before typing");
     }
 
     // ---- the control -----------------------------------------------------------------------------------------------
@@ -275,12 +282,33 @@ public sealed partial class Hands(Eyes eyes) : IHands
 
     private void ClickAt(int x, int y, ClickKind kind, AppWindow? front, CancellationToken ct)
     {
+        var under = Under(x, y);
         Sender.Glide(x, y, GlideMs, ct);
         Pause(12, ct);
         eyes.BeforeActing();
         ct.ThrowIfCancellationRequested();
         if (front is not null && !StillThere(front)) throw new MissedException("another window came to the front, so I did not click");
-        using (new LetThrough(x, y)) Sender.Click(x, y, kind == ClickKind.Double ? 2 : 1, kind == ClickKind.Right);
+        using (new LetThrough(x, y))
+        {
+            StillUnder(x, y, under, front);
+            Sender.Click(x, y, kind == ClickKind.Double ? 2 : 1, kind == ClickKind.Right);
+        }
+    }
+
+    private static nint Under(int x, int y) => GetAncestor(WindowFromPoint(new POINT { X = x, Y = y }), GA_ROOT);
+
+    /// <summary>
+    /// The pointer needs a moment to get there, and a notification that comes up meanwhile never gets to the front. So one more look at what lies
+    /// under the point, right before the press, when Cue's own overlay has stepped aside.
+    /// </summary>
+    /// <param name="was">What was there before the pointer moved.</param>
+    private static void StillUnder(int x, int y, nint was, AppWindow? front)
+    {
+        MayClickAt(x, y, front);
+        if (front is { IsDesktop: false }) return;
+        // Any window was right, or the desktop: then the one that was there, or a tip or menu of the same program.
+        var now = Under(x, y);
+        if (now != was && !AppWindow.Own(was) && Pid(now) != Pid(was)) throw new MissedException($"{AppWindow.Of(now, wait: false)?.App ?? "another window"} came up over that spot, so I did not click");
     }
 
     private int GlideMs
@@ -423,17 +451,18 @@ public sealed partial class Hands(Eyes eyes) : IHands
             if (text.Length == 0)
             {
                 eyes.BeforeActing();
-                SelectAll(field, ct);
+                SelectAll(field, front, ct);
+                StillOrStop(front);
                 Sender.Chord(0x2E);
                 return StepResult.Did($"emptied {Quote(control)}");
             }
             if (control.Role != "textarea" && (field.Value.Length > 0 || field.Type != Kind.Edit && node.Value.Length > 0))
             {
-                SelectAll(field, ct);
+                SelectAll(field, front, ct);
                 replaced = true;
             }
             // The click landed somewhere in the text. The end is where more text belongs.
-            else if (control.Role == "textarea" && !held && !Terminals.Contains(front.Exe)) { Sender.Chord(KeyCodes.Ctrl, 0x23); Pause(15, ct); }
+            else if (control.Role == "textarea" && !held && !Terminals.Contains(front.Exe)) { StillOrStop(front); Sender.Chord(KeyCodes.Ctrl, 0x23); Pause(15, ct); }
         }
         else
         {
@@ -450,7 +479,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
     /// Selects all of a field, so that what is typed takes its place. The fields of old programs do not all know Ctrl+A, the one inside
     /// a drop-down never did, but every one of them knows the message for it.
     /// </summary>
-    private static void SelectAll(Node field, CancellationToken ct)
+    private static void SelectAll(Node field, AppWindow front, CancellationToken ct)
     {
         if (Uia.Window(field) is not 0 and var hwnd)
         {
@@ -458,6 +487,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
             if (kind.Contains("COMBOBOX", StringComparison.OrdinalIgnoreCase) && SendMessageTimeoutW(hwnd, InputNative.CB_SETEDITSEL, 0, unchecked((nint)(int)0xFFFF0000), SMTO_ABORTIFHUNG, 300, out _) != 0) return;
             if (kind.Contains("EDIT", StringComparison.OrdinalIgnoreCase) && SendMessageTimeoutW(hwnd, InputNative.EM_SETSEL, 0, -1, SMTO_ABORTIFHUNG, 300, out _) != 0) return;
         }
+        StillOrStop(front);
         Sender.Chord(KeyCodes.Ctrl, 'A');
         Pause(25, ct);
     }
@@ -588,11 +618,16 @@ public sealed partial class Hands(Eyes eyes) : IHands
             var done = false;
             if (paste)
             {
-                var result = Paster.Paste(body, front.Hwnd, () => { if (terminal) Sender.Chord(KeyCodes.Shift, KeyCodes.Insert); else Sender.Chord(KeyCodes.Ctrl, 'V'); }, ct);
+                using var trip = Paster.Paste(body, front, () => { StillOrStop(front); if (terminal) Sender.Chord(KeyCodes.Shift, KeyCodes.Insert); else Sender.Chord(KeyCodes.Ctrl, 'V'); }, ct);
+                var result = trip.Result;
                 Log.Info("hands", $"paste {result}");
                 // Typing it after all when it did arrive would write it twice, so a doubtful paste gets the full time to show.
                 done = result == Pasted.Taken || result == Pasted.Perhaps && !Unchanged(field, before, body, front, ct);
+                // A busy app may still come to the paste keys. First that must bring nothing, whatever happens next.
+                var left = done || result == Pasted.Unavailable ? Withdrawn.Safe : trip.Withdraw();
+                done |= left == Withdrawn.Taken;
                 if (!StillThere(front)) throw new MissedException("another window came to the front while I was writing");
+                if (left == Withdrawn.Unsure) throw new MissedException($"{front.App} is busy, and the text may still arrive there. Wait a moment, then look before you write it again") { Moved = true };
                 if (!done && result == Pasted.Ignored && field is null && write) throw new MissedException($"{front.App} did not take the text. Click where it should go, then ask again");
                 if (!done && body.Length > 4000) throw new MissedException($"{front.App} did not take the text, and it is too long to type");
             }
@@ -603,6 +638,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
         {
             // Before anything is sent off with Enter: once more, with the keys that every field knows.
             Log.Info("hands", "the old text was still there");
+            StillOrStop(front);
             Sender.Chord(0x24);
             Sender.Chord(KeyCodes.Shift, 0x23);
             Pause(25, ct);
@@ -856,12 +892,14 @@ public sealed partial class Hands(Eyes eyes) : IHands
         var end = Visible(b, front);
         if (end.W < 3 || end.H < 3) throw new MissedException($"{Quote(to)} is out of view");
         int ex = (int)Math.Floor(end.MidX), ey = (int)Math.Floor(end.MidY);
+        var under = Under(start.X, start.Y);
         Sender.Glide(start.X, start.Y, GlideMs, ct);
         eyes.BeforeActing();
         var held = false;
         using var through = new LetThrough(start.X, start.Y);
         try
         {
+            StillUnder(start.X, start.Y, under, front);
             Sender.Hold(start.X, start.Y);
             held = true;
             Pause(120, ct);
