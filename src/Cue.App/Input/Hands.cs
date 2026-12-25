@@ -259,6 +259,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
         if (place is not { Sure: true } && step.Kind == ClickKind.Single)
         {
             eyes.BeforeActing();
+            ShowPress(node, front);
             if (Use(node, ct)) return StepResult.Did($"{did} {Quote(control)}");
         }
         if (place is { } at)
@@ -283,6 +284,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
     private void ClickAt(int x, int y, ClickKind kind, AppWindow? front, CancellationToken ct)
     {
         var under = Under(x, y);
+        Pointer?.FlyTo(x, y);
         Sender.Glide(x, y, GlideMs, ct);
         Pause(12, ct);
         eyes.BeforeActing();
@@ -291,7 +293,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
         using (new LetThrough(x, y))
         {
             StillUnder(x, y, under, front);
-            Sender.Click(x, y, kind == ClickKind.Double ? 2 : 1, kind == ClickKind.Right);
+            , { Sender.Click(x, y, kind == ClickKind.Double ? 2 : 1, kind == ClickKind.Right);
         }
     }
 
@@ -308,7 +310,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
         if (front is { IsDesktop: false }) return;
         // Any window was right, or the desktop: then the one that was there, or a tip or menu of the same program.
         var now = Under(x, y);
-        if (now != was && !AppWindow.Own(was) && Pid(now) != Pid(was)) throw new MissedException($"{AppWindow.Of(now, wait: false)?.App ?? "another window"} came up over that spot, so I did not click");
+        if (now != was && !AppWindow.Own(was) && Pid(now) != Pid(was)) throw new MissedException($"{AppWindow.Of(now, wait: false)?.App ?? "another window"} came up over that spot, so I did not click"); Pointer?.Click(); }
     }
 
     private int GlideMs
@@ -442,11 +444,12 @@ public sealed partial class Hands(Eyes eyes) : IHands
             front = InFront(seen, ct);
             var node = Live(seen, control, front, ct);
             if (node.Password) throw new MissedException("that is a password field. Only the owner types passwords");
-            if (control.Role == "slider") return Slide(node, control, text, ct);
+            if (control.Role == "slider") { ShowWork(node, front); return Slide(node, control, text, ct); }
             if (When(node, control, text, front, ct) is { } filled) return filled;
             var held = eyes.Uia.Focus() is { } f && eyes.Uia.Same(f.Element, node.Element);
             field = held ? node : IntoField(node, control, front, ct);
             where = $" into {Quote(control)}";
+            ShowWork(field, front);
             // type 4 "" empties the field.
             if (text.Length == 0)
             {
@@ -468,6 +471,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
         {
             front = InFront(seen, ct);
             field = Cursor(front, ct);
+            ShowWork(field, front);
         }
         eyes.BeforeActing();
         Enter(text, field, front, PasteFrom, ct, old: replaced ? field?.Value : null);
@@ -528,6 +532,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
         if (text.Length == 0) return StepResult.Did("wrote nothing, the text was empty");
         var front = InFront(seen, ct);
         var field = Cursor(front, ct);
+        ShowWork(field, front);
         var selected = field is not null && PageText.Selection(field) is not null || seen.Selection is not null && front.Hwnd == (nint)seen.Handle;
         eyes.BeforeActing();
         // A last line break here is the end of the block, not an Enter that would send a message.
@@ -894,6 +899,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
         if (end.W < 3 || end.H < 3) throw new MissedException($"{Quote(to)} is out of view");
         int ex = (int)Math.Floor(end.MidX), ey = (int)Math.Floor(end.MidY);
         var under = Under(start.X, start.Y);
+        Pointer?.FlyTo(start.X, start.Y);
         Sender.Glide(start.X, start.Y, GlideMs, ct);
         eyes.BeforeActing();
         var held = false;
@@ -903,17 +909,20 @@ public sealed partial class Hands(Eyes eyes) : IHands
             StillUnder(start.X, start.Y, under, front);
             Sender.Hold(start.X, start.Y);
             held = true;
+            Pointer?.Click();
             Pause(120, ct);
             // Apps see a drag only after a few pixels, and only when the pointer comes in small steps.
             var sign = ex >= start.X ? 1 : -1;
             Sender.Glide(start.X + 6 * sign, start.Y + (ey >= start.Y ? 4 : -4), 40, ct);
             Pause(40, ct);
+            Pointer?.Follow(ex, ey, 320);
             Sender.Glide(ex, ey, 320, ct);
             // The target needs a moment to notice what hovers over it.
             Pause(160, ct);
             if (!StillThere(front)) throw new MissedException("another window came to the front during the drag");
             Sender.LetGo();
             held = false;
+            Pointer?.Click();
         }
         finally
         {

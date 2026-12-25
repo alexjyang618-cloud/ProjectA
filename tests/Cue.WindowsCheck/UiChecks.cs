@@ -796,6 +796,65 @@ public static class UiChecks
         return (wrong.Count == 0, wrong.Count == 0 ? "it stands around the button, goes with it, lets the click through and leaves with it" : string.Join("; ", wrong));
     }
 
+    /// <summary>Cue's own pointer beside the point of a click and at a ripple, over a light and a dark app, in all colours, at the scales Windows has.</summary>
+    public static Task<(bool Ok, string Note)> CuePointerPictures(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var made = 0;
+        try
+        {
+            foreach (var (name, palette) in new[] { ("light", Palette.Light), ("dark", Palette.Night), ("contrast", Palette.Contrast(Colors.Black, Colors.White, Colors.Cyan, Colors.Black, Colors.Yellow)) })
+                foreach (var scale in new[] { 1, 1.25, 1.5, 1.75 })
+                    foreach (var ripple in new double?[] { null, 0.4 })
+                    {
+                        Theme.Force(palette);
+                        Pair(System.IO.Path.Combine(outDir, $"pointer-{name}-{scale * 100:0}{(ripple is null ? "" : "-click")}.png"), 104, 104, scale, () =>
+                        {
+                            var view = new CuePointerView { Width = 104, Height = 104 };
+                            return (view, () =>
+                            {
+                                var spot = PointerSpot.Beside(500, 500, new(0, 0, 1920, 1080), scale);
+                                view.Put(new(spot.X, spot.Y, spot.Heading, 1, 1, scale, 500, 500, ripple), (spot.X, spot.Y), 52, scale);
+                            });
+                        });
+                        made++;
+                    }
+        }
+        finally { Theme.Force(null); }
+        return Task.FromResult((true, $"{made} pictures"));
+    }
+
+    /// <summary>
+    /// The real window of Cue's own pointer: it comes to where it is told, lets clicks through, is in no screenshot, leaves the front and the
+    /// real pointer alone, draws no frame while it rests, and is gone at the end. Nothing is clicked.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> TheCuePointer(string outDir)
+    {
+        var wrong = new List<string>();
+        using var pointer = new CuePointer(Dispatcher.CurrentDispatcher, () => new Settings(), () => null);
+        async Task<bool> Until(Func<bool> done, int ms) { for (var c = Stopwatch.StartNew(); c.ElapsedMilliseconds < ms; await Task.Delay(20)) if (done()) return true; return done(); }
+        var front = UiNative.GetForegroundWindow();
+        UiNative.GetCursorPos(out var mouse);
+        pointer.FlyTo(300, 300);
+        await Task.Delay(60);
+        if (!pointer.Motion.Dark) wrong.Add("it comes without a request");
+        pointer.Begin(); pointer.FlyTo(300, 300); pointer.Click();
+        if (!await Until(() => !pointer.Motion.Dark && !pointer.Motion.Moving, 3000)) return (false, "it never came to rest");
+        await Task.Delay(100);
+        var spot = pointer.Motion.Target;
+        UiNative.GetWindowRect(pointer.Handle, out var at);
+        if (Math.Abs((at.Left + at.Right) / 2.0 - spot.X) > 1 || Math.Abs((at.Top + at.Bottom) / 2.0 - spot.Y) > 1) wrong.Add($"its window is at {at.Left},{at.Top} {at.Width}x{at.Height}, its tip should be at {spot.X},{spot.Y}");
+        if (!UiNative.GetWindowDisplayAffinity(pointer.Handle, out var hidden) || hidden != UiNative.WDA_EXCLUDEFROMCAPTURE) wrong.Add("it is in screenshots");
+        const long through = UiNative.WS_EX_TRANSPARENT | UiNative.WS_EX_LAYERED | UiNative.WS_EX_NOACTIVATE;
+        if (((long)UiNative.GetWindowLongPtr(pointer.Handle, UiNative.GWL_EXSTYLE) & through) != through) wrong.Add("it does not let everything through");
+        if (UiNative.GetForegroundWindow() != front) wrong.Add("it took the front");
+        UiNative.GetCursorPos(out var after);
+        if (after.X != mouse.X || after.Y != mouse.Y) wrong.Add("the real pointer moved");
+        pointer.End();
+        if (!await Until(() => pointer.Motion.Dark && pointer.Asleep, 3000)) wrong.Add("it stays after the end, or goes on drawing");
+        return (wrong.Count == 0, wrong.Count == 0 ? "it comes, points, rests and goes, and touches nothing" : string.Join("; ", wrong));
+    }
+
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern void mouse_event(uint flags, int x, int y, uint data, nuint extra);
 
     /// <summary>
