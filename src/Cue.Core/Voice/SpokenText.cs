@@ -88,10 +88,14 @@ public static partial class SpokenText
     {
         s = Month().Replace(s, m => Array.Find(MonthNames, n => n.StartsWith(m.Groups[1].Value[..3], StringComparison.Ordinal))! + " ");
         s = Weekday().Replace(s, m => m.Value[0] switch { 'M' => "Monday", 'W' => "Wednesday", 'F' => "Friday", 'T' => m.Value[1] == 'u' ? "Tuesday" : "Thursday", _ => m.Value[1] == 'a' ? "Saturday" : "Sunday" });
-        s = Street().Replace(s, m => m.Groups[1].Value + " " + m.Groups[2].Value switch { "St" => "Street", "Ave" => "Avenue", "Blvd" => "Boulevard", "Rd" => "Road", _ => "Drive" } + (m.Groups["end"].Success ? "." : ""));
+        s = Street().Replace(s, m => m.Groups[1].Value + " " + FullStreet(m.Groups[2].Value) + (m.Groups["end"].Success ? "." : ""));
+        s = Streets(s);
         s = Apartment().Replace(s, "Apartment ");
         s = Code().Replace(s, m => NumberWords.Digits(m.Value));
         s = NoZero().Replace(s, "0.");
+        s = Versions(s);
+        s = Signs(s);
+        s = Per(s);
         s = Power().Replace(s, m => m.Groups[1].Value switch { "2" => " squared", "3" => " cubed", var n => " to the power of " + n });
         s = Minus().Replace(s, "$1 minus $2");
         s = Across().Replace(s, m => m.Groups[1].Value + (m.Groups[3].Success ? " times " : " by ") + m.Groups[2].Value + m.Groups[3].Value);
@@ -109,6 +113,8 @@ public static partial class SpokenText
         {
             int a = int.Parse(m.Groups[1].Value), b = int.Parse(m.Groups[2].Value);
             var day = a is >= 1 and <= 12 && b is >= 1 and <= 31;
+            // Only the other order makes a day: 24/12/2026.
+            if (m.Groups["year"].Success && !day && a is > 12 and <= 31 && b is >= 1 and <= 12) (a, b, day) = (b, a, true);
             string OnDay() => MonthNames[a - 1] + " " + NumberWords.Ordinal(b);
             if (m.Groups["year"].Success)
                 return day ? OnDay() + ", " + NumberWords.Year(int.Parse(m.Groups["year"].Value) is < 100 and var y ? 2000 + y : int.Parse(m.Groups["year"].Value)) : m.Value;
@@ -123,7 +129,8 @@ public static partial class SpokenText
 
     private static string Dates(string s)
     {
-        s = IsoDate().Replace(s, m => Date(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value)) ?? m.Value);
+        s = IsoDate().Replace(s, m => Date(int.Parse(m.Groups["y"].Value), int.Parse(m.Groups["m"].Value), int.Parse(m.Groups["d"].Value)) ?? m.Value);
+        s = DateRanges(s);
         s = DayMonth().Replace(s, m => NumberWords.Ordinal(int.Parse(m.Groups[1].Value)) + " " + m.Groups[2].Value + (m.Groups[3].Success ? ", " + NumberWords.Year(int.Parse(m.Groups[3].Value)) : ""));
         // "June 5" and "June 5th, 2026"
         return MonthDay().Replace(s, m => m.Groups[1].Value + " " + NumberWords.Ordinal(int.Parse(m.Groups[2].Value))
@@ -133,16 +140,17 @@ public static partial class SpokenText
     private static string? Date(int y, int m, int d) =>
         m is < 1 or > 12 || d is < 1 or > 31 ? null : $"{CultureInfo.InvariantCulture.DateTimeFormat.GetMonthName(m)} {NumberWords.Ordinal(d)}, {NumberWords.Year(y)}";
 
-    private static string Times(string s) => Clock().Replace(s, m =>
+    private static string Times(string s) => Ratio().Replace(Clock().Replace(s = TimeRange().Replace(s, "$1 to "), m =>
     {
         int h = int.Parse(m.Groups[1].Value), min = int.Parse(m.Groups[2].Value);
         var half = m.Groups[3].Success ? (char.ToLowerInvariant(m.Groups[3].Value[0]) == 'a' ? " A M" : " P M") : "";
         if (h > 24) return m.Value;
         var said = NumberWords.Whole(h) + (min == 0 ? (half.Length > 0 ? "" : h > 12 ? " hundred" : " o'clock") : " " + (min < 10 ? "oh " : "") + NumberWords.Whole(min)) + half;
         return said + (m.Value.EndsWith('.') && s.Length == m.Index + m.Length ? "." : "");
-    });
+        // "16:9", but "Matthew 5:9".
+    }), m => m.Groups[1].Value + (NameBefore().IsMatch(m.Result("$`")) ? " " : " to ") + m.Groups[2].Value);
 
-    private static string Money(string s) => Cash().Replace(CashRange().Replace(CashBehind().Replace(s, "$2$1"), m => NumberWords.Say(m.Groups["a"].Value) + " to " + m.Groups["sign"].Value + m.Groups["b"].Value), m =>
+    private static string Money(string s) => Cash().Replace(CashRange().Replace(CashBehind().Replace(Owed().Replace(s, m => m.Index > 0 && "$€£¥".Contains(s[m.Index - 1]) ? "" : "minus "), "$2$1"), m => NumberWords.Say(m.Groups["a"].Value) + (m.Groups["size"].Success ? " " + Size(m.Groups["size"].Value) : "") + " to " + m.Groups["sign"].Value + m.Groups["b"].Value), m =>
     {
         var (one, many, cent) = m.Groups["sign"].Value switch { "$" => ("dollar", "dollars", "cent"), "€" => ("euro", "euros", "cent"), "£" => ("pound", "pounds", "penny"), _ => ("yen", "yen", "") };
         var whole = m.Groups["whole"].Value; var part = m.Groups["part"].Value; var size = m.Groups["size"].Value;
@@ -160,7 +168,7 @@ public static partial class SpokenText
     private static readonly Dictionary<string, (string One, string Many)> UnitNames = new(StringComparer.Ordinal)
     {
         ["B"] = ("byte", "bytes"), ["KB"] = ("kilobyte", "kilobytes"), ["kB"] = ("kilobyte", "kilobytes"), ["MB"] = ("megabyte", "megabytes"), ["GB"] = ("gigabyte", "gigabytes"), ["TB"] = ("terabyte", "terabytes"),
-        ["Mbps"] = ("megabit per second", "megabits per second"), ["Gbps"] = ("gigabit per second", "gigabits per second"), ["MB/s"] = ("megabyte per second", "megabytes per second"), ["GB/s"] = ("gigabyte per second", "gigabytes per second"),
+        ["Mb"] = ("megabit", "megabits"), ["Gb"] = ("gigabit", "gigabits"), ["Mbps"] = ("megabit per second", "megabits per second"), ["Gbps"] = ("gigabit per second", "gigabits per second"), ["MB/s"] = ("megabyte per second", "megabytes per second"), ["GB/s"] = ("gigabyte per second", "gigabytes per second"),
         ["Hz"] = ("hertz", "hertz"), ["kHz"] = ("kilohertz", "kilohertz"), ["MHz"] = ("megahertz", "megahertz"), ["GHz"] = ("gigahertz", "gigahertz"),
         ["mm"] = ("millimeter", "millimeters"), ["cm"] = ("centimeter", "centimeters"), ["m"] = ("meter", "meters"), ["km"] = ("kilometer", "kilometers"),
         ["ft"] = ("foot", "feet"), ["mi"] = ("mile", "miles"), ["yd"] = ("yard", "yards"), ["in"] = ("inch", "inches"),
@@ -180,6 +188,8 @@ public static partial class SpokenText
         // Before the seconds: "the 1990s", "the '90s".
         s = Decade().Replace(s, m => { var y = m.Groups[1].Value.Length == 4 ? NumberWords.Year(int.Parse(m.Groups[1].Value)) : NumberWords.Whole(int.Parse(m.Groups[1].Value)); return y.EndsWith('y') ? y[..^1] + "ies" : y + "s"; });
         s = Range().Replace(s, "$1 to $2");
+        s = HourMinute().Replace(s, "$1 min");
+        s = FeetInches().Replace(s, "$1 inches");
         // "5' 10"": feet and inches.
         s = Feet().Replace(s, m => $"{NumberWords.Say(m.Groups[1].Value)} feet {NumberWords.Say(m.Groups[2].Value)}");
         return WithUnit().Replace(s, m =>
@@ -190,6 +200,8 @@ public static partial class SpokenText
             var apart = char.IsWhiteSpace(m.Value[number.Length]);
             if (unit == "B" ? !apart : apart && unit is "in" or "x" or "K" or "k" or "M" or "V" or "W") return m.Value;
             if (unit == "K" && number is "4" or "8") return m.Value;
+            // A race, not five thousand of them.
+            if (unit is "K" or "k" && RaceOf().IsMatch(s[(m.Index + m.Length)..])) return m.Value;
             return NumberWords.Say(number) + " " + (number is "1" or "-1" ? name.One : name.Many) + (unit.EndsWith('.') && m.Index + m.Length == s.Length ? "." : "");
         });
     }
@@ -212,13 +224,14 @@ public static partial class SpokenText
 
     private static readonly (Regex, string)[] Shorts = new (string, string)[]
     {
-        (@"\be\.g\.,?", "for example,"), (@"\bi\.e\.,?", "that is,"), (@"\betc\.", "and so on"), (@"\bvs\.?(?=\s)", "versus"), (@"\bapprox\.", "about"),
-        (@"\bDr\.(?=\s[A-Z])", "Doctor"), (@"\bMr\.(?=\s)", "Mister"), (@"\bMrs\.(?=\s)", "Missus"), (@"\bMs\.(?=\s)", "Miz"), (@"\bSt\.?(?=\s[A-Z])", "Saint"), (@"\bMt\.?(?=\s[A-Z])", "Mount"), (@"\bNo\.(?=\s(?:one|two|three|four|five|six|seven|eight|nine|ten)\b)", "number"),
-        (@"\bw/o\b", "without"), (@"\bw/(?=\s|\w)", "with "), (@"\band/or\b", "and or"), (@"\bWi-?Fi\b", "WiFi"),
+        (@"\be\.g\.,?", "for example,"), (@"\bi\.e\.,?", "that is,"), (@"\betc\.$", "and so on."), (@"\betc\.", "and so on"), (@"\bvs\.?(?=\s)", "versus"), (@"\bapprox\.", "about"),
+        (@"\bDr\.?(?=\s[A-Z])", "Doctor"), (@"\bMr\.?(?=\s)", "Mister"), (@"\bMrs\.?(?=\s)", "Missus"), (@"\bMs\.?(?=\s)", "Miz"), (@"\bSt\.?(?=\s[A-Z])", "Saint"), (@"\bMt\.?(?=\s[A-Z])", "Mount"), (@"(?<=[\w,:;] )No\.(?=\s(?:one|two|three|four|five|six|seven|eight|nine|ten)\b)", "number"),
+        (@"\bb/c\b", "because"), (@"\bc/o\b", "care of"), (@"\bw/o\b", "without"), (@"\bw/(?=\s|\w)", "with "), (@"\band/or\b", "and or"), (@"\bWi-?Fi\b", "WiFi"),
         (@"\bCtrl\b", "Control"), (@"(?<=\b(?:Control|Alt|Shift|Win|Windows))\s?\+\s?(?=\w)", " "),
         // The ending of a file name: "report.pdf" is "report P D F".
-        (@"(?<=\w)\.pdf\b", " P D F"), (@"(?<=\w)\.docx?\b", " document"), (@"(?<=\w)\.xlsx?\b", " spreadsheet"), (@"(?<=\w)\.pptx?\b", " presentation"), (@"(?<=\w)\.txt\b", " text file"),
-        (@"(?<=\w)\.(?:jpe?g|png|heic|webp|gif)\b", " picture"), (@"(?<=\w)\.(?:mp4|mov|mkv)\b", " video"), (@"(?<=\w)\.(?:mp3|wav|m4a|flac)\b", " audio"), (@"(?<=\w)\.exe\b", ""), (@"(?<=\w)\.zip\b", " zip"),
+        (@"(?<=\w)\.(?i:pdf)\b", " P D F"), (@"(?<=\w)\.(?i:docx?)\b", " document"), (@"(?<=\w)\.(?i:xlsx?)\b", " spreadsheet"), (@"(?<=\w)\.(?i:pptx?)\b", " presentation"), (@"(?<=\w)\.(?i:txt)\b", " text file"),
+        (@"(?<=\w)\.(?i:jpe?g|png|heic|webp|gif)\b", " picture"), (@"(?<=\w)\.(?i:mp4|mov|mkv)\b", " video"), (@"(?<=\w)\.(?i:mp3|wav|m4a|flac)\b", " audio"), (@"(?<=\w)\.(?i:exe)\b", ""), (@"(?<=\w)\.(?i:zip)\b", " zip"),
+        (@"(?<=\w)\.(json|html?|css|jsx?|tsx?|py|cs|cpp|csv|md|xml|ya?ml|log|ini|bat|iso|msi|dll)\b", " dot $1"),
     }.Select(p => (new Regex(p.Item1, RegexOptions.CultureInvariant), p.Item2)).ToArray();
 
     private static string Symbols(string s)
@@ -226,7 +239,8 @@ public static partial class SpokenText
         s = s.Replace("&", " and ").Replace("→", " to ").Replace("->", " to ").Replace("=>", " to ").Replace("≈", " about ").Replace("~", " about ")
             .Replace(" + ", " plus ").Replace(" = ", " equals ").Replace("°", " degrees").Replace("%", " percent").Replace("≥", " at least ").Replace("≤", " at most ")
             .Replace("@", " at ").Replace("—", ", ").Replace(" – ", ", ").Replace("–", " to ").Replace(" - ", ", ").Replace("…", ".").Replace("...", ".").Replace("•", ", ").Replace("·", ", ");
-        s = Slash().Replace(s, "$1 or $2");
+        // "He/she" is a choice, "N/A", "A/C" and "TCP/IP" are names.
+        s = Slash().Replace(s, m => m.Value.ToUpperInvariant() is "N/A" ? "N A" : m.Value.Any(char.IsLower) ? $"{m.Groups[1].Value} or {m.Groups[2].Value}" : $"{m.Groups[1].Value} {m.Groups[2].Value}");
         // "C++", "Disney+", an "A+".
         s = Plus().Replace(s, m => string.Concat(Enumerable.Repeat(" plus", m.Length)));
         return s;
@@ -258,26 +272,26 @@ public static partial class SpokenText
     [GeneratedRegex(@"\b([\w.+-]+)@([\w-]+(?:\.[\w-]+)+)\b")] private static partial Regex Email();
     [GeneratedRegex(@"\b(?:https?://(?<host>[\w.-]+)(?::\d+)?[^\s)]*|(?<host>(?:www\.)[\w-]+(?:\.[\w-]+)+|(?:[a-zA-Z][\w-]*\.)+(?:com|org|net|edu|gov|io|ai|dev|app|co|uk|de|tv|me))(?::\d+)?(?:/[^\s)]*)?)(?=$|[\s),.!?;:""'])")] private static partial Regex Web();
     [GeneratedRegex(@"(?:\b[A-Za-z]:\\|\\\\|(?<!\S)~?/(?=\w+/))(?:[^\\/:*?""<>|\n]+[\\/])*(?<name>[^\\/:*?""<>|\n\s]+(?: [^\\/:*?""<>|\n\s]+)*?\.\w{1,5}\b|[^\\/:*?""<>|\n\s]+)[\\/]?")] private static partial Regex PathLike();
-    [GeneratedRegex(@"\b(\d{4})-(\d{2})-(\d{2})\b")] private static partial Regex IsoDate();
+    [GeneratedRegex(@"(?<![\d./-])(?<y>\d{4})(?<by>[-/])(?<m>\d{2})\k<by>(?<d>\d{2})(?![\d/-])")] private static partial Regex IsoDate();
     [GeneratedRegex(@"\b(" + Months + @") (\d{1,2})(?:st|nd|rd|th)?(?:,? (\d{4}))?\b(?![:.]\d)")] private static partial Regex MonthDay();
     [GeneratedRegex(@"\b(\d{1,2}):(\d{2})(?::\d{2})?(?:\s?([AaPp])\.?[Mm]\b\.?)?")] private static partial Regex Clock();
-    [GeneratedRegex(@"(?<sign>[$€£¥])\s?(?<whole>\d{1,3}(?:,\d{3})+|\d+)(?:\.(?<part>\d+))?(?:\s?(?<size>[KkMBT](?![\w])|bn\b|million\b|billion\b|trillion\b|thousand\b))?")] private static partial Regex Cash();
+    [GeneratedRegex(@"(?<sign>[$€£¥])\s?(?<whole>\d{1,3}(?:,\d{3})+|\d+)(?:\.(?<part>\d+))?(?:(?<size>[KkMBT](?!\w))|\s(?<size>[KkMBT](?![\w&'/]| &|-\w|\.\s*\w))|\s?(?<size>bn\b|million\b|billion\b|trillion\b|thousand\b))?")] private static partial Regex Cash();
     [GeneratedRegex(@"(?<![\w-])(\d+(?:\.\d+)?)\s?[–-]\s?(\d+(?:\.\d+)?)(?=\s?(?:%|°|[a-zA-Z]|[.,!?)]|\s|$))(?!-\d)(?![\d-])")] private static partial Regex Range();
     [GeneratedRegex(@"\b(\d+)'\s?(\d{1,2})(?:""|''|”)")] private static partial Regex Feet();
     [GeneratedRegex(@"(?<![\w.,])(-?(?:" + Num + @"))\s?(°[FC]?|%|×|km/h|m/s|MB/s|GB/s|[ap]\.m\.|[A-Za-z]+)(?![\w/])")] private static partial Regex WithUnit();
-    [GeneratedRegex(@"(?<![\w.])(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\) ?|\d{3}[ .-])\d{3}[ .-]\d{4}\b")] private static partial Regex Phone();
+    [GeneratedRegex(@"(?<![\w.])(?:\+\d{1,3}[ .-]?|1[ .-])?(?:\(\d{3}\) ?|\d{3}[ .-])\d{3}[ .-]\d{4}\b|(?<=\b(?:[Cc]all|[Dd]ial|[Tt]ext|[Pp]hone|[Nn]umber)\b[^.!?\d]{0,25})(?<![\d-])\d{3}-\d{4}\b(?!-)")] private static partial Regex Phone();
     [GeneratedRegex(@"\b[vV]?\d+(?:\.\d+){2,}\b")] private static partial Regex Version();
     [GeneratedRegex(@"\b(\d{1,6})(?:st|nd|rd|th)\b")] private static partial Regex Nth();
     [GeneratedRegex(@"#(?=\d)(\d+)")] private static partial Regex Hash();
     [GeneratedRegex(@"\b((?:1[1-9]|20)\d0)s\b|(?:'|(?<=\b(?:the|early|mid|late|his|her|my|their|your) ))(?<1>[2-9]0)s\b")] private static partial Regex Decade();
     // Four digits read as a year unless something counts them: "in 2025", but "2025 files" is caught by the word after it.
     [GeneratedRegex(@"(?<![\d.,$-])(?:1[5-9]\d\d|20\d\d)(?![\d%]|[.,]\d|\s(?:files?|items?|people|words|steps|photos|pictures|songs|results|emails|messages|times|points|calories|miles|meters|feet|pixels|rows|users|of)\b)")] private static partial Regex LoneYear();
-    [GeneratedRegex(@"(?<![\d.])-?(?:" + Num + ")")] private static partial Regex Number();
+    [GeneratedRegex(@"(?<![\d.])(?:(?<!\w)-)?(?:" + Num + ")")] private static partial Regex Number();
     [GeneratedRegex(@"\b(\p{L}+)/(\p{L}+)\b")] private static partial Regex Slash();
     [GeneratedRegex(@"(?m)^[ \t]*\|?[ \t]*:?-{2,}:?[ \t|:-]*$")] private static partial Regex TableLine();
     [GeneratedRegex(@"\b(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\b\.? (?=\d{1,2}\b|\d{4}\b)|(?<=\b\d{1,2} )(?<1>Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\b\.?(?: |$|(?=[,.!?]))")] private static partial Regex Month();
-    [GeneratedRegex(@"(?<!\b[Tt]he )\b(?:Mon|Tues?|Wed|Thu(?:rs?)?|Fri|Sat|Sun)\b(?:\.(?=[ ,]))?(?=,| (?:\d|at \d|" + Months + @")|\s?[-–]\s?(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun))|(?<=\b(?:Mon|Tues?|Wed|Thu(?:rs?)?|Fri|Sat|Sun|day)\s?[-–]\s?)(?:Mon|Tues?|Wed|Thu(?:rs?)?|Fri|Sat|Sun)\b")] private static partial Regex Weekday();
-    [GeneratedRegex(@"\b([A-Z][a-z]+|\d+(?:st|nd|rd|th)) (St|Ave|Blvd|Rd|Dr)\b(?:\.(?<end>$)|\.)?(?=[,;]|$|\s+[a-z(])")] private static partial Regex Street();
+    [GeneratedRegex(@"(?<!\b[Tt]he )\b(?:Mon|Tues?|Wed|Thu(?:rs?)?|Fri|Sat|Sun)\b(?:\.(?=[ ,]))?(?=,? (?:\d|at \d|" + Months + @")|, (?:and |or )?(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)|\s?[-–]\s?(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun))|(?<=\b(?:Mon|Tues?|Wed|Thu(?:rs?)?|Fri|Sat|Sun|day)\s?[-–]\s?)(?:Mon|Tues?|Wed|Thu(?:rs?)?|Fri|Sat|Sun)\b|(?<=\b(?:[Oo]n|by|until|this|next|last|every|and|or) )(?:Mon|Tues?|Wed|Thu(?:rs?)?|Fri|Sat|Sun)\b(?=[,.!?]|$)")] private static partial Regex Weekday();
+    [GeneratedRegex(@"\b([A-Z][\w']*|\d+(?:st|nd|rd|th)) (St|Ave|Blvd|Rd|Dr)\b(?:\.(?<end>$)|\.)?(?=[,;]|$|\s+[a-z(])")] private static partial Regex Street();
     [GeneratedRegex(@"\b[Aa]pt\.? (?=#?\d)")] private static partial Regex Apartment();
     // Read digit by digit: "your code is 482913", "MA 02139", and anything too long to be an amount.
     [GeneratedRegex(@"(?<=\b(?i:code|pin|id|passcode|password|zip|extension|ext\.?|(?:confirmation|order|ticket|tracking|case|invoice|reservation|account)(?: number| no\.|(?= #)))(?: is|:)? ?#?)\d{3,}\b(?![.,:/%-]\d)|(?<=\b[A-Z]{2} )\d{5}\b(?!\d)|(?<![\d.,$€£+-])\d{9,}\b(?![.,]\d)")] private static partial Regex Code();
@@ -292,11 +306,13 @@ public static partial class SpokenText
     [GeneratedRegex(@"\b(?:on|by|due|until|till|before|after|since|from|through|to|for|starting|ending|starts|ends|begins|expires|dated|day,?|(?:deadline|date|birthday|exam|appointment|meeting|flight|trip|party|event|class|due) (?:is|was))\s$", RegexOptions.IgnoreCase)] private static partial Regex OnThe();
     [GeneratedRegex(@"(?<![\w/.])(\d{1,2})(?:st|nd|rd|th)? (" + Months + @")(?:,? (\d{4}))?\b(?! \d)")] private static partial Regex DayMonth();
     [GeneratedRegex(@"(?<![\w$€£¥.,])(" + Num + @")\s?([€£¥])(?!\d)")] private static partial Regex CashBehind();
-    [GeneratedRegex(@"(?<sign>[$€£])(?<a>" + Num + @")\s?[–-]\s?[$€£]?(?=\d)(?<b>" + Num + @")(?!\d)")] private static partial Regex CashRange();
+    [GeneratedRegex(@"(?<sign>[$€£])(?<a>" + Num + @")(?<size>[KkMBT]|bn)?\s?[–-]\s?[$€£]?(?=\d)(?<b>" + Num + @")(?!\d)")] private static partial Regex CashRange();
     [GeneratedRegex(@"(?<=[A-Za-z])\++(?!\w)")] private static partial Regex Plus();
     [GeneratedRegex(@" (?=(?:and|but|because|so|which|that|who|with|while|when|if|unless|until|since|after|before|than|from|for|in|on|at|to|by|as|or) )")] private static partial Regex Breath();
     [GeneratedRegex(@"\s+")] private static partial Regex Space();
     [GeneratedRegex(@"\s+([.,!?;:])")] private static partial Regex LoosePoint();
     [GeneratedRegex(@"(?:\s*[.,!?;:]){2,}\s*")] private static partial Regex PauseRow();
     [GeneratedRegex(@"(?<=[.!?])\s+(?=\S)")] private static partial Regex Sentence();
+    [GeneratedRegex(@"\b[A-Z][a-z]+ $")] private static partial Regex NameBefore();
+    [GeneratedRegex(@"^ (?:runs?|races?|walks?)\b")] private static partial Regex RaceOf();
 }
