@@ -32,7 +32,7 @@ internal static partial class Scenarios
         new Scenario("put-back", "hands", ["change the note to: meet Dana at ten", "put it back"], w => { w.Pc.Notes.Holds("Meet Dana at nine."); w.Pc.Show(w.Pc.Notes); }, w => No((!Has(w.Pc.Notes.Page.Text, "at nine") || Has(w.Pc.Notes.Page.Text, "at ten"), "the note says: " + w.Pc.Notes.Page.Text)))
         {
             Between = w => Has(w.Pc.Notes.Page.Text, "at ten") ? null : "it was never changed",
-            Solution = [[T(new Key(["ctrl", "a"]), new Write("Meet Dana at ten."), new Done())], [T(new Key(["ctrl", "z"]), new Done())]],
+            Solution = [[T(new Read()), T(new Key(["ctrl", "a"]), new Write("Meet Dana at ten."), new Done())], [T(new Key(["ctrl", "z"]), new Done())]],
         },
     ];
 }

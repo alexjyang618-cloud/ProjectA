@@ -947,7 +947,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
 
         private static TimeSpan Longest(Step step) => TimeSpan.FromSeconds(step switch
         {
-            Step.Type x => 15 + x.Text.Length / 40.0, Step.Write x => 15 + x.Text.Length / 40.0, Step.Pick => 20,
+            Step.Type x => 15 + x.Text.Length / 40.0, Step.Write x => 15 + x.Text.Length / 40.0, Step.PutBack x => 17 + x.What.Old.Length / 40.0, Step.Pick => 20,
             Step.Run => 90, Step.Open => 30, Step.Find or Step.Weather => 20, Step.Search => 40, _ => 15,
         });
 

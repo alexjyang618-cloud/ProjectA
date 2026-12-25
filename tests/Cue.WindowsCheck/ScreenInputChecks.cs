@@ -16,7 +16,7 @@ namespace Cue.WindowsCheck;
 /// What an app received is read back by other means than Cue's own (a second UI Automation client, the window title, the
 /// clipboard), so a wrong answer cannot confirm itself. Notes hold times, since speed is part of the job.
 /// </summary>
-public static class ScreenInputChecks
+public static partial class ScreenInputChecks
 {
     private static readonly Lazy<Eyes> EyesOnce = new(() => new Eyes());
     private static Eyes Eyes => EyesOnce.Value;

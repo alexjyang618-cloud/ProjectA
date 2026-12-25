@@ -59,6 +59,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
     {
         Step.Type t => 12 + t.Text.Length / 60.0,
         Step.Write w => 12 + w.Text.Length / 60.0,
+        Step.PutBack b => 14 + b.What.Old.Length / 60.0,
         // Each of its waits is short, but a list that takes nothing goes through all of them.
         Step.Pick => 16,
         _ => 10,
