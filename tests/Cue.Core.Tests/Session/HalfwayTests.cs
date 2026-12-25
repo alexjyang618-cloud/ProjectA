@@ -171,7 +171,7 @@ public class HalfwayTests
     [Theory]
     [InlineData("put these folks in there", "I already entered them, so I didn't add them again.", 2)]
     [InlineData(Hire, "This list is empty.", 2)]
-    [InlineData("turn off the wifi", "The wifi is already off.", 1)]
+    [InlineData("I want the wifi off", "The wifi is already off.", 1)]
     [InlineData("write a haiku about winter", "Snow before the dawn.", 1)]
     public async Task An_answer_is_not_lost_when_a_second_look_brings_nothing(string words, string said, int turns)
     {

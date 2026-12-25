@@ -78,6 +78,13 @@ internal static class OutputSwitch
         [PreserveSig] int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string id, int role);
     }
 
+    /// <summary>Windows still has it. For the checks: nothing is called.</summary>
+    internal static bool Knows()
+    {
+        var client = new PolicyConfigClient();
+        try { return client is IPolicyConfig; } finally { Marshal.FinalReleaseComObject(client); }
+    }
+
     private static void Set(string id, bool calls)
     {
         var client = new PolicyConfigClient();
