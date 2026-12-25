@@ -468,6 +468,26 @@ public sealed class SceneStayTests : IDisposable
         Assert.Equal((60, 80), (host.Volume, host.Sound["headphones"].Volume));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("headphones")]
+    public async Task SpeakersThatAreOutOfReachGetTheirVolumeBackLater(string instead)
+    {
+        Moods();
+        host.Sound["headphones"] = (80, false);
+        await d.OpenAsync("focus", None);
+        var speakers = host.Sound["speakers"];
+        host.Sound.Remove("speakers");
+        host.Output = instead;
+        await d.WrapAsync("", None);
+        await d.OpenAsync("thesis", None);
+        host.Sound["speakers"] = speakers;
+        host.Output = "speakers";
+        await d.WrapAsync("", None);
+        Assert.Equal((50, 80), (host.Volume, host.Sound["headphones"].Volume));
+        Assert.False(File.Exists(store.MoodFile));
+    }
+
     [Fact]
     public async Task WhatCannotBeReadIsNotTouchedAndComesBackLater()
     {
