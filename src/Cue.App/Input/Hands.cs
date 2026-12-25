@@ -218,8 +218,8 @@ public sealed partial class Hands(Eyes eyes) : IHands
             for (int attempt = 0; attempt < 2; attempt++)
             {
                 var hit = uia.At(px, py);
-                // No answer: the window itself is right, and that has to do.
-                if (hit is null || uia.Within(hit, node)) return (px, py, true);
+                // No answer: the window itself is right, and that has to do. Windows looked through what Cue shows there, and so will the click.
+                if (hit is null || uia.Within(hit, node) || Uia.Pid(hit) == Environment.ProcessId) return (px, py, true);
                 // The part around it: most apps do not look deeper, but a browser does, and means it.
                 if (uia.Within(node, hit))
                 {

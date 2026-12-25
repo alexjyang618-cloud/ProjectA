@@ -37,6 +37,7 @@ public sealed partial class Hands
         if (!StillThere(front)) throw new MissedException("another window came to the front, so I did not point there");
         // Cue's own overlay lets the pointer through for as long as this takes.
         using var through = new LetThrough(x, y);
+        Pointer?.FlyTo(x, y);
         // From beside it: a pointer that is there already tells the app nothing, and some want to see it move once more.
         Sender.Glide(x - 3, y, GlideMs, ct);
         Pause(25, ct);

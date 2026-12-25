@@ -842,6 +842,9 @@ public static class UiChecks
         using var app = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell.exe") { ArgumentList = { "-NoProfile", "-Sta", "-WindowStyle", "Hidden", "-Command", script }, CreateNoWindow = true, UseShellExecute = false })!;
         using var eyes = new Cue.App.Screen.Eyes();
         using var ring = new Ring(Dispatcher.CurrentDispatcher, eyes, () => new Settings());
+        using var pointer = new CuePointer(Dispatcher.CurrentDispatcher, () => new Settings(), () => null);
+        pointer.Join(ring);
+        pointer.Begin();
         var seen = new List<bool>();
         ring.Sight += on => { lock (seen) seen.Add(on); };
         async Task<bool> Until(Func<bool> done, int ms) { for (var c = Stopwatch.StartNew(); c.ElapsedMilliseconds < ms; await Task.Delay(30)) if (done()) return true; return done(); }
@@ -858,6 +861,13 @@ public static class UiChecks
             var front = UiNative.GetForegroundWindow();
             ring.Show(new("Click Archive", button.Box, state, button));
             if (!await Until(() => ring.Now is not null && ring.View.Up && !ring.View.Moving, 3000)) return (false, "the ring never came");
+            // Cue's own pointer sets off with the ring, points at the same button, and Windows looks through both.
+            if (pointer.Motion.Dark) wrong.Add("Cue's pointer does not set off with the ring");
+            if (!await Until(() => !pointer.Motion.Dark && !pointer.Motion.Moving, 1500)) wrong.Add("Cue's pointer does not come to rest at the ring");
+            var tip = pointer.Motion.Target;
+            if (Math.Abs(tip.X - button.Box.MidX) > button.Box.W || Math.Abs(tip.Y - button.Box.MidY) > button.Box.H * 1.5) wrong.Add($"Cue's pointer is at {tip.X},{tip.Y} and the button at {button.Box}");
+            foreach (var (px, py) in new[] { (tip.X, tip.Y), (button.Box.MidX, button.Box.MidY) })
+                if (Cue.App.Screen.AppWindow.Own(Cue.App.Screen.ScreenNative.WindowFromPoint(new() { X = (int)px, Y = (int)py }))) wrong.Add($"Windows finds a window of Cue at {px},{py}");
             // Only for the picture of this check.
             UiNative.Hide(ring.Handle, false);
             await Task.Delay(300);

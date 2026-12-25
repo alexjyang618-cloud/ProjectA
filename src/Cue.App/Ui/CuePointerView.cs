@@ -17,7 +17,8 @@ internal sealed class CuePointerView : FrameworkElement
     private readonly TranslateTransform place = new();
     private readonly VisualCollection all;
     private double drawn = double.NaN;      // the scale it was drawn for
-    private bool rippled;
+    private bool rippled, ring;
+    private bool? ground;
 
     public CuePointerView()
     {
@@ -32,6 +33,15 @@ internal sealed class CuePointerView : FrameworkElement
 
     /// <summary>Other colours.</summary>
     public void Redress() => drawn = double.NaN;
+
+    /// <summary>At a ring it has the blue of that ring. Elsewhere the ground is not known, and the strong blue with its white edge is seen on any.</summary>
+    public void Wear(bool ring, bool? ground)
+    {
+        if (ring == this.ring && ground == this.ground) return;
+        (this.ring, this.ground, drawn) = (ring, ground, double.NaN);
+    }
+
+    private SolidColorBrush Blue => Theme.Now.HighContrast ? Theme.Now.Ink : ring ? Theme.On(ground).Accent : Palette.Light.Accent;
 
     /// <param name="tip">The place of the tip on the screen, in pixels: the middle of this view.</param>
     /// <param name="middle">That middle, in this view's units.</param>
@@ -50,8 +60,8 @@ internal sealed class CuePointerView : FrameworkElement
         var at = new Point(middle + (pose.ClickX - tip.X) / pixel, middle + (pose.ClickY - tip.Y) / pixel);
         double wide = (4 + 13 * Ease.Out(far)) * unit, left = (1 - far) * pose.Share;
         dc.PushOpacity(left);
-        if (!Theme.Now.HighContrast) dc.DrawEllipse(null, Line(Brushes.White, 4 * unit), at, wide, wide);
-        dc.DrawEllipse(null, Line(Theme.Now.Accent, 2 * unit), at, wide, wide);
+        dc.DrawEllipse(null, Line(Theme.Now.HighContrast ? Theme.Now.Paper : Brushes.White, 4 * unit), at, wide, wide);
+        dc.DrawEllipse(null, Line(Blue, 2 * unit), at, wide, wide);
         dc.Pop();
     }
 
@@ -71,11 +81,10 @@ internal sealed class CuePointerView : FrameworkElement
         var now = Theme.Now;
         // The edge is whole pixels wide, and half of its line lies under the triangle.
         var edge = Math.Max(1, Math.Round(1.25 * scale, MidpointRounding.AwayFromZero)) / scale;
-        if (now.HighContrast) { dc.DrawGeometry(null, Line(now.Paper, 2 * edge + 1), shape); dc.DrawGeometry(now.Accent, null, shape); return; }
-        // The light: the strong blue in both sets of colours, or the pale one would be lost on a white page.
-        foreach (var (wide, alpha) in Light) dc.DrawGeometry(null, Line(Palette.Solid(Palette.Light.Accent.Color with { A = alpha }), 2 * (edge + wide)), shape);
+        if (now.HighContrast) { dc.DrawGeometry(null, Line(now.Paper, 2 * edge + 1), shape); dc.DrawGeometry(Blue, null, shape); return; }
+        foreach (var (wide, alpha) in Light) dc.DrawGeometry(null, Line(Palette.Solid(Blue.Color with { A = alpha }), 2 * (edge + wide)), shape);
         dc.DrawGeometry(null, Line(Brushes.White, 2 * edge), shape);
-        dc.DrawGeometry(now.Accent, null, shape);
+        dc.DrawGeometry(Blue, null, shape);
     }
 
     /// <summary>Lines that lie over each other, each a little narrower, make a light that goes round the triangle. No blur has to be worked out while it flies.</summary>

@@ -58,6 +58,15 @@ public readonly record struct PointerSpot(double X, double Y, double Heading)
         return new(Math.Round(control.MidX), midY, -135);
     }
 
+    /// <summary>What the line goes around, in screen pixels: the heart, where it goes around the heart and not around the button that holds it.</summary>
+    /// <param name="line">The line in pixels from the control's top left corner, or null when it is the rounded box around all of the control.</param>
+    public static Box Shown(Box control, Outline? line, double scale)
+    {
+        if (line is null) return control;
+        var (b, off) = (line.Bounds, Tracer.Off * scale);
+        return new(control.X + b.X + off, control.Y + b.Y + off, Math.Max(1, b.W - 2 * off), Math.Max(1, b.H - 2 * off));
+    }
+
     /// <summary>The words are what the ring's window covers and the ring itself does not.</summary>
     /// <param name="all">The ring and its words together, in pixels.</param>
     public static Box Words(Box control, Box all, double scale)
