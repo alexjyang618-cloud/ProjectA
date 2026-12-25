@@ -108,15 +108,15 @@ public class DictationTests
         using var rig = new Rig();
         rig.Ears.Slow = new();
         rig.Keys.DownToDictate(); rig.Keys.UpFromDictate();
+        await rig.Until(() => rig.Ears.Calls.Contains("stop"), stepMs: 0);
         rig.Keys.DownToDictate();
         await rig.Conductor.SettledAsync();
         rig.Time.Advance(TimeSpan.FromSeconds(2));                          // far longer than a request would wait
         await Settle(rig);
-        var slow = rig.Ears.Slow;
-        rig.Ears.Slow = null;
         rig.Ears.Words = "Two.";
-        slow.SetResult("One.");
+        rig.Ears.Slow.SetResult("One.");
         await rig.Until(() => rig.Ears.Calls.Count(c => c == "start") == 2, stepMs: 0);
+        rig.Ears.Slow = null;
         rig.Keys.UpFromDictate();
         await rig.Until(() => Written(rig).Count == 2, stepMs: 0);
         Assert.Equal(["One.", "Two."], Written(rig));
@@ -270,10 +270,9 @@ public class DictationTests
         rig.Keys.Down();
         await rig.Until(() => rig.Ears.Calls.Contains("stop"), stepMs: 0);
         rig.Time.Advance(TimeSpan.FromSeconds(1));
-        var slow = rig.Ears.Slow;
-        rig.Ears.Slow = null;
-        slow.SetResult("Hello there.");
+        rig.Ears.Slow.SetResult("Hello there.");
         await rig.Until(() => rig.Ears.Calls.Count(c => c == "start") == 2, stepMs: 0);
+        rig.Ears.Slow = null;
         rig.Ears.Words = "volume forty";
         rig.Keys.Up();
         await rig.Until(() => rig.Pc.Steps.Count == 2);
@@ -299,12 +298,12 @@ public class DictationTests
         using var rig = new Rig();
         rig.Ears.Slow = new();
         rig.Keys.Down(); rig.Keys.Up();
+        await rig.Until(() => rig.Ears.Calls.Contains("stop"), stepMs: 0);
         rig.Keys.DownToDictate();
         await rig.Conductor.SettledAsync();
-        var slow = rig.Ears.Slow;
-        rig.Ears.Slow = null;
-        slow.SetResult("volume forty");
+        rig.Ears.Slow.SetResult("volume forty");
         await rig.Until(() => rig.Ears.Calls.Count(c => c == "start") == 2, stepMs: 0);
+        rig.Ears.Slow = null;
         rig.Ears.Words = "Hello there.";
         rig.Keys.UpFromDictate();
         await rig.Until(() => rig.Pc.Steps.Count == 2);

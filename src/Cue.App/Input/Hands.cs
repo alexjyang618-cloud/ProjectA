@@ -599,7 +599,8 @@ public sealed partial class Hands(Eyes eyes) : IHands
                 if (!done && result == Pasted.Ignored && field is null && write) throw new MissedException($"{front.App} did not take the text. Click where it should go, then ask again");
                 if (!done && body.Length > 4000) throw new MissedException($"{front.App} did not take the text, and it is too long to type");
             }
-            if (!done) Keys(body, front, terminal, ct);
+            // Typed, a line break at the end is the Enter key, and that sends.
+            if (!done) Keys(breaks ? body.TrimEnd('\n') : body, front, terminal, ct);
             if (!paste && Unchanged(field, before, body, front, ct)) throw new MissedException(field is { Type: Kind.Spinner } ? "I typed, but the field takes only numbers and did not take that" : "I typed, but the field still shows what it had before");
         }
         if (field is not null && old is { Length: > 0 } && body.Length > 0 && Beside(field, old, body, ct) is not null)
