@@ -28,6 +28,8 @@ public sealed partial class Safety : ISafety
     private readonly List<Control> picked = [];
     /// <summary>Open: a row of the range was out of sight, so there are more than those names. Blurred: nobody knows what is chosen until the window is read again.</summary>
     private bool open, blurred;
+    /// <summary>The entry of a menu that the pointer rests on: Enter takes it, whatever has the keyboard.</summary>
+    private Control? resting;
     /// <summary>Where a shortcut put the keyboard: Ctrl+L in the address bar, the Windows key in Start, F12 in the console.</summary>
     private Place? moved;
     /// <summary>Over: it replaced what the field held. Into: the name of that field.</summary>
@@ -65,7 +67,7 @@ public sealed partial class Safety : ISafety
 
     private void Reset()
     {
-        typed.Clear(); chosen.Clear(); given.Clear(); handed.Clear(); picked.Clear(); open = blurred = false; filled.Clear(); ForgetRepeats();
+        typed.Clear(); chosen.Clear(); given.Clear(); handed.Clear(); picked.Clear(); open = blurred = false; resting = null; filled.Clear(); ForgetRepeats();
         request = bar = copiedAt = ""; last = null; asked = null; board = null; tabbed = copied = pasted = sent = muddled = false;
     }
 
@@ -543,6 +545,8 @@ public sealed partial class Safety : ISafety
         // The name of a file in the box that hands it over.
         if (combo == "enter" && Surface.Outgoing(seen) && Dialogs.Picker(seen) is { } pick && (target is null || target.N == pick.N) && Upload(Value(pick, seen), seen) is { } sending) return sending;
 
+        if (plain && resting is { } entry && seen.Controls.Any(c => c.Role == entry.Role && c.Label == entry.Label) && Press(RiskyWords.Of(entry.Label, entry.Role, entry.On), entry, entry.Label, seen) is { Ruling: not Ruling.Allow } taken) return taken;
+
         if (target is not null && !target.IsField && target.Role != "password")
         {
             if (combo == "enter" && Program(target, seen) is { } program) return program;
@@ -708,6 +712,8 @@ public sealed partial class Safety : ISafety
 
     private void Remember(Step step, ScreenState seen)
     {
+        if (step is Step.Hover h) resting = seen.Find(h.N) is { Role: "menuitem" } entry ? entry : null;
+        else if (step is Step.Click or Step.Point or Step.Pick or Step.Check or Step.Type or Step.Write or Step.Drag || step is Step.Key { Keys: [.., "enter" or "space" or "esc"] }) resting = null;
         switch (step)
         {
             case Step.Click c:
