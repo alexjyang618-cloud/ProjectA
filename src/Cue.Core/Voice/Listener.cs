@@ -26,17 +26,20 @@ public sealed class Listener : IDisposable
     public const int PauseMs = 128;
     /// <summary>After the last sound of a voice this much still belongs to it: a soft "s", or the gap before a last "t". Every clip that covers the end stops here.</summary>
     public const int EdgeMs = 128;
-    /// <summary>The key often comes up before the last word is over. Recording goes on this long at most, less when it is quiet.</summary>
+    /// <summary>The key often comes up before the last word is over. Recording goes on this long at most, less when it is quiet; longer only while the owner still talks (<see cref="Cutting.RunOnMs"/>).</summary>
     public const int TailMs = 280;
+    /// <summary>After <see cref="FinishAsync"/> no take hears longer than this, whatever the microphone does.</summary>
+    public const int LongestTailMs = Cutting.UsualRunOnMs + 200;
+    /// <summary>
+    /// After <see cref="TailMs"/> only the owner keeps the take going, and not a television or a song: as loud as this share of the
+    /// owner's loudest in this take, and this much above the quietest moments of it. The gate itself lets in 18 dB below the owner.
+    /// </summary>
+    private const float OwnerShare = 0.25f, AboveRoom = 2.5f;
     public const int GiveUpMs = 6000, MostMs = 120_000;
     /// <summary>Hands-free: extra silence after words that want more, such as "what's the weather in".</summary>
     public const int ThinkMs = 900;
     /// <summary>Sound before the first voice that is given to the recogniser. With the key held all of it is the owner's, a soft first word too; more than this is only silence.</summary>
     private const int LeadMs = 640, HeldLeadMs = 1500;
-    /// <summary>Silence behind every clip: without it the recogniser drops or bends the last word.</summary>
-    private const int PadMs = 320;
-    /// <summary>And before every clip: the recogniser needs a run-in, or "Close" comes out as "Pose". More brought nothing, soft noise instead of silence neither (measured).</summary>
-    private const int FrontMs = 500;
     /// <summary>Longer takes are cut at a pause and the finished part is not decoded again: keeps time and memory level.</summary>
     private const int LongMs = 10_000, LongestMs = 16_000;
     /// <summary>A silence this long in the middle of a take is left out of every clip: the owner was thinking, with the key held.</summary>
@@ -47,9 +50,11 @@ public sealed class Listener : IDisposable
     private readonly Func<float[], string> decode;
     private readonly IVoiceGate gate;
     private readonly int silenceMs;
+    private readonly Cutting cutting;
     private readonly object key = new();
     private readonly AutoResetEvent wake = new(false);
     private readonly TaskCompletionSource<string> final = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource heardAll = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly float[] frame = new float[Frame];
     private int inFrame;
     private float loudest = 0.02f;          // for the meter: quiet microphones still move the waveform
@@ -75,8 +80,12 @@ public sealed class Listener : IDisposable
     private double decodeMs = 150;          // how long the last decode took
     private string shown = "";
     private bool finishing, over, cancelled, closed, handsFree, ended;
+    private int patientFrom;                // hands-free: from here the owner has GiveUpMs to begin
     private int releasedAt;
-    private long releasedTicks;
+    private long releasedTicks, frameTicks; // frameTicks: when the latest sound came in
+    private float owner, before, before2;   // the owner's loudest in this take, three frames in a row: a knock is shorter
+    private float ownerLine;                // after the key: at least this loud is the owner
+    private int lastOwner;                  // where the latest sound as loud as that ended
 
     /// <summary>The words so far, when they change. On the decoding thread.</summary>
     public event Action<string>? Partial;
@@ -87,20 +96,36 @@ public sealed class Listener : IDisposable
 
     /// <param name="decode">Turns 16 kHz mono sound into words. Called on one thread at a time.</param>
     /// <param name="silenceMs">Hands-free: this much silence after speech ends the take.</param>
-    public Listener(Func<float[], string> decode, IVoiceGate gate, int silenceMs = 900, bool handsFree = false)
+    /// <param name="cutting">Other settings than live, for the replay.</param>
+    public Listener(Func<float[], string> decode, IVoiceGate gate, int silenceMs = 900, bool handsFree = false, Cutting? cutting = null)
     {
+        this.cutting = cutting ?? Cutting.Live;
         (this.decode, this.gate, this.silenceMs, this.handsFree) = (decode, gate, Math.Clamp(silenceMs, 300, 5000), handsFree);
         gate.Reset();
         if (handsFree) gate.Tapped();
         new Thread(Work) { IsBackground = true, Name = "Cue words", Priority = ThreadPriority.AboveNormal }.Start();
     }
 
-    /// <summary>Can be switched on while the take runs: a tap turns the take that the key press began into a hands-free one.</summary>
+    /// <summary>
+    /// Can be switched while the take runs. On: a tap turns the take that the key press began into a hands-free one. Off: the owner
+    /// holds the key in a hands-free take, and from then on no silence ends it, also not one that has just done so.
+    /// </summary>
     public bool HandsFree
     {
         get { lock (key) return handsFree; }
-        set { lock (key) { handsFree = value; if (value) gate.Tapped(); } }
+        set
+        {
+            lock (key)
+            {
+                handsFree = value;
+                if (value) { gate.Tapped(); patientFrom = heard; }
+                else if (heard < Ms(MostMs)) ended = false;
+            }
+        }
     }
+
+    /// <summary>Done when the take needs no more sound: the microphone can go off, also when the words are not ready yet.</summary>
+    public Task HeardAll => heardAll.Task;
 
     public bool Spoke { get { lock (key) return spoke; } }
     /// <summary>The loudest frame so far, to tell a muted microphone from a quiet room.</summary>
@@ -149,6 +174,8 @@ public sealed class Listener : IDisposable
                 if (spoke && heard - Frame - lastVoice >= Ms(GapMs)) Gap();
                 voiced++;
                 lastVoice = heard;
+                if (!finishing) owner = Math.Max(owner, Math.Min(level, Math.Min(before, before2)));
+                if (level >= ownerLine) lastOwner = heard;
                 pauseNoted = false;
                 if (start < 0)
                 {
@@ -157,15 +184,17 @@ public sealed class Listener : IDisposable
                 }
                 spoke = true;
             }
+            (before2, before) = (before, level);
+            frameTicks = Stopwatch.GetTimestamp();
             var quiet = heard - lastVoice;
             if (spoke && !pauseNoted && quiet >= Ms(260)) { pauseNoted = true; pauses.Add(lastVoice + Ms(EdgeMs)); }
-            if (finishing) over = Over();
+            if (finishing) { if (Over()) Enough(); }
             else if (spoke && quiet == 0) CutLong();        // in silence it may be over, and what is there is decoded already
 
             if (!finishing && !ended)
             {
                 if (heard >= Ms(MostMs)) end = ListenEnd.TooLong;
-                else if (handsFree && !spoke && heard >= Ms(GiveUpMs)) end = ListenEnd.NoSpeech;
+                else if (handsFree && !spoke && heard - patientFrom >= Ms(GiveUpMs)) end = ListenEnd.NoSpeech;
                 else if (handsFree && spoke && quiet >= Ms(silenceMs) && (quiet >= Ms(silenceMs + ThinkMs) || !HeardText.Unfinished(HeardText.Join(done, words)))) end = ListenEnd.Silence;
                 ended = end is not null;
             }
@@ -184,11 +213,26 @@ public sealed class Listener : IDisposable
     {
         lock (key)
         {
-            if (!finishing) { finishing = true; releasedAt = heard; releasedTicks = Stopwatch.GetTimestamp(); over = Over(); }
+            if (!finishing)
+            {
+                (finishing, releasedAt, releasedTicks) = (true, heard, Stopwatch.GetTimestamp());
+                ownerLine = Math.Max(owner * OwnerShare, Room() * AboveRoom);
+                if (Over()) Enough();
+            }
         }
         wake.Set();
         return final.Task;
     }
+
+    /// <summary>After <see cref="FinishAsync"/>: waits for no more of the owner's voice. The key is down again, and the next take wants the microphone.</summary>
+    public void Hurry()
+    {
+        lock (key) if (finishing) Enough();
+        wake.Set();
+    }
+
+    /// <summary>Nothing that comes in from now on belongs to the take. Under the lock.</summary>
+    private void Enough() { over = true; heardAll.TrySetResult(); }
 
     /// <summary>Drops the take. A decode that runs now ends by itself and its words are thrown away.</summary>
     public void Cancel()
@@ -196,6 +240,7 @@ public sealed class Listener : IDisposable
         lock (key) cancelled = true;
         wake.Set();
         final.TrySetResult("");
+        heardAll.TrySetResult();
     }
 
     public void Dispose() => Cancel();
@@ -265,7 +310,8 @@ public sealed class Listener : IDisposable
         if (finishing)
         {
             // Only for a microphone that stopped sending: then nothing more comes that could end the take.
-            if (!over && Stopwatch.GetElapsedTime(releasedTicks).TotalMilliseconds > TailMs + 200) over = true;
+            if (!over && Stopwatch.GetElapsedTime(releasedTicks).TotalMilliseconds is var late && late > TailMs + 200
+                && (late > cutting.RunOnMs + 200 || Stopwatch.GetElapsedTime(frameTicks).TotalMilliseconds > 200)) Enough();
             if (!over) return (Job.None, [], 0);
             // After a tap the key was not held while anybody spoke, so faint sound is more likely a television than the owner.
             if (!spoke && (handsFree || !MaybeSpoke())) return (Job.Final, [], 0);
@@ -294,9 +340,14 @@ public sealed class Listener : IDisposable
         // The sound of the moment the key came up arrives one or two buffers later.
         var after = heard - releasedAt;
         var quiet = heard - lastVoice;
-        return after >= Ms(TailMs) || heard >= Ms(MostMs)
+        // The owner let go in the middle of a word or of a sentence, and still talks: until their voice pauses.
+        var talks = spoke && heard - lastOwner < Ms(EdgeMs);
+        return after >= Ms(cutting.RunOnMs) || after >= Ms(TailMs) && !talks || heard >= Ms(MostMs)
             || (spoke ? quiet >= Ms(200) || (after >= Frame && quiet >= Ms(EdgeMs)) : after >= Ms(100));
     }
+
+    /// <summary>How loud the room is without the owner: a steady song or a fan in the gaps between the words.</summary>
+    private float Room() => loudness.Count == 0 ? 0 : loudness.Order().ElementAt(loudness.Count / 10);
 
     private void CutLong()
     {
@@ -342,8 +393,8 @@ public sealed class Listener : IDisposable
 
     private float[] Clip(int a, int b)
     {
-        var clip = new float[Math.Max(Ms(FrontMs) + b - a + Ms(PadMs), Ms(ShortestMs))];
-        Array.Copy(sound, a, clip, Ms(FrontMs), b - a);
+        var clip = new float[Math.Max(Ms(cutting.FrontMs) + b - a + Ms(cutting.BehindMs), Ms(ShortestMs))];
+        Array.Copy(sound, a, clip, Ms(cutting.FrontMs), b - a);
         return clip;
     }
 
@@ -367,5 +418,6 @@ public sealed class Listener : IDisposable
             sound = [];
         }
         final.TrySetResult("");
+        heardAll.TrySetResult();
     }
 }

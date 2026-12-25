@@ -16,7 +16,7 @@ public sealed class TakeTape(bool handsFree, int silenceMs, string micMode, floa
     private readonly long started = Stopwatch.GetTimestamp();
     private readonly List<float[]> blocks = [];         // a second each: nothing is ever copied while the microphone waits
     private int count;
-    private int? handsFreeAt, keyUpAt, firstSoundMs;
+    private int? handsFreeAt, heldAt, keyUpAt, firstSoundMs;
     private long over;                                  // when the key came up or the take ended by itself
     private TakeEnd? end;
     private string shown = "";
@@ -44,10 +44,16 @@ public sealed class TakeTape(bool handsFree, int silenceMs, string micMode, floa
     /// <summary>A tap: the take goes on without the key.</summary>
     public void WentHandsFree() { lock (gate) handsFreeAt ??= count; }
 
+    /// <summary>The key is held down in a hands-free take, or that was only a tap after all.</summary>
+    public void Held(bool on) { lock (gate) heldAt = on ? count : null; }
+
     public void KeyUp()
     {
         lock (gate) { keyUpAt ??= count; Over(TakeEnd.Key); }
     }
+
+    /// <summary>The key was pressed in the moment in which the silence was over: the take goes on after all.</summary>
+    public void GoesOn() { lock (gate) if (end is TakeEnd.Silence or TakeEnd.NoSpeech) (end, over) = (null, 0); }
 
     /// <summary>The first reason counts, but a failure or a cancel after it says more.</summary>
     public void Ended(TakeEnd why) { lock (gate) Over(why); }
@@ -96,7 +102,7 @@ public sealed class TakeTape(bool handsFree, int silenceMs, string micMode, floa
             if (end == TakeEnd.Cancelled && !handsFree && handsFreeAt is null && Stopwatch.GetElapsedTime(started).TotalMilliseconds < KeyWatch.TapMs) return null;
             return new KeptTake
             {
-                When = when, HandsFree = handsFree, HandsFreeAt = handsFreeAt, KeyUpAt = keyUpAt, StoppedAt = count, End = end ?? TakeEnd.Cancelled,
+                When = when, HandsFree = handsFree, HandsFreeAt = handsFreeAt, HeldAt = heldAt, KeyUpAt = keyUpAt, StoppedAt = count, End = end ?? TakeEnd.Cancelled,
                 Heard = heard, Given = given, Shown = shown, Microphone = mic.Name, Bluetooth = mic.Bluetooth, MicMode = micMode,
                 SilenceMs = silenceMs, OwnerLevel = ownerLevel, LoudnessOnly = loudnessOnly,
                 FirstSoundMs = firstSoundMs, MicOpenMs = mic.OpenMs, MicFirstSoundMs = mic.FirstSoundMs,

@@ -502,6 +502,53 @@ public static class VoiceChecks
         return (ok, $"microphones: {mics.Count}, ready {ears.Ready} after {readyMs} ms, problem [{ears.Problem}], Start returned in {returned:0.0} ms, hands-free gave [{words}] after {endMs} ms, held gave [{held}] in {stopMs} ms, {levels} levels");
     }
 
+    /// <summary>A microphone that does what the check says. It is a headset, and no sound card is touched.</summary>
+    private sealed class ScriptedMic : IMic
+    {
+        public Action<ReadOnlySpan<float>>? Hear;
+        public Action<string>? Fail;
+        public string? Problem { get; set; }
+        public event Action? Changed { add { } remove { } }
+        public void Start(Action<ReadOnlySpan<float>> hear, Action<string> failed) => (Hear, Fail) = (hear, failed);
+        public void Stop() => (Hear, Fail) = (null, null);
+        public void Refresh() { }
+        public void Dispose() { }
+        public MicFacts Facts => new("headset", true);
+    }
+
+    /// <summary>What the owner hears of a microphone that gives nothing: at once when it fails with the key held, and after a short take with a headset that sleeps.</summary>
+    public static async Task<(bool Ok, string Note)> EarsSayWhatIsWrongWithTheMicrophone(string outDir)
+    {
+        var mic = new ScriptedMic();
+        using var ears = new Ears(() => new Settings { SilenceMs = 600 }, Models.Value, null, mic);
+        var broke = new TaskCompletionSource();
+        ears.Broke += () => broke.TrySetResult();
+
+        ears.Start(false);
+        await Task.Delay(1000);
+        var silent = await ears.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        var asleep = ears.Problem;
+        await Task.Delay(Listener.LongestTailMs + 200);
+        var off = mic.Hear is null;
+
+        ears.Start(false);
+        await Task.Delay(100);
+        await ears.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        var touched = ears.Problem;                 // only touched: not a word about the microphone
+
+        // A key held down in a hands-free take: a failure is told as in any held one.
+        ears.Start(true);
+        ears.Held(true);
+        mic.Problem = "gone";
+        mic.Fail!("gone");
+        var told = await Task.WhenAny(broke.Task, Task.Delay(2000)) == broke.Task;
+        ears.Cancel();
+        mic.Problem = null;
+
+        var ok = silent == "" && asleep == NoSound.HeadsetText && off && touched != NoSound.HeadsetText && told;
+        return (ok, $"a sleeping headset: [{asleep}], microphone off after it: {off}; a touch of the key: [{touched}]; a failure with the key held is told at once: {told}");
+    }
+
     public static async Task<(bool Ok, string Note)> MouthSpeaksAndStops(string outDir)
     {
         using var mouth = new Mouth(() => new Settings { Voice = "windows" }, Models.Value);
