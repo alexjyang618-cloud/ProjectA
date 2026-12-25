@@ -387,6 +387,28 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
         return words;
     }
 
+    /// <summary>A check of the microphone's three sounds, with the recogniser of requests and a voice model of its own. Null with the reason. Not on the UI thread.</summary>
+    internal (SoundCheck? Check, string? Problem) NewSoundCheck()
+    {
+        if (Starting) return (null, Loading);
+        if (recognizer is null) return (null, Problem ?? NotInstalled);
+        if (Listening) return (null, "Cue is listening to a request. Try again when it is done.");
+        IVoiceGate gateOfItsOwn = new EnergyGate();
+        try { gateOfItsOwn = new OwnGate(new SileroGate(Path.Combine(models.HearingFolder, ModelFiles.Gate))); }
+        catch (Exception e) { Log.Error("ears", e); }           // loudness alone does as well, as for a request
+        return (new SoundCheck(new CheckMicrophone(() => settings().Microphone), Decode, gateOfItsOwn, settings().MicMode), null);
+    }
+
+    /// <summary>The gate of a request together with the model it was made for.</summary>
+    private sealed class OwnGate(SileroGate model) : IVoiceGate, IDisposable
+    {
+        private readonly DoubleGate both = new(model);
+        public bool Hear(ReadOnlySpan<float> frame) => both.Hear(frame);
+        public void Reset() => both.Reset();
+        public void Tapped() => both.Tapped();
+        public void Dispose() => model.Dispose();
+    }
+
     // ---- the recogniser -------------------------------------------------------------------------------------------
 
     private void OnModels()
