@@ -59,12 +59,20 @@ public sealed record ScreenState
     public double? ScrolledTo { get; init; }
     /// <summary>Text holds all of the part that scrolls, also what is not on screen.</summary>
     public bool TextWhole { get; init; }
+    /// <summary>What the owner's mouse pointer rests on, when it was put there lately and lies over this window. Null: it says nothing.</summary>
+    public Pointed? Pointer { get; init; }
     public double ReadMs { get; init; }
 
     public Control? Find(int n) => n >= 1 && n <= Controls.Count && Controls[n - 1].N == n ? Controls[n - 1] : Controls.FirstOrDefault(c => c.N == n) ?? Drawn.FirstOrDefault(c => c.N == n);
 
     public static ScreenState None { get; } = new() { App = "Desktop" };
 }
+
+/// <summary>The place of the mouse pointer in screen pixels, and what is there.</summary>
+/// <param name="N">The control, or the line recognised in a picture. Null: none of them.</param>
+/// <param name="Kind">Without a number: "text" or "picture" when the app says that one is there, else empty.</param>
+/// <param name="Name">What that text or picture says of itself. Untrusted.</param>
+public sealed record Pointed(double X, double Y, int? N = null, string Kind = "", string Name = "");
 
 /// <summary>A picture for Claude: JPEG bytes, its size in picture pixels, and the screen area it shows (for mapping points back).</summary>
 public sealed record Picture(byte[] Jpeg, int Width, int Height, Box Area, bool Whole)

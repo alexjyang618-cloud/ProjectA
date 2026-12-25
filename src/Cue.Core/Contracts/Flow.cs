@@ -107,6 +107,8 @@ public sealed record TurnInput
     /// <summary>The owner wants to be shown, so Claude is told of the step for it.</summary>
     public Way Way { get; init; }
     public required ScreenState Screen { get; init; }
+    /// <summary>What "this" in the request may be: where the owner's pointer was. Its number belongs to Screen. Null for every request without such a word.</summary>
+    public Pointed? Pointer { get; init; }
     /// <summary>The controls and windows are those of the turn before, so they need not be told again.</summary>
     public bool SameScreen { get; init; }
     /// <summary>

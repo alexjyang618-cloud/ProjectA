@@ -24,6 +24,7 @@ internal static class Program
           --warm <ms>         head start for Claude before each request, as the owner's talking gives it (default 1500)
           --min-pass <0..1>   exit code 1 below this pass rate (default 0)
           --blind             leaves out what Cue recognises in pictures, as it was before (for the kind "drawn")
+          --no-pointer        leaves out where the pointer is, as it was before (for the kind "point")
           --list              names the scenarios
           --scripted          plays the solutions instead of asking Claude
           --selftest          checks the scenarios themselves: solutions pass, doing nothing fails
@@ -46,6 +47,7 @@ internal static class Program
 
         Tier? tier = Value("--tier")?.ToLowerInvariant() switch { null => null, "quick" => Tier.Quick, "smart" => Tier.Smart, "deep" => Tier.Deep, var t => throw new ArgumentException($"There is no tier {t}: use quick, smart or deep.") };
         var scripted = Flag("--scripted");
+        FakeDesktop.NoPointer = Flag("--no-pointer");
         if (!scripted && Plug.Real is null) { Console.Error.WriteLine("The real parts are not plugged in yet: set Plug.Real in tests/Cue.Evals/Plug.cs, or use --scripted or --selftest."); return 2; }
 
         // Pictures are off, because this desktop has none. Everything else is as the owner gets it.
