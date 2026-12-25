@@ -108,5 +108,7 @@ public sealed class RecentTalk(IClock clock)
         }
     }
 
-    public void Clear() { lock (gate) { all = []; works = []; Volatile.Write(ref era, era + 1); } }
+    public void Clear() { lock (gate) { all = []; works = []; Volatile.Write(ref era, era + 1); } Cleared?.Invoke(); }
+    /// <summary>What else remembers something forgets it too.</summary>
+    internal event Action? Cleared;
 }
