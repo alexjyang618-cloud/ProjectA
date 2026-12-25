@@ -173,6 +173,7 @@ public sealed partial class Safety : ISafety
                 : Unsaved(window.Title) ? CloseUnsaved(window.Title) : filled.TryGetValue(window.Handle, out var form) ? Close(form, window.Title) : Verdict.Allow;
             case Step.Run r: return Run(r.Command);
             case Step.System { What: "emptybin" }: return Ask("Empty the Recycle Bin? Everything in it is gone for good.");
+            case Step.System s when Pc.SystemWord.Parse(s.What) is { } word: return PowerRules.Check(word, seen, request);
             case Step.Scene { Act: SceneAct.Delete } s: return Ask($"Delete the scene “{Clean.Line(s.Name, 60)}”? The windows and files stay.");
             // Wrapping up only minimises, unless the owner says "close". What looks unsaved is named; each of those windows asks for itself too.
             case Step.Scene { Act: SceneAct.Wrap } s when MeansClose(request):

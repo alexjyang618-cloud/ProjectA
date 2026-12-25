@@ -454,6 +454,23 @@ public class SafetyTests
     }
 
     [Fact]
+    public void The_question_before_a_shutdown_names_open_work_and_a_page_cannot_ask_for_one()
+    {
+        var open = ScreenState.None with { Windows = [new(1, 1, "Notepad", "*ideas - Notepad", default, Front: true), new(2, 2, "Word", "report.docx - Word", default)] };
+        Verdict On(string what, string request, bool ask = true) => new Safety().Check(new Step.System(what), open, null, request, new Settings { AskFirst = ask });
+        var v = On("shutdown", "shut down");
+        Assert.Equal(Ruling.Ask, v.Ruling);
+        Assert.Contains("Everything open closes", v.What);
+        Assert.Contains("ideas", v.Detail);
+        Assert.DoesNotContain("report.docx", v.Detail);
+        Assert.Contains("Everything stays open", On("hibernate", "hibernate").What);
+        // Without questions the owner's word is enough, and nobody else's is.
+        Assert.Equal(Ruling.Allow, On("restart", "restart the pc", ask: false).Ruling);
+        Assert.Equal(Ruling.Refuse, On("restart", "sum up this page", ask: false).Ruling);
+        Assert.Equal(Ruling.Ask, On("shutdown", "bitte den PC herunterfahren").Ruling);
+    }
+
+    [Fact]
     public void PointsInAPicture()
     {
         var picture = new Picture([], 1000, 500, new Box(0, 0, 2000, 1000), false);

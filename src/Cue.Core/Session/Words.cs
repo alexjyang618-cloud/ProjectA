@@ -94,6 +94,7 @@ internal static class Words
         Step.Volume => "Setting the volume",
         Step.Media => "One moment",
         Step.Brightness => "Setting the brightness",
+        Step.System s when Pc.SystemWord.Parse(s.What) is { } word => word.Doing,
         Step.System s => Did(s, seen),
         Step.Find => "Looking for files",
         Step.Search => "Searching the web",

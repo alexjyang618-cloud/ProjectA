@@ -127,7 +127,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         ITierPolicy policy, ISceneRunner? scenes, IVoiceOut voice, IStage stage, IAsker asker, IClock clock, Func<Settings> settings, DataFolders folders, TimeProvider time)
     {
         this.keys = keys; this.ears = ears; this.eyes = eyes; this.brain = brain; this.policy = policy; this.voice = voice; this.stage = stage;
-        this.asker = asker; this.clock = clock; this.settings = settings; this.time = time;
+        this.shell = shell; this.asker = asker; this.clock = clock; this.settings = settings; this.time = time;
         Recent = new RecentTalk(clock);
         Lines = new RequestLines(time);
         Recent.Cleared += Lines.Clear;
@@ -150,6 +150,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
         // Late timers ring once the windows are up.
         Timers.Start(TimeSpan.FromSeconds(3));
     }
+
+    private readonly IShell shell;
 
     /// <summary>For the settings window: running timers and what Cue was asked to remember.</summary>
     public Timers Timers { get; }
@@ -373,8 +375,10 @@ public sealed partial class Conductor : IRunHost, IDisposable
         Hush();
         // Also what a locked screen and sleep call.
         Fade();
+        var kept = shell.CallOff();
         if (active is { } a) { Close(a, "the owner stopped it"); Rest(new Show { Mode = Mode.Answer, Heard = a.Run.Request, Line = "Stopped.", Trail = a.Run.Trail }); }
         else if (EndRoutine() is { } r) Rest(new Show { Mode = Mode.Answer, Heard = r.Routine.Name, Line = "Stopped." });
+        else if (kept is not null) Rest(new Show { Mode = Mode.Answer, Line = kept });
         else Hide();
     });
 
@@ -563,6 +567,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
         if (ToRing(words)) { glance?.Dispose(); return null; }
         if (active is null && runner.Undo(words) is { } undo) words = undo;
         parked = null;
+        // A shutdown that waits for its last seconds hears "stop" too, whatever else goes on.
+        var kept = Router.IsStop(words) ? shell.CallOff() : null;
         if (active is { } a)
         {
             // It came up while the owner was already talking: a yes to something they had not seen is none, so it stays open.
@@ -610,6 +616,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         }
         else if (going is not null && BetweenSteps(words)) { glance?.Dispose(); return null; }
         // After "Shall I open Paint instead?" an "okay" is an answer, and Claude has to hear it.
+        else if (kept is not null) { glance?.Dispose(); Hush(); Rest(new Show { Mode = Mode.Answer, Heard = words, Line = kept }); return null; }
         else if (Router.IsStop(words) || Router.IsNod(words) && !Recent.JustAsked) { glance?.Dispose(); Hush(); Hide(); return null; }
         Lines.Began(words, spoken is not null, count + 1);
         if (Named(words) is { } routine) return StartRoutine(routine, words, handsFree, glance, spoken is not null);

@@ -88,6 +88,8 @@ public interface IShell
     IReadOnlyList<string> Apps { get; }
     /// <summary>Every step that is not for IHands, scenes or talking: Open, Focus, Close, Snap, Minimize, Web, Go, Volume, Media, Brightness, System, Find, Run, Copy, Clipboard, Weather.</summary>
     Task<StepResult> DoAsync(Step step, ScreenState seen, CancellationToken ct);
+    /// <summary>The owner said "stop" or pressed Esc: a shutdown that Cue has begun to count down for does not happen. Null when there is none, else the sentence that says so.</summary>
+    string? CallOff() => null;
 }
 
 /// <summary>A shell that can say which browser is the owner's.</summary>

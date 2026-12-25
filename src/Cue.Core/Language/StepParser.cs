@@ -151,7 +151,7 @@ public static partial class StepParser
             case "volume": return Volume(Word(rest));
             case "media": return Media(Word(rest)) is { } key ? new Step.Media(key) : null;
             case "brightness": return Brightness(Word(rest));
-            case "system": return System(Word(rest)) is { } what ? new Step.System(what) : OwnVerb().IsMatch(rest) ? One(rest) : null; // system volume up
+            case "system": return System(Word(rest)) is { } what ? new Step.System(what) : Pc.SystemWord.Parse(rest) is { } more ? new Step.System(more.ToString()) : OwnVerb().IsMatch(rest) ? One(rest) : null; // system volume up
             case "find": return Words(rest) is { } query ? new Step.Find(query) : null;
             case "search": return Search(rest);
             case "calc": return Quoted.Last(rest)?.Trim() is { Length: > 0 } sum ? new Step.Calc(sum) : null;
@@ -299,6 +299,8 @@ public static partial class StepParser
         if (!quoted && SceneFirst().Match(what) is { Success: true } scene) return new Step.Scene(SceneAct.Open, Quoted.Last(scene.Groups[1].Value)?.Trim() ?? "");
         if (!quoted) what = what.TrimEnd('.').TrimEnd();
         if (what.Length == 0) return null;
+        // Taught as "system cuesettings", and written as something to open now and then. No app has that name.
+        if (Pc.Words.Squash(what) is "cuesettings" or "cuessettings" or "settingscuesettings") return new Step.System("cuesettings");
         return WebLink().IsMatch(what) ? new Step.Go(what) : new Step.Open(what);
     }
 

@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Cue.Core;
+using Cue.Core.Pc;
 using Cue.Core.Language;
 
 namespace Cue.Evals;
@@ -383,9 +384,39 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
             case "lock": Locked = true; break;
             case "showdesktop": return All();
             case "screenshot": break;
-            default: return StepResult.Miss($"{what} does not work here");
+            default: return Cue.Core.Pc.SystemWord.Parse(what) is { } word ? Switch(word) : StepResult.Miss($"{what} does not work here");
         }
         return StepResult.Did("did " + what);
+    }
+
+    public bool Airplane, NightLight, Quiet;
+    /// <summary>What the sound comes from.</summary>
+    public string Output = "1";
+    /// <summary>"restart", "shutdown" and the like, once each.</summary>
+    public List<string> Ended { get; } = [];
+
+    private StepResult Switch(Cue.Core.Pc.SystemWord word)
+    {
+        SoundOutput[] outputs = [new("1", "Speakers (Realtek(R) Audio)", OutputForm.Speakers, Output == "1"), new("2", "Headphones (WH-1000XM4)", OutputForm.Headphones, Output == "2")];
+        StepResult Flip(bool now, Action<bool> set) { if (word.On is not { } on) return StepResult.Did(word.State(now)); set(on); return StepResult.Did(word.State(on, now == on)); }
+        switch (word.Kind)
+        {
+            case SystemKind.Wifi: return Flip(Prefs.Wifi, on => Prefs.Wifi = on);
+            case SystemKind.Bluetooth: return Flip(Prefs.Bluetooth, on => Prefs.Bluetooth = on);
+            case SystemKind.Airplane: return Flip(Airplane, on => Airplane = on);
+            case SystemKind.NightLight: return Flip(NightLight, on => NightLight = on);
+            case SystemKind.DoNotDisturb: return Flip(Quiet, on => Quiet = on);
+            case SystemKind.Battery: return StepResult.Did(BatteryText.Say(true, 64, false, false, 9_000));
+            case SystemKind.Output when word.Name.Length == 0: return StepResult.Did("looked up the sound outputs", SoundOutputs.Say(outputs));
+            case SystemKind.Output:
+                var choice = SoundOutputs.Pick(word.Name, outputs);
+                if (choice.Hit is not { } hit) return StepResult.Miss(SoundOutputs.Missing(word.Name, choice, outputs));
+                Output = hit.Id;
+                return StepResult.Did($"the sound comes from {SoundOutputs.Short(hit.Name)} now");
+            case SystemKind.CueSettings: Opened.Add("cue settings"); return StepResult.Did("opened Cue's settings");
+            case SystemKind.CallOff: return StepResult.Did("no shutdown is waiting");
+            default: Ended.Add(word.ToString()); return StepResult.Did("the PC does it in 10 seconds");
+        }
     }
 
     private StepResult Open(string what)

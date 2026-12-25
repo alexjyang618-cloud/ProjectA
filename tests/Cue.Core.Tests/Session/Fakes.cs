@@ -110,6 +110,10 @@ internal sealed class FakePc : IEyes, IHands, IShell
     }
 
     public IReadOnlyList<Step> Steps => [.. Did.Select(d => d.Step)];
+
+    /// <summary>A shutdown counts down.</summary>
+    public volatile bool Counting;
+    string? IShell.CallOff() { if (!Counting) return null; Counting = false; return "Called off."; }
 }
 
 internal static class Screens

@@ -72,7 +72,8 @@ public abstract record Step
     public sealed record Media(MediaKey What) : Step;
     /// <summary>brightness 60 | brightness up | brightness down 10. By is not 0 when it is meant from where it is now.</summary>
     public sealed record Brightness(int Level, int By = 0) : Step { public const int Some = 20; }
-    /// <summary>system lock | sleep | screenshot | darkmode | lightmode | emptybin | showdesktop</summary>
+    /// <summary>system lock | sleep | screenshot | darkmode | lightmode | emptybin | showdesktop, and the words of Pc/SystemWord: wifi off, bluetooth on,
+    /// airplane, nightlight, dnd (without on or off: how it is), output "Jabra", battery, restart, shutdown, signout, hibernate, cancelshutdown, cuesettings</summary>
     public sealed record System(string What) : Step;
     /// <summary>find "tax pdf 2025": looks for files; the next turn holds the best matches with their paths.</summary>
     public sealed record Find(string Query) : Step;
@@ -138,7 +139,7 @@ public abstract record Step
     public sealed record PutBack(Replaced What) : Step { public override string ToString() => "PutBack"; }
 
     /// <summary>The turn is over after this step, and Claude gets another turn that holds its result.</summary>
-    public bool NeedsTurn => this is Look or Read or See or Wait or Find or Search or Calc or Run or Clipboard or Weather or Ask or Hard or Hover or Scene { Act: SceneAct.List };
+    public bool NeedsTurn => this is Look or Read or See or Wait or Find or Search or Calc or Run or Clipboard or Weather or Ask or Hard or Hover or Scene { Act: SceneAct.List } || this is System { What: var what } && Pc.SystemWord.Parse(what) is { Asks: true };
 }
 
 public enum ClickKind { Single, Double, Right }
