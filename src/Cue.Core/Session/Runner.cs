@@ -84,6 +84,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
 
         // What the next turn should bring, and how this one went.
         private bool wantText, wantLook, wantWhole, wantPicture;
+        private bool unseenWords, shownWords;       // a click on words in a picture that Claude has not seen the outcome of; and told of it once
         private int wantWait;
         private bool missed, stale, moved, waited, finished, looked;
         /// <summary>The window was scrolled in this turn, and Claude has not seen it since.</summary>
@@ -213,7 +214,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 if (Spent() is { } spent) return spent;
                 await RenewAsync().ConfigureAwait(false);
                 turns++;
-                missed = stale = moved = waited = finished = looked = spoke = opened = roundNow = scrolled = showed = false; turnSteps.Clear();
+                missed = stale = moved = waited = finished = looked = spoke = opened = roundNow = scrolled = showed = unseenWords = false; turnSteps.Clear();
                 wantText = wantLook = wantWhole = wantPicture = false; wantWait = 0;
                 Flow flow;
                 try
@@ -536,6 +537,13 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 case Step.Show s: return await ShowAsync(s).ConfigureAwait(false);
                 case var its when Theirs && Acts(its): return await InsteadAsync(its).ConfigureAwait(false);
                 case Step.Done when run.Walk && WalkOver() is { } over: return over;
+                // Words in a picture say nothing of what a click on them did: a row that is only chosen now, a button that is only there
+                // now. The quick model clicks "Order 118" and writes done to "delete order 118" in one try of three (measured), so once
+                // in a request it is shown what came of it first.
+                case Step.Done when unseenWords && !shownWords:
+                    (unseenWords, shownWords, wantLook) = (false, true, true);
+                    run.Hint("you clicked words in a picture and had not seen what that did: this is the screen now. If the REQUEST is not done yet, go on with it");
+                    return Flow.Again;
                 case Step.Done: finished = true; return Flow.End;
                 // Nothing has changed since the last list, so another look would show the same. What Claude does not know yet is the text;
                 // and when it knows what to do anyway ("look" and then a command), the look is not worth a turn.
@@ -695,6 +703,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             run.Walk = false;
             var result = await DoAsync(aimed, on).ConfigureAwait(false);
             host.Acting(run, false, owns);
+            if (aimed is Step.Click && result.Ok && target is { Role: Control.Words }) unseenWords = true;
             var effect = Effects.Of(aimed, target);
             // In a text it takes away a letter. Anywhere else it may delete a file or a message, and bring up a question.
             if (aimed is Step.Key { Keys: [.., "delete"] } && on.Controls.FirstOrDefault(c => c.Focused) is not { IsField: true }) effect = Effect.Large;

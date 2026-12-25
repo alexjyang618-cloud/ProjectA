@@ -224,6 +224,10 @@ page of a document has about 3,500 characters, some 1,300 tokens; the most is ab
 Not measured: how long recognition takes on the owner's laptop, how well it reads small letters, and how often an ordinary window counts as thin.
 The log has the numbers ("recognise").
 
+- **Done without having looked.** To "delete order 118" in an app that only draws itself, the quick model clicked the row and wrote done in 3 to 5 tries of 12, at the speed the owner gets its
+  answers: nothing was deleted, and Cue said it was. Words in a picture say nothing of what a click on them did, so a "done" right after such a click is shown the screen first, once in a
+  request. All ten scenarios six times after that: 66 of 66.
+
 ## Names: hotwords or repair (2026-12-24)
 
 Can the recogniser be told the owner's words? Yes: sherpa-onnx 2.0.4 honours hotwords for Parakeet TDT with `modified_beam_search`, a list

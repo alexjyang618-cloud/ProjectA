@@ -49,6 +49,30 @@ public class SafetyPathTests
     }
 
     [Fact]
+    public async Task Done_right_after_a_click_on_words_in_a_picture_is_shown_what_came_of_it_once()
+    {
+        using var rig = Real();
+        rig.Pc.Screen = Drawn("Launch plan", "Order 118");
+        // The quick model's slip: choose the row and call it done.
+        rig.Brain.Then(new Step.Click(3, "Order 118"), new Step.Done());
+        rig.Brain.Then(new Step.Click(3, "Order 118"), new Step.Done());
+        await rig.Ask(Long);
+        Assert.Equal(2, rig.Prompt.Turns.Count);
+        Assert.Contains(rig.Prompt.Turns[1].Done, f => f.Contains("had not seen what that did"));
+        Assert.Equal(2, rig.Pc.Steps.Count);        // the second time it is taken at its word
+    }
+
+    [Fact]
+    public async Task Done_after_a_click_on_a_control_is_taken_at_its_word()
+    {
+        using var rig = Real();
+        rig.Pc.Screen = Screens.Of("Board", "board.exe", 9, "Plan", ("button", "Next page")) with { Drawn = [new Control(2, Control.Words, "Launch plan", new Box(200, 300, 110, 20))] };
+        rig.Brain.Then(new Step.Click(1, "Next page"), new Step.Done());
+        await rig.Ask(Long);
+        Assert.Single(rig.Prompt.Turns);
+    }
+
+    [Fact]
     public async Task A_risky_line_in_a_picture_asks_and_must_still_be_there_after_the_yes()
     {
         using var rig = Real();
