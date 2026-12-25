@@ -29,11 +29,16 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
     private const int MacroMs = 40;
     /// <summary>A little longer than the longest take of <see cref="Listener"/>.</summary>
     private const int LongestMs = Listener.MostMs + 5000;
+    /// <summary>Longer than the slowest auto-repeat of the accessibility settings, which is 2 seconds.</summary>
+    private const int SilentMs = 2500;
+    /// <summary>Time for Windows to take note of a key press.</summary>
+    private const int SeenMs = 150;
     private const uint RightCtrl = 0xA3;
 
     private readonly Dictionary<uint, long> down = [];      // key: time of the last down event
     private readonly HashSet<uint> kept = [];               // downs kept from other programs: their ups are kept too
     private readonly HashSet<uint> lifted = [];             // held by the owner, but Cue told Windows that they went up
+    private uint repeating;                                 // the key whose auto-repeat came last, 0 after any other press
     private KeySpec[] talks = [];
     private KeySpec? type;
     private KeySpec? held;
@@ -66,6 +71,7 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
         down.Clear();
         kept.Clear();
         lifted.Clear();
+        repeating = 0;
     }
 
     /// <summary>
@@ -96,11 +102,20 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
     {
         var repeat = down.TryGetValue(vk, out var last) && now - last < FreshMs;
         down[vk] = now;
-        lifted.Remove(vk);
-        if (recording) { kept.Add(vk); if (!repeat) RecordDown(vk, to); return true; }
+        repeating = repeat ? vk : 0;
+        // A new press: what was said about the last one no longer counts. Its up may have been lost.
+        if (!repeat) { lifted.Remove(vk); kept.Remove(vk); }
+        // The repeats of a key that was down before are kept, but not its up: Windows waits for that one.
+        if (recording) { if (!repeat) { kept.Add(vk); RecordDown(vk, to); } return true; }
         // Windows has a held modifier as pressed already, so its repeats tell nobody anything. And a repeat of Win after the
         // mask could look like Win alone again, which opens Start.
-        if (repeat) return kept.Contains(vk) || held is not null && KeySpec.ModOf(vk) != Mods.None;
+        if (repeat)
+        {
+            if (kept.Contains(vk) || held is not null && KeySpec.ModOf(vk) != Mods.None) return true;
+            // Only a repeat that Windows gets makes a lifted key pressed again there.
+            lifted.Remove(vk);
+            return false;
+        }
 
         // Meant for Cue: the app in front must not close a draft over it. And with Ctrl held, Esc would open the Start menu.
         if (vk == KeySpec.Escape && (held is not null || acting))
@@ -168,7 +183,7 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
         {
             if (k == vk && !key.Chord) continue;
             // A key whose up never came, for example behind the lock screen, must not block the talk key for ever.
-            if (k != vk && now - down[k] > 150 && !kept.Contains(k) && !isDown(k)) { down.Remove(k); continue; }
+            if (k != vk && Gone(k, now)) { Forget(k); continue; }
             var mod = KeySpec.ModOf(k);
             if (mod == Mods.None) return false;
             mods |= mod;
@@ -189,7 +204,7 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
     /// <summary>Call about every 100 ms while <see cref="Holding"/>, else now and then: finds key-ups that never came.</summary>
     public void Tick(long now, List<KeySignal> to)
     {
-        if (held is { } key && now - heldAt > 150)
+        if (held is { } key && now - heldAt > SeenMs)
         {
             var mods = Mods.None;
             foreach (var k in down.Keys) if (Held(k)) mods |= KeySpec.ModOf(k);
@@ -197,12 +212,23 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
             var both = (mods & (Mods.Win | Mods.Shift)) == (Mods.Win | Mods.Shift);
             var gone = key.Copilot ? copilotMods && !both : key.Swallow || key.Chord ? (mods & key.Mods) != key.Mods : !Held(key.Main);
             copilotMods |= key.Copilot && both;
+            // A lifted key is up for Windows either way. But one that repeated all the time and is silent now was let go unseen.
+            gone |= Part(key, repeating) && lifted.Contains(repeating) && now - down.GetValueOrDefault(repeating) > SilentMs;
             if (gone || now - heldAt > LongestMs) End(now, to);
         }
         if (held is null && !recording)
             foreach (var k in down.Keys.ToArray())
-                if (!kept.Contains(k) && !isDown(k)) down.Remove(k);
+                if (Gone(k, now)) Forget(k);
     }
+
+    /// <summary>
+    /// The up of this key got lost, for example behind a prompt of Windows. Windows never had a kept key as pressed and has a lifted one
+    /// as up, so for those only the time tells: a key that is held repeats itself.
+    /// </summary>
+    private bool Gone(uint k, long now) => !isDown(k) && now - down[k] > (kept.Contains(k) || lifted.Contains(k) ? FreshMs : SeenMs);
+
+    /// <summary>It stays in <see cref="kept"/>: should its up come after all, other programs must not get half a key press.</summary>
+    private void Forget(uint k) { down.Remove(k); lifted.Remove(k); }
 
     private void RecordDown(uint vk, List<KeySignal> to)
     {
