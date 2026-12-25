@@ -76,9 +76,11 @@ internal sealed class Painted
     /// <summary>The edge of a shape as places, to measure against.</summary>
     public static IEnumerable<(double X, double Y)> Edge(Func<double, double, bool> of, double x, double y, double far)
     {
-        for (var i = 0; i < 120; i++)
+        // Close enough together that the space between two of them does not count.
+        var n = Math.Max(120, (int)(3 * far));
+        for (var i = 0; i < n; i++)
         {
-            double dx = Math.Cos(i * Math.PI / 60), dy = Math.Sin(i * Math.PI / 60), r = far;
+            double dx = Math.Cos(i * 2 * Math.PI / n), dy = Math.Sin(i * 2 * Math.PI / n), r = far;
             while (r > 0 && !of(x + dx * r, y + dy * r)) r -= 0.1;
             yield return (x + dx * r, y + dy * r);
         }

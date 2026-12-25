@@ -193,7 +193,7 @@ internal sealed class RingView : Canvas
     private static double Soft(double t) => t * t * (3 - 2 * t);
 
     /// <summary>Around the line, in units further out, and how much of it can be seen there: the light that it gives off.</summary>
-    private static readonly (double Out, double Strength)[] Light = [(9, 0.05), (6, 0.07), (3.5, 0.09), (1.5, 0.12)];
+    private static readonly (double Out, double Strength)[] Light = [(10, 0.02), (8.5, 0.025), (7, 0.03), (5.5, 0.035), (4, 0.04), (2.5, 0.05), (1, 0.06)];
 
     private void Paint(Layer layer)
     {
