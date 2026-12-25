@@ -102,6 +102,8 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
 
     /// <param name="words">What was said on top of "keep going", or empty.</param>
     public void MayGoOn(Work left, string words) => (Maybe, more) = (left, words);
+    /// <summary>The same request with a name put right that was misheard.</summary>
+    public void Means(string words) => Request = words;
     /// <summary>The words meant something else, such as the button "Continue".</summary>
     public void IsNew() => Maybe = null;
 

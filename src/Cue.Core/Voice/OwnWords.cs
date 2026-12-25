@@ -24,6 +24,9 @@ public static partial class OwnWords
     private static readonly Lazy<HashSet<string>> Ordinary = new(Read);
     private static Known known = new([], []);
 
+    /// <summary>One of the 40,000 most common English words. In lower case.</summary>
+    internal static bool IsOrdinary(string word) => Ordinary.Value.Contains(word);
+
     /// <summary>The list with what was typed added to it, several with commas between them, and what could not be added.</summary>
     public static (IReadOnlyList<string> Words, string? Problem) Add(IReadOnlyList<string> words, string typed)
     {

@@ -6,7 +6,7 @@ namespace Cue.Core.Session;
 
 /// <summary>What a runner works with. The conductor makes one and keeps it.</summary>
 internal sealed record Tools(IEyes Eyes, IHands Hands, IShell Shell, IBrain Brain, IPrompt Prompt, IStepReader Reader, ISafety Safety, ITierPolicy Policy,
-    ISceneRunner? Scenes, IClock Clock, Func<Settings> Settings, Router Router, Timers Timers, FactBook Book, RecentTalk Recent, TimeProvider Time);
+    ISceneRunner? Scenes, IClock Clock, Func<Settings> Settings, Router Router, Timers Timers, FactBook Book, RecentTalk Recent, TimeProvider Time, NameBook? Names = null);
 
 /// <summary>
 /// Carries out one request: at once when the router knows it, otherwise turn by turn with Claude. Steps run while Claude is
@@ -121,6 +121,11 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 // What Claude had begun is no plain command, also when its first words sound like one.
                 var instant = run.From is null ? t.Router.Match(run.Request, latest) : null;
                 if (instant is null && latest is null && run.From is null) { latest = await glance.TakeAsync(Token).ConfigureAwait(false); instant = t.Router.Match(run.Request, latest); }
+                if (instant is null && run.From is null && await MisheardAsync(latest).ConfigureAwait(false) is { } put)
+                {
+                    if (put.End is { } left) return end = left;
+                    (instant, latest) = (put.Instant, put.Screen);
+                }
                 if (instant is not null && await InstantAsync(instant, latest).ConfigureAwait(false) is { } quick) return end = quick;
                 lane = "claude"; instantly = false; run.Claude = true;
                 now = instant is null && !asked ? await glance.TakeAsync(Token).ConfigureAwait(false) : await ReadAsync(() => t.Eyes.LookAsync(false, Token), TimeSpan.FromSeconds(4)).ConfigureAwait(false);
@@ -156,6 +161,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             switch (instant.Act)
             {
                 case InstantAct.ForgetJobs: t.Recent.Clear(); return Say("Okay, I forgot what we did. What you told me to remember stays.");
+                case InstantAct.ForgetName when instant.Pair is { } pair: t.Names?.Remove(pair); return Say($"Okay. When I hear “{pair.Heard}”, I no longer take it for {pair.Meant}.");
                 case InstantAct.CancelTimers: return Say(CancelTimers(instant.Timers ?? new TimerPick("timer", "", false)));
                 // "How much time is left?" with no timer running may be about the film, the battery or the meeting.
                 case InstantAct.TimersLeft when t.Timers.All.Count == 0 && !AboutTimers().IsMatch(run.Request): return null;
@@ -163,7 +169,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             }
             // Only steps in the front window need to know the screen. The rest does not wait for it.
             var touches = instant.Steps.Any(s => s is Step.Key or Step.Scroll or Step.Focus or Step.Close or Step.Snap or Step.Minimize);
-            planned = now = run.Screen = touches ? await glance.TakeAsync(Token).ConfigureAwait(false) : latest ?? ScreenState.None;
+            planned = now = run.Screen = touches && !asked ? await glance.TakeAsync(Token).ConfigureAwait(false) : latest ?? ScreenState.None;
             instantly = true;
             foreach (var step in instant.Steps)
             {

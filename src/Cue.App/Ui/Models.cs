@@ -32,6 +32,9 @@ public sealed record SceneRow(string Name, string About, string Accent = "");
 /// <summary>What Cue remembers about the owner. Id is any text that finds it again.</summary>
 public sealed record FactRow(string Id, string Text);
 
+/// <summary>A name that Cue puts right by itself after the owner's yes. Sure: it no longer asks. Id finds it again.</summary>
+public sealed record NameRow(string Id, string Heard, string Meant, bool Sure);
+
 public interface ISettingsModel : IMicrophoneModel
 {
     /// <summary>The settings in force.</summary>
@@ -69,6 +72,10 @@ public interface ISettingsModel : IMicrophoneModel
 
     Task<IReadOnlyList<FactRow>> FactsAsync();
     Task<string?> ForgetAsync(string id);
+
+    /// <summary>Misheard app names that the owner has put right, the newest first. Quick.</summary>
+    IReadOnlyList<NameRow> Names { get; }
+    Task ForgetNameAsync(string id);
 
     /// <summary>Turns starting with Windows on or off in Windows itself, and in the settings. Null when it worked, else why not.</summary>
     Task<string?> StartWithWindowsAsync(bool on);
