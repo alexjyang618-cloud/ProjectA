@@ -65,7 +65,7 @@ public static class SceneItems
         // A host may name Store apps by their frame only when it could not tell more; those cannot be opened again.
         if (Noise.Contains(i.Exe) && !(Hosted(i.Exe) && i.Kind == PutKind.App && i.What.Length > 0 && !Hosted(i.What))) return true;
         if (i.What.Trim().Length == 0) return true;
-        return Titles.IsPrivate(i.Title);
+        return Titles.IsPrivate(i.Title) || Titles.IsBrowser(i.Exe) && PrivateWords.InTitle(i.Title);
     }
 
     /// <summary>What belongs in a scene out of everything on the desktop, front window first: no noise, nothing twice, readable names, not too many.</summary>
@@ -94,9 +94,28 @@ public static class SceneItems
         if (seen.Place is null) seen = seen with { Place = before.Place, Slot = before.Slot };
         if (seen.Profile.Length == 0) seen = seen with { Profile = before.Profile };
         // Only as many as are really there: tabs that the owner closed stay closed.
-        if (seen.MoreTabs > 0 && seen.Kind == PutKind.Url && before.Kind == PutKind.Url)
-            return seen with { Tabs = [.. seen.Tabs, .. before.Tabs.Prepend(before.What).Where(t => !seen.Tabs.Prepend(seen.What).Any(o => Addresses.Same(o, t))).Take(seen.MoreTabs)], MoreTabs = 0 };
-        return seen;
+        if (seen.Kind != PutKind.Url || before.Kind != PutKind.Url) return seen;
+        var known = before.Tabs.Prepend(before.What).ToList();
+        // Open before the scene came, but the owner has made it part of the scene since.
+        if (seen.NotOurs.Where(t => known.Any(k => Addresses.Same(k, t))).ToList() is { Count: > 0 } ours) seen = seen with { Tabs = [.. seen.Tabs, .. ours], NotOurs = [.. seen.NotOurs.Except(ours)] };
+        if (seen.MoreTabs <= 0) return seen;
+        var filled = known.Where(t => !seen.Tabs.Prepend(seen.What).Any(o => Addresses.Same(o, t))).Take(seen.MoreTabs).ToList();
+        return seen with { Tabs = [.. seen.Tabs, .. filled], MoreTabs = seen.MoreTabs == SomeTabs ? 0 : seen.MoreTabs - filled.Count };
+    }
+
+    /// <summary>MoreTabs when the browser did not even say how many tabs there are.</summary>
+    public const int SomeTabs = 99;
+
+    /// <summary>What was seen first, and what of it went into the scene: ", but only 3 of 5 tabs could be saved". Empty when no tab is missing.</summary>
+    public static string LostTabs(IEnumerable<SceneItem> seen, IEnumerable<SceneItem> saved)
+    {
+        static bool Counted(SceneItem i) => i.MoreTabs is > 0 and < SomeTabs;
+        var pages = saved.Where(i => i.Kind == PutKind.Url && Counted(i)).ToList();
+        // A browser window without a single page that is known is not in the scene at all.
+        var lost = pages.Sum(i => i.MoreTabs) + seen.Where(i => i.Kind == PutKind.App && Counted(i)).Sum(i => i.MoreTabs);
+        if (lost == 0) return "";
+        var found = pages.Sum(i => 1 + i.Tabs.Count);
+        return found == 0 ? lost == 1 ? ", but its browser tab could not be saved" : $", but none of its {lost} browser tabs could be saved" : $", but only {found} of {found + lost} browser tabs could be saved";
     }
 
     /// <summary>

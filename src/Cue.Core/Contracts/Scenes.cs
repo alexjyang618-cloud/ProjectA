@@ -17,6 +17,8 @@ public sealed record SceneItem
     public IReadOnlyList<string> Tabs { get; init; } = [];
     /// <summary>How many more tabs there are whose address could not be read. Only known right after a look, never saved.</summary>
     public int MoreTabs { get; init; }
+    /// <summary>Tabs of the window that were open before the scene's own pages joined them (OneWindow). Only known right after a look, never saved.</summary>
+    public IReadOnlyList<string> NotOurs { get; init; } = [];
     /// <summary>The browser profile of the window ("Default", "Profile 1"), when the browser has more than one. A page of the school account does not open in the private one.</summary>
     public string Profile { get; init; } = "";
 }

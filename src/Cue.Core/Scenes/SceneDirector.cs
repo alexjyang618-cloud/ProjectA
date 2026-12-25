@@ -212,6 +212,7 @@ public sealed partial class SceneDirector(SceneStore store, ISceneHost host, ISt
         Progress("Remembering this desktop", null, []);
         var seen = await CaptureAsync(Within.Capture, ct);
         if (seen is null) return StepResult.Miss("The windows could not be read just now. Try again.");
+        seen = [.. seen.Select(OneWindow.Whole)];
         var items = SceneItems.Tidy(seen.Where(i => !i.Minimized));
         if (items.Count == 0) return StepResult.Miss("Nothing is open that a scene could remember.");
         // After a restart of the PC the last scene only seems to be open. Then this desktop is not its new version.
@@ -231,7 +232,7 @@ public sealed partial class SceneDirector(SceneStore store, ISceneHost host, ISt
         };
         if (!store.Save(scene)) return StepResult.Miss("The scene could not be written to the disk. Check that it is not full.");
         if (!same) Enter(new Session(scene.Name, now, sure: true));
-        return StepResult.Did($"{(before is null ? "saved the scene" : "updated the scene")} \"{Titles.Short(scene.Name)}\" with {SceneItems.List(items.Select(SceneItems.Name))}");
+        return StepResult.Did($"{(before is null ? "saved the scene" : "updated the scene")} \"{Titles.Short(scene.Name)}\" with {SceneItems.List(items.Select(SceneItems.Name))}{SceneItems.LostTabs(seen.Where(i => !i.Minimized), scene.Items)}");
     }, ct);
 
     public const string NoScene = "No scene is open. To keep this desktop as one, say \"save this as\" and a name.";
@@ -269,7 +270,7 @@ public sealed partial class SceneDirector(SceneStore store, ISceneHost host, ISt
             BriefLater(saved, note);
             Log.Info("scenes", $"wrapped, {saved.Items.Count} parts");
             var spent = note.ThisTime < TimeSpan.FromMinutes(1) ? "" : $" after {LeftOff.Span(note.ThisTime)}";
-            return StepResult.Did($"{(closing ? "closed" : "put away")} the scene \"{Titles.Short(scene.Name)}\"{spent}");
+            return StepResult.Did($"{(closing ? "closed" : "put away")} the scene \"{Titles.Short(scene.Name)}\"{spent}{SceneItems.LostTabs([], saved.Items)}");
         }, ct);
     }
 
