@@ -315,8 +315,8 @@ public class RouterTests
         Assert.Null(One("go to sleep"));
         Assert.Null(One("lock the door"));
         Assert.Null(One("take a screenshot and send it to sam"));
-        Assert.Null(One("shut down"));
-        Assert.Null(One("restart the computer"));
+        Assert.Equal(new Step.System("shutdown"), One("shut down"));
+        Assert.Equal(new Step.System("restart"), One("restart the computer"));
         Assert.Null(One("open youtube settings"));
         Assert.Null(One("brighter"));
         Assert.Equal(new Step.Brightness(0, 10), One("brightness up 10"));

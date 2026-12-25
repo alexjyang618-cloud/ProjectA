@@ -1,11 +1,12 @@
 using System.Diagnostics;
 using Cue.Core;
 using Cue.Core.Session;
+using Cue.Core.Voice;
 
 namespace Cue.Evals;
 
 /// <summary>Everything one scenario can look at when it is over: the PC, what was shown, asked, remembered and put on the stage.</summary>
-internal sealed class World : IStage, IAsker, IVoiceOut, IClock
+internal sealed class World : IStage, IAsker, IVoiceOut, IReadsAloud, IClock
 {
     private readonly Stopwatch clock = new();
     private readonly DateTime start = new(2026, 12, 23, 14, 0, 0);
@@ -61,6 +62,7 @@ internal sealed class World : IStage, IAsker, IVoiceOut, IClock
     void IStage.Toast(string title, string text) { }
     void IVoiceOut.Say(string text) { lock (gate) Said.Add(text); }
     void IVoiceOut.Stop() { }
+    void IReadsAloud.Read(IReadOnlyList<ReadPiece> pieces, int from, double speed, Action<int> began, Action<ReadEnd> ended) { lock (gate) Said.Add(string.Join(' ', pieces.Skip(from).Select(p => p.Text))); _ = Task.Run(() => ended(ReadEnd.Done)); }
     Task<bool> IAsker.ConfirmAsync(string what, string? detail, CancellationToken ct) { lock (gate) Confirmed.Add(what + (detail is null ? "" : "\n" + detail)); return Task.FromResult(Yes(what)); }
     Task<string?> IAsker.AskAsync(string question, CancellationToken ct) { lock (gate) Asked.Add(question); return Task.FromResult(Reply(question)); }
 }

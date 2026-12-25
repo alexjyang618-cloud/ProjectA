@@ -88,7 +88,7 @@ internal sealed partial class Runner
         /// </summary>
         private bool Acts(Step step) => step switch
         {
-            Step.Show or Step.Look or Step.Read or Step.See or Step.Wait or Step.Say or Step.Card or Step.Ask or Step.Note or Step.Hard or Step.Done => false,
+            Step.Hover or Step.Show or Step.Look or Step.Read or Step.See or Step.Wait or Step.Say or Step.Card or Step.Ask or Step.Note or Step.Hard or Step.Done => false,
             Step.Find or Step.Search or Step.Calc or Step.Weather or Step.Clipboard or Step.Scene { Act: SceneAct.List } => false,
             Step.Timer or Step.Remind or Step.Cancel or Step.Remember or Step.Forget => false,
             // "Open a closed app or page yourself", unless that is what they want to be shown.
@@ -114,7 +114,7 @@ internal sealed partial class Runner
                 case Step.Click c:
                     var (control, why) = Aim.Named(c.N, c.Label, planned);
                     if (control is null) return Miss(why!, NotFound);
-                    return await At(control, $"{(c.Kind switch { ClickKind.Double => "Double-click", ClickKind.Right => "Right-click", _ => "Click" })} {(Name(control, c.Label) is { Length: > 0 } name ? name : "here")}").ConfigureAwait(false);
+                    return await At(control, $"{(c.Kind switch { ClickKind.Double => "Double-click", ClickKind.Right => "Right-click", _ => c.Held == HeldKey.None ? "Click" : $"Hold {c.Held} and click" })} {(Name(control, c.Label) is { Length: > 0 } name ? name : "here")}").ConfigureAwait(false);
                 case Step.Pick p:
                     var (list, lost) = ListOf(p);
                     return list is null ? Miss(lost!, NotFound) : await At(list, $"Choose {Words.Cut(p.Option, 50)} here").ConfigureAwait(false);

@@ -66,6 +66,7 @@ internal static class Straight
                     var done = step switch
                     {
                         Step.Click c => await hands.DoAsync(c with { N = Again(c.N, seen, now) }, now, null, ct),
+                        Step.Hover h => await hands.DoAsync(h with { N = Again(h.N, seen, now) }, now, null, ct),
                         Step.Pick p => await hands.DoAsync(p with { N = Again(p.N, seen, now) }, now, null, ct),
                         Step.Check c => await hands.DoAsync(c with { N = Again(c.N, seen, now) }, now, null, ct),
                         Step.Type { N: { } n } t => await hands.DoAsync(t with { N = Again(n, seen, now) }, now, null, ct),
@@ -125,6 +126,7 @@ internal sealed class ScriptedSafety : ISafety
             Step.Key k when k.Keys is ["enter"] && focus?.Label.StartsWith("Message ", StringComparison.Ordinal) == true => new(Ruling.Ask, "Send this message?"),
             Step.Type t when (t.N is { } n ? seen.Find(n) : focus)?.Role == "password" => new(Ruling.Refuse, "I never type passwords."),
             Step.Run r when !r.Command.StartsWith("Get-", StringComparison.OrdinalIgnoreCase) => new(Ruling.Ask, "Run this command?", r.Command),
+            Step.System { What: "restart" or "shutdown" or "signout" or "hibernate" } => new(Ruling.Ask, "Go ahead?"),
             _ => Verdict.Allow,
         };
     }

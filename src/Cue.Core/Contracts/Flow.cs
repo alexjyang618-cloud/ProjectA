@@ -176,6 +176,20 @@ public interface IOpenEars
     event Action? Voiced;
 }
 
+/// <summary>Ears that are told what the talk key does while a take runs, and that say at once when nothing more can come.</summary>
+public interface IKeyEars
+{
+    /// <summary>
+    /// The owner holds the key down in a hands-free take: no silence ends it from now on, only <see cref="IEars.StopAsync"/>. False: that
+    /// was a tap or a shortcut, and the take is hands-free as before. Nothing happens when the take is over already.
+    /// </summary>
+    void Held(bool down);
+    /// <summary>After <see cref="IEars.StopAsync"/>: the key is down again, so the last take waits for no more sound and gives its words.</summary>
+    void Hurry();
+    /// <summary>The microphone of a take with the key held does not work, and <see cref="IEars.Problem"/> says why. A hands-free one says so with Finished.</summary>
+    event Action? Broke;
+}
+
 /// <summary>The microphone and speech recognition, on this PC.</summary>
 public interface IEars
 {

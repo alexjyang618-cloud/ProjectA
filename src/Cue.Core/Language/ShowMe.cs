@@ -17,13 +17,13 @@ internal static partial class ShowMe
     /// <summary>With a picture.</summary>
     public const string InPicture = "(show 640 210 \"Click here\" puts the ring at that place of the picture.)";
 
-    public static bool Asked(string words) => (Shown().IsMatch(words) || Where().IsMatch(words)) && !DoIt().IsMatch(words);
+    public static bool Asked(string words) => (Shown().IsMatch(words) || Where().IsMatch(words) || Mark().IsMatch(words)) && !DoIt().IsMatch(words);
 
     /// <summary>
     /// The clicks are the owner's without a doubt, so a click of Claude's is a slip and is shown in place of done. "Where is the budget
     /// review?" is none of these: to answer it a mail may have to be opened.
     /// </summary>
-    public static bool Theirs(string words) => (Shown().IsMatch(words) || Where().IsMatch(words) && Things().IsMatch(words)) && !DoIt().IsMatch(words);
+    public static bool Theirs(string words) => (Shown().IsMatch(words) || Mark().IsMatch(words) || Where().IsMatch(words) && Things().IsMatch(words)) && !DoIt().IsMatch(words);
 
     /// <summary>Who does the clicking, from the owner's words. The one source for the prompt, the model and what the runner lets through.</summary>
     /// <param name="before">What the request before was.</param>
@@ -54,7 +54,7 @@ internal static partial class ShowMe
     }
 
     /// <summary>Asked where one thing is, and this is the thing: once the owner has clicked it, there is nothing more to say.</summary>
-    public static bool Found(string words, string label) => Where().IsMatch(words) && !Shown().IsMatch(words)
+    public static bool Found(string words, string label) => (Where().IsMatch(words) || Mark().IsMatch(words)) && !Shown().IsMatch(words)
         && Session.Spoken.Tokens(label).Where(w => w.Length > 2).Intersect(Session.Spoken.Tokens(words)).Any();
 
     /// <summary>"The PDF is saved. That was it.", with a ring around anything: it was meant to be said.</summary>
@@ -117,6 +117,16 @@ internal static partial class ShowMe
 
     [GeneratedRegex(@"\b(?:(?:show|teach) (?:me|us) (?:how|where|what to|which|the way|the steps)|(?:how|where)\b.*\b(?:show|teach|guide) me\b|walk (?:me|us) (?:through|to)|(?:guide|talk|take|lead) me through|guide me\b|teach me\b|help me find (?:the|a|my) (?:\w+ ){0,4}" + Thing + @"\b|show me (?:the|a|my) (?:\w+ ){0,4}(?:button|menu|setting|option|tab|icon|switch|toggle|checkbox|slider)\b|point (?:me to|out|at) (?:the|a|my) |step by step|(?:which|what) (?:\w+ ){0,2}(?:do|should|must) i (?:click|press|go to)|let me (?:do|click) it myself|i(?:'ll| will| want to) (?:do|click) it myself)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Shown();
+
+    /// <summary>
+    /// One thing on the screen is to be pointed out: "outline the like button", "which one is the share icon?", "tell me where the like button is".
+    /// Only with a thing that is clicked: to highlight a paragraph, or to draw a circle around a face, is work in an app. And not when it is
+    /// only the first half of an order: "find the save button and click it".
+    /// </summary>
+    [GeneratedRegex(@"^(?!.*\b(?:and|then) )(?:(?:hey|okay|ok|so|um|uh|please|cue|can you|could you|would you|will you)[ ,]+)*(?:(?:outline|highlight|circle|find|locate|spot|point (?:me )?(?:at|to|out)) (?:me )?|(?:draw|put) (?:an? )?(?:\w+ )?(?:ring|circle|outline|box|line) (?:around|on|over) )(?:the|a|my|that) (?:\w+ ){0,3}" + Seen + @"(?: (?:for me|here|please|on (?:this|the|my) (?:\w+ )?(?:page|screen|site|post|window|app)))*[ .?!]*$|\bwhich (?:one|icon|button|symbol|of (?:these|those|them)) (?:is|was) (?:the|my) (?:\w+ ){0,3}" + Seen + @"\b|\bwhich (?:icon|button|symbol) is for \w+|\b(?:tell me|show me|know|see|find out|say|remember|asking|wondering)[ ,]+where (?:the|a|my|that|this) (?:\w+ ){0,4}" + Thing + @" (?:is|are|was|went)\b|\bwhere (?:was|were) (?:the|my) (?:\w+ ){0,4}" + Thing + @"\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Mark();
+    /// <summary>What can be pointed at with one word more than <see cref="Thing"/>, and without what a page of text has too.</summary>
+    private const string Seen = @"(?:button|icon|menu|switch|toggle|checkbox|slider|tab|symbol)";
 
     // "How do you say where is the train station in French" asks for words. So the "where" begins the request, or something the owner wants told.
     [GeneratedRegex(@"(?:^(?:(?:hey|okay|ok|so|and|um|uh|please|cue)[ ,]+)*|\b(?:tell me|show me|find out|know|see|find)[ ,]+)where(?:'s|’s| is| are| i| do i| can i| would i| should i| did (?:\w+ ){1,3}(?:put|hide|go))\b|\bi (?:can't|can’t|cannot|don't|don’t) (?:find|see) (?:the|a|my|any) (?:\w+ ){0,4}" + Thing + @"\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

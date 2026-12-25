@@ -176,7 +176,6 @@ public sealed class RouterTimersTests : IDisposable
     [InlineData("add five minutes and tell Sam")]
     [InlineData("give it a title")]
     [InlineData("pause the recording")]
-    [InlineData("restart the computer")]
     [InlineData("reset the form")]
     [InlineData("resume the download")]
     [InlineData("take the first five minutes off the video")]
@@ -194,6 +193,14 @@ public sealed class RouterTimersTests : IDisposable
     {
         Set(10, "Pasta");
         Assert.Null(Read(words));
+    }
+
+    /// <summary>"Restart the computer" is a plain command of its own, and never the timer's "restart".</summary>
+    [Fact]
+    public void Restart_the_computer_is_about_the_computer()
+    {
+        Set(10, "Pasta");
+        Assert.StartsWith("System", Read("restart the computer"));
     }
 
     [Fact]

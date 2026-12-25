@@ -121,7 +121,7 @@ public sealed partial class Safety : ISafety
             if (DateTime.UtcNow - at > TimeSpan.FromMinutes(3)) { typed.Clear(); chosen.Clear(); copied = false; last = null; }
             this.request = request;
             at = DateTime.UtcNow;
-            if (!Same(seen, last)) { focus = null; focusLost = replacing = tabbed = false; moved = null; picked.Clear(); }
+            if (!Same(seen, last)) { focus = null; focusLost = replacing = tabbed = false; moved = null; Choosing(step, seen); }
             last = seen;
             if (filled.ContainsKey(seen.Handle)) filled[seen.Handle] = seen;
             if (!Surface.Vault(seen)) given.Add(seen);
@@ -144,12 +144,14 @@ public sealed partial class Safety : ISafety
 
     private Verdict Rule(Step step, ScreenState seen, Picture? picture, Settings settings)
     {
-        if (seen.Blocked && step is Step.Click or Step.Type or Step.Pick or Step.Check or Step.Key or Step.Scroll or Step.Drag or Step.Point or Step.Write)
+        if (seen.Blocked && step is Step.Hover or Step.Click or Step.Type or Step.Pick or Step.Check or Step.Key or Step.Scroll or Step.Drag or Step.Point or Step.Write)
             return Refuse($"{Name(seen)} runs as administrator, so Windows doesn't let me use it. Please do that part yourself.");
         switch (step)
         {
             case Step.Click c: return Repeated(c, seen, Click(c.N, c.Label, c.Kind, seen));
             case Step.Point p: return Point(p, seen, picture);
+            // It presses nothing, whatever the control is called. What a click on the menu that comes up does is judged at that click.
+            case Step.Hover h: return seen.Find(h.N) is null ? Refuse("What I wanted to point at is not there any more.") : Verdict.Allow;
             case Step.Type t: return Type(t.N, t.Text, seen);
             case Step.Write w: return Type(null, w.Text, seen, block: true);
             case Step.Pick p: return Pick(p, seen);
@@ -171,6 +173,7 @@ public sealed partial class Safety : ISafety
                 : Unsaved(window.Title) ? CloseUnsaved(window.Title) : filled.TryGetValue(window.Handle, out var form) ? Close(form, window.Title) : Verdict.Allow;
             case Step.Run r: return Run(r.Command);
             case Step.System { What: "emptybin" }: return Ask("Empty the Recycle Bin? Everything in it is gone for good.");
+            case Step.System s when Pc.SystemWord.Parse(s.What) is { } word: return PowerRules.Check(word, seen, request);
             case Step.Scene { Act: SceneAct.Delete } s: return Ask($"Delete the scene “{Clean.Line(s.Name, 60)}”? The windows and files stay.");
             // Wrapping up only minimises, unless the owner says "close". What looks unsaved is named; each of those windows asks for itself too.
             case Step.Scene { Act: SceneAct.Wrap } s when MeansClose(request):
@@ -707,8 +710,12 @@ public sealed partial class Safety : ISafety
                 else if (seen.Find(c.N) is { Role: "listitem" } entry) own.Add(entry.Label);
                 if (seen.Find(c.N) is { Role: "row" or "listitem" or "treeitem" or "checkbox" } item && item is not { Role: "checkbox", On: true })
                 {
-                    if (item.Role != "checkbox") picked.Clear();
-                    picked.Add(item);
+                    if (c.Held != HeldKey.None) { Chose(item, c.Held, seen); }
+                    else
+                    {
+                        if (item.Role != "checkbox") picked.Clear();
+                        picked.Add(item);
+                    }
                 }
                 if (c.Kind != ClickKind.Right) { focus = c.N; focusLost = replacing = tabbed = false; moved = null; bar = ""; }
                 break;

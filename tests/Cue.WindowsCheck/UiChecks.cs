@@ -764,6 +764,64 @@ public static class UiChecks
         return Task.FromResult((true, $"{made} pictures"));
     }
 
+    /// <summary>The line around a heart, on what is white, black, blue and a pattern: half way round, done, and while it takes the place of the box.</summary>
+    public static Task<(bool Ok, string Note)> TracedPictures(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var wrong = new List<string>();
+        var made = 0;
+        try
+        {
+            foreach (var (name, ground, ink) in new[] { ("white", Brushes.White, Brushes.Black), ("black", Brushes.Black, Brushes.White), ("blue", new SolidColorBrush(Color.FromRgb(0, 149, 246)), Brushes.White) })
+                foreach (var scale in new[] { 1.0, 1.5, 2.0 })
+                {
+                    // Only WPF draws here: the picture that is traced is this drawing and not the screen.
+                    int side = (int)(64 * scale);
+                    var drawn = new DrawingVisual();
+                    using (var dc = drawn.RenderOpen())
+                    {
+                        dc.DrawRectangle(ground, null, new(0, 0, side, side));
+                        dc.PushTransform(new ScaleTransform(scale, scale));
+                        dc.DrawGeometry(null, new Pen(ink, 2), Geometry.Parse("M32,43 L22,33 A6.5,6.5 0 0 1 32,24 A6.5,6.5 0 0 1 42,33 Z"));
+                    }
+                    var shot = new System.Windows.Media.Imaging.RenderTargetBitmap(side, side, 96, 96, PixelFormats.Pbgra32);
+                    shot.Render(drawn);
+                    var pixels = new uint[side * side];
+                    shot.CopyPixels(pixels, side * 4, 0);
+                    for (var i = 0; i < pixels.Length; i++) pixels[i] &= 0xFFFFFF;
+                    var control = new Box(12 * scale, 12 * scale, 40 * scale, 40 * scale);
+                    var found = Tracer.Trace(pixels, side, side, control, scale);
+                    if (found.Path is null) { wrong.Add($"no shape on {name} at {scale * 100:0} %"); continue; }
+                    foreach (var (step, seconds) in new[] { ("half", 0.2), ("done", 1.0), ("swap", 1.1) })
+                    {
+                        var view = new RingView { Width = 240, Height = 140 };
+                        var words = view.Say("The like button is here");
+                        var at = new Rect(100, 20, 40, 40);
+                        var screen = new Rect(0, 0, 240, 140);
+                        view.Put(Rect.Inflate(at, 8.5, 8.5), 18, new(120 - words.Width / 2, 84, words.Width, words.Height), (0, 1), scale);
+                        view.Trace(step == "swap" ? null : found.Path, 1 / scale, at.TopLeft, screen, found.Dark, false);
+                        view.Come(false);
+                        for (var t = 0.0; t < Math.Min(1, seconds); t += 0.01) view.Step(0.01);
+                        if (step == "swap") { view.Trace(found.Path, 1 / scale, at.TopLeft, screen, found.Dark, false); for (var t = 0; t < 10; t++) view.Step(0.01); }
+                        var page = new Canvas { Width = 240, Height = 140, Background = ground };
+                        var icon = new System.Windows.Shapes.Path { Data = Geometry.Parse("M32,43 L22,33 A6.5,6.5 0 0 1 32,24 A6.5,6.5 0 0 1 42,33 Z"), Stroke = ink, StrokeThickness = 2 };
+                        Canvas.SetLeft(icon, 88); Canvas.SetTop(icon, 8);
+                        page.Children.Add(icon); page.Children.Add(view);
+                        page.Measure(new(240, 140)); page.Arrange(new(0, 0, 240, 140)); page.UpdateLayout();
+                        var picture = new System.Windows.Media.Imaging.RenderTargetBitmap((int)(240 * scale), (int)(140 * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+                        picture.Render(page);
+                        var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                        png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(picture));
+                        using var file = File.Create(System.IO.Path.Combine(outDir, $"traced-{name}-{scale * 100:0}-{step}.png"));
+                        png.Save(file);
+                        made++;
+                    }
+                }
+        }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException) { wrong.Add(e.Message); }
+        return Task.FromResult((wrong.Count == 0, wrong.Count == 0 ? $"{made} pictures, a shape in each" : string.Join("; ", wrong)));
+    }
+
     /// <summary>
     /// The real ring around a button of a real window: it stands around it, goes with it, lets a click through to it, does not take the front,
     /// is in no screenshot and not read by Cue, and goes when the button goes. The window belongs to a program of its own, as Cue never reads its own.
@@ -2154,7 +2212,9 @@ public static class UiChecks
         public Task<string?> ForgetAsync(string id) => Task.FromResult<string?>(null);
         public IReadOnlyList<NameRow> Names => Empty ? [] : [new("1", "via", "Dia", true), new("2", "theater", "Dia", false)];
         public Task ForgetNameAsync(string id) => Task.CompletedTask;
+
         public Task<IReadOnlyList<Cue.Core.Notes.Vault>> VaultsAsync() => Task.FromResult<IReadOnlyList<Cue.Core.Notes.Vault>>(Empty ? [] : [new(@"C:\Users\alex\Brain", "Brain"), new(@"C:\Users\alex\Work", "Work")]);
+
         public Task<IReadOnlyList<RoutineRow>> RoutinesAsync() => Task.FromResult<IReadOnlyList<RoutineRow>>(Empty ? [] : [new("Focus time", "1. open my thesis scene\n2. volume 20\n3. turn on do not disturb"), new("Good night", "1. pause the music\n2. lock the PC")]);
         public int RoutinesDeleted { get; private set; }
         public Task<string?> DeleteRoutineAsync(string name) { RoutinesDeleted++; return Task.FromResult<string?>(null); }

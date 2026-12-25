@@ -5,7 +5,7 @@ using Cue.Core.Scenes;
 
 namespace Cue.Core.Session;
 
-public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs, UndoForget, ForgetName, Note, ReadNotes, UndoNote, Routine, Timers }
+public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs, UndoForget, ForgetName, Note, ReadNotes, UndoNote, Routine, Timers, ReadAloud }
 
 /// <summary>Which timers a request means. Kind is "timer", "reminder" or "alarm"; Label is a word of its name, or empty.</summary>
 /// <param name="Length">"The ten minute timer".</param>
@@ -17,6 +17,8 @@ public sealed record Instant(IReadOnlyList<Step> Steps, InstantAct Act = Instant
 {
     /// <summary>With <see cref="InstantAct.Timers"/>: what to do with them.</summary>
     internal TimerAsk? Ask { get; init; }
+    /// <summary>For <see cref="InstantAct.ReadAloud"/>.</summary>
+    public Voice.ReadWish? Read { get; init; }
 }
 
 /// <summary>
@@ -34,12 +36,16 @@ public sealed partial class Router
     private readonly RecentTalk recent;
     /// <summary>When Cue forgot something that it can still bring back.</summary>
     internal Func<DateTime?>? ForgotAt { get; set; }
+
     private readonly NameBook? names;
     private readonly Func<string?>? browser;
+
     /// <summary>Some words are about timers only while there are any: "add five minutes".</summary>
     internal Timers? Timers { get; init; }
     private readonly List<(Regex When, Func<Match, Now, object?> Then)> rules = [];
     private (DateTime At, int Notches)? lastScroll;
+    /// <summary>What Cue wrote over last. Null: nobody keeps it.</summary>
+    public OldText? Old { get; init; }
 
     private sealed record Now(ScreenState? Screen, string Low, string Text)
     {
@@ -124,7 +130,8 @@ public sealed partial class Router
 
     private void Rules()
     {
-        Sound(); Tabs(); Scrolling(); Editing(); Scenes(); Windows(); Machine(); Clocks(); Talk(); Places();
+        Sound(); Switches(); Tabs(); Scrolling(); Editing(); Scenes(); Windows(); Machine(); Clocks(); Talk(); Places();
+        Reading();
     }
 
     // Letters used below: (?<n>...) is a number in words or digits.
@@ -204,6 +211,8 @@ public sealed partial class Router
     {
         // Right after Cue forgot something, and with nothing done since, it means that.
         When("undo|undo (that|it|this)|(bring|get) (it|that|them|those|everything) back|remember (it|that|them) again", (_, _) => ForgotAt?.Invoke() is { } at && recent.All.Count(e => e.At >= at) <= 1 ? new Instant([], InstantAct.UndoForget) : null);
+        // The text that Cue replaced a moment ago goes back into its field. Everything else that can be undone is Ctrl+Z, or for Claude.
+        When(OldText.Asked, (_, now) => Old?.For(now.Low, now.Screen));
         // Right after Cue did something, "undo" may mean that, and that is not always Ctrl+Z.
         When("undo|undo (that|it|this)", (_, _) => recent.All.LastOrDefault() is { } last && clock.Now - last.At < TimeSpan.FromSeconds(60) ? null : new Step.Key(["ctrl", "z"]));
         When("redo|redo (that|it|this)", new Step.Key(["ctrl", "y"]));
@@ -435,7 +444,7 @@ public sealed partial class Router
     private static Step? Sum(string text, bool asked) => Sums.Solve(text, asked) is { } s ? new Step.Say($"{Spoken.Upper(s.Question)} is {s.Answer}.") : null;
 
     internal const string Help = """
-        **On screen**: "Reply that I will be there at six", "Click save", "Fill in my address", "Sum up this page"
+        **On screen**: "Reply that I will be there at six", "Click save", "Fill in my address", "Sum up this page", "Read this to me"
         **Apps and windows**: "Open Spotify", "Put this on the left", "Close everything except Word"
         **Find and ask**: "Find the tax PDF from March", "What does this error mean?", "Will it rain tomorrow?"
         **The PC**: "Volume 40", "Dark mode", "How full is my disk?", "Timer for ten minutes"

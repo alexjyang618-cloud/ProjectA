@@ -1,6 +1,6 @@
 using Cue.Core.Pc;
 
-namespace Cue.Core.Tests.Kept;
+namespace Cue.Core.Tests.KeptFiles;
 
 public class BuildsTests
 {

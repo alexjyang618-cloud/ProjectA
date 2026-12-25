@@ -12,7 +12,7 @@ public static partial class StepParser
 {
     private static readonly HashSet<string> Verbs = new(StringComparer.Ordinal)
     {
-        "click", "double", "right", "type", "pick", "check", "uncheck", "key", "scroll", "drag", "point", "show", "look", "read", "see", "wait", "open", "focus", "close", "snap",
+        "click", "ctrl+click", "shift+click", "double", "right", "type", "pick", "check", "uncheck", "key", "scroll", "drag", "point", "hover", "show", "look", "read", "see", "wait", "open", "focus", "close", "snap",
         "minimize", "maximize", "web", "go", "volume", "media", "brightness", "system", "find", "search", "calc", "run", "timer", "remind", "cancel", "copy", "clipboard",
         "weather", "scene", "stage", "put", "curtain", "say", "card", "write", "ask", "note", "remember", "forget", "hard", "done",
     };
@@ -20,6 +20,7 @@ public static partial class StepParser
     private static readonly Dictionary<string, string> VerbAliases = new(StringComparer.Ordinal)
     {
         ["press"] = "key", ["keys"] = "key", ["hotkey"] = "key", ["doubleclick"] = "double", ["double-click"] = "double", ["dblclick"] = "double",
+        ["mouseover"] = "hover", ["ctrl-click"] = "ctrl+click", ["control+click"] = "ctrl+click", ["shift-click"] = "shift+click",
         ["rightclick"] = "right", ["right-click"] = "right", ["launch"] = "open", ["goto"] = "go", ["minimise"] = "minimize", ["maximise"] = "maximize",
         ["choose"] = "pick", ["select"] = "pick", ["reminder"] = "remind", ["place"] = "put", ["calculate"] = "calc", ["websearch"] = "search",
     };
@@ -113,9 +114,11 @@ public static partial class StepParser
         switch (verb)
         {
             case "click": return Click(rest, ClickKind.Single);
+            case "ctrl+click" or "shift+click": return Click($"{rest} {verb[..verb.IndexOf('+')]}", ClickKind.Single) is Step.Click { Held: not HeldKey.None } several ? several : null;
             case "double": return Click(rest, ClickKind.Double);
             case "right": return Click(rest, ClickKind.Right);
-            case "point": return Point(rest);
+            case "point": return WithKey().IsMatch(rest) ? Click(rest, ClickKind.Single) as Step.Point : Point(rest);
+            case "hover": return Click(rest, ClickKind.Single) is Step.Click { Held: HeldKey.None } over ? new Step.Hover(over.N, over.Label) : null;
             case "show": return Show(rest);
             case "type": return Type(rest);
             case "pick": return Pick(rest);
@@ -148,7 +151,7 @@ public static partial class StepParser
             case "volume": return Volume(Word(rest));
             case "media": return Media(Word(rest)) is { } key ? new Step.Media(key) : null;
             case "brightness": return Brightness(Word(rest));
-            case "system": return System(Word(rest)) is { } what ? new Step.System(what) : OwnVerb().IsMatch(rest) ? One(rest) : null; // system volume up
+            case "system": return System(Word(rest)) is { } what ? new Step.System(what) : Pc.SystemWord.Parse(rest) is { } more ? new Step.System(more.ToString()) : OwnVerb().IsMatch(rest) ? One(rest) : null; // system volume up
             case "find": return Words(rest) is { } query ? new Step.Find(query) : null;
             case "search": return Search(rest);
             case "calc": return Quoted.Last(rest)?.Trim() is { Length: > 0 } sum ? new Step.Calc(sum) : null;
@@ -180,7 +183,20 @@ public static partial class StepParser
         }
     }
 
+    /// <summary>click 9 "Last row" shift. A double or a right click with a key held is nothing that Claude was taught, so it is no step.</summary>
     private static Step? Click(string rest, ClickKind kind)
+    {
+        if (WithKey().Match(rest) is not { Success: true } k) return Plain(rest, kind);
+        var held = k.Groups[2].Value.StartsWith("s", StringComparison.OrdinalIgnoreCase) ? HeldKey.Shift : HeldKey.Ctrl;
+        return Plain(k.Groups[1].Value, kind) switch
+        {
+            Step.Click { Kind: ClickKind.Single } c => c with { Held = held },
+            Step.Point { Kind: ClickKind.Single } p => p with { Held = held },
+            _ => null,
+        };
+    }
+
+    private static Step? Plain(string rest, ClickKind kind)
     {
         if (Numbered().Match(rest) is not { Success: true } m || Int(m.Groups[1].Value) is not { } n) return null;
         var tail = m.Groups[2].Value.Trim();
@@ -283,6 +299,8 @@ public static partial class StepParser
         if (!quoted && SceneFirst().Match(what) is { Success: true } scene) return new Step.Scene(SceneAct.Open, Quoted.Last(scene.Groups[1].Value)?.Trim() ?? "");
         if (!quoted) what = what.TrimEnd('.').TrimEnd();
         if (what.Length == 0) return null;
+        // Taught as "system cuesettings", and written as something to open now and then. No app has that name.
+        if (Pc.Words.Squash(what) is "cuesettings" or "cuessettings" or "settingscuesettings") return new Step.System("cuesettings");
         return WebLink().IsMatch(what) ? new Step.Go(what) : new Step.Open(what);
     }
 
@@ -510,6 +528,8 @@ public static partial class StepParser
     [GeneratedRegex(@"^(?:[-*•>:]\s+|\d{1,2}[.)]\s+)")] private static partial Regex Marker();
     [GeneratedRegex(@"^(volume|media|brightness)\s", RegexOptions.IgnoreCase)] private static partial Regex OwnVerb();
     [GeneratedRegex(@"^#?(\d+)(?![\d.]*\.\d)[,:.]?(?:\s+|(?=[""“])|$)(.*)$")] private static partial Regex Numbered();
+    /// <summary>Only behind the closing quote, or behind the number alone: a name may end that way.</summary>
+    [GeneratedRegex(@"^(.*[""”]|#?\d+),?\s+(?:\+ ?|with )?(ctrl|control|shift)\.?$", RegexOptions.IgnoreCase)] private static partial Regex WithKey();
     [GeneratedRegex(@"^(?:in|from|for|on|under)\s+[""“]([^""“”]+)[""”]\.?$", RegexOptions.IgnoreCase)] private static partial Regex InList();
     [GeneratedRegex(@"^((?:[""“'].*[""”'])?)\s*\b(on|off)\.?$", RegexOptions.IgnoreCase)] private static partial Regex OnOff();
     [GeneratedRegex(@"^(?:(single|double|right)\s+)?(\d{1,5})\s*[,x ]\s*(\d{1,5})(?:\s+|(?=[""“]))(.+)$", RegexOptions.IgnoreCase)] private static partial Regex PointArgs();

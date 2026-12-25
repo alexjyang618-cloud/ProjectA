@@ -29,6 +29,19 @@ public class ShowMeTests
     [InlineData("show me how you do that")]
     [InlineData("show me where you do it")]
     [InlineData("teach me how do you do it")]
+    [InlineData("where's the like button")]
+    [InlineData("where is the heart on this post")]
+    [InlineData("where was the like button again")]
+    [InlineData("can you tell me where the like button is")]
+    [InlineData("do you know where the share button is on Instagram")]
+    [InlineData("outline the like button")]
+    [InlineData("Can you highlight the share button for me?")]
+    [InlineData("circle the bookmark icon on this page")]
+    [InlineData("draw a blue outline around the like button")]
+    [InlineData("put a ring around the save button please")]
+    [InlineData("find the like button")]
+    [InlineData("which one is the like button")]
+    [InlineData("which icon is for sharing")]
     public void It_is_to_be_shown(string words) => Assert.True(ShowMe.Asked(words));
 
     [Theory]
@@ -55,13 +68,27 @@ public class ShowMeTests
     [InlineData("where is the export? you do it")]
     [InlineData("show me how this works. No, you do it")]
     [InlineData("show me how, or do it for me")]
+    [InlineData("like this post")]
+    [InlineData("click the like button")]
+    [InlineData("find the save button and click it")]
+    [InlineData("highlight the second paragraph")]
+    [InlineData("highlight the title and press the bold button")]
+    [InlineData("outline the plan for tomorrow")]
+    [InlineData("circle back with Sam about the button")]
+    [InlineData("draw a circle around the face")]
+    [InlineData("draw a red box around the title")]
+    [InlineData("which one is the cheapest")]
+    [InlineData("tell Sam where the car is")]
+    [InlineData("tell me where the meeting is")]
+    [InlineData("where was the meeting held")]
+    [InlineData("find the menu of the Italian place")]
     public void It_is_not(string words) => Assert.False(ShowMe.Asked(words));
 
     [Fact]
     public void No_plain_command_takes_such_words()
     {
         var router = new Router(() => ["Spotify", "Word", "Google Chrome", "Settings"], null, new RecentTalk(new SystemClock()), new SystemClock());
-        foreach (var words in new[] { "show me how to use word", "where is the mute button", "walk me through settings", "show me how to mute the sound", "where do I change the volume", "teach me how to use chrome", "show me how to go back" })
+        foreach (var words in new[] { "show me how to use word", "where is the mute button", "walk me through settings", "show me how to mute the sound", "where do I change the volume", "teach me how to use chrome", "show me how to go back", "outline the like button", "find the like button", "where's the like button", "highlight the share button" })
             Assert.Null(router.Match(words, null));
     }
 
@@ -71,6 +98,9 @@ public class ShowMeTests
     [InlineData("show me where I turn the wifi off", true)]
     [InlineData("show me how to delete this", true)]
     [InlineData("show me how you do that", true)]
+    [InlineData("outline the like button", true)]
+    [InlineData("where's the like button", true)]
+    [InlineData("tell me where the like button is", true)]
     [InlineData("where is the budget review", false)]       // a mail may have to be opened to answer it
     [InlineData("I can't find the link that Sam sent me", false)]
     [InlineData("where are my keys", false)]
@@ -208,6 +238,14 @@ public class ShowMeTests
     [InlineData("show me how to open word documents from last week", "Word", false)]
     [InlineData("show me where I turn the wifi off", "settings:wifi", false)]
     public void Opening_can_be_what_is_to_be_shown(string words, string what, bool it) => Assert.Equal(it, ShowMe.Opens(words, what));
+
+    [Theory]
+    [InlineData("where's the like button", "Like", true)]
+    [InlineData("outline the like button", "Like", true)]
+    [InlineData("tell me where the like button is", "Like", true)]
+    [InlineData("where's the like button", "Share", false)]
+    [InlineData("show me how to like this", "Like", false)]     // the first click need not be the whole way
+    public void Once_it_was_pointed_out_there_is_nothing_more(string words, string label, bool found) => Assert.Equal(found, ShowMe.Found(words, label));
 
     [Fact]
     public void Two_controls_of_one_name_are_none() => Assert.Null(ShowMe.Told("Press Save.", [C(1, "button", "Save"), C(2, "button", "Save")]));

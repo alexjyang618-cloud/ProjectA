@@ -183,6 +183,7 @@ public sealed partial class Eyes : IEyes, IDisposable
             ScrolledTo = edges?.At + (later is { } l2 ? 0.01 * Math.Clamp((l2.Next - edges!.Box.Y) / Math.Max(1, edges.Box.H), 0.01, 1) : 0),
             TextWhole = words is not null && rest is null && Extent.Covers(d.Reach, edges),
             Pointer = secret ? null : Rest(d, controls, drawn),
+            OwnText = words is null ? 0 : d.Reach?.End ?? 0,
             Blocked = d.Blocked, Partial = d.Partial || picked.Cut || drawn.Count > 0 && d.Drawn.Cut, ReadMs = d.Clock.Elapsed.TotalMilliseconds,
         };
         var reload = nodes.FirstOrDefault(n => n.Type == Kind.Button && n.Web && n.Box.Y < d.Frame.Y + 130 * d.Scale
@@ -564,7 +565,7 @@ public sealed partial class Eyes : IEyes, IDisposable
     }
 
     /// <summary>Password managers that can be seen now. They are painted over in every picture.</summary>
-    private static List<Box> SecretWindows()
+    internal static List<Box> SecretWindows()
     {
         var found = new List<Box>();
         foreach (var w in AppWindow.List(null, 60))

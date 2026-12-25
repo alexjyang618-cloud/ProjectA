@@ -2,7 +2,7 @@ using Cue.Core.Claude;
 using Cue.Core.Session;
 using Cue.Core.Tests.Session;
 
-namespace Cue.Core.Tests.Kept;
+namespace Cue.Core.Tests.KeptFiles;
 
 /// <summary>Facts, timers and the usage: nothing of them gets lost because a file was broken or held for a moment.</summary>
 public sealed class KeptFilesTests : IDisposable

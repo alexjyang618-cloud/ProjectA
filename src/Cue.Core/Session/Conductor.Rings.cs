@@ -42,7 +42,8 @@ public sealed partial class Conductor
     {
         ringLine = saying && ringLine.Length > 0 ? $"{ringLine.TrimEnd('.')}. {line}" : line;
         var text = ringLine;
-        heard = false; saying = true;
+        reading?.Hold(); heard = false; saying = true;
+        Later();
         mouth.Run(() => voice.Say(text));
     }
 

@@ -2,8 +2,8 @@ namespace Cue.Core;
 
 public enum Mode { Hidden, Listening, Thinking, Acting, Answer, Asking, Error }
 
-/// <summary>What kind of thing Cue is doing right now, for the orb. Nothing: it only thinks. Showing: it waits for the owner to click where the ring is.</summary>
-public enum Doing { Nothing, Reading, Searching, Clicking, Typing, Working, Command, Scene, Slow, Showing }
+/// <summary>What kind of thing Cue is doing right now, for the orb. Nothing: it only thinks. Showing: it waits for the owner to click where the ring is. ReadingAloud: a text is being read to them.</summary>
+public enum Doing { Nothing, Reading, Searching, Clicking, Typing, Working, Command, Scene, Slow, Showing, ReadingAloud }
 
 /// <summary>
 /// What the overlay shows. The conductor (Session/) sends a new one whenever something changes; the window renders the

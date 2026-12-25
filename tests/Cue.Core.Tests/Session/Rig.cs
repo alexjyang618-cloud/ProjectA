@@ -20,6 +20,8 @@ internal sealed class Rig : IDisposable
     public readonly DataFolders Folders;
     public readonly Conductor Conductor;
 
+    public Rig(bool real) : this(real ? r => r.Safety.Real = new() : null) { }
+
     public Rig(Action<Rig>? before = null)
     {
         var folder = Path.Combine(Path.GetTempPath(), "cue-tests", Guid.NewGuid().ToString("N"));

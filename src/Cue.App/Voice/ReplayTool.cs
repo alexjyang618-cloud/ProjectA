@@ -33,6 +33,7 @@ internal static class ReplayTool
                 using var voices = new SileroGate(Path.Combine(folder, ModelFiles.Gate));
                 // The first run of a model is slow, and would be counted against the first take.
                 for (var i = 0; i < 3; i++) Decode(new float[4 * Sound.Rate]);
+                if (o.Cuttings.Count > 1) return Written(await SweepAsync(o, takes, Decode, voices, Say).ConfigureAwait(false));
                 Say(ReplayTable.Head(o.Whole, o.Decoding));
                 var all = new List<Replayed>();
                 foreach (var take in takes)
@@ -47,9 +48,31 @@ internal static class ReplayTool
             }
         }
         catch (Exception e) { Say($"The replay stopped: {e.Message}\n"); code = 1; }
-        try { if ((o.Out ?? outFile) is { } to) File.WriteAllText(to, text.ToString()); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { print($"The table could not be written: {e.Message}\n"); return 1; }
-        return code;
+        return Written(code);
+
+        int Written(int result)
+        {
+            try { if ((o.Out ?? outFile) is { } to) File.WriteAllText(to, text.ToString()); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { print($"The table could not be written: {e.Message}\n"); return 1; }
+            return result;
+        }
+    }
+
+    /// <summary>Every take with every setting. The words come out take by take, because it can be long; the settings side by side at the end.</summary>
+    private static async Task<int> SweepAsync(ReplayOptions o, IReadOnlyList<Recording> takes, Func<float[], string> decode, IVoiceGate voices, Action<string> say)
+    {
+        var all = o.Cuttings.Select(_ => new List<Replayed>()).ToList();
+        foreach (var take in takes)
+        {
+            var one = new List<Replayed>();
+            foreach (var cutting in o.Cuttings)
+                one.Add(take.Trouble is not null ? new Replayed(take, "", TakeEnd.Failed, 0, false, null, null, 0, 0) : await Replay.PlayAsync(take, decode, voices, cutting).ConfigureAwait(false));
+            if (o.Whole && take.Trouble is null) one[0] = Replay.WithWhole(one[0], decode);
+            for (var i = 0; i < one.Count; i++) all[i].Add(one[i]);
+            say(ReplaySweep.Words(one));
+        }
+        say("\n" + ReplaySweep.Settings(o.Decoding, o.Cuttings, all));
+        return takes.Any(t => t.Trouble is null) ? 0 : 1;
     }
 
     /// <summary>The folder of the model itself, or the one above it.</summary>

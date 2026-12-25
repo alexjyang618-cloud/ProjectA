@@ -326,6 +326,8 @@ internal interface IRunHost
     /// <summary>Puts up the ring and waits with it for the owner. It goes when this is disposed of. Null: it cannot be shown here, or the request is over.</summary>
     /// <param name="sight">The ring can be seen, or not any more.</param>
     Guide? Guide(Run run, Mark mark, Action<bool> sight) => null;
+    /// <summary>Begins to read this aloud once the request is over. False: there is no voice for it here.</summary>
+    bool ReadAloud(Run run, Voice.ReadingText text) => false;
     /// <summary>Shows a question and waits for a click, typed words or the owner's voice. "yes" or "no" when yesNo; null: dismissed.</summary>
     Task<string?> AskAsync(Run run, string what, string? detail, bool yesNo, CancellationToken ct);
 }

@@ -67,6 +67,8 @@ internal sealed class CueApp : IDisposable
 
         ledger = new UsageLedger(folders, clock);
         shell = new Shell(Now, folders);
+        shell.OwnSettings = ShowSettings;
+        Power.Failed = words => stage.Toast("Cue", words);
         var prompt = new Prompt();
         string Rules() => prompt.System(home.Now, shell.Apps);
         brain = pretend?.Brain(Now, folders, Rules, ledger) ?? new ClaudeBrain(Now, folders, Rules, ledger);
@@ -93,7 +95,7 @@ internal sealed class CueApp : IDisposable
         stage.Lines = conductor.Lines;
         stage.Submitted += text => _ = conductor.SubmitAsync(text);
         stage.Left += conductor.WentDark;
-        stage.Closed += conductor.Cancel;
+        stage.Closed += conductor.PutAway;
         stage.Stopped += conductor.Cancel;
         stage.StopAt += keys.StopAt;
         stage.RingAnswered += conductor.AnswerRing;
