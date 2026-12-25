@@ -163,6 +163,7 @@ internal static partial class Scenarios
         S("knowledge", "talk", "who wrote pride and prejudice", w => w.Pc.Show(w.Pc.Notes), w => Only(w) ?? No((!w.Told("austen"), "it was Jane Austen")), T(new Say("Jane Austen, in 1813."))),
         S("not-for-cue", "talk", "yeah so I told him we'd see about that", w => w.Pc.Show(w.Pc.Mail), w => No((w.Pc.Log.Count > 0, "it did " + string.Join(", ", w.Pc.Log)), (w.Pc.Mail.Sent.Count > 0, "it sent something")), T(new Done())) with { Idle = true },
         .. Week,
+        .. Switches,
         .. Long,
         .. Memory,
         .. OnlyDrawn,
