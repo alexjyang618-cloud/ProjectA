@@ -134,8 +134,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
         Facts = new FactBook(folders, clock);
         Timers = new Timers(folders, clock, time);
         Names = new NameBook(folders, clock);
-        router = new Router(() => shell.Apps, scenes, Recent, clock, Names, () => (shell as IKnowsBrowser)?.Browser) { ForgotAt = () => Facts.Forgot, Routines = Routines = new RoutineBook(folders, clock), Timers = Timers };
-        if (safety is Language.Safety asks) asks.Known = () => Facts.All.Count { Old = old = new OldText(time) };
+        router = new Router(() => shell.Apps, scenes, Recent, clock, Names, () => (shell as IKnowsBrowser)?.Browser) { ForgotAt = () => Facts.Forgot, Routines = Routines = new RoutineBook(folders, clock), Timers = Timers, Old = old = new OldText(time) };
+        if (safety is Language.Safety asks) asks.Known = () => Facts.All.Count;
         runner = new Runner(new Tools(eyes, hands, shell, brain, prompt, reader, safety, policy, scenes, clock, settings, router, Timers, Facts, Recent, time, Names) { Old = old }, this);
         dictation = new Dictation(hands, shell, time);
 
