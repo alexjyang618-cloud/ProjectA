@@ -331,6 +331,17 @@ public class RoutineRunTests
         Assert.Empty(rig.Stage.Questions);
     }
 
+    /// <summary>The name alone would be refused, but this is no name.</summary>
+    [Fact]
+    public async Task A_question_about_a_word_is_not_refused_as_a_name()
+    {
+        using var rig = New();
+        rig.Brain.Aside = _ => "none";
+        rig.Brain.Then(new Step.Say("They wave."));
+        await rig.Ask("when I say hello, will they wave");
+        Assert.Equal("They wave.", rig.Stage.Now.Line);
+    }
+
     [Fact]
     public async Task An_answer_of_Claude_that_makes_no_sense_is_said()
     {

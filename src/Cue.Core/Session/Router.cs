@@ -415,6 +415,7 @@ public sealed partial class Router
         **Find and ask**: "Find the tax PDF from March", "What does this error mean?", "Will it rain tomorrow?"
         **The PC**: "Volume 40", "Dark mode", "How full is my disk?", "Timer for ten minutes"
         **Scenes**: "Save this as deep work", "Open my thesis scene", "That's a wrap"
+        **Routines**: "When I say focus time, open Spotify and set the volume to 20", then "Focus time"
 
         Say **stop** at any time, or press Esc. If you touch the mouse or keyboard, I stop too.
         """;
