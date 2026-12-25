@@ -199,7 +199,7 @@ internal static class Effects
         Step.Click { Kind: ClickKind.Single } when target is not null && (target.IsField || target.Role is "checkbox" or "radio" or "switch") => Effect.Small,
         Step.Key k when Harmless(k.Keys) => Effect.Small,
         Step.Volume or Step.Media or Step.Brightness or Step.Copy or Step.Clipboard or Step.Find or Step.Search or Step.Calc or Step.Weather or Step.Timer or Step.Remind or Step.Cancel
-            or Step.Stage or Step.Put or Step.System { What: "screenshot" } or Step.Scene { Act: SceneAct.Save or SceneAct.Delete or SceneAct.List } => Effect.None,
+            or Step.Stage or Step.Put or Step.System { What: "screenshot" } or Step.Scene { Act: SceneAct.Save or SceneAct.Delete or SceneAct.List or SceneAct.Mood or SceneAct.Back } => Effect.None,
         _ => Effect.Large,
     };
 

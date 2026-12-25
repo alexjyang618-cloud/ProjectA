@@ -412,18 +412,34 @@ public sealed class SettingsWindow : Window
         });
         Border One(SceneRow scene)
         {
-            var words = new StackPanel { Children = { Parts.Label(scene.Name), Parts.Note(scene.About) }, VerticalAlignment = VerticalAlignment.Center };
+            var words = new StackPanel { Children = { Parts.Label(scene.Name), Parts.Note(scene.Open ? "Open now, " + scene.About : scene.About) }, VerticalAlignment = VerticalAlignment.Center };
+            if (scene.Mood.Length > 0) words.Children.Add(Parts.Note(scene.Mood));
             var dot = new Ellipse { Width = 9, Height = 9, Fill = Parts.Tone(scene.Accent), Margin = new(3, 0, 15, 0), VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(words, 1);
             var about = new Grid { ColumnDefinitions = { new() { Width = GridLength.Auto }, new() }, Children = { dot, words } };
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = OverTheEdge };
             var open = Parts.Button("Open", () => model.OpenScene(scene.Name));
             AutomationProperties.SetName(open, "Open " + scene.Name);
+            if (scene.Open)
+            {
+                var wrap = Parts.Button("Wrap up", model.WrapScene);
+                wrap.Margin = new(0, 0, 6, 0);
+                AutomationProperties.SetName(wrap, "Wrap up " + scene.Name);
+                buttons.Children.Add(wrap);
+            }
             var other = Parts.Button("Rename", () => Rename(scene.Name, scene.Name.Length, true), "Cue.Quiet");
             other.Margin = new(6, 0, 0, 0);
             AutomationProperties.SetName(other, "Rename " + scene.Name);
             var remove = Parts.Sure("Delete", "Delete it?", () => Parts.Run(async () => { Tell(await model.DeleteSceneAsync(scene.Name)); Load(); }));
             buttons.Children.Add(open); buttons.Children.Add(other); buttons.Children.Add(remove);
+            if (scene.Mood.Length > 0)
+            {
+                var mood = Parts.Button(scene.MoodOn ? "Switch this off" : "Switch this on", () => Parts.Run(async () => { Tell(await model.SceneMoodAsync(scene.Name, !scene.MoodOn)); Load(); }), "Cue.Quiet");
+                mood.Margin = OverTheEdge with { Left = -10, Top = 4, Right = 0 };
+                mood.HorizontalAlignment = HorizontalAlignment.Left;
+                AutomationProperties.SetName(mood, $"{(scene.MoodOn ? "Switch off" : "Switch on")} what {scene.Name} does to sound and dark mode");
+                words.Children.Add(mood);
+            }
             // It was being renamed when the window was built anew: go on where the owner was.
             if (rename is { Going: false } r && r.Scene == scene.Name) Rename(r.Text, r.Cursor, false);
             return Parts.Ruled(new Beside(about, buttons), 14, 15);

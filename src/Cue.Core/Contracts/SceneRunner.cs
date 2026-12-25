@@ -19,4 +19,12 @@ public interface ISceneRunner
     string Recall(string name) => "";
     /// <summary>The same for all scenes, one line of Markdown each, last used first.</summary>
     string RecallAll() => "";
+    /// <summary>The scene that saving under this name would replace, so that the owner is asked first. Null: none, or the one that is open.</summary>
+    string? Replaces(string name) => null;
+    /// <summary>What the scene does to sound, dark mode and music, as a sentence. An empty name means the open one. Empty when there is no such scene.</summary>
+    string MoodOf(string name) => "";
+    /// <summary>Changes that. The part is one of the words of MoodWords.Changed: "volume off", "volume 30", "off".</summary>
+    Task<StepResult> MoodAsync(string name, string part, CancellationToken ct) => Task.FromResult(StepResult.Miss("scenes are not available"));
+    /// <summary>Brings back the scene's version before.</summary>
+    Task<StepResult> BackAsync(string name, CancellationToken ct) => Task.FromResult(StepResult.Miss("scenes are not available"));
 }

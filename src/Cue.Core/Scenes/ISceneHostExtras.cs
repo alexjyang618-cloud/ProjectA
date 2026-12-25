@@ -7,4 +7,6 @@ public interface ISceneHostExtras
     int Monitors { get; }
     /// <summary>Everything is in place: puts the windows in order, first item on top and ready to type in.</summary>
     Task FinishAsync(IReadOnlyList<SceneItem> items, CancellationToken ct);
+    /// <summary>The windows that the scene which was set up last has now, also those that came late or show another page since.</summary>
+    IReadOnlyCollection<long> Placed => [];
 }

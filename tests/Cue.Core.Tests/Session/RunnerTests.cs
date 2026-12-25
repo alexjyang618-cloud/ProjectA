@@ -1078,6 +1078,32 @@ public class RunnerTests
         Assert.Equal("Thesis\nDeep work", rig.Prompt.Turns[1].Results.Single().Data);
     }
 
+    [Theory]
+    [InlineData(true)] [InlineData(false)]
+    public async Task Saving_over_another_scene_is_asked_about(bool saves)
+    {
+        using var rig = new Rig();
+        rig.Scenes.Taken = "Thesis";
+        rig.Stage.Yes.TrySetResult(saves);
+        await rig.Ask("save this as my thesis scene");
+        Assert.Equal("Replace the scene “Thesis”?", rig.Stage.Questions.Single());
+        Assert.Equal(saves ? ["save Thesis"] : [], rig.Scenes.Calls);
+        // A new name, or the scene that is open, is not.
+        await rig.Ask("save this as my deep work scene");
+        Assert.Single(rig.Stage.Questions);
+        Assert.Contains("save Deep work", rig.Scenes.Calls);
+    }
+
+    [Fact]
+    public async Task What_a_scene_changes_is_changed_and_said()
+    {
+        using var rig = new Rig();
+        await rig.Ask("the thesis scene should not change the volume");
+        await rig.Ask("bring back the old version of my thesis scene");
+        Assert.Equal(["mood Thesis: volume off", "back Thesis"], rig.Scenes.Calls);
+        Assert.Empty(rig.Prompt.Turns);
+    }
+
     [Fact]
     public async Task A_click_into_the_first_window_does_not_throw_the_scene_away()
     {
