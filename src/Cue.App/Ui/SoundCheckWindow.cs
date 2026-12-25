@@ -63,6 +63,9 @@ internal sealed class SoundCheckWindow : Window
         stand.Child = all;
     }
 
+    /// <summary>For the keyboard. Later, because a page that was just put there cannot have the focus yet.</summary>
+    private void Focus(Button b) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => { if (b.IsVisible) b.Focus(); });
+
     // ---- pages ----
 
     private void Intro()
@@ -74,7 +77,7 @@ internal sealed class SoundCheckWindow : Window
                 Parts.Note("Sit as you usually do, and turn music off. The sound stays in this PC's memory and is thrown away after each sentence. Nothing changes unless you say so."),
             ],
             start, Parts.Button("Close", Close));
-        start.Focus();
+        Focus(start);
     }
 
     private void Step(CheckStep step)
@@ -106,7 +109,7 @@ internal sealed class SoundCheckWindow : Window
         var again = Parts.Button("Try again", Start, "Cue.Main");
         Show("That did not work", [words], again, Parts.Button("Close", Close));
         if (words.Children[^1] is TextBlock t) Parts.Announce(t);
-        again.Focus();
+        Focus(again);
     }
 
     private void Result(SoundVerdict verdict, IReadOnlyList<string> missing)
@@ -127,7 +130,7 @@ internal sealed class SoundCheckWindow : Window
         if (verdict.Use is not { } use)
         {
             Show("What Cue understood", [.. parts], close, Parts.Button("Check again", Start, "Cue.Quiet"));
-            close.Focus();
+            Focus(close);
         }
         else
         {
@@ -138,7 +141,7 @@ internal sealed class SoundCheckWindow : Window
                 used();
             }, "Cue.Main");
             Show("What Cue understood", [.. parts], take, close);
-            take.Focus();
+            Focus(take);
         }
         Parts.Announce(says);
     }

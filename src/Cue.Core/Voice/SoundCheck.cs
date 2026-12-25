@@ -64,6 +64,7 @@ public sealed class SoundCheck : IDisposable
     internal const string Headset = "This is a Bluetooth headset. It prepares the sound itself, so these settings hardly matter. To compare them, choose the laptop's own microphone first.";
     internal const string NotFinished = "The check could not be finished. Try it again. If that does not help, restart Cue.";
     internal const string OnceMore = "Cue heard nobody. Read it aloud once more.";
+    internal const string SameAgain = "The same sentence again, for the next sound. Read it in the same way.";
     internal const string SomethingElse = "Cue heard something else. Read it aloud once more.";
 
     private readonly ICheckMicrophone mic;
@@ -139,11 +140,10 @@ public sealed class SoundCheck : IDisposable
                 Stepped?.Invoke(new(CheckStage.Opening, sentence, at + 1, plan.Count));
                 if (await SwitchAsync(these, stop).ConfigureAwait(false) is { } gone) return new(Problem: gone);
             }
-            string? note = null;
+            var note = !together && at % modes.Count > 0 ? SameAgain : null;
             for (var again = false; ; again = true)
             {
-                Stepped?.Invoke(new(CheckStage.Reading, sentence, at + 1, plan.Count, note));
-                var takes = await RecordAsync(these, stop).ConfigureAwait(false);
+                var takes = await RecordAsync(these, new(CheckStage.Reading, sentence, at + 1, plan.Count, note), stop).ConfigureAwait(false);
                 if (broke is { } why) return new(Problem: why);
                 Stepped?.Invoke(new(CheckStage.Working, sentence, at + 1, plan.Count));
                 var words = new List<string>();
@@ -214,12 +214,13 @@ public sealed class SoundCheck : IDisposable
         return null;
     }
 
-    private async Task<IReadOnlyList<(float[] Sound, int KeyUp)>> RecordAsync(IReadOnlyList<string> modes, CancellationToken stop)
+    private async Task<IReadOnlyList<(float[] Sound, int KeyUp)>> RecordAsync(IReadOnlyList<string> modes, CheckStep step, CancellationToken stop)
     {
         using var now = new Reading(modes, gate, SilenceMs, level => Level?.Invoke(level));
         reading = now;
         try
         {
+            Stepped?.Invoke(step);          // only now: whoever begins at once is recorded from the first sound on
             if (broke is null) await now.Over.WaitAsync(Longest, stop).ConfigureAwait(false);
         }
         catch (TimeoutException) { }

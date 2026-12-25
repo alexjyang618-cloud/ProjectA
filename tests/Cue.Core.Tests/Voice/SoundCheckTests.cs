@@ -62,9 +62,8 @@ public class SoundCheckTests
             var n = ++Readings;
             sentence = step.Sentence;
             var modes = now;
-            _ = Task.Run(async () =>
+            _ = Task.Run(() =>
             {
-                await Task.Delay(15);
                 float[] Sounds(string mode) =>
                 [
                     .. new float[Rate / 2 + (mode == "default" ? 0 : Early)],
@@ -120,6 +119,7 @@ public class SoundCheckTests
         // All at once, the two that did not open by themselves, and then the nine readings, each time another one first.
         Assert.Equal(["default+speech+raw", "speech", "raw", "default", "speech", "raw", "speech", "raw", "default", "raw", "default", "speech"], room.Opened);
         Assert.Equal(3, room.Steps.Where(s => s.Stage == CheckStage.Reading).Select(s => s.Sentence).Distinct().Count());
+        Assert.Equal([null, SoundCheck.SameAgain, SoundCheck.SameAgain, null], room.Steps.Where(s => s.Stage == CheckStage.Reading).Take(4).Select(s => s.Note));
         Assert.All(r.Verdict.Scores, s => Assert.Equal(SoundCheck.Sentences.Take(3).Sum(x => WordScore.Words(x).Count), s.Words));
     }
 
