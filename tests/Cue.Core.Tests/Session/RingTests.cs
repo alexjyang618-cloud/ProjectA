@@ -95,7 +95,7 @@ public sealed class RingTests
         Assert.Equal("Okay, again in 5 minutes.", rig.Stage.Now.Line);
         Assert.Equal("Pasta", rig.Conductor.Timers.All.Single().Label);
         // Only once: now it is about the timer that runs.
-        await rig.Ask("five more minutes");
+        await rig.Ask("another five minutes");
         Assert.Matches("^The timer for Pasta has (10|9) minutes.* left now.$", rig.Stage.Now.Line);
         Assert.Single(rig.Conductor.Timers.All);
     }
