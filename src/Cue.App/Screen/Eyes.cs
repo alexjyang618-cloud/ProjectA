@@ -564,7 +564,7 @@ public sealed partial class Eyes : IEyes, IDisposable
     }
 
     /// <summary>Password managers that can be seen now. They are painted over in every picture.</summary>
-    private static List<Box> SecretWindows()
+    internal static List<Box> SecretWindows()
     {
         var found = new List<Box>();
         foreach (var w in AppWindow.List(null, 60))

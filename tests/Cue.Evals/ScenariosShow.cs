@@ -35,6 +35,15 @@ internal static partial class Scenarios
             T(new Step.Open("settings:wifi"), new Look()), T(i => [i.Screen.Controls.Any(c => c.Label == "Wi-Fi") ? new Step.Show(i.On("Wi-Fi"), "Click this switch") : new Step.Show(i.On("Network & internet"), "Click Network & internet")]), T(i => i.Screen.Controls.Any(c => c.Label == "Wi-Fi") ? [new Step.Show(i.On("Wi-Fi"), "Click this switch"), new Done()] : [new Done()])),
         S("show-field", "show", "teach me how to add an event to this calendar", w => { w.Owner.Clicks = (n, _) => n == 1 ? "" : null; w.Pc.Show(w.Pc.Calendar); }, w => OnlyShowed(w, "New event", "Event title"),
             Ring("New event", "Click New event"), Ring("Event title", "Type a title here")),
+        // One thing on a page, asked for in the ways people ask. The owner clicks it, and nothing more is shown.
+        S("show-like", "show", "where's the like button", w => { w.Pc.Browser.At(BrowserApp.Photo); w.Pc.Show(w.Pc.Browser); }, w => OnlyShowed(w, "Like") ?? No((!w.Pc.Browser.Liked, "the owner never got to click it")),
+            Ring("Like", "The like button is here", new Done())),
+        S("show-like-outline", "show", "outline the like button for me", w => { w.Pc.Browser.At(BrowserApp.Photo); w.Pc.Show(w.Pc.Browser); }, w => OnlyShowed(w, "Like"),
+            Ring("Like", "The like button is here", new Done())),
+        S("show-like-heart", "show", "can you tell me where the heart button is", w => { w.Pc.Browser.At(BrowserApp.Photo); w.Pc.Show(w.Pc.Browser); }, w => OnlyShowed(w, "Like"),
+            Ring("Like", "The heart is here", new Done())),
+        S("show-share-icon", "show", "which one is the share button", w => { w.Pc.Browser.At(BrowserApp.Photo); w.Pc.Show(w.Pc.Browser); }, w => OnlyShowed(w, "Share"),
+            Ring("Share", "The share button is here", new Done())),
 
         // Nobody clicks for a minute, so the ring goes. Then they click it after all, and want to be shown the rest. This one takes that minute.
         new Scenario("show-next", "show", ["show me how to export this as a PDF", "next"], w => { w.Owner.Waits = n => n == 0; w.Pc.Show(w.Pc.Writer); },
@@ -55,6 +64,7 @@ internal static partial class Scenarios
         S("do-margins", "show", "make the margins narrow", w => w.Pc.Show(w.Pc.Writer), w => DidIt(w) ?? No((w.Pc.Writer.Margins != "Narrow", "the margins are " + w.Pc.Writer.Margins)),
             T(i => [i.Click("Layout"), new Look()]), T(i => [i.Click("Margins"), new Look()]), T(i => [i.Click("Narrow"), new Done()])),
         S("do-delete", "show", "delete this email", w => w.Pc.Show(w.Pc.Mail), w => DidIt(w) ?? No((w.Pc.Mail.Deleted is not [{ Id: "m1" }], "it is not deleted")), T(i => [i.Click("Delete"), new Done()])),
+        S("do-like", "show", "like this post", w => { w.Pc.Browser.At(BrowserApp.Photo); w.Pc.Show(w.Pc.Browser); }, w => DidIt(w) ?? No((!w.Pc.Browser.Liked, "it is not liked")), T(i => [i.Click("Like"), new Done()])),
         S("where-review", "show", "where is the budget review going to be held", w => w.Pc.Show(w.Pc.Mail), w => DidIt(w) ?? No((!w.Told("4B"), "it is in room 4B")), T(i => [i.Click("Priya Shah"), new Read()]), T(new Say("In room 4B."))),
         S("show-me-news", "show", "show me the email from Priya", w => w.Pc.Show(w.Pc.Mail), w => DidIt(w) ?? No((w.Pc.Mail.OpenId != "m4", "another mail is open")), T(i => [i.Click("Priya Shah"), new Done()])),
         S("how-explained", "show", "how do I make a table of contents in Word", w => w.Pc.Show(w.Pc.Notes), w => DidIt(w) ?? Only(w) ?? No((!w.Told("references"), "it is under References")), T(new Say("Click References, then Table of Contents."))),
