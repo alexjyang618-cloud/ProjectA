@@ -22,7 +22,7 @@ internal static partial class SwitchWords
         Switch("wifi", Wifi().IsMatch(words)); Switch("bluetooth", Bluetooth().IsMatch(words)); Switch("airplane", Airplane().IsMatch(words));
         Switch("nightlight", NightLight().IsMatch(words)); Switch("dnd", Quiet().IsMatch(words));
         if (Output().IsMatch(words)) steps.Add("system output \"headphones\" (the sound comes from there; it has to be connected already) | system output (which there are)");
-        if (Battery().IsMatch(words)) steps.Add("system battery (how full, is it charging)");
+        if (Battery().IsMatch(words)) steps.Add("system battery (how full, how long it lasts, is it charging; no run needed)");
         if (Power().IsMatch(words)) steps.Add("system restart | system shutdown | system signout | system hibernate (the whole PC, now; not for an app, a site or a later time)");
         if (Own().IsMatch(words)) steps.Add("system cuesettings (opens your own settings, Cue's)");
         return steps.Count == 0 ? null : $"(Also steps, quicker than Settings: {string.Join(" | ", steps)})";

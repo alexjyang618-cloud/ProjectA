@@ -283,6 +283,8 @@ public static partial class StepParser
         if (!quoted && SceneFirst().Match(what) is { Success: true } scene) return new Step.Scene(SceneAct.Open, Quoted.Last(scene.Groups[1].Value)?.Trim() ?? "");
         if (!quoted) what = what.TrimEnd('.').TrimEnd();
         if (what.Length == 0) return null;
+        // Taught as "system cuesettings", and written as something to open now and then. No app has that name.
+        if (Pc.Words.Squash(what) is "cuesettings" or "cuessettings") return new Step.System("cuesettings");
         return WebLink().IsMatch(what) ? new Step.Go(what) : new Step.Open(what);
     }
 

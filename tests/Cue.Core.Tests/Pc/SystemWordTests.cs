@@ -10,6 +10,8 @@ public class SystemWordTests
     [InlineData("kind: wifi off", "wifi off")]
     [InlineData("\"wifi off\"", "wifi off")]
     [InlineData("wifi", "wifi")]
+    [InlineData("bluetooth (is it on?)", "bluetooth")]
+    [InlineData("output \"Headphones (Jabra)\"", "output Headphones (Jabra)")]
     [InlineData("bluetooth: on", "bluetooth on")]
     [InlineData("airplane mode on", "airplane on")]
     [InlineData("night light off", "nightlight off")]

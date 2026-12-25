@@ -24,7 +24,8 @@ public sealed partial record SystemWord(SystemKind Kind, bool? On = null, string
             var name = string.Join(' ', o.Groups[1].Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Trim('"', '“', '”', '\'', ' ', '.');
             return new(SystemKind.Output, null, name.Length > MostName ? name[..MostName] : name);
         }
-        var words = Words.Split(text);
+        // The remark that taught it, written along with it: "wifi (is it on?)".
+        var words = Words.Split(Remark().Replace(text, ""));
         bool? on = null;
         if (words.Count > 1 && words[^1] is "on" or "off") { on = words[^1] == "on"; words.RemoveAt(words.Count - 1); }
         SystemKind? kind = string.Concat(words) switch
@@ -101,6 +102,7 @@ public sealed partial record SystemWord(SystemKind Kind, bool? On = null, string
         return Kind == SystemKind.Wifi && On == false && !already ? state + ". “Wi-Fi on” brings it back, without internet too" : state;
     }
 
+    [GeneratedRegex(@"\s*\([^()]*\)$")] private static partial Regex Remark();
     [GeneratedRegex(@"^kind\s*:\s*", RegexOptions.IgnoreCase)] private static partial Regex Kinds();
     [GeneratedRegex(@"^[""“]?(?:sound |audio )?outputs?\b[""”]?\s*:?\s*(.*)$", RegexOptions.IgnoreCase | RegexOptions.Singleline)] private static partial Regex Output();
 }
