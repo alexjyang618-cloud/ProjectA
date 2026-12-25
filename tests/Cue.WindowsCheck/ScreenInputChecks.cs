@@ -19,9 +19,9 @@ namespace Cue.WindowsCheck;
 public static class ScreenInputChecks
 {
     private static readonly Lazy<Eyes> EyesOnce = new(() => new Eyes());
-    private static Eyes Eyes => EyesOnce.Value;
+    internal static Eyes Eyes => EyesOnce.Value;
     private static readonly Lazy<Hands> HandsOnce = new(() => new Hands(Eyes));
-    private static Hands Hands => HandsOnce.Value;
+    internal static Hands Hands => HandsOnce.Value;
 
     // ---- rules, no window needed -----------------------------------------------------------------------------------
 

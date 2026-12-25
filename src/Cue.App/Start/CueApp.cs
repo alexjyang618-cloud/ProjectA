@@ -230,7 +230,7 @@ internal sealed class CueApp : IDisposable
     private void OnSettings(Settings before, Settings after)
     {
         eyes.Settings = after;
-        if (!before.TalkKeys.SequenceEqual(after.TalkKeys) || before.TypeKey != after.TypeKey) keys.Reload();
+        if (!before.TalkKeys.SequenceEqual(after.TalkKeys) || before.TypeKey != after.TypeKey || !before.DictateKeys.SequenceEqual(after.DictateKeys)) keys.Reload();
         if (before.Microphone != after.Microphone || before.MicMode != after.MicMode) ears.Reload();
         if (before.KeepTakes && !after.KeepTakes && ears.Takes is { } takes) _ = Task.Run(takes.Clear);
         if (before.Voice != after.Voice)

@@ -14,6 +14,8 @@ public sealed record Settings
     public IReadOnlyList<string> TalkKeys { get; init; } = ["rightctrl", "copilot", "ctrl+win"];
     /// <summary>Opens the box with a text cursor.</summary>
     public string TypeKey { get; init; } = "ctrl+alt+space";
+    /// <summary>Dictation keys, named as the talk keys are: hold one, speak, and the words are written at the cursor. Claude is not asked. Empty: none.</summary>
+    public IReadOnlyList<string> DictateKeys { get; init; } = ["alt+win"];
     public string? Microphone { get; init; }
     /// <summary>After a tap: this much silence ends the request.</summary>
     public int SilenceMs { get; init; } = 900;

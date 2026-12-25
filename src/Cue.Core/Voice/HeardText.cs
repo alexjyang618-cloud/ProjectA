@@ -43,6 +43,9 @@ public static partial class HeardText
         return a + " " + b;
     }
 
+    /// <summary>A word that is written small in the middle of a sentence, whatever it is about.</summary>
+    internal static bool InSentence(string word) => GoesOn.Contains(word) || Small.Contains(word);
+
     /// <summary>The words want more to come: "what's the weather in", "open Spotify and". Hands-free waits longer then.</summary>
     public static bool Unfinished(string words)
     {

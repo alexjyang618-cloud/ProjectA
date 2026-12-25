@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using Cue.Core;
+using Cue.Core.Voice;
 
 namespace Cue.App.Ui;
 
@@ -124,6 +125,23 @@ public sealed class SettingsWindow : Window
         var keys = new WrapPanel { Margin = new(0, 13, 0, -8) };       // each key has 8 below it, for a second line
         var hint = Parts.Note("");
         var type = new WrapPanel();
+        var dictate = new WrapPanel { Margin = new(0, 13, 0, -8) };
+        var dictateHint = Parts.Note("");
+        dictateHint.Visibility = Visibility.Collapsed;
+        void FillDictate()
+        {
+            dictate.Children.Clear();
+            dictateHint.Visibility = Visibility.Collapsed;
+            foreach (var k in Now.DictateKeys)
+            {
+                var chip = Parts.Chip(KeyWords.Say(k), Off(k, () => Change(s => s with { DictateKeys = [.. s.DictateKeys.Where(d => d != k)] }), dictate, FillDictate));
+                chip.Margin = new(0, 0, 8, 8);
+                dictate.Children.Add(chip);
+            }
+            var add = Parts.Button("Add a key", () => Record(true, dictate, dictateHint, FillDictate, KeyRole.Dictate));
+            add.Margin = new(0, 0, 0, 8);
+            dictate.Children.Add(add);
+        }
         void Fill()
         {
             keys.Children.Clear();
@@ -149,7 +167,8 @@ public sealed class SettingsWindow : Window
             hint.Foreground = Theme.Now.Trouble;
             hint.Visibility = hint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
-        Button Remove(string key)
+        Button Remove(string key) => Off(key, () => Change(s => s with { TalkKeys = [.. s.TalkKeys.Where(k => k != key)] }), keys, Fill);
+        static Button Off(string key, Action remove, Panel row, Action fill)
         {
             var x = new Button { Style = Theme.Style("Cue.Quiet"), Content = Signs.Draw(Signs.Close, 13, Theme.Now.Soft), Padding = new(0), MinHeight = 0, Width = 22, Height = 22, ToolTip = "Remove", VerticalAlignment = VerticalAlignment.Center };
             x.Resources["Cue.Radius"] = new CornerRadius(6);
@@ -157,9 +176,9 @@ public sealed class SettingsWindow : Window
             x.Click += (_, _) => Parts.Safely(() =>
             {
                 var hand = x.IsKeyboardFocused;
-                Change(s => s with { TalkKeys = [.. s.TalkKeys.Where(k => k != key)] });
-                Fill();
-                if (hand) keys.Children[^1].Focus();           // whoever works with the keyboard goes on from there
+                remove();
+                fill();
+                if (hand) row.Children[^1].Focus();           // whoever works with the keyboard goes on from there
             });
             return x;
         }
@@ -191,10 +210,12 @@ public sealed class SettingsWindow : Window
             () => Task.FromResult<IReadOnlyList<Choice>>([new("speech", "Windows setting for speech"), new("raw", "Without effects")]),
             c => { Change(s => s with { MicMode = c.Id }); meter.Start(); });
         Fill();
+        FillDictate();
         var (takes, count) = Takes();
         refresh = () => { if (recorder is null) Problem(); count(); };
         return Page("Talking", "Hold a talk key while you speak. Or tap it, speak, and stop.",
             Parts.Tall("Talk keys", Parts.Note("Each of these works. A key you add here stops doing its usual job."), keys, hint, test),
+            Parts.Tall("Dictation keys", Parts.Note("Hold one and speak: Cue types your words where the cursor is. It uses nothing of your Claude plan. Say \"new line\" or \"new paragraph\" for a break."), dictate, dictateHint),
             Parts.Row("Key for typing instead", Parts.Note("Opens a box for a request in writing."), type),
             Parts.Tall("Microphone", null, meter),
             Parts.Tall("Sound of the microphone", Parts.Note("If Cue often mishears you, try another one. Which is best differs per laptop."), micMode),
@@ -247,7 +268,7 @@ public sealed class SettingsWindow : Window
     private bool Calm => Now.ReducedMotion || !SystemParameters.ClientAreaAnimation;
 
     /// <summary>Turns the row of keys into "press the new key now" until a key came or the owner gave up.</summary>
-    private void Record(bool talk, Panel row, TextBlock hint, Action done)
+    private void Record(bool talk, Panel row, TextBlock hint, Action done, KeyRole? kind = null)
     {
         StopRecording();
         model.KeysPaused = true;
@@ -267,13 +288,14 @@ public sealed class SettingsWindow : Window
         void Trouble(string text) { hint.Text = text; hint.Foreground = Theme.Now.Trouble; hint.Visibility = Visibility.Visible; Parts.Announce(hint); }
         recorder = new(talk, key => Later(() =>
         {
-            if (talk && key == Now.TypeKey || !talk && Now.TalkKeys.Contains(key))
+            var role = kind ?? (talk ? KeyRole.Talk : KeyRole.Type);
+            if (KeyRoles.Other(Now, key, role) is not null)
             {
                 StopRecording();
                 Trouble(KeyWords.Say(key) + " is in use on this page already.");
                 return;
             }
-            Change(s => talk ? s with { TalkKeys = [.. s.TalkKeys.Where(k => k != key), key] } : s with { TypeKey = key });
+            Change(s => KeyRoles.With(s, key, role));
             StopRecording();
         }), text => Later(() => Trouble(text)), () => Later(StopRecording));
         if (!recorder.Works) { StopRecording(); Trouble("Cue could not listen for keys. Close and open Cue, then try again."); }
