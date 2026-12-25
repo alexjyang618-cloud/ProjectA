@@ -105,7 +105,7 @@ public sealed partial record MainText(string Text, string Rest = "")
             if (line.Length == 0) { gap = true; continue; }
             if (line == last && line.Length > 3) continue;
             var open = !gap && before.Length > 0 && !Ends().IsMatch(before) && before[^1] is not (':' or ';');
-            if (open && before.Length > 20 && before[^1] is '-' or '\u00AD' && before.Length > 1 && char.IsLetter(before[^2]) && char.IsLower(line[0])) (all[^1], joined) = (all[^1][..^1] + line, true);
+            if (open && before.Length > 8 && before[^1] is '-' or '\u00AD' && char.IsLetter(before[^2]) && char.IsLower(line[0])) (all[^1], joined) = (all[^1][..^1] + line, true);
             else if (open && (char.IsLower(line[0]) && before.Count(c => c == ' ') >= 4 || joined && last.Length >= 45)) (all[^1], joined) = (all[^1] + " " + line, true);
             else { all.Add(line); joined = false; }
             (before, last, gap) = (all[^1], line, false);

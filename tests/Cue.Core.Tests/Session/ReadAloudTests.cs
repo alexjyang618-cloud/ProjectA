@@ -118,9 +118,17 @@ public class ReadAloudTests
         rig.Speak("read it to me");
         await rig.Until(() => rig.Stage.Readings.Count == 1);
         Assert.StartsWith("Trains", rig.Stage.Readings.Last().Pieces[0].Text);
-        // A short one was only a remark, and Claude knows what "it" is.
+    }
+
+    [Fact]
+    public async Task After_a_short_answer_claude_knows_what_it_is()
+    {
+        using var rig = New();
         rig.Brain.Then(new Step.Say("Yes, one from Dana.")).Then(new Step.Say("She says hello."));
-        await rig.Ask("stop");
+        await rig.Ask("is there a mail from dana");
+        await rig.Ask("read it to me");
+        Assert.Equal(2, rig.Prompt.Turns.Count);
+        Assert.Empty(rig.Stage.Readings);
     }
 
     [Fact]

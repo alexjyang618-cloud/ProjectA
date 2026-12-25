@@ -410,7 +410,7 @@ public sealed partial class Router
     private static Step? Sum(string text, bool asked) => Sums.Solve(text, asked) is { } s ? new Step.Say($"{Spoken.Upper(s.Question)} is {s.Answer}.") : null;
 
     internal const string Help = """
-        **On screen**: "Reply that I will be there at six", "Click save", "Fill in my address", "Sum up this page"
+        **On screen**: "Reply that I will be there at six", "Click save", "Fill in my address", "Sum up this page", "Read this to me"
         **Apps and windows**: "Open Spotify", "Put this on the left", "Close everything except Word"
         **Find and ask**: "Find the tax PDF from March", "What does this error mean?", "Will it rain tomorrow?"
         **The PC**: "Volume 40", "Dark mode", "How full is my disk?", "Timer for ten minutes"

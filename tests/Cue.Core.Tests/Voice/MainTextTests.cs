@@ -54,7 +54,7 @@ public class MainTextTests
     [Fact]
     public void A_text_that_was_cut_ends_with_a_whole_sentence_and_says_so()
     {
-        var text = string.Join('\n', Enumerable.Repeat(One, 110))[..12_000];
+        var text = string.Join('\n', Enumerable.Range(1, 110).Select(i => $"{i}. {One}"))[..12_000];
         var main = MainText.Page(Web(text));
         Assert.EndsWith("protest.", main.Text);
         Assert.Equal(MainText.GoesOn, main.Rest);

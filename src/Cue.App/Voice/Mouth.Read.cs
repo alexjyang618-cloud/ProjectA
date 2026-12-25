@@ -70,9 +70,10 @@ public sealed partial class Mouth : IReadsAloud
                     if ((player = Open(rate, mine)) is null) return ReadEnd.Cut;
                 }
                 var piece = i;
-                // The breath stands at the end of a piece, because its beginning is cut to the first sound.
-                var breath = i + 1 < pieces.Count && pieces[i + 1].Begins ? 420 : 170;
-                player.Add(Wav.Trim(sound.Samples, rate, i == from ? 5 : 40, breath), () => { Interlocked.Increment(ref heard); began(piece); });
+                var said = Wav.Trim(sound.Samples, rate, i == from ? 5 : 40, 170);
+                // A breath between two paragraphs: a quarter of a second more.
+                if (said.Length > 0 && i + 1 < pieces.Count && pieces[i + 1].Begins) Array.Resize(ref said, said.Length + rate / 4);
+                player.Add(said, () => { Interlocked.Increment(ref heard); began(piece); });
                 var waiting = Stopwatch.StartNew();
                 while (player.Waiting >= Ahead)
                 {
