@@ -62,13 +62,13 @@ public readonly record struct PointerSpot(double X, double Y, double Heading)
     /// <param name="all">The ring and its words together, in pixels.</param>
     public static Box Words(Box control, Box all, double scale)
     {
-        // A little more than the outline, so that rounding never makes words of it.
-        var off = Px(Off, scale) + 2;
+        // A little more than the outline, so that rounding never makes words of it. The words stand a gap further out.
+        double ring = Px(Off, scale) + 2, off = Px(Off, scale) + Px(RingSpot.Between, scale) - 1;
         if (all.Empty) return default;
-        if (all.Bottom > control.Bottom + off) return new(all.X, control.Bottom + off, all.W, all.Bottom - control.Bottom - off);
-        if (all.Y < control.Y - off) return new(all.X, all.Y, all.W, control.Y - off - all.Y);
-        if (all.Right > control.Right + off) return new(control.Right + off, all.Y, all.Right - control.Right - off, all.H);
-        return all.X < control.X - off ? new(all.X, all.Y, control.X - off - all.X, all.H) : default;
+        if (all.Bottom > control.Bottom + ring) return new(all.X, control.Bottom + off, all.W, all.Bottom - control.Bottom - off);
+        if (all.Y < control.Y - ring) return new(all.X, all.Y, all.W, control.Y - off - all.Y);
+        if (all.Right > control.Right + ring) return new(control.Right + off, all.Y, all.Right - control.Right - off, all.H);
+        return all.X < control.X - ring ? new(all.X, all.Y, control.X - off - all.X, all.H) : default;
     }
 
     /// <summary>Where the work in a field shows when nothing was clicked there: at its end, in the middle of its height.</summary>

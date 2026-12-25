@@ -107,10 +107,10 @@ public class CuePointerTests
     public void The_words_are_what_the_ring_does_not_cover()
     {
         var control = new Box(500, 300, 100, 30);
-        Assert.Equal(new Box(450, 341, 200, 41), PointerSpot.Words(control, new(450, 291, 200, 91), 1));
-        Assert.Equal(new Box(450, 247, 200, 42), PointerSpot.Words(control, new(450, 247, 200, 92), 1));
-        Assert.Equal(611, PointerSpot.Words(control, new(491, 291, 300, 48), 1).X);
-        Assert.Equal(new Box(300, 291, 189, 48), PointerSpot.Words(control, new(300, 291, 309, 48), 1));
+        Assert.Equal(new Box(450, 346, 200, 36), PointerSpot.Words(control, new(450, 291, 200, 91), 1));
+        Assert.Equal(new Box(450, 247, 200, 37), PointerSpot.Words(control, new(450, 247, 200, 92), 1));
+        Assert.Equal(616, PointerSpot.Words(control, new(491, 291, 300, 48), 1).X);
+        Assert.Equal(new Box(300, 291, 184, 48), PointerSpot.Words(control, new(300, 291, 309, 48), 1));
         Assert.True(PointerSpot.Words(control, new(491, 291, 118, 48), 1).Empty);
         Assert.True(PointerSpot.Words(control, default, 1).Empty);
     }
