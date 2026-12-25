@@ -23,7 +23,7 @@ internal static partial class Pointing
     /// <summary>The words name a thing that no selected text can be. Anything else is about the selection when there is one.</summary>
     public static bool Thing(string words) => Plain(words) is var s && (Outright().IsMatch(s) || Things().IsMatch(s));
 
-    /// <summary>pointer: on 14 "Like". Empty when there is nothing to say.</summary>
+    /// <summary>the owner points at 14 "Like". "pointer: on 14" was not always taken for "this". Empty when there is nothing to say.</summary>
     /// <param name="first">This conversation has not heard yet what it is on.</param>
     public static string Line(Pointed at, ScreenState screen, Picture? picture, bool first)
     {
@@ -31,11 +31,11 @@ internal static partial class Pointing
         if (first)
         {
             var name = Clean.Line(at.Name, MostName).Replace('"', '\'');
-            if (at.N is { } n && screen.Find(n) is { } c) parts.Add($"on {n} {(Clean.Line(c.Label, 60) is { Length: > 0 } label ? $"\"{label.Replace('"', '\'')}\"" : $"{c.Role} (no name)")}");
-            else if (at.Kind.Length > 0) parts.Add($"on a {at.Kind} {(name.Length > 0 ? $"\"{name}\"" : "(no name)")}");
+            if (at.N is { } n && screen.Find(n) is { } c) parts.Add($"{n} {(Clean.Line(c.Label, 60) is { Length: > 0 } label ? $"\"{label.Replace('"', '\'')}\"" : $"{c.Role} (no name)")}");
+            else if (at.Kind.Length > 0) parts.Add($"a {at.Kind} {(name.Length > 0 ? $"\"{name}\"" : "(no name)")}");
         }
-        if (picture is not null && Place(at, picture) is { } place) parts.Add($"at {place.X} {place.Y} in the picture");
-        return parts.Count == 0 ? "" : $"pointer: {string.Join(", ", parts)}\n";
+        if (picture is not null && Place(at, picture) is { } place) parts.Add($"{place.X} {place.Y} in the picture");
+        return parts.Count == 0 ? "" : $"the owner points at {string.Join(", ", parts)}\n";
     }
 
     /// <summary>The other way round than <see cref="Picture.ToScreen"/>. Null: outside of it.</summary>
