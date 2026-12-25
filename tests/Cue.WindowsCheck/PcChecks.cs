@@ -635,6 +635,9 @@ public static class PcChecks
             if (await Timed("a page in the browser behind", new Step.Go("www.iana.org")) > 1500) wrong.Add("a new tab in the browser behind was slow");
             await Task.Delay(500);
             if (browser.Length > 0 && Desk.ExeOf(Front()) != browser) wrong.Add("the browser is not in front at the end");
+            // "My browser": the shell says which program that is, and the list of windows which one is its window.
+            if (browser.Length > 0 && ((IKnowsBrowser)shell).Browser != browser) wrong.Add("the shell names another browser");
+            if (browser.Length > 0 && !Cue.App.Screen.AppWindow.List(null).Any(w => w.Exe == browser && !w.WebApp)) wrong.Add("the list of windows does not show the browser");
             return (wrong.Count == 0, (wrong.Count > 0 ? "WRONG: " + string.Join("; ", wrong) + ". " : "") + $"browser {browser}; " + string.Join("; ", notes));
         }
         finally { foreach (var w in Desk.All().Where(w => !before.Contains(w))) await Close(w); }

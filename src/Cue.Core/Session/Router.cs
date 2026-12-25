@@ -5,7 +5,7 @@ using Cue.Core.Scenes;
 
 namespace Cue.Core.Session;
 
-public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs, UndoForget }
+public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs, UndoForget , ForgetName }
 
 /// <summary>Which timers a request means. Kind is "timer", "reminder" or "alarm"; Label is a word of its name, or empty.</summary>
 public sealed record TimerPick(string Kind, string Label, bool All)
@@ -15,7 +15,7 @@ public sealed record TimerPick(string Kind, string Label, bool All)
 }
 
 /// <summary>A request that needs no AI: steps to run at once, or something only Cue itself can do.</summary>
-public sealed record Instant(IReadOnlyList<Step> Steps, InstantAct Act = InstantAct.None, TimerPick? Timers = null);
+public sealed record Instant(IReadOnlyList<Step> Steps, InstantAct Act = InstantAct.None, TimerPick? Timers = null, NamePair? Pair = null);
 
 /// <summary>
 /// Commands that run without Claude: exact, safe phrases with one meaning, as speech recognition writes them. Anything with a
@@ -32,6 +32,9 @@ public sealed partial class Router
     private readonly RecentTalk recent;
     /// <summary>When Cue forgot something that it can still bring back.</summary>
     internal Func<DateTime?>? ForgotAt { get; set; }
+
+    private readonly NameBook? names;
+    private readonly Func<string?>? browser;
     private readonly List<(Regex When, Func<Match, Now, object?> Then)> rules = [];
     private (DateTime At, int Notches)? lastScroll;
 
@@ -40,8 +43,11 @@ public sealed partial class Router
         public OpenWindow? Front => Screen?.Windows.FirstOrDefault(w => w.Front) ?? Screen?.Windows.FirstOrDefault(w => Screen.Handle != 0 && w.Handle == Screen.Handle);
     }
 
-    public Router(Func<IReadOnlyList<string>> apps, ISceneRunner? scenes, RecentTalk recent, IClock clock)
+    /// <param name="names">Misheard names that the owner has put right.</param>
+    /// <param name="browser">The program that opens web pages on this PC, such as "dia.exe".</param>
+    public Router(Func<IReadOnlyList<string>> apps, ISceneRunner? scenes, RecentTalk recent, IClock clock, NameBook? names = null, Func<string?>? browser = null)
     {
+        this.names = names; this.browser = browser;
         this.apps = apps; this.scenes = scenes; this.recent = recent; this.clock = clock;
         Rules();
         // Builds the expressions now, so that the first command is as fast as the rest.
@@ -271,6 +277,7 @@ public sealed partial class Router
 
     private void Windows()
     {
+        Role();
         const string it = "(this|it|that|this window|the window|the current window|this app|current window)";
         void Front(string pattern, Func<int, Step> step) => When(pattern, (_, now) => now.Front is { } w ? step(w.N) : null);
         Front("close (this|the|the current|that|current) window", n => new Step.Close(n));
@@ -283,6 +290,7 @@ public sealed partial class Router
             now.Screen is { } s && AppMatch.Window(m.Groups["a"].Value, s.Windows, false) is { } w ? new Step.Snap(w.N, m.Groups["way"].Value == "left" ? Slot.Left : Slot.Right) : null);
         When("show (me )?(the |my )?desktop|go to (the |my )?desktop|minimi[sz]e (everything|all|all windows|all my windows|all the windows)", new Step.System("showdesktop"));
         When("minimi[sz]e (?<a>.+)", (m, now) => now.Screen is { } s && AppMatch.Window(m.Groups["a"].Value, s.Windows, false) is { } w ? new Step.Minimize(w.N) : null);
+        When("maximi[sz]e (?<a>.+)", (m, now) => now.Screen is { } s && AppMatch.Window(m.Groups["a"].Value, s.Windows, false) is { } w ? new Step.Snap(w.N, Slot.Full) : null);
         When("(close|quit|exit) (?<a>.+)", (m, now) => now.Screen is { } s && AppMatch.Window(m.Groups["a"].Value, s.Windows, false) is { } w ? new Step.Close(w.N) : null);
         When("(switch|change|go back|go) (over )?to (?<a>.+)|focus( on)? (?<a>.+)|show me (?<a>.+)", (m, now) =>
         {
@@ -403,6 +411,8 @@ public sealed partial class Router
         // "Forget it" means stop, and "forget that I moved" is about the facts. This is about the jobs.
         When("forget (about )?(what|everything|all|the things?|the stuff)( that)? you( have|'ve)?( just)? (did|done)( so far| for me| today)?|forget (about )?(the|your|my|our) (last|recent|previous|earlier) (job|request|conversation)s?|forget (about )?the last (thing|few things|task) you( just)? did|forget (about )?(what|everything) we( just)? (did|talked about)|forget (this|our) conversation",
             (_, _) => new Instant([], InstantAct.ForgetJobs));
+        // The other way round is how people say it: "Dia is via". A fact about anything else is for Claude.
+        When("forget (that )?(?<a>.+?) (is|means|meant) (?<b>.+)", (m, _) => names?.Told(m.Groups["a"].Value, m.Groups["b"].Value) is { } pair ? new Instant([], InstantAct.ForgetName, Pair: pair) : null);
         When("what can you do|what can i (say|ask|ask you)|help|help me|how do you work|what do you do", (_, _) => new Instant([new Step.Say("Just say what you want done."), new Step.Card(Help)]));
     }
 

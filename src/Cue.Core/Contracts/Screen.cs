@@ -23,7 +23,7 @@ public sealed record Control(int N, string Role, string Label, Box Box, bool? On
 }
 
 /// <summary>An open top-level window. N numbers the list Claude sees, front window first.</summary>
-public sealed record OpenWindow(int N, long Handle, string App, string Title, Box Box, bool Minimized = false, bool Front = false);
+public sealed record OpenWindow(int N, long Handle, string App, string Title, Box Box, bool Minimized = false, bool Front = false, string Exe = "", bool WebApp = false);
 
 /// <summary>What the front window looks like now. A step that names a control number refers to the ScreenState it was planned from.</summary>
 public sealed record ScreenState

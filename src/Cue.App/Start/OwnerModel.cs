@@ -40,6 +40,7 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
         keys.TalkAborted += () => TalkKey?.Invoke(false);
         conductor.Began += words => Heard?.Invoke(words);
         conductor.Facts.Changed += Tell;
+        conductor.Names.Changed += Tell;
         if (ears.Takes is { } takes) takes.Changed += Tell;
         models.Progress += OnProgress;
     }
@@ -106,6 +107,13 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
     {
         if (conductor.Facts.All.FirstOrDefault(f => f.Text == id) is { } fact) conductor.Facts.Remove(fact);
         return (string?)null;
+    });
+
+    public IReadOnlyList<NameRow> Names => [.. conductor.Names.All.Reverse().Select(p => new NameRow(p.Heard, p.Heard, p.Meant, p.Times >= NameBook.Sure))];
+
+    public Task ForgetNameAsync(string id) => Task.Run(() =>
+    {
+        if (conductor.Names.All.FirstOrDefault(p => p.Heard == id) is { } pair) conductor.Names.Remove(pair);
     });
 
     public Task<string?> StartWithWindowsAsync(bool on) => Task.Run(() =>

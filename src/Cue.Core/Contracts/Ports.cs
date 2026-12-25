@@ -57,6 +57,13 @@ public interface IShell
     Task<StepResult> DoAsync(Step step, ScreenState seen, CancellationToken ct);
 }
 
+/// <summary>A shell that can say which browser is the owner's.</summary>
+public interface IKnowsBrowser
+{
+    /// <summary>The program Windows opens web pages with, in lower case ("dia.exe"), or null when it does not say. Quick, from any thread.</summary>
+    string? Browser { get; }
+}
+
 /// <summary>The hands behind scenes: what is open now, and putting things in places.</summary>
 public interface ISceneHost
 {
