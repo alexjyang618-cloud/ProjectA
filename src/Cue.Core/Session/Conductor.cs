@@ -14,7 +14,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     /// <summary>A key that was never seen going up (a locked screen, an elevated window) must not listen forever.</summary>
     private static readonly TimeSpan LongestHold = TimeSpan.FromMinutes(2), LongestTap = TimeSpan.FromMinutes(2), NoWordsYet = TimeSpan.FromSeconds(20), NoReply = TimeSpan.FromSeconds(7);
     /// <summary>The key is down again: this long the words from before may still come. Longer, and the owner talks to a microphone that is off.</summary>
-    private static readonly TimeSpan NearlyThere = TimeSpan.FromMilliseconds(300);
+    private static readonly TimeSpan NearlyThere = TimeSpan.FromMilliseconds(600);
     /// <summary>A long dictated job and one thing on top of it are still one request. Prompt shows 4,000 characters.</summary>
     private const int LongestJoined = 3_000;
     private static readonly TimeSpan LastWords = TimeSpan.FromSeconds(10), LongestQuestion = TimeSpan.FromMinutes(10);
@@ -144,6 +144,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         keys.DictateDown += OnDictateDown; keys.DictateUp += OnDictateUp; keys.DictateTapped += OnDictateTapped; keys.DictateAborted += OnDictateAborted;
         ears.Partial += OnPartial; ears.Level += OnLevel; ears.Finished += OnFinished;
         if (ears is IOpenEars open) open.Voiced += OnVoiced;
+        if (ears is IKeyEars key) key.Broke += OnBroke;
         Timers.Rang += OnRang; Timers.Rings.Changed += OnRings; Timers.Rings.Chime += OnChime; keys.Escape += OnRingEscape;
         if (voice is ISpeaks speaks) speaks.Speaking += OnSpeaking;
         // Late timers ring once the windows are up.
@@ -240,6 +241,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         keys.DictateDown -= OnDictateDown; keys.DictateUp -= OnDictateUp; keys.DictateTapped -= OnDictateTapped; keys.DictateAborted -= OnDictateAborted;
         ears.Partial -= OnPartial; ears.Level -= OnLevel; ears.Finished -= OnFinished;
         if (ears is IOpenEars open) open.Voiced -= OnVoiced;
+        if (ears is IKeyEars key) key.Broke -= OnBroke;
         Timers.Rang -= OnRang; Timers.Rings.Changed -= OnRings; Timers.Rings.Chime -= OnChime; keys.Escape -= OnRingEscape;
         if (voice is ISpeaks speaks) speaks.Speaking -= OnSpeaking;
         box.Post(() =>
@@ -268,11 +270,12 @@ public sealed partial class Conductor : IRunHost, IDisposable
             open.Open = false;
         }
         // While hands-free: a tap will mean "cancel", a hold "I am done when I let go". Which one is not known yet.
-        if (listen is { HandsFree: true, Finishing: false } l) { l.Again = true; return; }
+        if (listen is { HandsFree: true, Finishing: false } l) { l.Again = true; Cap(l, LongestHold); Held(true); return; }
         // What was said just now is nearly understood. It must not depend on a tenth of a second whether it is lost.
         if (listen is { Finishing: true, Next: false } last)
         {
             last.Next = true;
+            if (ears is IKeyEars key) mic.Run(key.Hurry);
             last.Cap = time.CreateTimer(_ => box.Post(() => { if (listen == last && last.Next) StartListening(); }), null, NearlyThere, Timeout.InfiniteTimeSpan);
             return;
         }
@@ -293,13 +296,16 @@ public sealed partial class Conductor : IRunHost, IDisposable
         {
             if (!l.Again) return;
             // The owner taps to answer, as always, and Cue was a moment faster: that is no "cancel".
-            if (l is { ByCue: true, Heard.Length: 0 } or { Voiced: true }) { l.ByCue = l.Again = l.Voiced = false; Cap(l, l.Heard.Length > 0 ? LongestTap : NoWordsYet); return; }
+            if (l is { ByCue: true, Heard.Length: 0 } or { Voiced: true }) { l.ByCue = l.Again = l.Voiced = false; Held(false); Cap(l, l.Heard.Length > 0 ? LongestTap : NoWordsYet); return; }
             DropListening();
             Back(l.Touched);
             return;
         }
         HandsFree(l);
     });
+
+    /// <summary>A hands-free take, and the key is down: while it is held, a pause of the owner's does not end the take. Or it was not held after all.</summary>
+    private void Held(bool down) { if (ears is IKeyEars key) mic.Run(() => key.Held(down)); }
 
     private void HandsFree(Listen l, TimeSpan? noWords = null)
     {
@@ -334,7 +340,12 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         if (listen is { Finishing: true } over) { over.Next = false; return; }
         if (listen is not { } l) return;
-        if (l.HandsFree) { l.Again = false; return; }
+        if (l.HandsFree)
+        {
+            if (l.Again) { Held(false); Cap(l, l.Heard.Length > 0 ? LongestTap : l.ByCue ? NoReply : NoWordsYet); }
+            l.Again = false;
+            return;
+        }
         // The talk key was part of a shortcut. For a request that is clicking and typing, that is the owner taking over.
         DropListening();
         Back(touched: true);
@@ -436,6 +447,9 @@ public sealed partial class Conductor : IRunHost, IDisposable
         else Rest(new Show { Mode = Mode.Error, Line = why });
     }
 
+    /// <summary>The key is still held, but the microphone has given up. The owner hears it now, and not when they have said everything.</summary>
+    private void OnBroke() => box.Post(() => { if (listen is { Finishing: false } l) Deaf(l); });
+
     private void DropListening()
     {
         if (listen is not { } l) return;
@@ -532,7 +546,11 @@ public sealed partial class Conductor : IRunHost, IDisposable
         listen = null;
         l.Cap?.Dispose();
         // Not a word because the microphone is muted: saying so is better than going away as if nothing had been said.
-        if (active is null && !words.Any(char.IsLetterOrDigit) && ears.Problem is { } why) { l.Glance.Dispose(); Rest(new Show { Mode = Mode.Error, Line = why }); return; }
+        if (!words.Any(char.IsLetterOrDigit) && ears.Problem is { } why)
+        {
+            if (active is null) { l.Glance.Dispose(); Rest(new Show { Mode = Mode.Error, Line = why }); return; }
+            stage.Toast("Cue", why);
+        }
         Heard(words.Trim(), l.HandsFree, l.Glance, l.Touched, l);
     }
 

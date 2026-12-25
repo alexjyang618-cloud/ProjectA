@@ -12,8 +12,8 @@ namespace Cue.App.Voice;
 /// The recogniser loads in the background (about 2 seconds). A request that starts before it is ready is recorded and
 /// understood as soon as it is.
 /// </summary>
-/// <remarks>Partial, Level, Finished, Voiced and Changed come on worker threads.</remarks>
-public sealed class Ears : IEars, IOpenEars, IDisposable
+/// <remarks>Partial, Level, Finished, Voiced, Broke and Changed come on worker threads.</remarks>
+public sealed class Ears : IEars, IOpenEars, IKeyEars, IDisposable
 {
     private const string NotInstalled = "Speech is not set up yet. Right-click the Cue icon by the clock to finish that, or type instead.";
     private const string Loading = "Speech recognition is starting. Try again in a few seconds.";
@@ -25,9 +25,11 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
     {
         public Listener Listener { get; } = listener;
         public DoubleGate? Voice { get; } = voice;
-        private int given;
-        /// <summary>True for the first one who asks: the words of a take are given once, by StopAsync or by Finished.</summary>
-        public bool Claim() => Interlocked.Exchange(ref given, 1) == 0;
+        /// <summary>Given once, by StopAsync or by Finished.</summary>
+        public TakeWords Words { get; } = new();
+        /// <summary>It ended by itself, and not with the key.</summary>
+        public bool ByItself;
+        public readonly long Began = Stopwatch.GetTimestamp();
         public string? Failure;
         /// <summary>Only while takes are kept.</summary>
         public TakeTape? Tape { get; init; }
@@ -51,6 +53,7 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
     private string? modelProblem = Loading, takeProblem, chosenMic, micMode;
     private Take? current;
     private Take? lingering;            // its words are out, its tape still hears: see Linger
+    private TakeWords? late;            // of a take that ended by itself a moment ago: the key may come up before anybody knows
     private volatile bool disposed;
     private long usedAt;
     private float ownerLevel;           // how loud the owner was in the last request, or 0
@@ -59,6 +62,7 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
     public event Action<double>? Level;
     public event Action<string>? Finished;
     public event Action? Voiced;
+    public event Action? Broke;
     /// <summary><see cref="Ready"/> or <see cref="Problem"/> changed.</summary>
     public event Action? Changed;
 
@@ -129,8 +133,8 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
         lock (gate)
         {
             if (handsFree && current is { Failure: null, Listener.HandsFree: false } running) { running.Listener.HandsFree = true; running.Tape?.WentHandsFree(); return; }
-            current?.Listener.Cancel();
-            Drop(current);
+            Forget(current);
+            late = null;
             // The microphone is this take's from here on, so a tape that still heard the last one ends now.
             Write(Interlocked.Exchange(ref lingering, null));
             takeProblem = null;
@@ -143,8 +147,9 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
                 bool alone;
                 lock (gate) { take.Failure = why; alone = take.Listener.HandsFree; }
                 take.Tape?.Ended(TakeEnd.Failed);
-                take.Listener.Cancel();
-                if (alone) _ = Task.Run(() => EndByItself(take, ListenEnd.Failed));
+                // The key is up already and only the end of the last word was missing: what was said until then counts.
+                if (!take.Words.Claimed) take.Listener.Cancel();
+                _ = Task.Run(() => { if (alone) _ = EndByItself(take, ListenEnd.Failed); else BrokeOff(take); });
             });
             if (others is not null) others.Listening = true;
         }
@@ -164,6 +169,7 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
             if (disposed || current is not null || recognizer is null || voices is null || mic.Problem is not null || ownerLevel <= 0) return false;
             // The microphone is this window's from here on, so a tape that still heard the last take ends now.
             Write(Interlocked.Exchange(ref lingering, null));
+            late = null;
             var take = New(true);
             take.Open = true;
             var door = new OpenMic(take.Voice!, ownerLevel, take.Listener, take.Tape, Own?.Ask());
@@ -185,7 +191,8 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
     {
         lock (gate)
         {
-            if (!ReferenceEquals(current, take) || !take.Claim()) return;
+            if (!ReferenceEquals(current, take) || !take.Words.Claim()) return;
+            take.Words.Give("");
             take.Listener.Cancel();
             current = null;
             StopMic();
@@ -239,21 +246,52 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
 
     public async Task<string> StopAsync()
     {
-        Take? take;
-        lock (gate) take = current;
-        if (take is null || !take.Claim()) return "";
+        Take? take; TakeWords? words;
+        lock (gate) (take, words, late) = (current, current?.Words ?? late, null);
+        if (words is null) return "";
+        // It has just ended by itself: these are its words, and Finished may come too late to be listened to.
+        if (take is null || !words.Claim()) return await words.Given;
         take.Tape?.KeyUp();
         return await End(take) ?? "";
+    }
+
+    /// <summary>The owner holds the key in a hands-free take, or was only tapping it.</summary>
+    public void Held(bool down)
+    {
+        lock (gate)
+        {
+            if (current is not { Failure: null } take || take.Words.Claimed || take.Listener.HandsFree != down) return;
+            take.Listener.HandsFree = !down;
+            take.Tape?.Held(down);
+            if (down) take.Tape?.GoesOn();
+        }
+    }
+
+    public void Hurry() { lock (gate) current?.Listener.Hurry(); }
+
+    /// <summary>The key is held and the microphone does not work.</summary>
+    private void BrokeOff(Take take)
+    {
+        if (!IsCurrent(take) || take.Words.Claimed) return;
+        try { Broke?.Invoke(); } catch (Exception e) { Log.Error("ears", e); }
+    }
+
+    /// <summary>Nobody wants the words of this one any more. Under the gate.</summary>
+    private void Forget(Take? take)
+    {
+        if (take is null) return;
+        take.Words.Claim();
+        take.Words.Give("");
+        take.Listener.Cancel();
+        Drop(take);
     }
 
     public void Cancel()
     {
         lock (gate)
         {
-            current?.Claim();
-            current?.Listener.Cancel();
-            Drop(current);
-            current = null;
+            Forget(current);
+            (current, late) = (null, null);
             StopMic();
             Write(Interlocked.Exchange(ref lingering, null));
         }
@@ -271,13 +309,21 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
 
     private async Task EndByItself(Take take, ListenEnd why)
     {
-        if (!take.Listener.HandsFree)
+        bool held;
+        lock (gate)
         {
-            // Two minutes with the key held: enough sound. The words come when the owner lets go.
-            StopMic(take);
+            held = !take.Listener.HandsFree;
+            // Under the gate, so that a key that goes down now is either in time or knows that it is not: see Held.
+            if (!held && (!ReferenceEquals(current, take) || !take.Words.Claim())) return;
+            take.ByItself = !held;
+        }
+        if (held)
+        {
+            if (take.Failure is not null) BrokeOff(take);
+            // Two minutes with the key held: enough sound. The words come when the owner lets go. After a silence the take goes on.
+            else if (why == ListenEnd.TooLong) StopMic(take);
             return;
         }
-        if (!IsCurrent(take) || !take.Claim()) return;
         if (await End(take) is not { } words) return;
         if (why == ListenEnd.NoSpeech) Log.Info("ears", "nobody spoke");
         try { Finished?.Invoke(words); } catch (Exception e) { Log.Error("ears", e); }
@@ -286,17 +332,27 @@ public sealed class Ears : IEars, IOpenEars, IDisposable
     /// <summary>The words, or null when the take was cancelled or replaced meanwhile: then nobody wants to hear of it.</summary>
     private async Task<string?> End(Take take)
     {
+        string? given = null;
+        try { return given = await Understand(take); }
+        finally { take.Words.Give(given ?? ""); }
+    }
+
+    private async Task<string?> Understand(Take take)
+    {
         var words = "";
-        // The microphone goes off as soon as the last word can have come in, also when the recogniser needs longer.
-        _ = Task.Delay(Listener.TailMs + 200).ContinueWith(_ => Rest(take), TaskScheduler.Default);
-        if (take.Tape is not null) _ = Task.Delay(Listener.TailMs + 200 + TapeTailMs).ContinueWith(_ => Enough(take), TaskScheduler.Default);
-        try { words = await take.Listener.FinishAsync().WaitAsync(TimeSpan.FromSeconds(take.Listener.Length.TotalSeconds + 25)); }
+        var (asked, sound) = (Stopwatch.GetElapsedTime(take.Began).TotalMilliseconds, take.Listener.Length.TotalMilliseconds);
+        var finish = take.Listener.FinishAsync();
+        // The microphone goes off as soon as the last word has come in, also when the recogniser needs longer.
+        var heardAll = Task.WhenAny(take.Listener.HeardAll, Task.Delay(Listener.LongestTailMs));
+        _ = heardAll.ContinueWith(_ => Rest(take), TaskScheduler.Default);
+        if (take.Tape is not null) _ = heardAll.ContinueWith(_ => Task.Delay(TapeTailMs), TaskScheduler.Default).Unwrap().ContinueWith(_ => Enough(take), TaskScheduler.Default);
+        try { words = await finish.WaitAsync(TimeSpan.FromSeconds(take.Listener.Length.TotalSeconds + 25)); }
         catch (TimeoutException) { Log.Info("ears", "the recogniser did not answer"); take.Tape?.Ended(TakeEnd.Failed); take.Listener.Cancel(); }
         lock (gate)
         {
             if (!ReferenceEquals(current, take)) return null;
-            current = null;
-            if (words.Length == 0 && take.Failure is null && take.Listener.Length.TotalSeconds > 0.6 && take.Listener.Loudest < 1e-5) takeProblem = Mic.MutedText;
+            (current, late) = (null, take.ByItself ? take.Words : null);
+            if (words.Length == 0 && take.Failure is null && !take.Open) takeProblem = NoSound.Why(asked, sound, take.Listener.Loudest, mic.Facts.Bluetooth, Mic.MutedText);
             // Without words the owner may just have been too soft, or have moved away: then nothing is expected next time.
             // What came in without a key never makes the bar lower, or a voice further off could get in after a few.
             var level = words.Length > 0 ? take.Voice?.Owner ?? 0 : 0;

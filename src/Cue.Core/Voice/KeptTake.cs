@@ -17,6 +17,8 @@ public sealed record KeptTake
     /// <summary>Hands-free from the first moment. A tap that turned a held take into one is in <see cref="HandsFreeAt"/>.</summary>
     public bool HandsFree { get; init; }
     public int? HandsFreeAt { get; init; }
+    /// <summary>Where the owner held the key down in a take that was hands-free by then: no silence ends it from there on. Null when that did not happen, or was a tap.</summary>
+    public int? HeldAt { get; init; }
     /// <summary>Where the key came up, or in a hands-free take was pressed again. Null when no key ended it.</summary>
     public int? KeyUpAt { get; init; }
     /// <summary>
