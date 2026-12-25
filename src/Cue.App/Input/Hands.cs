@@ -293,7 +293,8 @@ public sealed partial class Hands(Eyes eyes) : IHands
         using (new LetThrough(x, y))
         {
             StillUnder(x, y, under, front);
-            , { Sender.Click(x, y, kind == ClickKind.Double ? 2 : 1, kind == ClickKind.Right);
+            Sender.Click(x, y, kind == ClickKind.Double ? 2 : 1, kind == ClickKind.Right);
+            Pointer?.Click();
         }
     }
 
