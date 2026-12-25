@@ -83,7 +83,11 @@ public abstract record Step
     /// <summary>timer 10m "pasta"</summary>
     public sealed record Timer(TimeSpan In, string Label) : Step;
     /// <summary>remind "2026-12-24 17:30" "call mom" | remind "2026-12-28 09:00" "stretch" every weekday (or day, week, month). At is the first time.</summary>
-    public sealed record Remind(DateTime At, string Label, Repeat Every = Repeat.Once) : Step;
+    public sealed record Remind(DateTime At, string Label, Repeat Every = Repeat.Once) : Step
+    {
+        /// <summary>"In twenty minutes": so long from now, whatever the clocks do meanwhile. Null: at a time on the clock.</summary>
+        public TimeSpan? In { get; init; }
+    }
     /// <summary>cancel "pasta": takes away a timer or reminder by a word of its name; cancel "timer" when there is just one, cancel all.</summary>
     public sealed record Cancel(string Which) : Step;
     /// <summary>copy "text": puts text on the clipboard.</summary>

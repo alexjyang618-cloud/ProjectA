@@ -317,9 +317,14 @@ internal static partial class Spoken
         return parts.Count == 0 ? "less than a second" : string.Join(" ", parts);
     }
 
-    public static string Say(DateTime at, DateTime now)
+    /// <summary>"5:30 PM" or "17:30".</summary>
+    public static string Time(DateTime at, bool hours24) => at.ToString(hours24 ? "HH:mm" : "h:mm tt", CultureInfo.InvariantCulture);
+
+    public static string Say(DateTime at, IClock clock) => Say(at, clock.Now, clock.Hours24);
+
+    public static string Say(DateTime at, DateTime now, bool hours24 = false)
     {
-        var time = at.ToString("h:mm tt", CultureInfo.InvariantCulture);
+        var time = Time(at, hours24);
         var days = (at.Date - now.Date).Days;
         return days switch { 0 => $"at {time}", 1 => $"tomorrow at {time}", < 7 and > 0 => $"on {at.DayOfWeek} at {time}", _ => $"on {at.ToString("MMMM d", CultureInfo.InvariantCulture)} at {time}" };
     }

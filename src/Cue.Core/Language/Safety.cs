@@ -14,6 +14,9 @@ namespace Cue.Core.Language;
 /// </summary>
 public sealed partial class Safety : ISafety
 {
+    /// <summary>Whether the owner's Windows counts the hours to 24. For the times in questions.</summary>
+    public Func<bool>? Hours24 { get; init; }
+
     private readonly Lock gate = new();
     private string request = "";
     private ScreenState? last;
@@ -183,7 +186,7 @@ public sealed partial class Safety : ISafety
                 return Ask(Known?.Invoke() switch { null => "Forget everything I know about you?", 1 => "Forget the one thing I know about you?", var n => $"Forget all {n} things I know about you?" }, "Right afterwards, “undo that” brings it back.");
             case Step.Forget f when !ForgetWords().IsMatch(request): return Ask($"Forget what I know about “{Shown(f.About)}”?");
             // It speaks up later, when nobody remembers where it came from.
-            case Step.Remind r when !RemindWords().IsMatch(request) && AddressRules.SaidShare(r.Label, request) < 0.4: return Ask($"Remind you of this at {r.At:HH:mm} on {r.At:MMMM d}?", Clean.Shown(r.Label, 400));
+            case Step.Remind r when !RemindWords().IsMatch(request) && AddressRules.SaidShare(r.Label, request) < 0.4: return Ask($"Remind you of this at {Session.Spoken.Time(r.At, Hours24?.Invoke() ?? false)} on {r.At:MMMM d}?", Clean.Shown(r.Label, 400));
             default: return Verdict.Allow;
         }
     }

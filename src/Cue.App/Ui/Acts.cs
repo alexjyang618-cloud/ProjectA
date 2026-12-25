@@ -521,7 +521,8 @@ internal sealed class NoteAct : Act
     public override Thickness Pad => new(18, 9, 9, 10);
     public override bool Live => true;
 
-    public NoteAct(string title, string text, Action close)
+    /// <param name="buttons">What can be done about it, for something that rings.</param>
+    public NoteAct(string title, string text, Action close, IReadOnlyList<(string Word, bool Main, Action Click)>? buttons = null)
     {
         var head = Words(title, 14, 20, FontWeights.SemiBold);
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { head } };
@@ -535,6 +536,22 @@ internal sealed class NoteAct : Act
         shut.VerticalAlignment = VerticalAlignment.Top;
         shut.Margin = new(16, 5, 0, 0);
         SetDock(shut, Dock.Right);
+        if (buttons is { Count: > 0 })
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 10, 0, 4) };
+            foreach (var (word, main, click) in buttons)
+            {
+                var b = new Button
+                {
+                    Style = Theme.Style("Cue.Capsule"), Height = 32, Padding = new(16, 0, 16, 0), Margin = new(row.Children.Count > 0 ? 8 : 0, 0, 0, 0), Focusable = false, Background = main ? Now.Main : Now.Hover,
+                    Content = Words(word, 13, 18, main ? FontWeights.SemiBold : FontWeights.Medium, main ? Now.OnMain : Now.Ink),
+                };
+                AutomationProperties.SetName(b, word);
+                b.Click += (_, _) => click();
+                row.Children.Add(b);
+            }
+            words.Children.Add(row);
+        }
         Down(new DockPanel { Children = { shut, words } });
         AutomationProperties.SetName(head, title + ". " + text);
         AutomationProperties.SetLiveSetting(head, AutomationLiveSetting.Assertive);

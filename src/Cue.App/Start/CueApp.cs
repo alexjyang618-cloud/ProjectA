@@ -58,7 +58,7 @@ internal sealed class CueApp : IDisposable
         home = new SettingsHome(folders.Roaming);
         Log.Info("start", $"Cue {Version} on Windows {Environment.OSVersion.Version}, {RuntimeInformation.ProcessArchitecture}, {Environment.ProcessorCount} threads");
         Settings Now() => home.Now;
-        var clock = new SystemClock();
+        var clock = new SystemClock(TimeFormat.Hours24);
 
         // First what the owner sees and presses.
         stage = new Stage(ui, Now);
@@ -80,8 +80,8 @@ internal sealed class CueApp : IDisposable
         host = new SceneHost(folders);
         director = new SceneDirector(scenes, host, new Backstage(this), clock, Now, BriefAsync);
         pointer = new CuePointer(ui, Now, () => stage.Where);
-        conductor = new Conductor(keys, ears, eyes, new Hands(eyes) { Pointer = pointer }, shell, brain, prompt, new StepReader(), new Safety(), new TierPolicy(Now, ledger),
-            director, mouth, stage, stage, clock, Now, folders) { Ring = ring = new Ring(ui, eyes, Now), Pointer = pointer };
+        conductor = new Conductor(keys, ears, eyes, new Hands(eyes) { Pointer = pointer }, shell, brain, prompt, new StepReader(), new Safety { Hours24 = () => clock.Hours24 }, new TierPolicy(Now, ledger),
+            director, mouth, stage, stage, clock, Now, folders) { Ring = ring = new Ring(ui, eyes, Now), Pointer = pointer , InCall = CallWatch.InCall };
         ring.Placed += stage.MakeRoom;
         conductor.Notes = new Cue.Core.Notes.NoteBook(Now, folder => home.Change(s => s with { NotesFolder = folder }), Cue.Core.Notes.NotePlaces.Default, folders, clock);
         // A note that could not be written when Cue was last open.
@@ -94,6 +94,7 @@ internal sealed class CueApp : IDisposable
         stage.Closed += conductor.Cancel;
         stage.Stopped += conductor.Cancel;
         stage.StopAt += keys.StopAt;
+        stage.RingAnswered += conductor.AnswerRing;
         stage.Typing += conductor.Typing;
         conductor.TypeBoxWanted += stage.ToggleTypeBox;
         mouth.Level += stage.Level;

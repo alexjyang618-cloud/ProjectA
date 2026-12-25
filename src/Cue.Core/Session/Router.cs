@@ -5,17 +5,19 @@ using Cue.Core.Scenes;
 
 namespace Cue.Core.Session;
 
-public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs, UndoForget, ForgetName, Note, ReadNotes, UndoNote, Routine }
+public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs, UndoForget, ForgetName, Note, ReadNotes, UndoNote, Routine , Timers }
 
 /// <summary>Which timers a request means. Kind is "timer", "reminder" or "alarm"; Label is a word of its name, or empty.</summary>
-public sealed record TimerPick(string Kind, string Label, bool All)
-{
-    public IReadOnlyList<TimerItem> Of(IReadOnlyList<TimerItem> all) =>
-        [.. all.Where(t => t.Kind == Kind && (Label.Length == 0 || t.Label.Contains(Label, StringComparison.OrdinalIgnoreCase)))];
-}
+/// <param name="Length">"The ten minute timer".</param>
+/// <param name="Left">"The one with five minutes left".</param>
+public sealed record TimerPick(string Kind, string Label, bool All, TimeSpan? Length = null, TimeSpan? Left = null, TimerWhich Which = TimerWhich.Any);
 
 /// <summary>A request that needs no AI: steps to run at once, or something only Cue itself can do.</summary>
-public sealed record Instant(IReadOnlyList<Step> Steps, InstantAct Act = InstantAct.None, TimerPick? Timers = null, NamePair? Pair = null, RoutineAsk? Routine = null);
+public sealed record Instant(IReadOnlyList<Step> Steps, InstantAct Act = InstantAct.None, TimerPick? Timers = null, NamePair? Pair = null, RoutineAsk? Routine = null)
+{
+    /// <summary>With <see cref="InstantAct.Timers"/>: what to do with them.</summary>
+    internal TimerAsk? Ask { get; init; }
+}
 
 /// <summary>
 /// Commands that run without Claude: exact, safe phrases with one meaning, as speech recognition writes them. Anything with a
@@ -34,6 +36,8 @@ public sealed partial class Router
     internal Func<DateTime?>? ForgotAt { get; set; }
     private readonly NameBook? names;
     private readonly Func<string?>? browser;
+    /// <summary>Some words are about timers only while there are any: "add five minutes".</summary>
+    internal Timers? Timers { get; init; }
     private readonly List<(Regex When, Func<Match, Now, object?> Then)> rules = [];
     private (DateTime At, int Notches)? lastScroll;
 
@@ -349,29 +353,32 @@ public sealed partial class Router
         When("(set |start |make |give me |create )?(a |an |the |my )?(?<l>[a-z ]+? )?timer (for |of )?(?<t>.+?)( (for|called|named|to) (the |my |a )?(?<m>[a-z][a-z ]+))?", (m, now) =>
         {
             if (Spoken.Length(m.Groups["t"].Value) is not { } t || t > TimeSpan.FromDays(1)) return null;
+            // "Cancel the timer for ten minutes" is about one that runs, and so is "make the timer 15 minutes".
+            if (NoNewTimer().IsMatch(m.Groups["l"].Value)) return null;
+            if (now.Low.StartsWith("make the ", StringComparison.Ordinal) && Timers?.All.Any(x => !x.Reminder) == true) return null;
             var label = m.Groups["m"].Success ? m.Groups["m"].Value : m.Groups["l"].Value.Trim();
-            if (label is "another" or "new" or "second" or "quick" or "kitchen") label = "";
+            if (label is "another" or "new" or "second" or "quick") label = "";
             // "make tea and set a timer": there was more to it.
             return Second().IsMatch(label) || label.Split(' ').Length > 3 ? null : new Step.Timer(t, Spoken.Upper(label));
         });
         When("(set |start |make |give me |create )?(a |an )?(?<t>.+?) timer( (for|called|named) (the |my |a )?(?<m>[a-z][a-z ]+))?", (m, _) =>
             Spoken.Length(Plural(m.Groups["t"].Value)) is { } t && t <= TimeSpan.FromDays(1) && !Second().IsMatch(m.Groups["m"].Value) ? new Step.Timer(t, Spoken.Upper(m.Groups["m"].Value)) : null);
         When("time (me )?(for )?(?<t>.+)", (m, _) => Spoken.Length(m.Groups["t"].Value) is { } t && t <= TimeSpan.FromDays(1) ? new Step.Timer(t, "") : null);
-        When("(cancel|stop|delete|clear|remove|turn off|end) (?<a>all |both )?(of )?(the |my |that )?(?<k>timer|alarm|reminder)(?<s>s)?", (m, _) =>
-            new Instant([], InstantAct.CancelTimers, new TimerPick(m.Groups["k"].Value, "", m.Groups["a"].Success || m.Groups["s"].Success)));
-        When("(cancel|stop|delete|remove|turn off|end) (the |my )?(?<l>[a-z]+( [a-z]+)?) (?<k>timer|reminder)", (m, _) =>
-            Second().IsMatch(m.Groups["l"].Value) ? null : new Instant([], InstantAct.CancelTimers, new TimerPick(m.Groups["k"].Value, m.Groups["l"].Value, false)));
+        TimerRules();
         When("how (much time|much longer|long|many minutes) (is |are )?(left|remaining|to go)( on (the |my )?timers?)?|(what|which) (timers?|reminders?|alarms?) (do i have|are (running|set|on|there)|did i set)|(list|show)( me)? (my |the |all my )?(timers?|reminders?|alarms?)|how('s| is) (the |my )timer( doing| looking)?|(check |what's )(the |my )(timer|timers|reminders)", (_, _) => new Instant([], InstantAct.TimersLeft));
 
+        MoreTimerRules();
         When("remind me (to |that |about )?(?<w>.+)", (_, now) => Reminder(Reminding().Replace(now.Text, ""), now.Low.StartsWith("remind me about ", StringComparison.Ordinal)));
         // "An alarm for seven" may be meant for the morning or the evening, and a wrong one is only noticed when it is too late.
         When("(set |make )?(an |a |the |my )?alarm (for |at )?(?<w>.+)|wake me( up)? (?<w>.+)", (m, _) =>
-            Certain().IsMatch(m.Groups["w"].Value) && At(m.Groups["w"].Value) is { } at ? new Step.Remind(at, "Alarm") : null);
+            Certain().IsMatch(m.Groups["w"].Value) && At(m.Groups["w"].Value) is { } at ? new Step.Remind(at, "Alarm") { In = In(m.Groups["w"].Value) } : null);
 
-        When("what time is it|what's the time|what is the time|whats the time|tell me the time|(the |current )?time|what time it is|do you know what time it is|(have you )?got the time", (_, _) => new Step.Say("It is " + clock.Now.ToString("h:mm tt", CultureInfo.InvariantCulture) + "."));
+        When("what time is it|what's the time|what is the time|whats the time|tell me the time|(the |current )?time|what time it is|do you know what time it is|(have you )?got the time", (_, _) => new Step.Say("It is " + clock.Time(clock.Now) + "."));
         When("what('s| is)?( the| today's| todays)? date( today| is it| is it today)?|whats the date( today)?|what day is it( today)?|what day is today|what('s| is) today|today's date|the date", (_, _) =>
             new Step.Say("Today is " + clock.Now.ToString("dddd, MMMM d", CultureInfo.InvariantCulture) + "."));
     }
+
+    [GeneratedRegex(@"\b(cancel|stop|end|delete|remove|clear|turn|shut|switch|dismiss|snooze|pause|hold|resume|continue|restart|reset|repeat|change|extend|add|take|the|my|that|this|is|did|does|was|how|when|what|no|not|don't)\b", RegexOptions.IgnoreCase)] private static partial Regex NoNewTimer();
 
     private static string Plural(string t) => Compound().Replace(t, "$1s");
 
@@ -393,20 +400,22 @@ public sealed partial class Router
         {
             var head = string.Join(' ', words[..n]).TrimEnd(',');
             var rest = words[n..];
-            if (rest.Length > 1 && rest[0].ToLowerInvariant() is "to" or "that" or "about" && At(head) is { } at) return Remind(at, string.Join(' ', rest[1..]));
+            if (rest.Length > 1 && rest[0].ToLowerInvariant() is "to" or "that" or "about" && At(head) is { } at) return Remind(at, string.Join(' ', rest[1..]), In(head));
         }
         // "Remind me about the meeting at four": the meeting is at four. When to say so is another question.
         if (about) return null;
         for (var n = 1; n < words.Length; n++)
-            if (words.Length - n <= 8 && Moment().IsMatch(words[n]) && At(string.Join(' ', words[n..])) is { } at) return Remind(at, string.Join(' ', words[..n]));
+            if (words.Length - n <= 8 && Moment().IsMatch(words[n]) && At(string.Join(' ', words[n..])) is { } at) return Remind(at, string.Join(' ', words[..n]), In(string.Join(' ', words[n..])));
         return null;
     }
 
-    private static Step? Remind(DateTime at, string what)
+    private static TimeSpan? In(string text) => Regex.Match(text, "^(in|after) (?<l>.+)$", RegexOptions.IgnoreCase) is { Success: true } m ? Spoken.Length(m.Groups["l"].Value) : null;
+
+    private static Step? Remind(DateTime at, string what, TimeSpan? after)
     {
         what = what.Trim().Trim(',', '.');
         // A second moment in the words ("call mom at five") means it was read the wrong way round.
-        return what.Length < 2 || Leftover().IsMatch(what) ? null : new Step.Remind(at, Spoken.Upper(what));
+        return what.Length < 2 || Leftover().IsMatch(what) ? null : new Step.Remind(at, Spoken.Upper(what)) { In = after };
     }
 
     // ---- answers Cue knows by itself ----
