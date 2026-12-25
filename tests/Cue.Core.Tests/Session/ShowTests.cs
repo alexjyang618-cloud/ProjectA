@@ -322,7 +322,7 @@ public class ShowTests
         rig.Brain.Then(new Step.Say("That was it."), new Step.Done());
         rig.Speak("which button do I press to buy this");
         await Up(rig, 1);
-        Assert.Equal(("Click Place order", "Place order"), (rig.Ring.Marks.Last().Caption, rig.Ring.Marks.Last().Control!.Label));
+        Assert.Equal(("Press Place order to buy this.", "Place order"), (rig.Ring.Marks.Last().Caption, rig.Ring.Marks.Last().Control!.Label));
         Click(rig);
         await rig.Until(() => !rig.Conductor.Busy);
         Assert.Empty(rig.Pc.Steps);
@@ -471,6 +471,238 @@ public class ShowTests
         Click(rig);
         await rig.Until(() => !rig.Conductor.Busy);
         Assert.Equal("That was it.", rig.Stage.Now.Line);
+    }
+
+    [Fact]
+    public async Task One_ring_has_an_end_whatever_the_owner_does_beside_it()
+    {
+        using var rig = new Rig();
+        rig.Brain.Then(Show(1, "Click Save"));
+        rig.Speak(How);
+        await Up(rig, 1);
+        for (var i = 0; i < 26; i++) { rig.Time.Advance(TimeSpan.FromSeconds(50)); rig.Keys.Owner(new(TouchKind.Wheel)); }
+        await rig.Until(() => !rig.Conductor.Busy);
+        Assert.False(rig.Ring.Up || rig.Keys.GuidingNow);
+        Assert.Equal(Mode.Hidden, rig.Stage.Now.Mode);
+        Assert.Single(rig.Prompt.Turns);
+    }
+
+    // ---- the clicks stay the owner's ----
+
+    /// <summary>A walk nobody clicked in for a minute: it ends without a word.</summary>
+    private static async Task Quiet(Rig rig, string words = How)
+    {
+        rig.Pc.Screen = Bar("File", "Export");
+        rig.Brain.Then(Show(1, "Click File"));
+        rig.Speak(words);
+        await Up(rig, 1);
+        await rig.Until(() => !rig.Conductor.Busy, stepMs: 500);
+    }
+
+    [Theory]
+    [InlineData("next")]
+    [InlineData("done")]
+    [InlineData("what's next")]
+    [InlineData("I did it")]
+    [InlineData("keep going")]
+    public async Task What_goes_on_with_a_walk_presses_nothing_either(string words)
+    {
+        using var rig = new Rig();
+        await Quiet(rig);
+        rig.Brain.Then(new Step.Click(2, "Export"));
+        rig.Speak(words);
+        await Up(rig, 2);
+        Assert.Equal("Click Export", rig.Ring.Marks.Last().Caption);
+        // And once more, though the request before was only "next".
+        await rig.Until(() => !rig.Conductor.Busy, stepMs: 500);
+        rig.Brain.Then(new Step.Click(1, "File"));
+        rig.Speak(words);
+        await Up(rig, 3);
+        Assert.Empty(rig.Pc.Steps);
+        Assert.All(rig.Prompt.Turns, t => Assert.Equal(Way.Theirs, t.Way));
+        Assert.All(rig.Policy.Started, s => Assert.True(s.Way, s.Request));
+    }
+
+    [Fact]
+    public async Task A_plain_command_in_between_is_no_end_of_the_walk()
+    {
+        using var rig = new Rig();
+        await Quiet(rig);
+        await rig.Ask("volume 30");
+        rig.Brain.Then(new Step.Click(2, "Export"));
+        rig.Speak("next");
+        await Up(rig, 2);
+        Assert.DoesNotContain(rig.Pc.Steps, s => s is Step.Click);
+    }
+
+    [Fact]
+    public async Task Another_request_in_between_is()
+    {
+        using var rig = new Rig();
+        await Quiet(rig);
+        rig.Brain.Then(new Step.Say("It is sunny."), new Step.Done());
+        await rig.Ask("what do people wear in this weather");
+        rig.Brain.Then(new Step.Click(2, "Export"), new Step.Done());
+        await rig.Ask("next");
+        Assert.Single(rig.Pc.Steps);
+    }
+
+    [Fact]
+    public async Task After_a_walk_the_owner_can_leave_it_to_cue()
+    {
+        using var rig = new Rig();
+        await Quiet(rig);
+        rig.Brain.Then(new Step.Click(2, "Export"), new Step.Done());
+        await rig.Ask("do it for me");
+        Assert.Single(rig.Pc.Steps);
+    }
+
+    public static TheoryData<string, Step, string> Held => new()
+    {
+        { "show me how to close this window", new Step.Close(1), "Press Alt+F4." },
+        { "show me how to put two windows side by side", new Step.Snap(1, Slot.Left), "Press Windows+Left arrow." },
+        { "show me how to put two windows side by side", new Step.Snap(2, Slot.Right), "Click Spotify, then press Windows+Right arrow." },
+        { "show me how to minimize everything", new Step.Minimize(null), "Press Windows+D." },
+        { "show me how to lock this", new Step.System("lock"), "Press Windows+L." },
+        { "show me how to delete this", new Step.Run("Remove-Item x"), "where it is" },
+        { "show me how to delete this", new Step.Scroll(3), "Scroll down" },
+        { "show me how to save this", new Step.Key(["ctrl", "s"]), "Press Ctrl+S." },
+        { "show me how to open Spotify", new Step.Open("Spotify"), "type its name" },
+        { "show me how to turn the sound down", new Step.Volume(20), "volume keys" },
+        { "show me how to turn the brightness down", new Step.Brightness(20), "where it is" },
+        { "show me how to copy this", new Step.Copy("x"), "where it is" },
+        { "show me how to save this as a scene", new Step.Scene(SceneAct.Save, "x"), "where it is" },
+        { "show me how to write this", new Step.Write("x"), "where it is" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Held))]
+    public async Task Nothing_else_that_acts_gets_through(string words, Step step, string instead)
+    {
+        using var rig = new Rig();
+        rig.Brain.Then(step);
+        rig.Brain.Then(new Step.Say("Like this."), new Step.Done());
+        await rig.Ask(words);
+        Assert.Empty(rig.Pc.Steps);
+        Assert.Empty(rig.Scenes.Calls);
+        Assert.Contains(rig.FactsOf(1), f => f.Contains("the owner wants to do it themselves") && f.Contains(instead));
+    }
+
+    [Fact]
+    public async Task A_window_has_a_cross_to_show()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = Screens.Of("Writer", "writer.exe", 100, "chapter3", ("button", "Close"), ("window button", "Close"));
+        rig.Brain.Then(new Step.Close(1));
+        rig.Speak("show me how to close this window");
+        await Up(rig, 1);
+        Assert.Equal(2, rig.Ring.Marks.Last().Control!.N);
+        Assert.Empty(rig.Pc.Steps);
+    }
+
+    [Fact]
+    public async Task A_tab_is_not_closed_for_them()
+    {
+        using var rig = new Rig();
+        var tabs = Screens.Of("Google Chrome", "chrome.exe", 100, "News", ("tab", "News"), ("tab", "Mail")) with { Url = "https://news.example" };
+        rig.Pc.Screen = tabs with { Controls = [tabs.Controls[0] with { On = true }, tabs.Controls[1]] };
+        rig.Brain.Then(new Step.Close(2));                  // the one behind comes to the front first
+        rig.Brain.Then(new Step.Close(1));
+        rig.Brain.Then(new Step.Say("Press Ctrl+W."), new Step.Done());
+        rig.Speak("show me how to close this tab");
+        await Up(rig, 1);
+        Assert.Equal("Click Mail", rig.Ring.Marks.Last().Caption);
+        Click(rig);
+        await rig.Until(() => !rig.Conductor.Busy);
+        Assert.Empty(rig.Pc.Steps);
+        Assert.Contains(rig.FactsOf(2), f => f.Contains("Press Ctrl+W."));
+    }
+
+    [Fact]
+    public async Task A_click_of_claudes_follows_the_name_and_not_the_number()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = Bar("File", "Insert", "Layout");
+        rig.Brain.Then(new Step.Click(2, "Layout"));
+        rig.Speak(How);
+        await Up(rig, 1);
+        Assert.Equal(("Click Layout", 3), (rig.Ring.Marks.Last().Caption, rig.Ring.Marks.Last().Control!.N));
+    }
+
+    [Fact]
+    public async Task The_words_of_the_answer_stand_at_the_ring_and_are_said_once()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = Bar("Place") with { Drawn = [new(2, Control.Words, "Place order", new(300, 300, 120, 18))] };
+        const string words = "Press Place order, but it renews at $99 a month.";
+        rig.Brain.Then(new Step.Say(words), new Step.Done());
+        rig.Speak("which button do I press to buy this");
+        await Up(rig, 1);
+        Assert.Equal((words, 2), (rig.Ring.Marks.Last().Caption, rig.Ring.Marks.Last().Control!.N));
+        Click(rig);
+        await rig.Until(() => !rig.Conductor.Busy);
+        Assert.Single(rig.Stage.Said, words);
+    }
+
+    [Fact]
+    public async Task A_key_that_is_asked_for_is_said()
+    {
+        using var rig = new Rig();
+        rig.Pc.Screen = Bar("Home", "Delete everything", "Delete");
+        rig.Brain.Then(new Step.Say("Press Delete everything."), new Step.Done());
+        await rig.Ask("which key do I press to delete this");
+        Assert.Empty(rig.Ring.Marks);
+        Assert.Equal("Press Delete everything.", rig.Stage.Now.Line);
+    }
+
+    // ---- what is there instead ----
+
+    [Fact]
+    public async Task A_click_where_it_was_before_it_went_away_is_not_done()
+    {
+        using var rig = new Rig();
+        rig.Brain.Then(Show(1, "Click Save"));
+        rig.Speak(How);
+        await Up(rig, 1);
+        rig.Ring.See(false);
+        rig.Pc.Screen = Bar("Yes", "No");
+        Click(rig);
+        await rig.Until(() => rig.Prompt.Turns.Count == 2);
+        Assert.Contains(rig.FactsOf(1), f => f.Contains("the owner did something else"));
+        Assert.DoesNotContain(rig.FactsOf(1), f => f.EndsWith("the owner did it", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(300, 1)]        // the wheel moved nothing: the ring stays and Claude is not asked
+    [InlineData(180, 2)]
+    public async Task Words_in_a_picture_are_looked_for_again_after_the_wheel(double y, int turns)
+    {
+        using var rig = new Rig();
+        ScreenState At(double top) => rig.Pc.Screen with { Drawn = [new(6, Control.Words, "Publish", new(300, top, 120, 18))] };
+        rig.Pc.Screen = At(300);
+        rig.Brain.Then(Show(6, "Click Publish"));
+        rig.Brain.Then(Show(6, "Click Publish"));
+        rig.Speak(How);
+        await Up(rig, 1);
+        rig.Pc.Screen = At(y);
+        rig.Keys.Owner(new(TouchKind.Wheel, 400, 400));
+        for (var i = 0; i < 60; i++) { rig.Time.Advance(TimeSpan.FromMilliseconds(50)); await Task.Delay(2); }
+        await Up(rig, turns);
+        Assert.Equal(turns, rig.Prompt.Turns.Count);
+        Assert.Equal(y, rig.Ring.Marks.Last().Place.Y);
+    }
+
+    [Fact]
+    public async Task So_is_a_place_in_a_picture()
+    {
+        using var rig = new Rig();
+        rig.Brain.Then(new Step.See());
+        rig.Brain.Then(new Step.Show(null, "Click here", 320, 200));
+        rig.Speak(How);
+        await Up(rig, 1);
+        rig.Keys.Owner(new(TouchKind.Wheel, 400, 400));
+        await rig.Until(() => rig.Prompt.Turns.Count == 3);
+        Assert.Contains(rig.FactsOf(2), f => f.Contains("go by what is on the screen now"));
     }
 
     [Fact]

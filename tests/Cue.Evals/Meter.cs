@@ -65,6 +65,6 @@ internal sealed class Meter(IBrain brain, World world) : IBrain, IWebSearch
 /// <summary>--tier: every request starts on one model. Escalation stays as it is.</summary>
 internal sealed class StartsOn(ITierPolicy policy, Tier tier) : ITierPolicy
 {
-    public Tier Start(string request, ScreenState screen) => tier;
+    public Tier Start(string request, ScreenState screen, bool way = false) => tier;
     public Tier? Escalate(Tier from) => policy.Escalate(from);
 }

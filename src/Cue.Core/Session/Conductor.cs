@@ -436,10 +436,11 @@ public sealed partial class Conductor : IRunHost, IDisposable
         ShowListening(l);
         if (!l.Searcher && brain is IWebSearch web && LooksUp().IsMatch(words)) { l.Searcher = true; _ = Task.Run(web.WarmSearch); }
         // An involved request can start its stronger model while the owner still talks.
-        if (l.Guess.IsCompleted && words.Count(c => c == ' ') >= 3)
+        var way = Language.ShowMe.Of(words, Recent.Way) != Way.None;
+        if (l.Guess.IsCompleted && (way || words.Count(c => c == ' ') >= 3))
             l.Guess = Task.Run(() =>
             {
-                try { Warm(l, policy.Start(words, l.Glance.Latest ?? ScreenState.None)); }
+                try { Warm(l, policy.Start(words, l.Glance.Latest ?? ScreenState.None, way)); }
                 catch (Exception e) { Log.Error("warm", e); }
             });
     });
@@ -599,6 +600,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         var speak = settings().Speak;
         var run = new Run(++count, words, speak == "always" || (speak == "tapped" && handsFree), handsFree) { Era = unfinished?.Era ?? Recent.Era };
+        run.Way = unfinished is null ? Language.ShowMe.Of(words, Recent.Way) : Language.ShowMe.Of(added, unfinished.Left, goesOn: true);
         if (unfinished is not null) run.Continue(unfinished, added);
         if (left is not null) run.MayGoOn(left, more);
         var a = active = new Active(run);
@@ -675,7 +677,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         if (!run.Record()) return;
         Recent.Since(run.Era, () =>
         {
-            var e = Recent.Add(Language.AddressRules.Masked(run.Request), Language.AddressRules.Masked(run.Outcome(why)), run.Screen.App, run.Screen.Title, run.Card.Length > 0 ? run.Card : run.Said);
+            var e = Recent.Add(Language.AddressRules.Masked(run.Request), Language.AddressRules.Masked(run.Outcome(why)), run.Screen.App, run.Screen.Title, run.Card.Length > 0 ? run.Card : run.Said, run.Claude ? run.Left : Recent.Way);
             if (run.Claude) Recent.Keep(run.Kept(e.Id, e.At, ending, why), run.From?.Id);
         });
         Fade();

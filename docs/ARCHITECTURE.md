@@ -118,16 +118,22 @@ of the line above. When no later copy brought those rows and they were not enter
 - It stands in no rule. `ShowMe.Asked` knows such a request by its words, and only then one line before the REQUEST teaches the step (`ShowMe.Line`), once in a conversation. So every other
   request reads exactly what it read before, and pays nothing. The line leaves the decision to Claude: "where is the budget review?" has a place as its answer, and is answered. "How do I ..." is
   explained in words, as before. The tests of `ShowMe` are two lists: a new word needs a row in the first and must leave the second alone.
-- Where the words leave no doubt that the clicks are the owner's (`ShowMe.Theirs`), a click, a text or a choice that Claude writes anyway is shown and not done (`Runner.Instead`). "No, you do it" ends that.
+- `Run.Way` says who does the clicking. It is set when a request begins (`ShowMe.Of`), and the prompt, the choice of the model and the runner all go by it. "Next", "done" and "keep going" take it over from the
+  request before, also when that ended without a word; a plain command in between ("volume 30") is no end of a walk. "No, you do it" is.
+- Where the words leave no doubt that the clicks are the owner's (`Way.Theirs`), nothing that Claude writes reaches the hands or the shell (`Runner.Acts` names the steps that may run: looking, answering, timers, and opening
+  what has to be open, unless opening it is the question). A click, a choice or a closed window becomes a ring where there is a control for it (`Runner.InsteadAsync`). For the rest Claude is told what to say: "Press Ctrl+W."
+- An answer in words that begins with what to press ("Press Place order, but ...") becomes a ring with those very words (`ShowMe.Told`). Not when a key was asked for, and not when the control has the name of a key: "Press Home."
 - `Runner.ShowAsync` puts up the ring and waits. `Guide` decides when it was done: at a click on the control, 0.4 s later, so that a double click is one; in a field, once the typing stops for
   2 s; or when the owner says "done" or "what's next". The next `show` of the same answer runs when its control is still there, otherwise Claude looks again.
-- A click anywhere else is looked at first. When the same controls are still there, the ring stays and Claude is not asked. When something else came up, Claude sees it and decides.
+- A click counts only where the control is now: when it is hidden, covered or gone, what stands there is something else. A click anywhere else is looked at first. When the same controls are still there, the ring stays and Claude is not asked. When something else came up, Claude sees it and decides.
 - A control that goes away without a click (a finger, a pen, a page that went on by itself) counts as something else after 1.5 s.
 - `IKeys.Guiding` makes the owner's clicks and keys `Touched` and not `TookOver`. Of a key only that there was one is passed on. Esc, "stop" and "wait" end a walk as they end everything, and
   so does a new request. Only words about the ring ("I don't see it", "no, the other one") are joined with it.
 - Showing presses nothing, so `Safety` has no question about it, on "Pay" neither. That something was shown is no yes to pressing it.
 - What the quick model gets almost right: a number that is not the control its words name ("Click Layout" on Insert) follows the words (`ShowMe.Named`); "done" after the first of several
   clicks gets one more turn, unless the owner asked where that very thing is; "That was it." in a ring is said.
+- Words from a picture and places in one have no element that could be followed. When the owner turns the wheel over that window, Cue looks again.
+- One ring stands for 20 minutes at the most, whatever the owner does beside it, and then goes as after a minute without a touch.
 - 30 rings and 20 minutes are the most for one walk; then it pauses, and "keep going" goes on. The time the owner takes does not count against the request. After a minute in which
   nothing is touched it ends as `EndKind.Quiet`. It counts as done, or its context would go with everything that is asked in the next ten minutes.
 - The model is the one the request would have had: the quick one, for nearly all.
@@ -253,7 +259,7 @@ Sound lives in memory for the length of a request. Only with `Settings.KeepTakes
 - A button called "Yes", "OK" or "Continue" says nothing, so the words of its window decide. `Safety.NeedsText` tells the runner when they have to be read (about a tenth of a second).
 - `Safety` keeps what Claude was given for the request (windows, files, command output, the clipboard, facts). An address, or text typed into an unknown page, that repeats some of it is refused or asked about.
 - PowerShell runs without a question only when `ShellReader` can read every part of it and every command in it only looks.
-- Words that were recognised in a picture are screen text like any other. Nobody knows which of them is a button, so `Safety.Drawn.cs` judges a click on one as a button of that name and as a place in a picture of that name, also by what it may be a misreading of ("De1ete"), and takes the stricter answer. An earlier yes never covers it. What the lines say counts as the text of the page for every other step ("Your card will be charged"). An address among them does not count as one that the page shows, because a letter may be wrong.
+- Words that were recognised in a picture are screen text like any other. Nobody knows which of them is a button, so `Safety.Drawn.cs` judges a click on one as a button of that name and as a place in a picture of that name, also by what each of its words may be a misreading of ("De1ete account", "5end"), and takes the stricter answer. An earlier yes never covers it. What the lines say counts as the text of the page for every other step ("Your card will be charged"). An address among them does not count as one that the page shows, because a letter may be wrong.
 - No picture is recognised of a password manager, the browser's list of passwords, or a browser that does not say where it is. Fields for passwords, PINs and card numbers are painted over first, and in a window that draws its own fields everything beside or right below the word "Password" is left out.
 - A password manager in front, or the browser's own list of passwords, is never shown to Claude. A bank's page is: the owner asks about it, and "Confirm" there is always a question.
 - The two long lists in `SafetyTableTests` are the balance: daily steps that must pass in silence, and risky ones that must not. A new rule needs a row in each.

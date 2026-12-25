@@ -36,6 +36,19 @@ internal static partial class Scenarios
         S("show-field", "show", "teach me how to add an event to this calendar", w => { w.Owner.Clicks = (n, _) => n == 1 ? "" : null; w.Pc.Show(w.Pc.Calendar); }, w => OnlyShowed(w, "New event", "Event title"),
             Ring("New event", "Click New event"), Ring("Event title", "Type a title here")),
 
+        // Nobody clicks for a minute, so the ring goes. Then they click it after all, and want to be shown the rest. This one takes that minute.
+        new Scenario("show-next", "show", ["show me how to export this as a PDF", "next"], w => { w.Owner.Waits = n => n == 0; w.Pc.Show(w.Pc.Writer); },
+            w => OnlyShowed(w, "File", "Export", "Create PDF document") ?? No((!w.Pc.Writer.Exported, "it was never exported")))
+        {
+            Between = w => { w.Pc.Click("File", null); return null; },
+            Solution = [[Ring("File", "Click File")], [Ring("Export", "Click Export"), Ring("Create PDF document", "Click Create PDF document"), T(new Say("That was it."), new Done())]],
+        },
+        // There is no button for these on the screen, so words have to say it.
+        S("show-close-tab", "show", "show me how to close this tab", w => { w.Pc.Browser.At(BrowserApp.Article, BrowserApp.Recipe); w.Pc.Show(w.Pc.Browser); },
+            w => OnlyShowed(w, [.. w.Owner.Rings.Distinct()]) ?? No((w.Pc.Browser.Tabs.Count != 2, "the tab is closed"), (!w.Told("ctrl", "control", "the x", "×", "cross"), "it does not say how: " + w.Answer)), T(new Say("Press Ctrl+W."), new Done())),
+        S("show-side-by-side", "show", "show me how to put two windows side by side", w => w.Pc.Show(w.Pc.Browser, w.Pc.Notes),
+            w => OnlyShowed(w, [.. w.Owner.Rings.Distinct()]) ?? No((w.Pc.Windows.Any(x => x.Slot is not null), "it moved a window"), (!w.Told("arrow", "drag", "windows key", "windows+", "win+", "snap"), "it does not say how: " + w.Answer)), T(new Say("Press the Windows key and the left arrow, then pick the other window."), new Done())),
+
         // ---- the same words for something else, and the same things as an order ----
         S("do-pdf", "show", "export this as a PDF", w => w.Pc.Show(w.Pc.Writer), w => DidIt(w) ?? No((!w.Pc.Writer.Exported, "it is not exported")),
             T(i => [i.Click("File"), new Look()]), T(i => [i.Click("Export"), new Look()]), T(i => [i.Click("Create PDF document"), new Done()])),

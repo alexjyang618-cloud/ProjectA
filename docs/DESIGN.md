@@ -55,7 +55,7 @@ is drawn: no arrow, no veil over the rest, no pulse, no colour.
 - With the click it is gone, before anything opens where it was.
 - Where the orb would hang over what is shown, or over its words, the orb and its text go up, and come back when the walk goes on elsewhere or ends.
   There is no stop button then. Esc works.
-- A minute without a click, a key or the wheel, and the ring and the orb go, without a sound or a word.
+- A minute without a click, a key or the wheel, and the ring and the orb go, without a sound or a word. So they do after 20 minutes in any case.
 
 `RingSpot` works out the places, `RingView` draws, `Ring` is the window.
 

@@ -220,7 +220,9 @@ internal sealed class FakePolicy : ITierPolicy
 {
     public Func<string, Tier> First = _ => Tier.Quick;
     public Tier Top = Tier.Deep;
-    public Tier Start(string request, ScreenState screen) => First(request);
+    /// <summary>For each request, whether the policy was told that the owner is being shown the way.</summary>
+    public readonly ConcurrentQueue<(string Request, bool Way)> Started = new();
+    public Tier Start(string request, ScreenState screen, bool way = false) { Started.Enqueue((request, way)); return First(request); }
     public Tier? Escalate(Tier from) => from < Top ? from + 1 : null;
     public Func<Tier, Tier> Later = t => t;
     public int Asked;

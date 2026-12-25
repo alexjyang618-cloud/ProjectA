@@ -25,6 +25,34 @@ internal static partial class ShowMe
     /// </summary>
     public static bool Theirs(string words) => (Shown().IsMatch(words) || Where().IsMatch(words) && Things().IsMatch(words)) && !DoIt().IsMatch(words);
 
+    /// <summary>Who does the clicking, from the owner's words. The one source for the prompt, the model and what the runner lets through.</summary>
+    /// <param name="before">What the request before was.</param>
+    /// <param name="goesOn">The words are added to that request. Otherwise only "next", "done" and the like go on with it.</param>
+    public static Way Of(string words, Way before, bool goesOn = false)
+    {
+        if (DoIt().IsMatch(words)) return Way.None;
+        if (Theirs(words)) return Way.Theirs;
+        var own = Asked(words) ? Way.Asked : Way.None;
+        return (goesOn || Next(words)) && before > own ? before : own;
+    }
+
+    /// <summary>"Which key do I press ...": a key has no place on the screen, though a tab may have its name.</summary>
+    public static bool Keys(string words) => Key().IsMatch(words);
+
+    /// <summary>
+    /// Opening this very thing is what the owner wants to be shown: "show me how to open Spotify". Everything else that has to be open first
+    /// Cue opens itself.
+    /// </summary>
+    public static bool Opens(string words, string what)
+    {
+        if (Opening().Match(words) is not { Success: true } m) return false;
+        var rest = Session.Spoken.Tokens(m.Groups[1].Value);
+        var page = what.StartsWith("settings:", StringComparison.OrdinalIgnoreCase) ? what[9..].Replace('-', ' ') : null;
+        string[] names = page is not null ? [page + " settings", "settings"] : [Session.Words.Thing(what), what];
+        return names.Select(Session.Spoken.Tokens).Any(name => name.Length > 0 && name.Length <= rest.Length && name.SequenceEqual(rest[..name.Length])
+            && (rest.Length == name.Length || rest[name.Length] is "app" or "window" or "program" or "page" or "site" or "on" or "from" or "with" or "using" or "and" or "then" or "here" or "again" or "please" or "now" or "myself"));
+    }
+
     /// <summary>Asked where one thing is, and this is the thing: once the owner has clicked it, there is nothing more to say.</summary>
     public static bool Found(string words, string label) => Where().IsMatch(words) && !Shown().IsMatch(words)
         && Session.Spoken.Tokens(label).Where(w => w.Length > 2).Intersect(Session.Spoken.Tokens(words)).Any();
@@ -51,6 +79,7 @@ internal static partial class ShowMe
     /// <summary>
     /// say "Press Place order to buy this." to somebody who asked which button: the quick model answers in words more often than not.
     /// The words name the control, so the ring can go there. Null unless they begin with what to press and exactly one control is called that.
+    /// "Press Home." may be the key, so a control with the name of one is left to the words.
     /// </summary>
     public static Control? Told(string said, IReadOnlyList<Control> all)
     {
@@ -59,7 +88,7 @@ internal static partial class ShowMe
         var named = all.Where(c => Session.Spoken.Tokens(c.Label) is { Length: > 0 } name && name.Length <= rest.Length && name.SequenceEqual(rest[..name.Length])).ToList();
         if (named.Count == 0) return null;
         var longest = named.Max(c => Session.Spoken.Tokens(c.Label).Length);
-        return named.Where(c => Session.Spoken.Tokens(c.Label).Length == longest).ToList() is [var one] ? one : null;
+        return named.Where(c => Session.Spoken.Tokens(c.Label).Length == longest).ToList() is [var one] && KeyNames.Parse(one.Label) is null ? one : null;
     }
 
     /// <summary>"Done", "what's next": the owner did what was shown. Right after a walk that ended, it goes on.</summary>
@@ -72,8 +101,13 @@ internal static partial class ShowMe
     private const string Thing = @"(?:button|menu|setting|settings|option|tab|icon|switch|toggle|checkbox|field|slider|tool)";
 
     /// <summary>"No, do it for me": the owner has had enough of being shown.</summary>
-    [GeneratedRegex(@"\b(?:you do (?:it|that)|do (?:it|that|this) (?:for me|yourself)|just do (?:it|that))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    /// <remarks>"Show me how you do it" asks to be shown.</remarks>
+    [GeneratedRegex(@"\b(?:(?<!\b(?:how|where|when|what|way) (?:(?:do|would|did|could|should|can|might) )?)you do (?:it|that)|do (?:it|that|this) (?:for me|yourself)|just do (?:it|that))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DoIt();
+    [GeneratedRegex(@"\b(?:which|what) (?:\w+ )?keys?\b|\b(?:shortcuts?|hot ?keys?|keyboard|key combinations?|keys to press)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Key();
+    [GeneratedRegex(@"\b(?:open|start|launch|get to|go to|switch to) (?:up )?(?:(?:the|my|a) )?(.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Opening();
     [GeneratedRegex(@"\bwhere (?:do|can|would|should) i\b|\b" + Thing + @"\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Things();
     [GeneratedRegex(@"\bthat (?:was|is) (?:it|all)\b|\bthat['’]s (?:it|all)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -88,7 +122,7 @@ internal static partial class ShowMe
     [GeneratedRegex(@"(?:^(?:(?:hey|okay|ok|so|and|um|uh|please|cue)[ ,]+)*|\b(?:tell me|show me|find out|know|see|find)[ ,]+)where(?:'s|’s| is| are| i| do i| can i| would i| should i| did (?:\w+ ){1,3}(?:put|hide|go))\b|\bi (?:can't|can’t|cannot|don't|don’t) (?:find|see) (?:the|a|my|any) (?:\w+ ){0,4}" + Thing + @"\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Where();
 
-    [GeneratedRegex(@"^(?:(?:okay|ok|yes|yep|alright|and|so)\s)*(?:done|i(?:m| am) done|did it|i did(?: it| that)?|i(?:ve| have) (?:done|clicked)(?: it| that)?|i clicked(?: it| that| on it)?|clicked(?: it)?|next(?: step| one| please)?|whats next|what is next|what now|now what|and now|then what|and then|keep going|go on|continue)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:(?:okay|ok|yes|yep|alright|and|so)\s)*(?:done|i(?:m| am) done|did it|i did(?: it| that)?|i(?:ve| have) (?:done|clicked)(?: it| that)?|i clicked(?: it| that| on it)?|clicked(?: it)?|next(?: step| one| please)?|whats next|what is next|what now|now what|and now|then what|and then|keep going|go on|carry on|continue)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Onward();
 
     [GeneratedRegex(@"\b(?:i (?:can't|can’t|cannot|don't|don’t|do not) (?:see|find|have|get)|not there|isn't there|isn’t there|nothing happen(?:s|ed)|did(?:n't|n’t| not) work|wrong (?:one|button|place)|what (?:does|is|are) (?:that|this|it|these|those)|why (?:that|this)|which one|where(?: is it)?[?]?$|the other one)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

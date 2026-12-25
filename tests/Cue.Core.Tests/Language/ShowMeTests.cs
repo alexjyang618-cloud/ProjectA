@@ -26,6 +26,9 @@ public class ShowMeTests
     [InlineData("take me through it step by step")]
     [InlineData("how do I add a mask, show me")]
     [InlineData("I want to do it myself, what do I press")]
+    [InlineData("show me how you do that")]
+    [InlineData("show me where you do it")]
+    [InlineData("teach me how do you do it")]
     public void It_is_to_be_shown(string words) => Assert.True(ShowMe.Asked(words));
 
     [Theory]
@@ -50,6 +53,8 @@ public class ShowMeTests
     [InlineData("show me how to add a mask, no, just do it")]
     [InlineData("no, do it for me")]
     [InlineData("where is the export? you do it")]
+    [InlineData("show me how this works. No, you do it")]
+    [InlineData("show me how, or do it for me")]
     public void It_is_not(string words) => Assert.False(ShowMe.Asked(words));
 
     [Fact]
@@ -65,6 +70,7 @@ public class ShowMeTests
     [InlineData("where do I change the margins", true)]
     [InlineData("show me where I turn the wifi off", true)]
     [InlineData("show me how to delete this", true)]
+    [InlineData("show me how you do that", true)]
     [InlineData("where is the budget review", false)]       // a mail may have to be opened to answer it
     [InlineData("I can't find the link that Sam sent me", false)]
     [InlineData("where are my keys", false)]
@@ -75,6 +81,7 @@ public class ShowMeTests
     [InlineData("done")]
     [InlineData("Done!")]
     [InlineData("okay, next")]
+    [InlineData("carry on")]
     [InlineData("What's next?")]
     [InlineData("I did it")]
     [InlineData("I'm done")]
@@ -135,14 +142,14 @@ public class ShowMeTests
     [Fact]
     public void Only_such_a_request_reads_about_it()
     {
-        TurnInput In(string request, bool first = true, params Exchange[] recent) => new() { Request = request, First = first, Screen = ScreenState.None, Now = new(2026, 12, 23), Recent = recent };
+        TurnInput In(string request, bool first = true, Way before = Way.None) => new() { Request = request, Way = ShowMe.Of(request, before), First = first, Screen = ScreenState.None, Now = new(2026, 12, 23) };
         var prompt = new Prompt();
         Assert.DoesNotContain("show 12", prompt.System(new Settings(), []));
         Assert.Contains(ShowMe.Line, prompt.Turn(In("show me how to add a mask")));
         Assert.DoesNotContain("show 12", prompt.Turn(In("show me how to add a mask", first: false)));
         Assert.DoesNotContain("show 12", prompt.Turn(In("add a mask")));
-        Assert.Contains(ShowMe.Line, prompt.Turn(In("what's next", true, new Exchange(1, default, "show me how to add a mask", "showed", "", ""))));
-        Assert.DoesNotContain("show 12", prompt.Turn(In("what's next", true, new Exchange(1, default, "open my calendar", "opened", "", ""))));
+        Assert.Contains(ShowMe.Line, prompt.Turn(In("what's next", true, Way.Theirs)));
+        Assert.DoesNotContain("show 12", prompt.Turn(In("what's next")));
         Assert.Contains("show 640 210", prompt.Turn(In("show me how to add a mask", false) with { Picture = new([1], 640, 400, default, false) }));
     }
 
@@ -163,6 +170,44 @@ public class ShowMeTests
     [InlineData("You can buy this with Place order.")]
     [InlineData("That was it.")]
     public void Other_words_name_none(string said) => Assert.Null(ShowMe.Told(said, Checkout));
+
+    [Theory]
+    [InlineData("Press Home.")]
+    [InlineData("Click Insert, then Table.")]
+    public void A_control_with_the_name_of_a_key_is_left_to_the_words(string said) => Assert.Null(ShowMe.Told(said, [C(1, "tab", "Home"), C(2, "tab", "Insert")]));
+
+    [Fact]
+    public void The_longest_name_counts_also_when_it_is_only_drawn()
+    {
+        Control[] all = [C(1, "button", "Place"), C(2, "tab", "Insert"), C(3, Control.Words, "Place order"), C(4, Control.Words, "Layout")];
+        Assert.Equal(3, ShowMe.Told("Press Place order to buy this.", all)?.N);
+        Assert.Equal(4, ShowMe.Named("Click Layout", all[1], all)?.N);
+    }
+
+    [Theory]
+    [InlineData("which key do I press to delete this", true)]
+    [InlineData("what's the shortcut for this", true)]
+    [InlineData("which button do I press to buy this", false)]
+    public void Keys_are_asked_for(string words, bool keys) => Assert.Equal(keys, ShowMe.Keys(words));
+
+    [Theory]
+    [InlineData("next", Way.Theirs, false, Way.Theirs)]
+    [InlineData("next", Way.None, false, Way.None)]
+    [InlineData("what's next", Way.Asked, false, Way.Asked)]
+    [InlineData("open my calendar", Way.Theirs, false, Way.None)]
+    [InlineData("do it for me", Way.Theirs, false, Way.None)]
+    [InlineData("I don't see it", Way.Theirs, true, Way.Theirs)]    // added to the request it is about
+    [InlineData("no, you do it", Way.Theirs, true, Way.None)]
+    [InlineData("where is the budget review", Way.Theirs, false, Way.Asked)]
+    public void Who_does_the_clicking(string words, Way before, bool goesOn, Way way) => Assert.Equal(way, ShowMe.Of(words, before, goesOn));
+
+    [Theory]
+    [InlineData("show me how to open Spotify", "Spotify", true)]
+    [InlineData("show me how to open the wifi settings", "settings:wifi", true)]
+    [InlineData("show me how to add a table in Word", "Word", false)]
+    [InlineData("show me how to open word documents from last week", "Word", false)]
+    [InlineData("show me where I turn the wifi off", "settings:wifi", false)]
+    public void Opening_can_be_what_is_to_be_shown(string words, string what, bool it) => Assert.Equal(it, ShowMe.Opens(words, what));
 
     [Fact]
     public void Two_controls_of_one_name_are_none() => Assert.Null(ShowMe.Told("Press Save.", [C(1, "button", "Save"), C(2, "button", "Save")]));

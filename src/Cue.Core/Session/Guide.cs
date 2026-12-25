@@ -13,6 +13,10 @@ internal sealed class Guide : IDisposable
 {
     /// <summary>Nobody touches anything for this long: the owner has moved on, and the ring goes without a word.</summary>
     public static readonly TimeSpan Idle = TimeSpan.FromSeconds(60);
+    /// <summary>And this long at the most, whatever they do meanwhile: whoever reads on beside it has forgotten the ring.</summary>
+    public static readonly TimeSpan Longest = Limits.Walk;
+    /// <summary>The wheel has stopped, so what is under a ring that cannot follow is looked at again.</summary>
+    internal static readonly TimeSpan Turned = TimeSpan.FromMilliseconds(500);
     /// <summary>After a click: a second one may follow, and the app needs a moment to react.</summary>
     internal static readonly TimeSpan Clicked = TimeSpan.FromMilliseconds(400);
     /// <summary>After the last key in a field, and after the click into it: they read and think before they type.</summary>
@@ -27,11 +31,13 @@ internal sealed class Guide : IDisposable
     private readonly IKeys keys; private readonly IRing ring; private readonly Mark mark; private readonly Func<bool> held; private readonly Action<bool>? sight;
     private readonly Channel<Shown> came = Channel.CreateUnbounded<Shown>();
     private readonly object gate = new();
-    private readonly ITimer due, idle;
+    private readonly ITimer due, idle, last;
+    /// <summary>The ring has said where its control is, or that it is nowhere.</summary>
+    private volatile bool looked;
     private Shown? pending;
     /// <summary>What is pending comes only from the control being out of sight, and is off when it comes back.</summary>
     private bool absent;
-    private bool told, typing, over;
+    private bool told, typing, over, old;
 
     /// <param name="held">The owner is talking or typing to Cue: that is no time in which nothing happens.</param>
     /// <param name="sight">The ring can be seen, or not any more.</param>
@@ -40,6 +46,7 @@ internal sealed class Guide : IDisposable
         (this.keys, this.ring, this.mark, this.held, this.sight) = (keys, ring, mark, held, sight);
         due = time.CreateTimer(_ => Due(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         idle = time.CreateTimer(_ => Late(), null, Idle, Timeout.InfiniteTimeSpan);
+        last = time.CreateTimer(_ => { lock (gate) old = true; Late(); }, null, Longest, Timeout.InfiniteTimeSpan);
         keys.Touched += OnTouched;
         ring.Sight += OnSight;
         keys.Guiding = true;
@@ -63,9 +70,13 @@ internal sealed class Guide : IDisposable
         lock (gate)
         {
             if (over) return;
-            idle.Change(Idle, Timeout.InfiniteTimeSpan);
-            // Looking for it is not doing it.
-            if (touch.Kind == TouchKind.Wheel) return;
+            if (!old) idle.Change(Idle, Timeout.InfiniteTimeSpan);
+            // Looking for it is not doing it. But words in a picture move away under their ring, which has nothing to go after.
+            if (touch.Kind == TouchKind.Wheel)
+            {
+                if (mark.Control is null or { Role: Control.Words } && pending is null or Shown.Elsewhere && !typing && Inside(mark.Seen.Bounds, touch)) After(Shown.Elsewhere, Turned);
+                return;
+            }
             var on = touch.Kind == TouchKind.Click && On(touch);
             typing |= on && Field;
             // Whatever follows a click on the control belongs to it: the second half of a double click, a key in its menu.
@@ -79,12 +90,16 @@ internal sealed class Guide : IDisposable
 
     private bool On(Touch t)
     {
-        var place = ring.Now ?? mark.Place;
+        // Gone, covered or scrolled away: what is there now is something else. Only before the ring has looked is it where it was read.
+        if ((ring.Now ?? (looked ? null : mark.Place)) is not { } place) return false;
         return t.X >= place.X - Edge && t.X <= place.Right + Edge && t.Y >= place.Y - Edge && t.Y <= place.Bottom + Edge;
     }
 
+    private static bool Inside(Box window, Touch t) => window.Empty || t.X >= window.X && t.X <= window.Right && t.Y >= window.Y && t.Y <= window.Bottom;
+
     private void OnSight(bool on)
     {
+        looked = true;
         lock (gate)
         {
             if (over) return;
@@ -127,6 +142,6 @@ internal sealed class Guide : IDisposable
         ring.Sight -= OnSight;
         keys.Guiding = false;
         ring.Hide();
-        due.Dispose(); idle.Dispose();
+        due.Dispose(); idle.Dispose(); last.Dispose();
     }
 }

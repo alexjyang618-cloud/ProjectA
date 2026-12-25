@@ -84,15 +84,12 @@ public sealed partial class Prompt : IPrompt
             sb.Append("picture: ").Append(picture.Whole ? "the whole screen" : "the front window").Append($", {picture.Width} x {picture.Height}\n");
         if (input.Done.Count > 0) sb.Append("what happened: ").AppendJoin("; ", Recent(input.Done).Select(d => Clean.Line(d, IsNote(d) ? 4_100 : 300))).Append('\n');
         // Only where the owner asks for it, and once in a conversation: every other request reads what it always read.
-        var ring = Rings(input);
+        var ring = input.Way != Way.None;
         if (ring && input.First) sb.Append(ShowMe.Line).Append('\n');
         if (ring && input.Picture is not null) sb.Append(ShowMe.InPicture).Append('\n');
         sb.Append(input.First ? "REQUEST: " : "Go on with the REQUEST: ").Append(Clean.Line(input.Request, 4_000));
         return sb.ToString();
     }
-
-    /// <summary>"What's next?" right after a walk is one more part of it.</summary>
-    private static bool Rings(TurnInput input) => ShowMe.Asked(input.Request) || ShowMe.Next(input.Request) && input.Recent is [.., var last] && ShowMe.Asked(last.Request);
 
     private static void Result(StringBuilder sb, string what, string data, int most)
     {

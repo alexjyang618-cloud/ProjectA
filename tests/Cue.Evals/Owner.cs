@@ -15,6 +15,9 @@ internal sealed class Owner(World world) : IKeys, IRing
     /// <summary>What they click at the n-th ring (from 0). Null: what it shows. Empty: they press Esc.</summary>
     public Func<int, Mark, string?> Clicks { get; set; } = (_, _) => null;
 
+    /// <summary>At the n-th ring they do nothing at all, until it has gone by itself after a minute.</summary>
+    public Func<int, bool> Waits { get; set; } = _ => false;
+
     public Box? Now { get; private set; }
     public event Action<bool>? Sight;
     public event Action<Touch>? Touched;
@@ -29,7 +32,7 @@ internal sealed class Owner(World world) : IKeys, IRing
         Rings.Enqueue(mark.Control?.Label ?? "a place");
         Captions.Enqueue(mark.Caption);
         Sight?.Invoke(true);
-        _ = Do(n, mark);
+        if (!Waits(n)) _ = Do(n, mark);
     }
 
     private async Task Do(int n, Mark mark)

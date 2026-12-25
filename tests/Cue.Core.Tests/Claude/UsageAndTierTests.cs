@@ -200,6 +200,12 @@ public sealed class UsageAndTierTests : IDisposable
     [InlineData("which button do I press to buy this")]
     public void Requests_that_need_thought_start_smart(string request) => Assert.Equal(Tier.Smart, TierPolicy.Judge(request, ScreenState.None));
 
+    [Theory]
+    [InlineData("next")]
+    [InlineData("done")]
+    [InlineData("I did it")]
+    public void What_goes_on_with_a_walk_starts_as_the_walk_did(string request) => Assert.Equal((Tier.Smart, Tier.Quick), (TierPolicy.Judge(request, ScreenState.None, way: true), TierPolicy.Judge(request, ScreenState.None)));
+
     /// <summary>A miss costs wrong data saved in silence (the quick model on a form of boxes), a false hit a few cents.</summary>
     [Theory]
     [InlineData("put everyone on this list into the new hire form")]
