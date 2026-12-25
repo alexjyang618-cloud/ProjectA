@@ -60,6 +60,8 @@ public sealed record Settings
     public string OwnerName { get; init; } = "";
     public bool StartWithWindows { get; init; }
     public bool ReducedMotion { get; init; }
+    /// <summary>Cue's own small pointer shows where it clicks, and points at what it shows.</summary>
+    public bool CuePointer { get; init; } = true;
     public bool Onboarded { get; init; }
     /// <summary>The owner started the download of the speech models and did not stop it. Then it goes on at the next start.</summary>
     public bool SpeechWanted { get; init; }

@@ -166,6 +166,8 @@ public sealed class Stage : IStage, IAsker, IDisposable
     /// <summary>For the checks.</summary>
     internal StageView View => window.View;
     internal nint Handle => window.Handle;
+    /// <summary>The monitor that the orb hangs on, or hung on last. On the UI thread.</summary>
+    internal Area? Where => window.Where;
     internal bool Asking => question is not null;
     /// <summary>For the checks: each <see cref="Show"/>, <see cref="TitleCard"/> and toast as it comes, on whatever thread it comes.</summary>
     internal event Action<object>? Wanted;

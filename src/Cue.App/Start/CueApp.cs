@@ -37,6 +37,7 @@ internal sealed class CueApp : IDisposable
     private readonly Keys keys;
     private readonly Stage stage;
     private readonly Ring ring;
+    private readonly CuePointer pointer;
     private readonly SceneStore scenes;
     private readonly SceneHost host;
     private readonly SceneDirector director;
@@ -78,9 +79,11 @@ internal sealed class CueApp : IDisposable
         mouth = new Mouth(Now, models, others);
         host = new SceneHost(folders);
         director = new SceneDirector(scenes, host, new Backstage(this), clock, Now, BriefAsync);
-        conductor = new Conductor(keys, ears, eyes, new Hands(eyes), shell, brain, prompt, new StepReader(), new Safety(), new TierPolicy(Now, ledger),
-            director, mouth, stage, stage, clock, Now, folders) { Ring = ring = new Ring(ui, eyes, Now) };
+        pointer = new CuePointer(ui, Now, () => stage.Where);
+        conductor = new Conductor(keys, ears, eyes, new Hands(eyes) { Pointer = pointer }, shell, brain, prompt, new StepReader(), new Safety(), new TierPolicy(Now, ledger),
+            director, mouth, stage, stage, clock, Now, folders) { Ring = ring = new Ring(ui, eyes, Now), Pointer = pointer };
         ring.Placed += stage.MakeRoom;
+        pointer.Join(ring);
 
         stage.Submitted += text => _ = conductor.SubmitAsync(text);
         stage.Left += conductor.WentDark;
@@ -230,6 +233,7 @@ internal sealed class CueApp : IDisposable
     private void OnSettings(Settings before, Settings after)
     {
         eyes.Settings = after;
+        if (before.CuePointer && !after.CuePointer) pointer.Hide();
         if (!before.TalkKeys.SequenceEqual(after.TalkKeys) || before.TypeKey != after.TypeKey) keys.Reload();
         if (before.Microphone != after.Microphone || before.MicMode != after.MicMode) ears.Reload();
         if (before.KeepTakes && !after.KeepTakes && ears.Takes is { } takes) _ = Task.Run(takes.Clear);
@@ -321,7 +325,7 @@ internal sealed class CueApp : IDisposable
         SystemEvents.PowerModeChanged -= OnPower;
         void Try(Action a) { try { a(); } catch (Exception e) { Log.Error("close", e); } }
         // What the owner notices first: keys, sound and windows.
-        Try(tray.Dispose); Try(conductor.Dispose); Try(keys.Dispose); Try(mouth.Dispose); Try(ring.Dispose); Try(stage.Dispose); Try(others.Dispose);
+        Try(tray.Dispose); Try(conductor.Dispose); Try(keys.Dispose); Try(mouth.Dispose); Try(ring.Dispose); Try(pointer.Dispose); Try(stage.Dispose); Try(others.Dispose);
         Try(Flush);
         // A driver or a hung program must not keep Cue from leaving.
         var rest = Task.Run(() => { Try(meter.Dispose); Try(ears.Dispose); Try(models.Dispose); Try(brain.Dispose); Try(director.Dispose); Try(host.Dispose); Try(shell.Dispose); Try(eyes.Dispose); });
