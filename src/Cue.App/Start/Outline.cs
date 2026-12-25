@@ -39,12 +39,27 @@ internal static partial class Outline
         using (var reader = new BrowserReader())
         {
             var page = reader.Read(w.Handle);
-            sb.Append($"Cue reads: address {(page?.Address is null ? "no" : "yes")}, bar {page?.HasBar}, {page?.Tabs.Count ?? 0} tabs, the page itself gives one {(page?.InPage is null ? "no" : "yes")}, list of visited pages {(TabAddresses.Has(w.Exe) ? "there" : "not there")} (not opened)\n");
+            sb.Append($"Cue reads: address {(page?.Address is null ? "no" : "yes")}, bar {page?.HasBar}, {page?.Tabs.Count ?? 0} tabs, the page itself gives one {(page?.InPage is null ? "no" : "yes")}, list of visited pages {(TabAddresses.Has(w.Exe) ? "there" : "not there")}\n");
+            if (page is not null) Names(sb, w, page);
         }
         var left = Most;
         var clock = Stopwatch.StartNew();
         Walk(sb, uia.FromHandle(w.Handle), 0, ref left, clock);
         sb.Append($"{Most - left} parts in {clock.ElapsedMilliseconds} ms\n");
+    }
+
+    /// <summary>How well the names of the tabs lead to visited pages. Reads the browser's list and writes down numbers, nothing of what is in it.</summary>
+    private static void Names(StringBuilder sb, Win w, BrowserPage page)
+    {
+        var now = DateTime.UtcNow;
+        var clock = Stopwatch.StartNew();
+        var profile = BrowserFiles.Profile(w.Exe, StagingNative.Aumid(w.Handle));
+        var titles = page.Tabs.Select(t => Titles.Tab(t.Title)).ToList();
+        var visits = TabAddresses.Visits(w.Exe, profile, new(titles, [.. page.Pages.Select(p => p.Url)], TabPages.Recent));
+        var fits = titles.Select(t => TabPages.Fitting(t, visits, now)).ToList();
+        sb.Append($"{(page.ShortNames ? "short" : "whole")} tab names, {page.Tabs.Count(t => t.Front)} say they are in front, {page.Pages.Count} pages in the window, {page.Pages.Count(p => visits.Any(v => Addresses.Same(v.Url, p.Url)))} of them in the list; profile {(profile.Length == 0 ? "not known" : "known")}\n");
+        sb.Append($"names: {titles.Count(t => visits.Any(v => v.Title == t))} are a page's whole title, {fits.Count(n => n == 1)} fit one recent page, {fits.Count(n => n > 1)} fit several, {fits.Count(n => n == 0)} fit none; {visits.Count} visits in {clock.ElapsedMilliseconds} ms\n");
+        sb.Append($"a word for private: in the title {(PrivateWords.InTitle(w.Title) ? "yes" : "no")}, in the frame {(page.Private ? "yes" : "no")}\n");
     }
 
     private static void Walk(StringBuilder sb, AutomationElement el, int depth, ref int left, Stopwatch clock)
@@ -56,10 +71,16 @@ internal static partial class Outline
         var value = el.Patterns.Value.PatternOrDefault?.Value.ValueOrDefault ?? "";
         var scheme = Scheme().Match(value).Value;
         var box = p.BoundingRectangle.ValueOrDefault;
+        // A tab's full title or a mark for a private window may be in one of these. Their lengths say so.
+        var help = p.HelpText.ValueOrDefault ?? "";
+        var more = p.FullDescription.ValueOrDefault ?? "";
+        var pressed = el.Patterns.Toggle.PatternOrDefault?.ToggleState.ValueOrDefault == ToggleState.On;
         sb.Append(' ', depth).Append(type)
             .Append(p.ClassName.ValueOrDefault is { Length: > 0 } c ? " ." + Safe(c) : "").Append(p.AutomationId.ValueOrDefault is { Length: > 0 } id ? " #" + Safe(id) : "")
             .Append(name.Length == 0 ? "" : Plain().IsMatch(name) ? $" \"{name}\"" : $" name:{name.Length}")
             .Append(value.Length == 0 ? "" : scheme.Length > 0 ? " value:" + scheme : $" value:{value.Length}")
+            .Append(help.Length == 0 ? "" : $" help:{help.Length}").Append(more.Length == 0 ? "" : $" description:{more.Length}").Append(pressed ? " pressed" : "")
+            .Append(type != ControlType.Document && (PrivateWords.InButton(name, "Avatar") || PrivateWords.InTitle(help)) ? " private-word" : "")
             .Append(p.IsOffscreen.ValueOrDefault ? " offscreen" : "").Append(el.Patterns.SelectionItem.PatternOrDefault?.IsSelected.ValueOrDefault == true ? " selected" : "")
             .Append($" {box.X},{box.Y} {box.Width}x{box.Height}\n");
         // What a site shows is the owner's. The browser's own pages, which some browsers build their frame from, are not.

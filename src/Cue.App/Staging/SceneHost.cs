@@ -12,7 +12,7 @@ namespace Cue.App.Staging;
 /// The hands behind scenes on real Windows: sees what is open, opens things or finds them again, and glides them into
 /// place. Every call works on worker threads and has its own limits, so a hung app or a slow disk costs one window, never the scene.
 /// </summary>
-public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
+public sealed partial class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
 {
     /// <summary>How long the scene waits for one window. A check makes it short.</summary>
     internal TimeSpan WindowLimit { get; init; } = TimeSpan.FromSeconds(8);
@@ -83,11 +83,11 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
         IReadOnlyList<SceneItem> items = [.. windows.Zip(shown, (w, s) =>
         {
             var at = Desk.ScreenOf(w.Handle, screens);
-            return new SceneItem
+            return SetApart(w.Handle, new SceneItem
             {
                 Kind = s.Kind, What = s.What, Exe = s.Exe, Title = s.Title, Tabs = s.Tabs, MoreTabs = s.MoreTabs, Profile = s.Profile, Monitor = at, Minimized = w.Minimized,
                 Place = Desk.FrameOf(w, screens[at]) is not { } frame ? SlotMath.Of(Slot.Full) : frame.Empty || !frame.Hits(screens[at].Bounds) ? null : SlotMath.ToFraction(frame, screens[at].Work),
-            };
+            });
         })];
         Log.Info("scenes capture", $"{items.Count} windows in {clock.ElapsedMilliseconds} ms");
         return items;
@@ -106,6 +106,8 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
             claims.Clear(); broughtBack.Clear(); wanted = keep;
             var stays = keep.Select(SceneItems.Key).Select(k => earlier.GetValueOrDefault(k)?.Handle).ToHashSet();
             there.RemoveAll(w => stays.Contains(w.Handle));
+            // Pages for a browser that keeps one window will join the topmost one. It stays where it is until they do.
+            if (!close && there.FirstOrDefault(w => keep.Any(k => OneWindow.Joins(k, w.Exe))) is { } host) there.Remove(host);
         }
         return Task.Run(() => Task.WhenAll(there.Where(w => close || !w.Minimized).Select(w => ClearOneAsync(w, keep, close, ct))), ct);
     }
@@ -120,7 +122,7 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
         }
         if (Claimed(w.Handle)) return;
         // Closing a console would kill what runs in it, and closing asks, never forces: unsaved work gets its question.
-        if (close && !SceneItems.IsConsole(w.Exe)) PostMessageW(w.Handle, WM_CLOSE, 0, 0);
+        if (close && !SceneItems.IsConsole(w.Exe) && !HasOthersTabs(w.Handle)) PostMessageW(w.Handle, WM_CLOSE, 0, 0);
         else ShowWindowAsync(w.Handle, SW_SHOWMINNOACTIVE);
     }
 
@@ -191,6 +193,8 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
         // Placed a moment ago, now it only moves over.
         if (mine is not null && windows.FirstOrDefault(w => w.Handle == mine.Handle && w.Pid == mine.Pid) is { } again) return again;
         windows.RemoveAll(w => w.Title.Length == 0 || Claimed(w.Handle));
+        // Some of its tabs may be missing, so this is for JoinAsync to look at.
+        if (OneWindow.Joins(item, item.Exe)) return null;
 
         if (item.Kind == PutKind.App)
         {
@@ -252,6 +256,7 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
                 // Another part of the scene started the browser meanwhile, and this page came back with it.
                 if (await FindOpenAsync(item, key, ct) is { } back) return (back, "");
             }
+            if (item.Kind != PutKind.App && OneWindow.Is(plan.Window.Exe) && await JoinAsync(item, key, plan, name, ct) is { } joined) return joined;
             var before = Desk.Windows(untitled: true).Select(w => w.Handle).ToHashSet();
             var failed = await Limited.Sta<string?>("start", TimeSpan.FromSeconds(6), null, () => Start(plan, name), ct);
             if (failed is not null) return (null, failed);
@@ -272,7 +277,8 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
     private async Task BringBackAsync(Plan plan, string profile, CancellationToken ct)
     {
         List<Win> Open() => [.. Desk.Windows(untitled: true).Where(w => w.Exe == plan.Window.Exe)];
-        if (Open().Count > 0 || !await Limited.Run("browser settings", TimeSpan.FromSeconds(1), false, () => BrowserFiles.BringsBack(plan.Window.Exe, profile), ct)) return;
+        // One that keeps one window brings its tabs back too; what is there already must not come twice.
+        if (Open().Count > 0 || !OneWindow.Is(plan.Window.Exe) && !await Limited.Run("browser settings", TimeSpan.FromSeconds(1), false, () => BrowserFiles.BringsBack(plan.Window.Exe, profile), ct)) return;
         if (await Limited.Sta<string?>("start", TimeSpan.FromSeconds(6), null, () => Start(plan with { Args = plan.Bare }, ""), ct) is not null) return;
         var clock = Stopwatch.StartNew();
         var (count, since) = (0, clock.ElapsedMilliseconds);

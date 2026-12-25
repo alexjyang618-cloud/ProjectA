@@ -75,45 +75,41 @@ internal sealed class Looker(AppList apps) : IDisposable
         var page = await Limited.Run<BrowserPage?>("browser", TimeSpan.FromMilliseconds(1800), BrowserPage.NoTime, () => browsers.Read(w.Handle), ct);
         var profile = BrowserFiles.Profile(w.Exe, StagingNative.Aumid(w.Handle));
         // The mark makes sure that a private window is recognised, and dropped, wherever this goes.
-        if (page is { Private: true } || Titles.IsPrivate(w.Title)) return new(PutKind.App, Titles.Browsers[w.Exe], w.Exe, "(Incognito)", []);
+        if (page is { Private: true } || PrivateWords.InTitle(w.Title)) return new(PutKind.App, Titles.Browsers[w.Exe], w.Exe, "(Incognito)", []);
         // Tabs without a readable address bar are still a browser window, not a web app.
-        if (page is null or { HasBar: false, Tabs.Count: 0 })
+        var blind = page is null or { HasBar: false, Tabs.Count: 0 };
+        var app = blind ? await AppAsync(w, ct) : null;
+        // A web app in its own window has no address bar. It opens again under its own name.
+        if (app is not null && app.What != Titles.Browsers[w.Exe]) return app with { Exe = "" };
+
+        page ??= BrowserPage.NoTime with { Late = false };
+        var strip = new TabStrip
         {
-            // A web app in its own window has no address bar. It opens again under its own name.
-            var app = await AppAsync(w, ct);
-            if (app.What != Titles.Browsers[w.Exe]) return app with { Exe = "" };
-            // The browser does not show its parts to other programs. The page in front can still be found by its name.
-            var title = Titles.Page(w.Title);
-            var visit = await Limited.Run("tabs", TimeSpan.FromMilliseconds(1200), [], () => TabAddresses.Find(w.Exe, [title]), ct);
-            if (Addresses.Vouched(page?.InPage, visit.GetValueOrDefault(title)) is { } shown) return new(PutKind.Url, shown, w.Exe, title, []) { Profile = profile };
-            return visit.TryGetValue(title, out var pages) ? new(PutKind.Url, pages[0], w.Exe, title, [], Sure: false) { MoreTabs = 99, Profile = profile, Late = page?.Late == true } : app with { Sure = false, Late = page?.Late == true };
+            WindowTitle = w.Title, Tabs = page.Tabs, HasBar = page.HasBar, Bar = page.Address, Pages = page.Pages, ShortNames = page.ShortNames, MustAgree = TabPages.MustAgree(w.Exe),
+        };
+        var title = Titles.Page(w.Title);
+        var asked = new Lookup([title, .. page.Tabs.OrderByDescending(t => t.Front).Select(t => Titles.Tab(t.Title))], [.. page.Pages.Select(p => p.Url)], page.ShortNames ? TabPages.Recent : null);
+        var visits = await Limited.Run<IReadOnlyList<Visit>>("tabs", TimeSpan.FromMilliseconds(1200), [], () => TabAddresses.Visits(w.Exe, profile, asked), ct);
+        var open = TabPages.Read(strip, visits, DateTime.UtcNow);
+        if (page.Tabs.Count > 1) Log.Info("scenes browser", $"{open.Behind.Count} of {page.Tabs.Count - 1} other tabs have an address, {open.Unknown} are unknown");
+        if (app is not null)
+        {
+            // The browser does not show its parts to other programs. The page in front can still be found by what it says itself, or by its name.
+            if (open.Address is { } shown) return new(PutKind.Url, shown, w.Exe, open.Title, []) { MoreTabs = SceneItems.SomeTabs, Profile = profile };
+            return TabPages.Only(title, visits) is { } named && page.Pages.Count == 0 ? new(PutKind.Url, named, w.Exe, title, [], Sure: false) { MoreTabs = SceneItems.SomeTabs, Profile = profile, Late = page.Late } : app with { Sure = false, Late = page.Late };
         }
-        var front = page.Tabs.FirstOrDefault(t => t.Front).Title is { Length: > 0 } f ? Titles.Tab(f) : Titles.Page(w.Title);
-        var names = page.Tabs.Select(t => Titles.Tab(t.Title)).Where(t => t.Length > 0).ToList();
-        var visits = await Limited.Run("tabs", TimeSpan.FromMilliseconds(1200), [], () => TabAddresses.Find(w.Exe, [.. names.Prepend(front)]), ct);
-        // Without a bar that can be read, the page's own word counts. How Dia marks a private window is not known, so there and here the
-        // list of visited pages has to agree: a private window leaves nothing in it.
-        var address = page.HasBar && w.Exe != "dia.exe" ? page.Address : Addresses.Vouched(page.Address ?? (page.HasBar ? null : page.InPage), visits.GetValueOrDefault(front));
-        // The bar hides "https://www."; the visit has it all.
-        if (visits.TryGetValue(front, out var same)) address = address is null ? null : same.FirstOrDefault(u => Addresses.Same(u, address)) ?? address;
-        var behind = new List<(string Title, string Url)>();
-        var unknown = 0;
-        foreach (var name in page.Tabs.Where(t => !t.Front && !Titles.IsBlankPage(t.Title)).Select(t => Titles.Tab(t.Title)))
+        var (front, name, behind) = (open.Address, open.Title, open.Behind);
+        if (front is null)
         {
-            var pages = visits.GetValueOrDefault(name) ?? [];
-            // Two tabs with one name are two pages, as long as the list knows two.
-            if (pages.FirstOrDefault(u => (address is null || !Addresses.Same(u, address)) && !behind.Any(b => Addresses.Same(b.Url, u))) is { } url) behind.Add((name, url));
-            else if (pages.Count == 0) unknown++;
-        }
-        if (page.Tabs.Count > 1) Log.Info("scenes browser", $"{behind.Count} of {page.Tabs.Count - 1} other tabs have an address, {unknown} are unknown");
-        if (address is null)
-        {
-            if (behind.Count == 0) return new(PutKind.App, Titles.Browsers[w.Exe], w.Exe, w.Title, []);
+            if (behind.Count == 0) return new(PutKind.App, Titles.Browsers[w.Exe], w.Exe, w.Title, []) { MoreTabs = open.Unknown };
             // An empty tab in front, or somebody is typing an address: the pages behind it still count.
-            ((front, address), behind) = (behind[0], behind[1..]);
+            (front, name, behind) = (behind[0].Url, behind[0].Title, [.. behind.Skip(1)]);
         }
-        return new(PutKind.Url, address, w.Exe, front, [.. behind.Take(30).Select(b => b.Url)]) { MoreTabs = unknown, Profile = profile };
+        return new(PutKind.Url, front, w.Exe, name, [.. behind.Take(MostTabs).Select(b => b.Url)]) { MoreTabs = open.Unknown + Math.Max(0, behind.Count - MostTabs), Profile = profile };
     }
+
+    /// <summary>A scene that opens more than this at once helps nobody.</summary>
+    private const int MostTabs = 30;
 
     private async Task<Shown> AppAsync(Win w, CancellationToken ct)
     {
