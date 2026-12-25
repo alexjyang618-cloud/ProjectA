@@ -24,8 +24,8 @@ internal static class Place
     /// <summary>This Cue beside the settled one, as it was at the start. Only asked of a copy in a passing place; what runs from anywhere else changes nothing there.</summary>
     public static Standing Standing { get; } = Temporary ? Builds.Compare(CueApp.Version, VersionOf(Path.Combine(Programs, Exe))) : Standing.Same;
 
-    /// <summary>The number of the settled Cue, or null.</summary>
-    public static string? Settled => VersionOf(Path.Combine(Programs, Exe));
+    /// <summary>The number of the settled Cue, such as 0.2.65, or null.</summary>
+    public static string? Settled => VersionOf(Path.Combine(Programs, Exe)) is { } v ? string.Join('.', v.Split('.').Take(3)) : null;
 
     internal static string? VersionOf(string exe)
     {

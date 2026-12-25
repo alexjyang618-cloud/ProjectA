@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text;
 using System.Text.Json;
 
 namespace Cue.Core.Session;
@@ -149,7 +150,9 @@ internal static class SmallFile
 
     private static JsonValueKind Kind(byte[] json)
     {
-        using var doc = JsonDocument.Parse(json, new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+        // Notepad may have put a mark in front.
+        var text = json.AsMemory(json.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? 3 : 0);
+        using var doc = JsonDocument.Parse(text, new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
         return doc.RootElement.ValueKind;
     }
 

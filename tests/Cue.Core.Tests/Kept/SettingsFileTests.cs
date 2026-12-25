@@ -160,6 +160,16 @@ public sealed class SettingsFileTests : IDisposable
     }
 
     [Fact]
+    public void A_file_from_Notepad_with_a_mark_in_front_is_a_good_one()
+    {
+        File.WriteAllText(File_, "{ \"speak\": \"never\", /* mine */ }", new System.Text.UTF8Encoding(true));
+        var read = Settings.Read(folder);
+        Assert.Equal((SettingsState.Fine, "never"), (read.State, read.Settings.Speak));
+        new Settings().Save(folder);
+        Assert.Contains("mine", File.ReadAllText(File_ + ".bak"));
+    }
+
+    [Fact]
     public void With_nothing_older_the_owner_is_told_and_not_welcomed_again()
     {
         var read = Read("{ \"onboarded\": true, \"speak\" \"never\" }");
