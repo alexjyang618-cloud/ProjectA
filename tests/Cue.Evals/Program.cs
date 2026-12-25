@@ -115,7 +115,7 @@ internal static class Program
                 var meanwhile = said.StartsWith(Scenario.Meanwhile, StringComparison.Ordinal);
                 var request = meanwhile ? said[Scenario.Meanwhile.Length..] : said;
                 if (!meanwhile) await Task.WhenAll(running);
-                meter.Warm(tier ?? policy.Start(request, ScreenState.None));
+                meter.Warm(tier ?? policy.Start(request, ScreenState.None, conductor.Recent.Way != Way.None));
                 if (warmMs > 0 && !meanwhile) await Task.Delay(warmMs);
                 world.Begin();
                 var clock = Stopwatch.StartNew();

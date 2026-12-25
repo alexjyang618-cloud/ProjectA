@@ -130,6 +130,6 @@ internal sealed class ScriptedSafety : ISafety
 
 internal sealed class ScriptedPolicy : ITierPolicy
 {
-    public Tier Start(string request, ScreenState screen) => Tier.Quick;
+    public Tier Start(string request, ScreenState screen, bool way = false) => Tier.Quick;
     public Tier? Escalate(Tier from) => from < Tier.Deep ? from + 1 : null;
 }

@@ -59,6 +59,11 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     public bool Acting { get; set; }
     /// <summary>The owner is shown where to click, so they have the PC and not Cue. From the first ring on, until Cue does something itself.</summary>
     public bool Walk { get; set; }
+    /// <summary>Who does the clicking. Known when it begins, from the owner's words and the walk before.</summary>
+    public Way Way { get; set; }
+    /// <summary>A ring was up. Then "next" goes on with that, whatever the words were at first.</summary>
+    public bool Rang { get; set; }
+    public Way Left => Rang ? Way.Theirs : Way;
 
     /// <summary>The owner's own words: the request and the answers to Cue's questions. The only text safety rules trust.</summary>
     public string OwnersWords => answers.Count == 0 ? Request : Request + "\n" + string.Join('\n', answers.Select(a => a.Answer));
@@ -139,7 +144,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
             Put = [.. entered.Fields.Select(f => (f.Field, f.Values, f.Count))], Clicked = [.. entered.Clicks.Select(c => (c.Label, c.Count))], Lines = entered.Lines, Rounds = new(rounds),
             Missed = [.. real.Where(f => Trouble.Any(t => f.StartsWith(t, StringComparison.Ordinal))).TakeLast(5).Select(f => M(f, 120))], Notes = [.. Few([.. real.Where(Note)]).Select(f => M(f, 300))],
             Said = M(Card.Length > 0 ? Card : Said, 2_000), Data = results is [.., var last] ? (M(last.What, 200), M(last.Text, 2_000)) : null,
-            Facts = [.. Few([.. real.SkipLast(25).Where(Note)]).Concat(real.TakeLast(25)).Select(f => M(f, 4_100))], Tier = Tier ?? default,
+            Facts = [.. Few([.. real.SkipLast(25).Where(Note)]).Concat(real.TakeLast(25)).Select(f => M(f, 4_100))], Tier = Tier ?? default, Way = Left,
         };
     }
 
@@ -276,6 +281,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         (From, Maybe) = (before, null);
         since = more + since;
         Request = more.Length > 0 ? Joined(before.Request, more) : before.Request;
+        Way = Language.ShowMe.Of(more, before.Way, goesOn: true);
         // The ledger, the answers, and the facts with every note are told on their own. Once is enough.
         Works = [.. parents, before with { Lines = [], Put = before.Lines.Count > 1 ? [] : before.Put, Clicked = before.Lines.Count > 1 ? [] : before.Clicked, Notes = [], Missed = [], Answers = [] }];
         (facts, answers, places, other) = (before.Facts, before.Answers, before.Places, before.Other);
