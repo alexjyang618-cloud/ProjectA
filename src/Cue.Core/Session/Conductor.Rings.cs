@@ -31,6 +31,7 @@ public sealed partial class Conductor
             var rung = Timers.Rings.Add(item, late);
             if (stage is not IRingStage) stage.Toast(Timers.Desk.Card([rung], loud: true)!.Title, Timers.Desk.Card([rung], loud: true)!.Text);
             reply = false; follow = null;
+            if (listen is { } talking) talking.Rang = true;
             if (listen is { Open: true, Voiced: false } l) Shut(l);
             if (calling || listen is not null) return;
             (stage as IRingStage)?.Chime();
@@ -90,6 +91,14 @@ public sealed partial class Conductor
     {
         var rings = Timers.Rings;
         if (rings.Up is not { Count: > 0 } up || TimerWords.ToRing(words) is not { } said) return false;
+        // Long silent, it only stands there. "Stop" and "thanks" still take it away, and mean what they always mean as well. "Turn it off" and
+        // "later" are about whatever was talked of since.
+        if (!rings.Loud && said.Pick is null && active?.Question is null && !Recent.JustAsked)
+        {
+            if (Router.IsStop(words) || Router.IsNod(words)) { EndRings(up); return false; }
+            var ago = clock.UtcNow - up.Max(r => r.Utc);
+            if (active is not null || Recent.All.Any(e => clock.Now - e.At < ago)) return false;
+        }
         // "Okay" to a question that waits, when the timer fell silent long ago, is for the question. While it rings it is for the timer:
         // a yes to something risky must never be a mistake.
         if (!rings.Loud && said.Pick is null && (active?.Question is not null || Recent.JustAsked)) return false;
@@ -110,7 +119,7 @@ public sealed partial class Conductor
         EndRings(mine);
         // "Cancel all timers" means those that still run as well, and "stop" always stops what Cue is doing.
         if (said.Pick is { All: true } all && Timers.Desk.Find(all).Count > 0) return false;
-        if (active is not null && Router.IsStop(words)) return false;
+        if ((active is not null || going is not null) && Router.IsStop(words)) return false;
         // After "stop" an old answer does not come back.
         if (Router.IsStop(words)) parked = null;
         Back(false);

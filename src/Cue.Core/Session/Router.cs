@@ -130,7 +130,7 @@ public sealed partial class Router
 
     private void Rules()
     {
-        Sound(); Switches(); Tabs(); Scrolling(); Editing(); Scenes(); Windows(); Machine(); Clocks(); Talk(); Places();
+        TimerTalks(); Sound(); Switches(); Tabs(); Scrolling(); Editing(); Scenes(); Windows(); Machine(); Clocks(); Talk(); Places();
         Reading();
     }
 
@@ -212,7 +212,8 @@ public sealed partial class Router
         // Right after Cue forgot something, and with nothing done since, it means that.
         When("undo|undo (that|it|this)|(bring|get) (it|that|them|those|everything) back|remember (it|that|them) again", (_, _) => ForgotAt?.Invoke() is { } at && recent.All.Count(e => e.At >= at) <= 1 ? new Instant([], InstantAct.UndoForget) : null);
         // The text that Cue replaced a moment ago goes back into its field. Everything else that can be undone is Ctrl+Z, or for Claude.
-        When(OldText.Asked, (_, now) => Old?.For(now.Low, now.Screen));
+        // After "volume 20" the text was not the last thing that Cue did any more. An answer changes nothing.
+        When(OldText.Asked, (_, now) => OldText.Named(now.Low) || Old?.Age is { } age && recent.All.Where(e => clock.Now - e.At <= age).Skip(1).All(e => e.Answer.Length > 0) ? Old?.For(now.Low, now.Screen) : null);
         // Right after Cue did something, "undo" may mean that, and that is not always Ctrl+Z.
         When("undo|undo (that|it|this)", (_, _) => recent.All.LastOrDefault() is { } last && clock.Now - last.At < TimeSpan.FromSeconds(60) ? null : new Step.Key(["ctrl", "z"]));
         When("redo|redo (that|it|this)", new Step.Key(["ctrl", "y"]));

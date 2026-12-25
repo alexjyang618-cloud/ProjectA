@@ -13,6 +13,8 @@ namespace Cue.Core.Session;
 public sealed partial class Conductor
 {
     private readonly Router router;
+    /// <summary>The owner was talking, dictating or typing when the next step was due. Whatever ended that, it is tried again.</summary>
+    private static readonly TimeSpan AskAgain = TimeSpan.FromSeconds(2);
     /// <summary>The routine that runs. Written only inside the mailbox.</summary>
     private Going? going;
 
@@ -65,7 +67,7 @@ public sealed partial class Conductor
         if (NextStep()) return;
         // An answer is being said. It stays on the stage meanwhile, and without a time of its own.
         if (listen is null) Render(a.Run.Show() with { Mode = Mode.Answer, Line = end.Line, More = true });
-        g.Patience = time.CreateTimer(_ => box.Post(() => { if (going == g && g.Now is null) { saying = false; NextStep(); } }), null, TimeSpan.FromSeconds(4) + TimeSpan.FromMilliseconds(90 * a.Run.Said.Length), Timeout.InfiniteTimeSpan);
+        g.Patience = time.CreateTimer(_ => box.Post(() => { if (going == g && g.Now is null) { saying = false; NextStep(); } }), null, TimeSpan.FromSeconds(4) + TimeSpan.FromMilliseconds(90 * a.Run.Said.Length), AskAgain);
     }
 
     /// <summary>Begins the next step when nothing is in its way. True: the routine has begun one, so the stage is taken.</summary>
@@ -163,6 +165,8 @@ public sealed partial class Conductor
         if (Router.IsStop(words, busy: true) || RoutineWords.Stops(words, g.Routine))
         {
             EndRoutine();
+            // One of its steps may have begun to read something aloud.
+            if (Router.IsStop(words)) EndReading();
             Hush();
             Rest(new Show { Mode = Mode.Answer, Heard = g.Routine.Name, Line = "Stopped." });
             return true;

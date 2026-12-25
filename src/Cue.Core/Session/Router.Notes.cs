@@ -18,4 +18,8 @@ public sealed partial class Router
             return book.CanUndo && recent.All.LastOrDefault() is { } last && clock.Now - last.At < TimeSpan.FromSeconds(60) && NoteWords.Of(last.Request) is not null ? new Instant([], InstantAct.UndoNote) : null;
         return NoteWords.Of(words) is null ? null : new Instant([], InstantAct.Note);
     }
+
+    /// <summary>"Cancel that" right after a note was taken means the note. The words for it, or null.</summary>
+    internal string? UndoNote(string words) =>
+        Spoken.Phrase(Spoken.Clean(words)) is "cancel that" or "cancel it" && Noted("undo that") is not null ? "undo that note" : null;
 }
