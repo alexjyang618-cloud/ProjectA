@@ -33,6 +33,7 @@ public sealed partial class Hands
         var front = InFront(seen, ct);
         var node = Live(seen, control, front, ct, patient: true);
         if (node.Password) throw new MissedException("that is a password field. Only the owner types passwords");
+        ShowWork(node, front);
         var was = Look(front);
         try
         {
@@ -85,6 +86,7 @@ public sealed partial class Hands
         // An entry of a menu does something, and one that goes on and off is off again after a second press. Both get one press only.
         var acts = entry.Type == Kind.MenuItem || Toggling(entry);
         // The quick way fires the page's own events and needs no pointer. Some lists listen to the mouse only and stay as they are.
+        ShowPress(entry, front);
         var used = Use(entry, ct);
         if (used && Took() is { } done) return done;
         if (used && acts) return entry.Type == Kind.MenuItem ? Pressed() : throw new MissedException($"{Quote(name)} in {Quote(control)} was pressed once and does not say that it is chosen. Look");
@@ -161,7 +163,7 @@ public sealed partial class Hands
         {
             var field = eyes.Uia.Focus() is { } f && eyes.Uia.Same(f.Element, node.Element) ? node : IntoField(node, control, front, ct);
             list.Opened();
-            if (field.Value.Length > 0 || field.Type != Kind.Edit && node.Value.Length > 0) SelectAll(field, ct);
+            if (field.Value.Length > 0 || field.Type != Kind.Edit && node.Value.Length > 0) SelectAll(field, front, ct);
             eyes.BeforeActing();
             Enter(wanted, field, front, PasteFrom, ct, old: field.Value);
             // The first list is often one of earlier searches, so a name that is not in it gets the whole time.
@@ -170,6 +172,7 @@ public sealed partial class Hands
             var entry = Meant(found, wanted, control, ". The text is typed, but nothing is chosen");
             var name = OpenList.Name(entry);
             var acts = entry.Type == Kind.MenuItem || Toggling(entry);
+            ShowPress(entry, front);
             var used = Use(entry, ct);
             if (used && Gone() || !(used && acts) && ClickEntry(entry, name, front, ct) && Gone())
             {
@@ -471,6 +474,7 @@ public sealed partial class Hands
         if (node.Type == Kind.Radio && !node.Toggles && !step.On) throw new MissedException($"{Quote(control)} goes off when another one of its group is chosen. Check that one");
         eyes.BeforeActing();
         ct.ThrowIfCancellationRequested();
+        ShowPress(node, front);
         var around = Look(front);
         try
         {

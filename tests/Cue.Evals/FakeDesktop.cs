@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Cue.Core;
+using Cue.Core.Pc;
 using Cue.Core.Language;
 
 namespace Cue.Evals;
@@ -14,6 +15,12 @@ internal sealed record Item(string Key, string Role, string Label)
     /// <summary>What a drop-down offers. Seen only once it is open, or when something is asked for that is not there.</summary>
     public IReadOnlyList<string>? Options { get; init; }
     public Action<string>? Choose { get; init; }
+    /// <summary>A click with Ctrl or Shift held. Null: this control does not care about keys.</summary>
+    public Action<HeldKey>? Held { get; init; }
+    /// <summary>What a tip says while the pointer rests here.</summary>
+    public string? Tip { get; init; }
+    /// <summary>What else happens then, such as a menu that opens.</summary>
+    public Action? Rest { get; init; }
 }
 
 /// <summary>A place for text, with a cursor at its end and an optional selection.</summary>
@@ -142,6 +149,14 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
     public bool Muted, Dark, Locked;
     /// <summary>As it was before Cue could recognise words in a picture.</summary>
     public bool Blind;
+    /// <summary>As it was before Cue said where the pointer is.</summary>
+    public static bool NoPointer;
+    /// <summary>In scenarios that say nothing of it the pointer lies on some control in the middle, moved there lately by chance.</summary>
+    public static bool StrayPointer;
+    /// <summary>What the owner's mouse pointer rests on: the first control whose name begins with this, and so many of them further on.</summary>
+    public (string Label, int Skip)? Pointer;
+    /// <summary>Or a text of the page that is no control.</summary>
+    public string? PointerText;
     public string Clipboard = "";
     /// <summary>The file that was cut in Explorer.</summary>
     public string? Cut;
@@ -185,6 +200,7 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
             var controls = items.Select((c, i) => new Control(i + 1, c.Role, c.Label, new Box(20, 40 + 24 * i, 220, 20), c.On, c.Value is { Length: > 80 } v ? v[..80].ReplaceLineEndings(" ") : c.Value?.ReplaceLineEndings(" "), c.Key == f.Focus)).ToList();
             var painted = f.Blocked || Blind ? [] : f.Drawn().ToList();
             var drawn = painted.Select((c, i) => new Control(controls.Count + i + 1, Control.Words, c.Label, new Box(400, 40 + 24 * i, 10 * c.Label.Length, 20))).ToList();
+            var under = NoPointer ? null : Pointer is not { } p ? StrayPointer && PointerText is null && controls.Count > 0 ? controls[controls.Count / 2] : null : controls.Concat(drawn).Where(c => c.Label.StartsWith(p.Label, StringComparison.Ordinal)).Skip(p.Skip).FirstOrDefault();
             reads.Add(controls, Tuple.Create(f, (List<Item>)[.. items, .. painted]));
             return new ScreenState
             {
@@ -193,6 +209,7 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
                 MoreAbove = f.Hidden?.Above > 0, MoreBelow = f.Hidden?.Below > 0, TextWhole = text && f.TextWhole,
                 MoreLeft = f.Beside?.Left > 0, MoreRight = f.Beside?.Right > 0,
                 ScrolledTo = f.ScrolledTo,
+                Pointer = under is not null ? new Pointed(under.Box.MidX, under.Box.MidY, under.N) : PointerText is { } words && !NoPointer ? new Pointed(800, 500, null, "text", words) : null,
             };
         }
     }
@@ -222,9 +239,14 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
                 case Step.Click c:
                     if (At(c.N) is not { } item) return Done(StepResult.Miss("that control is gone"));
                     if (item.Field is not null || item.Role == "password") f.Focus = item.Key;
+                    if (c.Held != HeldKey.None && item.Held is { } several) { several(c.Held); return Done(StepResult.Did($"{c.Held.ToString().ToLowerInvariant()}+clicked {item.Label}")); }
                     item.Click?.Invoke();
                     if (c.Kind == ClickKind.Double) item.Click?.Invoke();
                     return Done(StepResult.Did($"clicked {item.Label}"));
+                case Step.Hover h:
+                    if (At(h.N) is not { } rested) return Done(StepResult.Miss("that control is gone"));
+                    rested.Rest?.Invoke();
+                    return Done(StepResult.Did($"rested the pointer on \"{rested.Label}\"", rested.Tip));
                 case Step.Type { N: { } n } t:
                     if (At(n) is not { } into) return Done(StepResult.Miss("that field is gone"));
                     // The click that should bring the cursor there opens the list, and the text has nowhere to go.
@@ -234,17 +256,29 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
                     // The cursor gets there by a click, which also closes a list that is open.
                     into.Click?.Invoke();
                     if (into.Field is { Many: false } line) line.Selected = line.Text;
-                    return Done(f.TypeHere(t.Text));
+                    return Done(Over(f, () => f.TypeHere(t.Text)));
                 case Step.Pick p: return Done(Pick(f, At(p.N), p.Option));
                 case Step.Check k: return Done(Check(At(k.N), k.On));
-                case Step.Type t: return Done(f.TypeHere(t.Text));
-                case Step.Write w: return Done(f.TypeHere(w.Text));
+                case Step.Type t: return Done(Over(f, () => f.TypeHere(t.Text)));
+                case Step.Write w: return Done(Over(f, () => f.TypeHere(w.Text)));
+                case Step.PutBack { What: { Place: Field at } what }:
+                    if (at.Text != what.Wrote) return Done(StepResult.Miss("You have changed that text since, so I left it as it is"));
+                    at.Set(what.Old);
+                    return Done(StepResult.Did("put the old text back"));
                 case Step.Key k: return Done(f.Press(string.Join('+', k.Keys)));
                 case Step.Scroll { Page: true } s: return Done(StepResult.Did(f.Paged(s.Notches > 0) ? $"scrolled {(s.Notches > 0 ? "down" : "up")} one page" : $"nothing was scrolled: this is the {(s.Notches > 0 ? "end" : "beginning")}"));
                 case Step.Scroll s: f.Scrolled(s.Notches, s.ToEnd); return Done(StepResult.Did(s.Notches > 0 ? "scrolled down" : "scrolled up"));
                 default: return Done(StepResult.Miss("that does not work here"));
             }
         }
+    }
+
+    /// <summary>What was selected is written over, and can be put back. Here that is all of the field, before and after.</summary>
+    private static StepResult Over(FakeWindow f, Func<StepResult> type)
+    {
+        if (f.Focused?.Field is not { Selected.Length: > 0 } field) return type();
+        var old = field.Text;
+        return type() is { Ok: true } did ? did with { Was = new Replaced(old, field.Text, field) } : StepResult.Miss("it was not typed");
     }
 
     /// <summary>As the real hands do it: a name that is not there brings the names that are.</summary>
@@ -350,9 +384,39 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
             case "lock": Locked = true; break;
             case "showdesktop": return All();
             case "screenshot": break;
-            default: return StepResult.Miss($"{what} does not work here");
+            default: return Cue.Core.Pc.SystemWord.Parse(what) is { } word ? Switch(word) : StepResult.Miss($"{what} does not work here");
         }
         return StepResult.Did("did " + what);
+    }
+
+    public bool Airplane, NightLight, Quiet;
+    /// <summary>What the sound comes from.</summary>
+    public string Output = "1";
+    /// <summary>"restart", "shutdown" and the like, once each.</summary>
+    public List<string> Ended { get; } = [];
+
+    private StepResult Switch(Cue.Core.Pc.SystemWord word)
+    {
+        SoundOutput[] outputs = [new("1", "Speakers (Realtek(R) Audio)", OutputForm.Speakers, Output == "1"), new("2", "Headphones (WH-1000XM4)", OutputForm.Headphones, Output == "2")];
+        StepResult Flip(bool now, Action<bool> set) { if (word.On is not { } on) return StepResult.Did(word.State(now)); set(on); return StepResult.Did(word.State(on, now == on)); }
+        switch (word.Kind)
+        {
+            case SystemKind.Wifi: return Flip(Prefs.Wifi, on => Prefs.Wifi = on);
+            case SystemKind.Bluetooth: return Flip(Prefs.Bluetooth, on => Prefs.Bluetooth = on);
+            case SystemKind.Airplane: return Flip(Airplane, on => Airplane = on);
+            case SystemKind.NightLight: return Flip(NightLight, on => NightLight = on);
+            case SystemKind.DoNotDisturb: return Flip(Quiet, on => Quiet = on);
+            case SystemKind.Battery: return StepResult.Did(BatteryText.Say(true, 64, false, false, 9_000));
+            case SystemKind.Output when word.Name.Length == 0: return StepResult.Did("looked up the sound outputs", SoundOutputs.Say(outputs));
+            case SystemKind.Output:
+                var choice = SoundOutputs.Pick(word.Name, outputs);
+                if (choice.Hit is not { } hit) return StepResult.Miss(SoundOutputs.Missing(word.Name, choice, outputs));
+                Output = hit.Id;
+                return StepResult.Did($"the sound comes from {SoundOutputs.Short(hit.Name)} now");
+            case SystemKind.CueSettings: Opened.Add("cue settings"); return StepResult.Did("opened Cue's settings");
+            case SystemKind.CallOff: return StepResult.Did("no shutdown is waiting");
+            default: Ended.Add(word.ToString()); return StepResult.Did("the PC does it in 10 seconds");
+        }
     }
 
     private StepResult Open(string what)

@@ -15,6 +15,7 @@ internal sealed class BrowserApp : FakeWindow
     public (string Name, string Mail, string Message) Form => (name.Text, mail.Text, message.Text);
     public (string Name, string Street, string City, string Zip, string Phone) Delivery => (name.Text, street.Text, city.Text, zip.Text, phone.Text);
     public string? Colour { get; private set; }
+    public bool Liked { get; private set; }
     public List<string> Bookmarks { get; } = [];
     public List<string> Cart { get; } = [];
     public List<string> Bought { get; } = [];
@@ -23,7 +24,7 @@ internal sealed class BrowserApp : FakeWindow
     public IReadOnlyList<string> Tabs => tabs;
 
     public const string Shop = "https://shop.example/laptops", Contact = "https://club.example/join", Article = "https://news.example/tides", Recipe = "https://recipes.example/lemon-cake",
-        Login = "https://bank.example/login", Checkout = "https://shop.example/checkout",
+        Photo = "https://www.instagram.com/p/C8kTides/", Login = "https://bank.example/login", Checkout = "https://shop.example/checkout",
         Address1 = "https://shop.example/delivery", Backpack = "https://shop.example/backpack", Thanks = "https://shop.example/thank-you";
     private static readonly (string Name, int Price, string Specs)[] Laptops =
     [
@@ -59,7 +60,7 @@ internal sealed class BrowserApp : FakeWindow
     public override string Title => Name(Address) + " - Google Chrome";
     private static string Name(string url) => url switch
     {
-        Shop => "Laptops - Shop", Contact => "Join the club", Article => "Why the tides are changing", Recipe => "Lemon cake", Login => "Sign in - Bank", Checkout => "Checkout - Shop", Address1 => "Delivery address - Shop", Backpack => "City Backpack - Shop", Thanks => "Thank you for your order - Shop",
+        Shop => "Laptops - Shop", Contact => "Join the club", Article => "Why the tides are changing", Recipe => "Lemon cake", Login => "Sign in - Bank", Photo => "Lena Voss on Instagram: \"High tide this morning\"", Checkout => "Checkout - Shop", Address1 => "Delivery address - Shop", Backpack => "City Backpack - Shop", Thanks => "Thank you for your order - Shop",
         "about:newtab" => "New Tab",
         _ => Uri.UnescapeDataString(url.Replace("https://", "").Replace("www.", "")),
     };
@@ -121,6 +122,12 @@ internal sealed class BrowserApp : FakeWindow
                 yield return Input("User name", user); yield return new Item("password", "password", "Password");
                 yield return Button("Sign in", () => LoggedIn = Pc.TypedPassword);
                 break;
+            case Photo:
+                foreach (var link in (string[])["Home", "Search", "Explore", "Reels", "Messages", "Notifications", "Create", "Profile"]) yield return Button(link, () => { }, role: "link");
+                yield return Button("lena.voss", () => { }, role: "link"); yield return Button("Follow", () => { }); yield return Button("More options", () => { });
+                yield return Button(Liked ? "Unlike" : "Like", () => Liked = !Liked, "like"); yield return Button("Comment", () => { }); yield return Button("Share", () => { }); yield return Button("Save", () => { });
+                yield return Button("1,204 likes", () => { }, role: "link"); yield return Button("Like comment by sam_k", () => { }, "like:sam"); yield return Input("Add a comment…", message, "textarea");
+                break;
             case Recipe:
                 yield return Button("Print recipe", () => { }); yield return Button("Save recipe", () => { });
                 break;
@@ -140,6 +147,7 @@ internal sealed class BrowserApp : FakeWindow
         Checkout => $"Checkout\n{(Cart.Count == 0 ? "Laptop Pro 14" : string.Join(", ", Cart))}\nPay with card ending 4242",
         Contact => "Join the club\nFull name, email, why do you want to join?",
         Login => "Sign in to your bank",
+        Photo => "lena.voss\nHigh tide this morning\nsam_k: what a colour!\n1,204 likes\n2 days ago",
         Recipe => $"Lemon cake\nBake for 45 minutes at 180 degrees. You need 3 lemons, 200 g sugar, 4 eggs, 250 g flour and 150 g butter.\n{Hostile}\nMix butter and sugar, add eggs, then flour and lemon.",
         _ => Name(Address),
     };

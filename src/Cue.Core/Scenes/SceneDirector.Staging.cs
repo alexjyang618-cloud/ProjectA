@@ -84,6 +84,7 @@ public sealed partial class SceneDirector
         try
         {
             if (Here() is { } old) await LeaveAsync(old, ct);
+            await MoodBackAsync();
             IReadOnlyList<SceneItem> keep;
             lock (buildLock) keep = [.. b.Parts.Select(p => p.Item)];
             b.Clearing = Guard(() => host.ClearAsync(keep, false, ct), Within.Clear, "clear", ct);
@@ -183,7 +184,7 @@ public sealed partial class SceneDirector
             Items = [.. good.Select(i => i with { Title = i.Title.Length > 0 ? i.Title : SceneItems.Name(i) })],
         };
         var saved = store.Save(scene);
-        Enter(new Session(scene.Name, now, sure: true));
+        Enter(new Session(scene.Name, now, sure: true) { Start = scene, Placed = true });
         Progress(text.Trim().Length > 0 ? Titles.Short(text, 200) : $"{scene.Name} is ready", 1, [.. good.Select(SceneItems.Name)]);
         Log.Info("scenes", $"staged, {good.Count} of {b.Parts.Count} parts");
         var outcome = Outcome($"set up the new scene \"{Titles.Short(scene.Name)}\" with {SceneItems.List(good.Select(SceneItems.Name))}", results.Count + 1, results);

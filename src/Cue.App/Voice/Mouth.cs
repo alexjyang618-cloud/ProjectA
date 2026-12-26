@@ -16,7 +16,7 @@ public sealed record VoiceChoice(string Id, string Name, bool Natural);
 /// voice; "natural:3" one of the ten natural speakers; anything else a Windows voice by id or name.
 /// Never throws; silence is the fallback. Events come on worker threads.
 /// </summary>
-public sealed class Mouth : IVoiceOut, ISpeaks, IDisposable
+public sealed partial class Mouth : IVoiceOut, ISpeaks, IDisposable
 {
     /// <summary>Two threads make short sentences faster than four: the pieces of work are small.</summary>
     private const int Threads = 2;

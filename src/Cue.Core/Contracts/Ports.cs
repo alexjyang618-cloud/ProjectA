@@ -5,8 +5,19 @@ namespace Cue.Core;
 /// <param name="Took">What a Pick really chose, as the entry itself is written.</param>
 public sealed record StepResult(bool Ok, string Fact, string? Data = null, bool Moved = false, string? Took = null)
 {
+    /// <summary>The text that a Type or Write took the place of, when it is known and can be written back.</summary>
+    public Replaced? Was { get; init; }
     public static StepResult Did(string fact, string? data = null) => new(true, fact, data);
     public static StepResult Miss(string why) => new(false, why);
+}
+
+/// <summary>What stood in a field before Cue wrote over it. Only in memory, never in the log and never told to Claude.</summary>
+/// <param name="Place">The hands know with this which field it was, and nobody else looks into it.</param>
+/// <param name="Part">A part of a longer text was replaced, not all that the field holds.</param>
+public sealed record Replaced(string Old, string Wrote, object? Place = null, bool Part = false)
+{
+    // A result ends up in messages and in logs of tests.
+    public override string ToString() => "Replaced";
 }
 
 /// <summary>Reads the screen. Calls are safe from any thread and never throw for a missing or hung window: they return what they have.</summary>
@@ -48,6 +59,28 @@ public interface IRing
     event Action<bool>? Sight;
 }
 
+/// <summary>
+/// Cue's own pointer: a picture that shows where Cue acts. It never moves the pointer of Windows, takes no click and is left out of
+/// pictures of the screen. Calls come from any thread, return at once and never throw, so no step waits for it. In screen pixels.
+/// </summary>
+public interface IPointer
+{
+    /// <summary>A request begins. Outside of one it does not come up.</summary>
+    void Begin();
+    /// <summary>Cue is about to press here.</summary>
+    void FlyTo(int x, int y);
+    /// <summary>Cue drags something there, and the pointer of Windows takes this long.</summary>
+    void Follow(int x, int y, int ms);
+    /// <summary>The press.</summary>
+    void Click();
+    /// <summary>Cue goes on in this field, by the keyboard.</summary>
+    void Rest(Box place);
+    /// <summary>The request is over.</summary>
+    void End();
+    /// <summary>It was stopped, or the owner took over: gone at once.</summary>
+    void Hide();
+}
+
 /// <summary>Apps, windows, files, sound and the rest of Windows.</summary>
 public interface IShell
 {
@@ -55,6 +88,15 @@ public interface IShell
     IReadOnlyList<string> Apps { get; }
     /// <summary>Every step that is not for IHands, scenes or talking: Open, Focus, Close, Snap, Minimize, Web, Go, Volume, Media, Brightness, System, Find, Run, Copy, Clipboard, Weather.</summary>
     Task<StepResult> DoAsync(Step step, ScreenState seen, CancellationToken ct);
+    /// <summary>The owner said "stop" or pressed Esc: a shutdown that Cue has begun to count down for does not happen. Null when there is none, else the sentence that says so.</summary>
+    string? CallOff() => null;
+}
+
+/// <summary>A shell that can say which browser is the owner's.</summary>
+public interface IKnowsBrowser
+{
+    /// <summary>The program Windows opens web pages with, in lower case ("dia.exe"), or null when it does not say. Quick, from any thread.</summary>
+    string? Browser { get; }
 }
 
 /// <summary>The hands behind scenes: what is open now, and putting things in places.</summary>
@@ -93,6 +135,31 @@ public interface IAsker
 
 public interface IClock
 {
+    /// <summary>What the clock on the wall shows here.</summary>
     DateTime Now { get; }
+    /// <summary>The same moment in UTC, which no summer time and no journey moves. A clock without zones is its own.</summary>
+    DateTime UtcNow => Now;
+    TimeZoneInfo Zone => TimeZoneInfo.Utc;
+    /// <summary>The owner's Windows writes 17:30 and not 5:30 PM.</summary>
+    bool Hours24 => false;
 }
-public sealed class SystemClock : IClock { public DateTime Now => DateTime.Now; }
+
+/// <param name="hours24">How Windows is set to write times. Asked each time, because the owner can change it.</param>
+public sealed class SystemClock(Func<bool>? hours24 = null) : IClock
+{
+    private long looked = Environment.TickCount64;
+
+    public DateTime Now { get { Look(); return DateTime.Now; } }
+    public DateTime UtcNow => DateTime.UtcNow;
+    public TimeZoneInfo Zone { get { Look(); return TimeZoneInfo.Local; } }
+    public bool Hours24 => hours24?.Invoke() ?? false;
+
+    /// <summary>.NET keeps the zone it found first. Whoever has travelled with the laptop is in another one.</summary>
+    private void Look()
+    {
+        var now = Environment.TickCount64;
+        if (now - Interlocked.Read(ref looked) < 10_000) return;
+        Interlocked.Exchange(ref looked, now);
+        TimeZoneInfo.ClearCachedData();
+    }
+}

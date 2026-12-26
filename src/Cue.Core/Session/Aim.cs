@@ -197,16 +197,18 @@ internal static class Effects
         Step.Pick => target?.Role is "popup" or "field" ? Effect.Small : Effect.Large,
         Step.Check => target?.Role is "checkbox" or "switch" or "radio" or "listitem" or "row" or "treeitem" ? Effect.Small : Effect.Large,
         Step.Click { Kind: ClickKind.Single } when target is not null && (target.IsField || target.Role is "checkbox" or "radio" or "switch") => Effect.Small,
+        // With a key held a row is only chosen. Between two of these nothing has to be read again.
+        Step.Click { Held: not HeldKey.None } when target?.Role is "row" or "listitem" or "treeitem" => Effect.Small,
         Step.Key k when Harmless(k.Keys) => Effect.Small,
         Step.Volume or Step.Media or Step.Brightness or Step.Copy or Step.Clipboard or Step.Find or Step.Search or Step.Calc or Step.Weather or Step.Timer or Step.Remind or Step.Cancel
-            or Step.Stage or Step.Put or Step.System { What: "screenshot" } or Step.Scene { Act: SceneAct.Save or SceneAct.Delete or SceneAct.List } => Effect.None,
+            or Step.Stage or Step.Put or Step.System { What: "screenshot" } or Step.Scene { Act: SceneAct.Save or SceneAct.Delete or SceneAct.List or SceneAct.Mood or SceneAct.Back } => Effect.None,
         _ => Effect.Large,
     };
 
     private static bool Harmless(IReadOnlyList<string> keys) => string.Join('+', keys) is "ctrl+a" or "ctrl+c" or "home" or "end" or "shift+home" or "shift+end" or "ctrl+home" or "ctrl+end" or "backspace" or "delete" or "left" or "right";
 
     /// <summary>Steps that take over the owner's desktop, so touching the mouse or keyboard means "let me".</summary>
-    public static bool Hands(Step step) => step is Step.Click or Step.Type or Step.Pick or Step.Check or Step.Key or Step.Scroll or Step.Drag or Step.Point or Step.Write
+    public static bool Hands(Step step) => step is Step.Click or Step.Type or Step.Pick or Step.Check or Step.Key or Step.Scroll or Step.Drag or Step.Point or Step.Write or Step.Hover or Step.PutBack
         or Step.Open or Step.Focus or Step.Close or Step.Snap or Step.Minimize or Step.Web or Step.Go or Step.Curtain
         or Step.Scene { Act: SceneAct.Open or SceneAct.Wrap } or Step.System { What: "showdesktop" };
 }

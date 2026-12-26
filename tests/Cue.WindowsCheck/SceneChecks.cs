@@ -122,6 +122,16 @@ public static class SceneChecks
         return (good, $"{r.Fact}; {ms} ms");
     }
 
+    /// <summary>What a mood changes can be read before, and the volume can be set by the device's own name. It is set to what it is, so nobody hears or sees a thing.</summary>
+    public static async Task<(bool Ok, string Note)> AMoodCanBeReadAndPutBack(string outDir)
+    {
+        var now = await MoodSetter.ReadAsync(null, Limit(5));
+        await MoodSetter.PutAsync(new() { Output = now.Output, Volume = now.Volume }, Limit(5));
+        var after = await MoodSetter.ReadAsync(now.Output.Length > 0 ? now.Output : null, Limit(5));
+        var ok = now.AppsDark is not null && now.WindowsDark is not null && now == after;
+        return (ok, $"volume {now.Volume?.ToString() ?? "none"}, muted {now.Muted}, dark {now.AppsDark} and {now.WindowsDark}{(now == after ? "" : $"; afterwards {after.Volume}, {after.Muted}")}");
+    }
+
     /// <summary>A window that stopped answering costs nobody else time.</summary>
     public static async Task<(bool Ok, string Note)> AHungWindowHoldsNothingUp(string outDir)
     {
@@ -253,16 +263,16 @@ public static class SceneChecks
         using var site = new Site();
         // --no-first-run: a new profile greets the owner otherwise.
         void Edge(params string[] args) => Process.Start(new ProcessStartInfo("msedge.exe", ["--no-first-run", .. args]) { UseShellExecute = true })?.Dispose();
-        Edge("--new-window", "about:blank", site.Url("two"), site.Url("three"));
-        // Earlier checks left pages with these names, at other addresses. The browser writes its list a few seconds late.
-        await Until(() => TabAddresses.Find("msedge.exe", ["Cue page two", "Cue page three"]) is { Count: 2 } known && known["Cue page two"][0] == site.Url("two") && known["Cue page three"][0] == site.Url("three"), 40);
+        Edge("--new-window", "about:blank", site.Url("second"), site.Url("third"));
+        // Names that no earlier check used: a name that fits pages at two addresses fits none. The browser writes its list a few seconds late.
+        await Until(() => TabAddresses.Find("msedge.exe", ["Cue page second", "Cue page third"]).Count == 2, 40);
         Edge("--profile-directory=Profile 7", "--new-window", site.Url("school"));
         await Until(() => Desk.Windows().Any(w => w.Title.Contains("Cue page school")), 25);
         await Task.Delay(2000);
         Screenshot(Path.Combine(outDir, "scene-8-profiles.png"));
         var ids = string.Join(", ", Desk.Windows().Where(w => w.Exe == "msedge.exe" && !set.Before.Contains(w.Handle)).Select(w => $"\"{StagingNative.Aumid(w.Handle)}\""));
         var seen = await set.Host.CaptureAsync(Limit(15));
-        var pages = seen.FirstOrDefault(s => s.What == site.Url("two") || s.What == site.Url("three"));
+        var pages = seen.FirstOrDefault(s => s.What == site.Url("second") || s.What == site.Url("third"));
         var school = seen.FirstOrDefault(s => s.What == site.Url("school"));
         var note = $"behind the empty tab: {pages?.Tabs.Count + 1 ?? 0} of 2 pages, profile \"{pages?.Profile}\"; second profile: \"{school?.Profile}\" (ids {ids}); seen: {string.Join(", ", seen.Select(s => $"{s.Kind} \"{s.What}\" +{s.Tabs.Count} \"{s.Title}\""))}";
         try

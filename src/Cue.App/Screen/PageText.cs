@@ -16,7 +16,8 @@ internal static class PageText
     public const string Below = "\n\n[Further down, not on screen now:]\n", Above = "\n\n[Further up, not on screen now:]\n";
 
     /// <summary>Whose text was read, and whether it holds everything below and above what is on screen, too.</summary>
-    public sealed record Reach(Box Of, bool Below, bool Above);
+    /// <param name="End">Where the document's own text ends in what was read. 0 for web pages.</param>
+    public sealed record Reach(Box Of, bool Below, bool Above, int End = 0);
 
     /// <summary>The selected text, or null. Never from a password field.</summary>
     public static string? Selection(Node? node)
@@ -63,6 +64,7 @@ internal static class PageText
             reach ??= whole;
             Add(sb, text);
         }
+        if (reach is not null) reach = reach with { End = Math.Min(sb.Length, Most) };
         // Then everything else that is written in the window.
         if (sb.Length < Most - 500 && root is not null && !stop())
             Add(sb, Choose.Join(uia.Pieces(root, false, 1200).Select(p => (p.Text, p.Box)), Math.Min(Most - sb.Length, own.Count > 0 && sb.Length > 200 ? 1500 : Most)));
@@ -132,6 +134,26 @@ internal static class PageText
 
     /// <summary>The start of what a field holds, asked in the other way: as text and not as a value.</summary>
     public static string InField(Node field) => field.Password || !field.Texts ? "" : Own(field, 2000).Text;
+
+    /// <summary>
+    /// The few characters right before the cursor, or before what is selected. "" when the text begins there, null when the app does not say.
+    /// </summary>
+    public static string? BeforeCursor(Node field, int most)
+    {
+        if (field.Password || Uia.Pattern<IUIAutomationTextPattern>(field.Element, UIA_PatternIds.UIA_TextPatternId) is not { } text) return null;
+        try
+        {
+            if (text.GetSelection() is not { Length: 1 } ranges) return null;
+            var range = ranges.GetElement(0).Clone();
+            range.MoveEndpointByRange(TextPatternRangeEndpoint.TextPatternRangeEndpoint_End, range, TextPatternRangeEndpoint.TextPatternRangeEndpoint_Start);
+            var moved = range.MoveEndpointByUnit(TextPatternRangeEndpoint.TextPatternRangeEndpoint_Start, TextUnit.TextUnit_Character, -most);
+            if (moved == 0) return "";
+            var before = range.GetText(2 * most);
+            // It went back over something that has no letters, such as a picture: that says nothing.
+            return string.IsNullOrEmpty(before) ? null : before;
+        }
+        catch (Exception e) when (Uia.Known(e)) { return null; }
+    }
 
     /// <summary>A document's own text: all of it when it is short, else what is on screen and then what follows.</summary>
     private static (string Text, Reach? Reach) Own(Node node, int most)

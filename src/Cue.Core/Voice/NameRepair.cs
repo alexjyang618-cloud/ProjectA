@@ -15,7 +15,7 @@ public static partial class NameRepair
     /// Everyday words, which the recogniser writes right by itself. Something near them is another word: "open the story" is
     /// not the Store.
     /// </summary>
-    private static readonly HashSet<string> Everyday =
+    internal static readonly HashSet<string> Everyday =
         ["bear", "calendar", "camera", "clock", "code", "console", "craft", "edge", "files", "help", "linear", "link", "mail", "maps", "movies", "news", "paint", "people", "phone", "photos", "run", "security",
          "services", "settings", "sound", "store", "teams", "terminal", "things", "tips", "todo", "weather", "word"];
 

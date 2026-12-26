@@ -46,6 +46,10 @@ public static class VoiceChecks
             Keys.TypeBox += () => Note("type");
             Keys.Escape += () => Note("esc");
             Keys.TookOver += () => Note("took");
+            Keys.DictateDown += () => Note("dictate");
+            Keys.DictateUp += () => Note("dictated");
+            Keys.DictateTapped += () => Note("dictate-tap");
+            Keys.DictateAborted += () => Note("dictate-abort");
         }
 
         public async Task<string> Got(int settleMs = 250)
@@ -189,6 +193,36 @@ public static class VoiceChecks
         var (same, note) = Same("down up | down tap | down up", $"{held} | {tapped} | {repeated}");
         return (same && !afterHold && !afterTap && !afterRepeats, $"{note}; Start opened after the hold: {afterHold}, after the tap: {afterTap}, after a hold with key repeat: {afterRepeats} (Win alone opens it here: {opens}), front: {FrontProcess()}");
     }
+
+    /// <summary>
+    /// Alt+Win dictates. Alt alone would open the menu bar and Win alone Start, and then the words would go there: so they are written
+    /// right after the keys came up, and must stand in Notepad.
+    /// </summary>
+    public static Task<(bool Ok, string Note)> KeysAltWinDictates(string outDir) => ScreenInputChecks.WithNotepad(outDir, "I think", async (hwnd, _) =>
+    {
+        using var rig = new Rig(new Settings());
+        await ScreenInputChecks.Hands.DoAsync(new Step.Key(["ctrl", "end"]), await ScreenInputChecks.Eyes.LookAsync(false, default), null, default);
+        async Task<StepResult> Write(string heard) => await ScreenInputChecks.Hands.DoAsync(new Step.Write(DictatedText.From(heard)) { Dictated = true }, ScreenState.None, null, default);
+        await Press(600, LeftAlt, LeftWin);
+        var first = await Write("That we should go.");
+        var held = await rig.Got();
+        await Press(80, LeftWin, LeftAlt);
+        var second = await Write("Is that right? New line.");
+        var tapped = await rig.Got();
+        // As a real keyboard does it: the last key repeats for as long as it is held, here longer than the other one.
+        Down(LeftAlt);
+        for (var i = 0; i < 20; i++) { Down(LeftWin); await Task.Delay(33); if (i == 15) Up(LeftAlt); }
+        Up(LeftWin);
+        var third = await Write("The end.");
+        var repeated = await rig.Got(1200);
+        var start = StartIsOpen();
+        if (start) await Press(30, Escape);
+        const string text = "I think that we should go. Is that right?\nThe end.";
+        await Cue.WindowsCheck.Rig.UntilAsync(() => ScreenInputChecks.TextOf(hwnd).ReplaceLineEndings("\n").TrimEnd() == text, 3);
+        var got = ScreenInputChecks.TextOf(hwnd).ReplaceLineEndings("\n").TrimEnd();
+        var (same, note) = Same("dictate dictated | dictate dictate-tap | dictate dictated", $"{held} | {tapped} | {repeated}");
+        return (same && !start && got == text, $"{note}; Start opened: {start}; {first.Fact}; {second.Fact}; {third.Fact}; Notepad has [{got.Replace("\n", " / ")}]");
+    });
 
     /// <summary>Esc with Ctrl held opens Start. Whoever changes their mind while holding the talk key must not get that.</summary>
     public static async Task<(bool Ok, string Note)> KeysEscapeWhileHolding(string outDir)
@@ -455,6 +489,29 @@ public static class VoiceChecks
         return (ok, $"{who}, {(double)speech.Length / Sound.Rate:0.0} s of speech, model loaded in {loadMs} ms, whole decode {wholeMs} ms on {Environment.ProcessorCount} threads; {string.Join("; ", notes)}");
     }
 
+    /// <summary>"Only my voice" with the real model: learned from one speaker of the natural voice, asked about that one and another.</summary>
+    public static async Task<(bool Ok, string Note)> OwnVoiceIsKnownFromAnother(string outDir)
+    {
+        if (!await Models.Value.InstallAsync(ModelKind.Voice)) return (false, "the voice is not there");
+        var file = Path.Combine(outDir, "voice-check.bin");
+        using var voice = new NaturalVoice(Models.Value.VoiceFolder, 4);
+        float[] Say(string text, int who) => Resampler.All(voice.Make(text, who, 1), voice.Rate);
+        var on = true;
+        using var own = new OwnVoice(file, () => on, new SpeakerSource(Models.Value));
+        await own.Settle().WaitAsync(TimeSpan.FromMinutes(3));
+        foreach (var words in new[] { "Open my thesis and put it on the left side.", "What's the weather like in Boston tomorrow?", "Archive the email from Dana and open the next one.", "Remind me to call the dentist in twenty minutes." })
+            await own.Learn(Say(words, 0));
+        var status = own.Status;
+        if (own.Ask() is not { } ask) return (false, $"not known: [{status}]");
+        var clock = Stopwatch.StartNew();
+        var same = await ask(Say("And send it to Mia too, please.", 0)[..(int)(1.2 * Sound.Rate)]);
+        var other = await ask(Say("And send it to Mia too, please.", 5)[..(int)(1.2 * Sound.Rate)]);
+        on = false;
+        await own.Settle().WaitAsync(TimeSpan.FromSeconds(30));
+        var gone = !File.Exists(file) && !Directory.Exists(Models.Value.FolderOf(ModelKind.Speaker));
+        return (same >= OpenMic.Own && other < OpenMic.Own && gone, $"the same {same:0.00}, another {other:0.00}, [{status}], all gone afterwards: {gone}, {clock.ElapsedMilliseconds} ms with speaking");
+    }
+
     public static async Task<(bool Ok, string Note)> SilenceGivesNoWords(string outDir)
     {
         if (!await Models.Value.InstallAsync(ModelKind.Hearing)) return (false, "the model is not there");
@@ -502,6 +559,53 @@ public static class VoiceChecks
         return (ok, $"microphones: {mics.Count}, ready {ears.Ready} after {readyMs} ms, problem [{ears.Problem}], Start returned in {returned:0.0} ms, hands-free gave [{words}] after {endMs} ms, held gave [{held}] in {stopMs} ms, {levels} levels");
     }
 
+    /// <summary>A microphone that does what the check says. It is a headset, and no sound card is touched.</summary>
+    private sealed class ScriptedMic : IMic
+    {
+        public Action<ReadOnlySpan<float>>? Hear;
+        public Action<string>? Fail;
+        public string? Problem { get; set; }
+        public event Action? Changed { add { } remove { } }
+        public void Start(Action<ReadOnlySpan<float>> hear, Action<string> failed) => (Hear, Fail) = (hear, failed);
+        public void Stop() => (Hear, Fail) = (null, null);
+        public void Refresh() { }
+        public void Dispose() { }
+        public MicFacts Facts => new("headset", true);
+    }
+
+    /// <summary>What the owner hears of a microphone that gives nothing: at once when it fails with the key held, and after a short take with a headset that sleeps.</summary>
+    public static async Task<(bool Ok, string Note)> EarsSayWhatIsWrongWithTheMicrophone(string outDir)
+    {
+        var mic = new ScriptedMic();
+        using var ears = new Ears(() => new Settings { SilenceMs = 600 }, Models.Value, null, mic);
+        var broke = new TaskCompletionSource();
+        ears.Broke += () => broke.TrySetResult();
+
+        ears.Start(false);
+        await Task.Delay(1000);
+        var silent = await ears.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        var asleep = ears.Problem;
+        await Task.Delay(Listener.LongestTailMs + 200);
+        var off = mic.Hear is null;
+
+        ears.Start(false);
+        await Task.Delay(100);
+        await ears.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        var touched = ears.Problem;                 // only touched: not a word about the microphone
+
+        // A key held down in a hands-free take: a failure is told as in any held one.
+        ears.Start(true);
+        ears.Held(true);
+        mic.Problem = "gone";
+        mic.Fail!("gone");
+        var told = await Task.WhenAny(broke.Task, Task.Delay(2000)) == broke.Task;
+        ears.Cancel();
+        mic.Problem = null;
+
+        var ok = silent == "" && asleep == NoSound.HeadsetText && off && touched != NoSound.HeadsetText && told;
+        return (ok, $"a sleeping headset: [{asleep}], microphone off after it: {off}; a touch of the key: [{touched}]; a failure with the key held is told at once: {told}");
+    }
+
     public static async Task<(bool Ok, string Note)> MouthSpeaksAndStops(string outDir)
     {
         using var mouth = new Mouth(() => new Settings { Voice = "windows" }, Models.Value);
@@ -527,6 +631,37 @@ public static class VoiceChecks
         // Each line tells its first sound, and the end is told once all is silent.
         var ended = !events.Last().On && events.Count(e => e.On) >= events.Count(e => !e.On);
         return (all is [(true, _), (false, _)] && first < 500 && quiet < 100 && levels > 10 && ended, $"first sound after {first:0} ms, silent {quiet:0} ms after Stop, {levels} levels, the end came last: {ended}");
+    }
+
+    /// <summary>A text of several pieces is read in order, stops at once, starts again in the middle, and tells its end.</summary>
+    public static async Task<(bool Ok, string Note)> MouthReadsAloud(string outDir)
+    {
+        using var mouth = new Mouth(() => new Settings { Voice = "windows" }, Models.Value);
+        await Task.Delay(1500);
+        var text = ReadingText.Of("The first line is short.\nThe second one is short too.\nAnd here is the third of them.\nThis is the end.");
+        async Task<(string Began, ReadEnd? End)> Read(int from, int stopMs)
+        {
+            var began = new ConcurrentQueue<int>();
+            var end = new TaskCompletionSource<ReadEnd>(TaskCreationOptions.RunContinuationsAsynchronously);
+            mouth.Read(text.Pieces, from, 1.5, began.Enqueue, how => end.TrySetResult(how));
+            if (stopMs > 0) { await Task.Delay(stopMs); mouth.Stop(); }
+            var over = await Task.WhenAny(end.Task, Task.Delay(30_000)) == end.Task ? end.Task.Result : (ReadEnd?)null;
+            return (string.Join(' ', began), over);
+        }
+        var all = await Read(0, 0);
+        if (!HasSpeakers()) return (all.End == ReadEnd.Failed, $"no speakers here: {all.End}");
+        var cut = await Read(0, 900);
+        var rest = await Read(2, 0);
+        return (all == ("0 1 2 3", ReadEnd.Done) && cut.End == ReadEnd.Cut && rest == ("2 3", ReadEnd.Done), $"all {all}, cut {cut}, from the third {rest}");
+    }
+
+    /// <summary>The marks that the eyes write into a text are the ones that reading aloud leaves out.</summary>
+    public static Task<(bool Ok, string Note)> VoiceKnowsTheMarksOfAPage(string outDir)
+    {
+        const string line = "This is a sentence that has enough words to be one.";
+        string Of(string text) => MainText.Page(new ScreenState { App = "Edge", Text = text }).Text;
+        var got = Of(Cue.App.Screen.PageText.OnlyDrawn + line + Cue.App.Screen.PageText.Below + "It goes on down here for a while." + Cue.App.Screen.PageText.Above + "And this was before.") + " | " + Of(Cue.App.Screen.PageText.Recognised + line);
+        return Task.FromResult((got == line + "\nIt goes on down here for a while. | " + line, got));
     }
 
     private static bool HasSpeakers() { using var all = new MMDeviceEnumerator(); return all.HasDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia); }

@@ -28,6 +28,7 @@ public static class SceneJson
         if (s.Mood.Dark is { } d) mood["dark"] = d;
         if (s.Mood.Music.Length > 0) mood["music"] = s.Mood.Music;
         if (s.Mood.Accent.Length > 0) mood["accent"] = s.Mood.Accent;
+        if (s.Mood.Off) mood["off"] = true;
         if (mood.Count > 0) o["mood"] = mood;
         o["items"] = new JsonArray([.. s.Items.Select(Write)]);
         return o.ToJsonString(Writing) + "\n";
@@ -75,6 +76,7 @@ public static class SceneJson
                 Dark = mood is null ? null : Flag(mood, "dark"),
                 Music = mood is null ? "" : Text(mood, "music").Trim(),
                 Accent = mood is not null && Accents.IsColor(Text(mood, "accent").Trim()) ? Text(mood, "accent").Trim() : "",
+                Off = mood is not null && Flag(mood, "off") == true,
             },
             Items = Child(o, "items") is JsonArray items ? [.. items.OfType<JsonObject>().Select(ReadItem).OfType<SceneItem>().Take(40)] : [],
         };

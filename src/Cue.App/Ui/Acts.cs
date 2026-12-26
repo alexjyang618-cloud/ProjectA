@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using Cue.Core;
+using Cue.Core.Session;
 
 namespace Cue.App.Ui;
 
@@ -407,10 +408,8 @@ internal sealed class ConfirmAct : Act
 /// <summary>The typed box, and a question that needs words for an answer.</summary>
 internal sealed class TypeAct : Act
 {
-    private readonly IReadOnlyList<string> past;
+    private readonly PastLines past;
     private readonly TextBlock ghost;
-    private int back = -1;
-    private string draft = "";
 
     public TextBox Box { get; }
     public string Question { get; }
@@ -419,8 +418,8 @@ internal sealed class TypeAct : Act
     public override bool Live => true;
 
     /// <param name="question">Empty for a request of the owner's own.</param>
-    /// <param name="past">Earlier lines, newest first, for the up arrow.</param>
-    public TypeAct(string question, string start, IReadOnlyList<string> past, Action<string> send, Action close)
+    /// <param name="past">Earlier lines, for the up arrow.</param>
+    public TypeAct(string question, string start, PastLines past, Action<string> send, Action close)
     {
         Question = question;
         this.past = past;
@@ -438,7 +437,7 @@ internal sealed class TypeAct : Act
         TextBlock.SetLineHeight(Box, 22);
         if (Box.Style is null) { Box.Background = Brushes.Transparent; Box.Foreground = Now.Ink; Box.CaretBrush = Now.Ink; Box.BorderThickness = new(0); }
         AutomationProperties.SetName(Box, question.Length > 0 ? question : "Type a request for Cue");
-        AutomationProperties.SetHelpText(Box, (question.Length > 0 ? "Enter sends it, Escape skips the question." : "Enter sends it, Escape closes. The up arrow brings back the last one.") + " You can also hold the talk key and say it.");
+        AutomationProperties.SetHelpText(Box, (question.Length > 0 ? "Enter sends it, Escape skips the question." : "Enter sends it, Escape closes. The up arrow goes through your last requests.") + " You can also hold the talk key and say it.");
         ghost = Words(Empty, 15, 22, FontWeights.Normal, Now.Soft);
         ghost.IsHitTestVisible = false;
         ghost.Margin = new(0, 5, 0, 5);
@@ -462,11 +461,13 @@ internal sealed class TypeAct : Act
             {
                 case Key.Enter when !shift: e.Handled = true; Send(); break;
                 case Key.Escape: e.Handled = true; close(); break;
-                case Key.Up when Box.GetLineIndexFromCharacterIndex(Box.CaretIndex) <= 0: e.Handled = Recall(1); break;
-                case Key.Down when back >= 0 && Box.GetLineIndexFromCharacterIndex(Box.CaretIndex) >= Box.LineCount - 1: e.Handled = Recall(-1); break;
+                case Key.Up when Box.GetLineIndexFromCharacterIndex(Box.CaretIndex) <= 0: e.Handled = Recall(true); break;
+                case Key.Down when past.Back && Box.GetLineIndexFromCharacterIndex(Box.CaretIndex) >= Box.LineCount - 1: e.Handled = Recall(false); break;
             }
         };
         Box.CaretIndex = start.Length;
+        // Long words that were heard: the end is where the cursor is.
+        Box.Loaded += (_, _) => Box.ScrollToEnd();
     }
 
     private string Empty => Question.Length > 0 ? "Your answer" : "What should happen?";
@@ -475,14 +476,11 @@ internal sealed class TypeAct : Act
 
     private void Ghost() => ghost.Visibility = Box.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden;
 
-    private bool Recall(int by)
+    private bool Recall(bool back)
     {
-        var to = Math.Clamp(back + by, -1, past.Count - 1);
-        if (to == back) return past.Count > 0;
-        if (back < 0) draft = Box.Text;
-        back = to;
-        Box.Text = back < 0 ? draft : past[back];
-        Box.CaretIndex = Box.Text.Length;
+        if (past.Step(back, Box.Text) is not { } line) return past.Back;
+        Box.Text = line;
+        Box.CaretIndex = line.Length;
         return true;
     }
 }
@@ -523,7 +521,8 @@ internal sealed class NoteAct : Act
     public override Thickness Pad => new(18, 9, 9, 10);
     public override bool Live => true;
 
-    public NoteAct(string title, string text, Action close)
+    /// <param name="buttons">What can be done about it, for something that rings.</param>
+    public NoteAct(string title, string text, Action close, IReadOnlyList<(string Word, bool Main, Action Click)>? buttons = null)
     {
         var head = Words(title, 14, 20, FontWeights.SemiBold);
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { head } };
@@ -537,6 +536,22 @@ internal sealed class NoteAct : Act
         shut.VerticalAlignment = VerticalAlignment.Top;
         shut.Margin = new(16, 5, 0, 0);
         SetDock(shut, Dock.Right);
+        if (buttons is { Count: > 0 })
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 10, 0, 4) };
+            foreach (var (word, main, click) in buttons)
+            {
+                var b = new Button
+                {
+                    Style = Theme.Style("Cue.Capsule"), Height = 32, Padding = new(16, 0, 16, 0), Margin = new(row.Children.Count > 0 ? 8 : 0, 0, 0, 0), Focusable = false, Background = main ? Now.Main : Now.Hover,
+                    Content = Words(word, 13, 18, main ? FontWeights.SemiBold : FontWeights.Medium, main ? Now.OnMain : Now.Ink),
+                };
+                AutomationProperties.SetName(b, word);
+                b.Click += (_, _) => click();
+                row.Children.Add(b);
+            }
+            words.Children.Add(row);
+        }
         Down(new DockPanel { Children = { shut, words } });
         AutomationProperties.SetName(head, title + ". " + text);
         AutomationProperties.SetLiveSetting(head, AutomationLiveSetting.Assertive);

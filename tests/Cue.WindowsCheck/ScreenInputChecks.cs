@@ -16,12 +16,12 @@ namespace Cue.WindowsCheck;
 /// What an app received is read back by other means than Cue's own (a second UI Automation client, the window title, the
 /// clipboard), so a wrong answer cannot confirm itself. Notes hold times, since speed is part of the job.
 /// </summary>
-public static class ScreenInputChecks
+public static partial class ScreenInputChecks
 {
     private static readonly Lazy<Eyes> EyesOnce = new(() => new Eyes());
-    private static Eyes Eyes => EyesOnce.Value;
+    internal static Eyes Eyes => EyesOnce.Value;
     private static readonly Lazy<Hands> HandsOnce = new(() => new Hands(Eyes));
-    private static Hands Hands => HandsOnce.Value;
+    internal static Hands Hands => HandsOnce.Value;
 
     // ---- rules, no window needed -----------------------------------------------------------------------------------
 
@@ -381,6 +381,27 @@ public static class ScreenInputChecks
         var ok = list.Count > 0 && list[0] is { Front: true, N: 1, App: "Notepad" } && list[0].Handle == hwnd && list.Count(w => w.Front) == 1 && small is { Minimized: true, Front: false } && later.Handle != hwnd
             && list.All(w => w.Title.Length > 0 && w.App != "Program Manager");
         return (ok, string.Join(", ", list.Select(w => $"{w.N} {w.App} {w.Box.W:0}x{w.Box.H:0}{(w.Front ? " front" : "")}")) + $"; after minimizing, front is {later.App}");
+    });
+
+    /// <summary>What the mouse pointer rests on: the File menu once it was moved there, nothing after typing, nothing where Cue put it, nothing over the taskbar.</summary>
+    public static Task<(bool Ok, string Note)> PointerSaysThis(string outDir) => WithNotepad(outDir, "pointer", async (_, _) =>
+    {
+        async Task<ScreenState> At(double x, double y) { SetCursorPos((int)x, (int)y); await Task.Delay(80); return await Eyes.LookAsync(false, default); }
+        var state = await Eyes.LookAsync(false, default);
+        var file = state.Controls.First(c => c.Role is "menu" or "menuitem" or "button" && c.Label.StartsWith("File", StringComparison.Ordinal));
+        await At(state.Bounds.MidX, state.Bounds.MidY);
+        var there = await At(file.Box.MidX, file.Box.MidY);
+        var on = there.Pointer?.N is { } n ? there.Find(n)?.Label : null;
+        PointerWatch.Key(0x41);
+        var typed = await Eyes.LookAsync(false, default);
+        await At(state.Bounds.MidX, state.Bounds.MidY);
+        Sender.Glide((int)file.Box.MidX, (int)file.Box.MidY, 0, default);
+        var cues = await Eyes.LookAsync(false, default);
+        // The lowest row of pixels: the taskbar, or at least not this window.
+        var screen = ScreenNative.MonitorOf((nint)state.Handle);
+        var below = screen.Bottom - 2 > state.Bounds.Bottom ? await At(screen.MidX, screen.Bottom - 2) : null;
+        return (on == file.Label && typed.Pointer is null && cues.Pointer is null && below?.Pointer is null,
+            $"on \"{on}\", read in {there.ReadMs:0} ms; after typing: {typed.Pointer is null}; where Cue put it: {cues.Pointer is null}; below the window: {(below is null ? "not tried" : below.Pointer is null)}");
     });
 
     // ---- a web page in Edge ----------------------------------------------------------------------------------------
@@ -1255,7 +1276,7 @@ public static class ScreenInputChecks
     });
 
     /// <summary>A window made by PowerShell, in a process of its own: Cue does not touch windows of its own process.</summary>
-    private static async Task<(bool Ok, string Note)> WithScript(string outDir, string title, string script, Func<nint, Task<(bool Ok, string Note)>> check)
+    internal static async Task<(bool Ok, string Note)> WithScript(string outDir, string title, string script, Func<nint, Task<(bool Ok, string Note)>> check)
     {
         Sink(outDir);
         using var process = Process.Start(new ProcessStartInfo("powershell.exe") { ArgumentList = { "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script.ReplaceLineEndings("\r\n"))) }, UseShellExecute = false })!;
@@ -1751,6 +1772,7 @@ public static class ScreenInputChecks
         EnumWindows((h, _) => { if (IsWindowVisible(h) && TitleOf(h) is { Length: > 0 } t) list.Add((h, t)); return true; }, 0);
         return list;
     }
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
 
     internal static string TitleOf(nint hwnd) { var sb = new StringBuilder(512); _ = GetWindowTextW(hwnd, sb, sb.Capacity); return sb.ToString(); }
     private static int PidOf(nint hwnd) { GetWindowThreadProcessId(hwnd, out var pid); return pid; }

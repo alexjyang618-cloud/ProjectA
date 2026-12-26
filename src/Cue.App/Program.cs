@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Threading;
 using Cue.App.Start;
 using Cue.Core;
+using Cue.Core.Pc;
 
 namespace Cue.App;
 
@@ -11,7 +12,7 @@ namespace Cue.App;
 /// </summary>
 internal static class Program
 {
-    private const string Single = @"Local\Cue.OneAtATime", Knock = @"Local\Cue.Knock", Leave = @"Local\Cue.Leave";
+    private const string Single = @"Local\Cue.OneAtATime", Knock = @"Local\Cue.Knock", Leave = @"Local\Cue.Leave", Older = @"Local\Cue.Older";
 
     [STAThread]
     private static int Main(string[] args)
@@ -22,6 +23,7 @@ internal static class Program
         using var one = new Mutex(false, Single);
         using var knock = new EventWaitHandle(false, EventResetMode.AutoReset, Knock);
         using var leave = new EventWaitHandle(false, EventResetMode.AutoReset, Leave);
+        using var older = new EventWaitHandle(false, EventResetMode.AutoReset, Older);
         var first = Take(one, TimeSpan.Zero);
         if (args.Contains("--quit"))
         {
@@ -31,11 +33,12 @@ internal static class Program
             if (Take(one, TimeSpan.FromSeconds(10))) { one.ReleaseMutex(); return 0; }
             return 1;
         }
-        // Started from a fresh download while an older Cue runs: that is an update.
-        if (!first && Place.Temporary && !args.Contains("--data")) { leave.Set(); first = Take(one, TimeSpan.FromSeconds(10)); }
-        if (!first) { if (!quiet) knock.Set(); return 0; }
+        // Started from a fresh download, and newer than the installed Cue: that is an update. An old one that was lying around is not.
+        var arrival = Builds.Arrive(first, Place.Temporary, args.Contains("--data"), Place.Standing);
+        if (arrival == Arrival.Replace) { leave.Set(); first = Take(one, TimeSpan.FromSeconds(10)); }
+        if (!first) { if (!quiet) { knock.Set(); if (arrival == Arrival.KnockAsOlder) older.Set(); } return 0; }
         // An old wish to leave is not for this Cue.
-        leave.Reset(); knock.Reset();
+        leave.Reset(); knock.Reset(); older.Reset();
 
         var folders = Array.IndexOf(args, "--data") is >= 0 and var i && i + 1 < args.Length
             ? new DataFolders(Path.Combine(Path.GetFullPath(args[i + 1]), "roaming"), Path.Combine(Path.GetFullPath(args[i + 1]), "local")) : DataFolders.Default;
@@ -65,6 +68,7 @@ internal static class Program
             {
                 ThreadPool.RegisterWaitForSingleObject(knock, (_, _) => app.Dispatcher.BeginInvoke(cue.Knocked), null, -1, false),
                 ThreadPool.RegisterWaitForSingleObject(leave, (_, _) => app.Dispatcher.BeginInvoke(Go), null, -1, false),
+                ThreadPool.RegisterWaitForSingleObject(older, (_, _) => app.Dispatcher.BeginInvoke(cue.OlderStarted), null, -1, false),
             };
             // Leaving: unless a handler says no, WPF ends the app right after this event, also when Windows is then not shut down.
             // A failure on that way out must not put a message that waits for a click into the middle of a shutdown.

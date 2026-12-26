@@ -24,6 +24,8 @@ internal static class Program
           --warm <ms>         head start for Claude before each request, as the owner's talking gives it (default 1500)
           --min-pass <0..1>   exit code 1 below this pass rate (default 0)
           --blind             leaves out what Cue recognises in pictures, as it was before (for the kind "drawn")
+          --no-pointer        leaves out where the pointer is, as it was before (for the kind "point")
+          --stray-pointer     lets the pointer lie on some control in every other scenario, as it may by chance
           --list              names the scenarios
           --scripted          plays the solutions instead of asking Claude
           --selftest          checks the scenarios themselves: solutions pass, doing nothing fails
@@ -46,6 +48,8 @@ internal static class Program
 
         Tier? tier = Value("--tier")?.ToLowerInvariant() switch { null => null, "quick" => Tier.Quick, "smart" => Tier.Smart, "deep" => Tier.Deep, var t => throw new ArgumentException($"There is no tier {t}: use quick, smart or deep.") };
         var scripted = Flag("--scripted");
+        FakeDesktop.NoPointer = Flag("--no-pointer");
+        FakeDesktop.StrayPointer = Flag("--stray-pointer");
         if (!scripted && Plug.Real is null) { Console.Error.WriteLine("The real parts are not plugged in yet: set Plug.Real in tests/Cue.Evals/Plug.cs, or use --scripted or --selftest."); return 2; }
 
         // Pictures are off, because this desktop has none. Everything else is as the owner gets it.
@@ -83,7 +87,7 @@ internal static class Program
         var prompt = new ScriptedPrompt();
         // Every request of a scenario has its own words, so they tell which part of the solution is next.
         Turn[] Solution(string request) => lazy ? [_ => [new Step.Say("Done."), new Step.Done()]] : s.Solution[Array.FindIndex(s.Requests, r => r == request || r.StartsWith(Scenario.Meanwhile, StringComparison.Ordinal) && request.EndsWith(r[(Scenario.Meanwhile.Length + 1)..], StringComparison.Ordinal)) is >= 0 and var at ? at : ^1];
-        return new(new ScriptedBrain(prompt, Solution), prompt, new ScriptedReader(), () => new ScriptedSafety(), new ScriptedPolicy());
+        return new(new ScriptedBrain(prompt, Solution, lazy ? "none" : s.Aside), prompt, new ScriptedReader(), () => new ScriptedSafety(), new ScriptedPolicy());
     }
 
     /// <summary>The solution of a long job works, only the runner did not let it finish. Said aloud, so that it is not taken for a pass of the runner.</summary>

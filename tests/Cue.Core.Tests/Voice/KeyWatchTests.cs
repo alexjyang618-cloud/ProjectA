@@ -16,10 +16,10 @@ public class KeyWatchTests
         public long Now = 1000;
         public bool Acting;
 
-        public Board(string[]? talk = null, string type = "ctrl+alt+space")
+        public Board(string[]? talk = null, string type = "ctrl+alt+space", string[]? dictate = null)
         {
             Watch = new KeyWatch(Windows.Contains);
-            Watch.Configure(talk ?? ["rightctrl", "ctrl+win"], type, Signals);
+            Watch.Configure(talk ?? ["rightctrl", "ctrl+win"], type, Signals, dictateKeys: dictate);
         }
 
         public Board Down(uint vk, int after = 10, uint scan = 0)
@@ -38,6 +38,8 @@ public class KeyWatchTests
 
         /// <summary>Cue lets go of the key for Windows, as before each click of its own.</summary>
         public Board Lift(uint vk) { Windows.Remove(vk); Watch.Lifted(vk); return this; }
+
+        public Board Also(params uint[] keys) { foreach (var k in keys) Down(k, 1); return this; }
 
         public Board Tick(int after) { Now += after; Watch.Tick(Now, Signals); return this; }
         public string Got { get { var s = string.Join(' ', Signals); Signals.Clear(); return s; } }
@@ -386,5 +388,287 @@ public class KeyWatchTests
         Assert.Equal("", b.Down(vk).Up(vk).Got);
         Assert.Equal("TalkDown TalkUp", b.Down(RCtrl).Down(vk, 200).Up(vk).Up(RCtrl, 400).Got);
         Assert.Equal("TookOver", b.Down(C).Got);
+    }
+
+    /// <summary>
+    /// Cue types in groups and lets go of Ctrl before each. The key's auto-repeat goes on all the time and Windows never gets it: that
+    /// ended the take after half a second, in the middle of "no, wait".
+    /// </summary>
+    [Theory]
+    [InlineData("rightctrl", new uint[] { RCtrl })]
+    [InlineData("rightalt", new uint[] { RAlt })]
+    [InlineData("ctrl+win", new uint[] { LCtrl, Win })]
+    [InlineData("ctrl+win", new uint[] { Win, RCtrl })]
+    [InlineData("copilot", new uint[] { Win, LShift, F23 })]
+    [InlineData("ctrl+alt+f13", new uint[] { LCtrl, LAlt, F13 })]
+    [InlineData("ctrl+alt+f13", new uint[] { LCtrl, LAlt, F13, LAlt })]     // a keyboard that repeats a modifier
+    [InlineData("f13", new uint[] { F13 })]
+    [InlineData("capslock", new uint[] { Caps })]
+    public void The_repeats_of_a_held_key_do_not_end_the_talk_after_cue_lifted_it(string key, uint[] keys)
+    {
+        var b = new Board([key], "") { Acting = true };
+        var pressed = keys.Distinct().ToArray();
+        foreach (var k in pressed) b.Down(k, 1);
+        for (var i = 0; i < 100; i++)
+        {
+            if (i % 20 == 0) foreach (var k in pressed) if (KeySpec.ModOf(k) != Mods.None) b.Lift(k);
+            b.Down(keys[^1], i == 0 ? 500 : 33);
+            if (i % 3 == 0) b.Tick(1);
+        }
+        Assert.Equal("TalkDown", b.Got.Replace(" Mask", ""));
+        Assert.Empty(b.Windows);                // and what Cue types does not become Ctrl+letter
+        b.Up(keys[^1], 100);
+        Assert.Equal("TalkUp", b.Got);
+        foreach (var k in pressed) b.Up(k);
+        Assert.Equal("TalkDown TalkUp", b.Down(pressed[0], 1).Also(pressed[1..]).Up(pressed[^1], 700).Got.Replace(" Mask", ""));
+    }
+
+    [Theory]
+    [InlineData("rightctrl", new uint[] { RCtrl })]
+    [InlineData("ctrl+win", new uint[] { LCtrl, Win })]
+    public void A_lifted_key_whose_up_got_lost_does_not_keep_the_microphone_open(string key, uint[] keys)
+    {
+        var b = new Board([key]) { Acting = true };
+        foreach (var k in keys) b.Down(k);
+        foreach (var k in keys) b.Lift(k);
+        for (var i = 0; i < 20; i++) b.Down(keys[^1], i == 0 ? 500 : 33);
+        Assert.Equal("TalkDown", b.Tick(2000).Got.Replace(" Mask", ""));
+        Assert.Equal("TalkUp", b.Tick(1000).Got);
+    }
+
+    /// <summary>Another key ends the auto-repeat of a held one, so silence says nothing then.</summary>
+    [Fact]
+    public void A_volume_key_during_a_talk_over_a_working_cue_does_not_end_it()
+    {
+        var b = new Board { Acting = true };
+        b.Down(RCtrl).Lift(RCtrl).Down(RCtrl, 500).Down(RCtrl, 33).Down(0xAE, 100).Up(0xAE);
+        Assert.Equal("TalkDown", b.Tick(5000).Tick(5000).Got);
+        Assert.Equal("TalkUp", b.Up(RCtrl).Got);
+    }
+
+    [Fact]
+    public void A_repeat_that_windows_gets_makes_the_key_pressed_there_again()
+    {
+        var b = new Board();
+        b.Down(LShift).Lift(LShift).Down(LShift, 500);
+        Assert.Contains(LShift, b.Windows);
+        b.Windows.Remove(LShift);               // its up went to an administrator's window
+        Assert.Equal("TalkDown TalkUp", b.Down(RCtrl, 300).Up(RCtrl, 600).Got);
+    }
+
+    /// <summary>Cue lets go of the first key of the combination before the owner has pressed the second.</summary>
+    [Fact]
+    public void A_combination_starts_a_talk_although_cue_lifted_its_first_key()
+    {
+        var b = new Board { Acting = true };
+        Assert.Equal("TalkDown Mask TalkUp", b.Down(LCtrl).Lift(LCtrl).Tick(100).Down(Win, 200).Up(Win, 700).Up(LCtrl).Got);
+    }
+
+    // ---- key-ups that never came ----
+
+    [Theory]
+    [InlineData("capslock", Caps)]
+    [InlineData("f13", F13)]
+    [InlineData("copilot", F23)]
+    public void A_kept_talk_key_whose_up_got_lost_blocks_no_other_key(string key, uint vk)
+    {
+        var b = new Board([key, "rightctrl"]);
+        b.Down(vk);
+        b.Tick(130_000);                        // the talk itself ends by its longest time
+        Assert.Equal("TalkDown TalkUp", b.Got.Replace(" Mask", ""));
+        Assert.Equal("TalkDown TalkUp", b.Down(RCtrl, 10).Up(RCtrl, 600).Got);
+        Assert.Equal("TypeBox Mask", b.Down(LCtrl).Down(LAlt).Down(Space).Up(Space).Up(LAlt).Up(LCtrl).Got);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_kept_escape_whose_up_got_lost_blocks_neither_talk_nor_typing(bool ticks)
+    {
+        foreach (var type in new[] { false, true })
+        {
+            var b = new Board { Acting = true };
+            Assert.Equal("Escape", b.Down(Esc).Got);
+            b.Acting = false;                   // a prompt for an administrator's consent got the up
+            if (ticks) b.Tick(1000).Tick(1000); else b.Now += 2000;
+            if (type) Assert.Equal("TypeBox Mask", b.Down(LCtrl).Down(LAlt).Down(Space).Got);
+            else Assert.Equal("TalkDown TalkUp", b.Down(RCtrl).Up(RCtrl, 600).Got);
+        }
+    }
+
+    [Fact]
+    public void The_kept_space_of_a_combination_whose_up_got_lost_does_not_block_talk()
+    {
+        var b = new Board();
+        b.Down(LCtrl).Down(LAlt).Down(Space).Up(LAlt).Up(LCtrl);
+        Assert.Equal("TypeBox Mask", b.Got);
+        Assert.Equal("TalkDown TalkUp", b.Down(RCtrl, 2000).Up(RCtrl, 600).Got);
+    }
+
+    /// <summary>Else Windows would have Esc as pressed until the owner presses it once more.</summary>
+    [Fact]
+    public void After_a_lost_up_the_next_press_reaches_windows_whole()
+    {
+        var b = new Board { Acting = true };
+        b.Down(Esc);
+        b.Acting = false;
+        b.Down(Esc, 5000);
+        Assert.Contains(Esc, b.Windows);
+        b.Up(Esc, 100);
+        Assert.Empty(b.Windows);
+        Assert.Equal([Esc, Esc], b.Passed);
+    }
+
+    [Fact]
+    public void A_kept_key_that_is_really_held_stays_kept_to_its_end()
+    {
+        var b = new Board { Acting = true };
+        b.Down(Esc);
+        for (var i = 0; i < 100; i++) b.Down(Esc, i == 0 ? 1000 : 33).Tick(1);
+        Assert.Equal("Escape", b.Got);
+        // It no longer repeats once another key went down, and its up is still not for the others.
+        b.Down(LShift).Tick(3000).Up(LShift).Up(Esc);
+        Assert.DoesNotContain(Esc, b.Passed);
+    }
+
+    /// <summary>Enter on "Change the key" is still down when the recording begins.</summary>
+    [Fact]
+    public void A_key_that_was_down_before_the_recording_goes_up_for_windows_too()
+    {
+        const uint enter = 0x0D;
+        var b = new Board();
+        b.Down(enter);
+        b.Watch.Record(true);
+        b.Down(enter, 500).Down(enter, 33).Up(enter);
+        Assert.Empty(b.Windows);
+        Assert.Equal("Recorded", b.Down(RCtrl).Up(RCtrl).Got);
+        Assert.Equal("rightctrl", b.Watch.Recorded);
+    }
+
+    // ---- the dictation key -----------------------------------------------------------------------------------------
+
+    private static Board Dictating(params string[] keys) => new(dictate: keys.Length > 0 ? keys : [.. new Settings().DictateKeys]);
+
+    [Theory]
+    [InlineData(LAlt, Win)]
+    [InlineData(Win, LAlt)]
+    [InlineData(RAlt, Win)]
+    public void Alt_and_win_dictate_in_either_order_and_open_no_menu(uint first, uint second)
+    {
+        var b = Dictating();
+        Assert.Equal("DictateDown Mask DictateUp", b.Down(first).Down(second).Up(second, 700).Up(first).Got);
+        Assert.Equal("DictateDown Mask DictateTapped", b.Down(first).Down(second).Up(first, 80).Up(second).Got);
+        Assert.Empty(b.Windows);
+    }
+
+    [Fact]
+    public void The_talk_keys_and_the_typing_key_work_beside_it_as_ever()
+    {
+        var b = Dictating();
+        Assert.Equal("TalkDown TalkUp", b.Down(RCtrl).Up(RCtrl, 600).Got);
+        Assert.Equal("TalkDown Mask TalkUp", b.Down(LCtrl).Down(Win).Up(Win, 700).Up(LCtrl).Got);
+        Assert.Equal("TypeBox Mask", b.Down(LCtrl).Down(LAlt).Down(Space).Up(Space).Up(LAlt).Up(LCtrl).Got);
+        Assert.Equal("", b.Down(LCtrl).Down(LAlt).Up(LAlt, 600).Up(LCtrl).Got);
+    }
+
+    [Fact]
+    public void A_third_key_makes_it_a_windows_shortcut()
+    {
+        var b = Dictating();
+        Assert.Equal("DictateDown Mask DictateAborted", b.Down(Win).Down(LAlt).Down(D, 60).Up(D).Up(LAlt).Up(Win).Got);
+        Assert.Contains(D, b.Passed);
+        // The Copilot key is Win+Shift, and AltGr on many keyboards a left Ctrl and an Alt.
+        Assert.Equal("", b.Down(Win).Down(LShift).Down(F23).Up(F23).Up(LShift).Up(Win).Got);
+        Assert.Equal("", b.Down(LCtrl, scan: 0x21D).Down(RAlt).Down(C).Up(C).Up(RAlt).Up(LCtrl, scan: 0x21D).Got);
+    }
+
+    [Fact]
+    public void Adding_ctrl_to_a_dictation_does_not_talk()
+    {
+        var b = Dictating();
+        Assert.Equal("DictateDown Mask DictateAborted", b.Down(LAlt).Down(Win).Down(LCtrl, 100).Up(LCtrl).Up(Win).Up(LAlt).Got);
+    }
+
+    [Fact]
+    public void What_is_still_held_of_the_chord_does_not_repeat_into_windows()
+    {
+        var b = Dictating();
+        b.Down(LAlt).Down(Win);
+        for (var i = 0; i < 20; i++) b.Down(Win, 33);
+        b.Up(LAlt);
+        var passed = b.Passed.Count;
+        for (var i = 0; i < 5; i++) b.Down(Win, 33);
+        Assert.Equal(passed, b.Passed.Count);
+        b.Up(Win);
+        Assert.Equal(passed + 1, b.Passed.Count);              // its up does
+        Assert.Equal("DictateDown Mask DictateUp", b.Got);
+        b.Down(Win, 40).Up(Win);                               // and the next press of Win is the owner's own
+        Assert.Equal(passed + 3, b.Passed.Count);
+        Assert.Equal("DictateDown Mask DictateTapped", b.Down(LAlt).Down(Win).Up(Win, 50).Up(LAlt).Got);
+    }
+
+    [Fact]
+    public void Escape_a_click_the_lock_screen_and_a_lost_key_end_it()
+    {
+        var b = Dictating();
+        Assert.Equal("DictateDown Mask Escape", b.Down(LAlt).Down(Win).Down(Esc, 500).Up(Esc).Up(Win).Up(LAlt).Got);
+        Assert.DoesNotContain(Esc, b.Passed);
+        b.Down(LAlt).Down(Win);
+        b.Watch.Mouse(false, b.Now += 100, false, b.Signals);
+        Assert.Equal("DictateDown Mask DictateAborted", b.Up(Win).Up(LAlt).Got);
+        b.Down(LAlt).Down(Win);
+        b.Watch.Reset(b.Signals);
+        Assert.Equal("DictateDown Mask DictateAborted", b.Got);
+        b.Windows.Clear();
+        b.Down(LAlt).Down(Win).Tick(400);
+        b.Windows.Clear();
+        Assert.Equal("DictateDown Mask DictateUp", b.Tick(100).Got);
+        Assert.False(b.Watch.Holding);
+    }
+
+    [Fact]
+    public void A_single_dictation_key_is_kept_from_windows()
+    {
+        var b = Dictating("f13");
+        Assert.Equal("DictateDown DictateUp", b.Down(F13).Down(F13, 500).Down(F13, 33).Up(F13, 100).Got);
+        Assert.Equal("DictateDown DictateTapped", b.Down(F13).Up(F13, 100).Got);
+        Assert.Empty(b.Passed);
+    }
+
+    [Fact]
+    public void A_key_does_one_thing_only_and_paused_nothing()
+    {
+        Assert.Equal("TalkDown TalkUp", Dictating("rightctrl").Down(RCtrl).Up(RCtrl, 600).Got);
+        Assert.Equal("TypeBox Mask", Dictating("alt+ctrl+space").Down(LCtrl).Down(LAlt).Down(Space).Up(Space).Up(LAlt).Up(LCtrl).Got);
+        Assert.Equal("", new Board(dictate: []).Down(LAlt).Down(Win).Up(Win, 600).Up(LAlt).Got);
+        var b = Dictating();
+        b.Watch.Configure(["rightctrl"], "", b.Signals, off: true, dictateKeys: ["alt+win"]);
+        Assert.Equal("", b.Down(LAlt).Down(Win).Up(Win, 600).Up(LAlt).Got);
+    }
+
+    [Fact]
+    public void Changing_the_keys_in_the_middle_ends_the_dictation_as_one()
+    {
+        var b = Dictating();
+        b.Down(LAlt).Down(Win);
+        b.Watch.Configure(["rightctrl"], "", b.Signals);
+        Assert.Equal("DictateDown Mask DictateAborted", b.Got);
+    }
+
+    [Fact]
+    public void Which_key_is_taken()
+    {
+        var s = new Settings();
+        Assert.Equal(KeyRole.Talk, KeyRoles.Other(s, "win+ctrl", KeyRole.Dictate));
+        Assert.Equal(KeyRole.Dictate, KeyRoles.Other(s, "alt+win", KeyRole.Talk));
+        Assert.Equal(KeyRole.Dictate, KeyRoles.Other(s, "win+alt", KeyRole.Type));
+        Assert.Equal(KeyRole.Type, KeyRoles.Other(s, "ctrl+alt+space", KeyRole.Talk));
+        Assert.Null(KeyRoles.Other(s, "alt+win", KeyRole.Dictate));
+        Assert.Null(KeyRoles.Other(s, "rightctrl", KeyRole.Talk));
+        Assert.Null(KeyRoles.Other(s, "f13", KeyRole.Dictate));
+        Assert.Equal(["alt+win", "f13"], KeyRoles.With(s, "f13", KeyRole.Dictate).DictateKeys);
+        Assert.Equal(["alt+win"], KeyRoles.With(s, "alt+win", KeyRole.Dictate).DictateKeys);
+        Assert.Equal("f14", KeyRoles.With(s, "f14", KeyRole.Type).TypeKey);
+        Assert.Equal("f14", KeyRoles.With(s, "f14", KeyRole.Talk).TalkKeys[^1]);
     }
 }

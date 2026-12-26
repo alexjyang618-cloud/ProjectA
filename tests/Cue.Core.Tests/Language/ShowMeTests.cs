@@ -29,6 +29,26 @@ public class ShowMeTests
     [InlineData("show me how you do that")]
     [InlineData("show me where you do it")]
     [InlineData("teach me how do you do it")]
+    [InlineData("where's the like button")]
+    [InlineData("where is the heart on this post")]
+    [InlineData("where was the like button again")]
+    [InlineData("can you tell me where the like button is")]
+    [InlineData("do you know where the share button is on Instagram")]
+    [InlineData("outline the like button")]
+    [InlineData("Can you highlight the share button for me?")]
+    [InlineData("circle the bookmark icon on this page")]
+    [InlineData("draw a blue outline around the like button")]
+    [InlineData("put a ring around the save button please")]
+    [InlineData("find the like button")]
+    [InlineData("which one is the like button")]
+    [InlineData("which icon is for sharing")]
+    [InlineData("tell me where to search for songs")]
+    [InlineData("open spotify and then tell me where to search for songs")]
+    [InlineData("open spotify and show me where the search is")]
+    [InlineData("go to my mail and tell me where the archive button is")]
+    [InlineData("open spotify and then outline the search bar")]
+    [InlineData("open the photo, then highlight the like button")]
+    [InlineData("highlight the search box")]
     public void It_is_to_be_shown(string words) => Assert.True(ShowMe.Asked(words));
 
     [Theory]
@@ -55,13 +75,32 @@ public class ShowMeTests
     [InlineData("where is the export? you do it")]
     [InlineData("show me how this works. No, you do it")]
     [InlineData("show me how, or do it for me")]
+    [InlineData("like this post")]
+    [InlineData("click the like button")]
+    [InlineData("find the save button and click it")]
+    [InlineData("highlight the second paragraph")]
+    [InlineData("highlight the title and press the bold button")]
+    [InlineData("outline the plan for tomorrow")]
+    [InlineData("circle back with Sam about the button")]
+    [InlineData("draw a circle around the face")]
+    [InlineData("draw a red box around the title")]
+    [InlineData("which one is the cheapest")]
+    [InlineData("tell Sam where the car is")]
+    [InlineData("tell me where the meeting is")]
+    [InlineData("where was the meeting held")]
+    [InlineData("find the menu of the Italian place")]
+    [InlineData("tell me where to eat in Lisbon")]
+    [InlineData("tell me where to buy a charger")]
+    [InlineData("where to search for cheap flights")]
+    [InlineData("open spotify and then play some jazz")]
+    [InlineData("copy the text and then highlight the first paragraph")]
     public void It_is_not(string words) => Assert.False(ShowMe.Asked(words));
 
     [Fact]
     public void No_plain_command_takes_such_words()
     {
         var router = new Router(() => ["Spotify", "Word", "Google Chrome", "Settings"], null, new RecentTalk(new SystemClock()), new SystemClock());
-        foreach (var words in new[] { "show me how to use word", "where is the mute button", "walk me through settings", "show me how to mute the sound", "where do I change the volume", "teach me how to use chrome", "show me how to go back" })
+        foreach (var words in new[] { "show me how to use word", "where is the mute button", "walk me through settings", "show me how to mute the sound", "where do I change the volume", "teach me how to use chrome", "show me how to go back", "outline the like button", "find the like button", "where's the like button", "highlight the share button" })
             Assert.Null(router.Match(words, null));
     }
 
@@ -71,11 +110,31 @@ public class ShowMeTests
     [InlineData("show me where I turn the wifi off", true)]
     [InlineData("show me how to delete this", true)]
     [InlineData("show me how you do that", true)]
+    [InlineData("outline the like button", true)]
+    [InlineData("where's the like button", true)]
+    [InlineData("tell me where the like button is", true)]
     [InlineData("where is the budget review", false)]       // a mail may have to be opened to answer it
     [InlineData("I can't find the link that Sam sent me", false)]
     [InlineData("where are my keys", false)]
     [InlineData("show me how to delete this, or no, you do it", false)]
+    // An order first: that part is Cue's to do, so Claude decides what is done and what is shown.
+    [InlineData("open spotify and show me where the search is", false)]
+    [InlineData("open spotify and then tell me where the like button is", false)]
+    [InlineData("search for miles davis, then show me where the like button is", false)]
+    [InlineData("okay and show me how to delete this", true)]       // no order before it
+    [InlineData("so where is the archive button", true)]
     public void The_clicks_are_the_owners(string words, bool theirs) => Assert.Equal(theirs, ShowMe.Theirs(words));
+
+    [Theory]
+    [InlineData("open spotify and then tell me where to search for songs", true)]
+    [InlineData("open spotify and show me where the search is", true)]
+    [InlineData("go to my mail, then tell me where the archive button is", true)]
+    [InlineData("can you open spotify and after that show me how to make a playlist", true)]
+    [InlineData("show me how to open spotify and then play a song", false)]     // the asking comes first: all of it is to be shown
+    [InlineData("where is the archive button", false)]
+    [InlineData("okay and show me how to delete this", false)]
+    [InlineData("open spotify and then play some jazz", false)]                  // nothing is asked
+    public void An_order_before_the_asking_is_for_Cue(string words, bool ordered) => Assert.Equal(ordered, ShowMe.Ordered(words));
 
     [Theory]
     [InlineData("done")]
@@ -199,6 +258,9 @@ public class ShowMeTests
     [InlineData("I don't see it", Way.Theirs, true, Way.Theirs)]    // added to the request it is about
     [InlineData("no, you do it", Way.Theirs, true, Way.None)]
     [InlineData("where is the budget review", Way.Theirs, false, Way.Asked)]
+    [InlineData("open spotify and then tell me where to search for songs", Way.None, false, Way.Asked)]
+    [InlineData("open spotify and show me where the search is", Way.None, false, Way.Asked)]
+    [InlineData("show me where the search is", Way.None, false, Way.Theirs)]
     public void Who_does_the_clicking(string words, Way before, bool goesOn, Way way) => Assert.Equal(way, ShowMe.Of(words, before, goesOn));
 
     [Theory]
@@ -207,7 +269,21 @@ public class ShowMeTests
     [InlineData("show me how to add a table in Word", "Word", false)]
     [InlineData("show me how to open word documents from last week", "Word", false)]
     [InlineData("show me where I turn the wifi off", "settings:wifi", false)]
+    // An opening that stands before the asking is an order, whatever follows it.
+    [InlineData("open spotify and show me where the search is", "Spotify", false)]
+    [InlineData("open spotify and then tell me where to search for songs", "Spotify", false)]
+    [InlineData("go to settings and show me where the wifi switch is", "settings:wifi", false)]
+    [InlineData("open word and show me how to open spotify", "Spotify", true)]
+    [InlineData("open word and show me how to open spotify", "Word", false)]
     public void Opening_can_be_what_is_to_be_shown(string words, string what, bool it) => Assert.Equal(it, ShowMe.Opens(words, what));
+
+    [Theory]
+    [InlineData("where's the like button", "Like", true)]
+    [InlineData("outline the like button", "Like", true)]
+    [InlineData("tell me where the like button is", "Like", true)]
+    [InlineData("where's the like button", "Share", false)]
+    [InlineData("show me how to like this", "Like", false)]     // the first click need not be the whole way
+    public void Once_it_was_pointed_out_there_is_nothing_more(string words, string label, bool found) => Assert.Equal(found, ShowMe.Found(words, label));
 
     [Fact]
     public void Two_controls_of_one_name_are_none() => Assert.Null(ShowMe.Told("Press Save.", [C(1, "button", "Save"), C(2, "button", "Save")]));

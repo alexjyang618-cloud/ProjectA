@@ -257,3 +257,44 @@ internal sealed class NaturalVoice : IDisposable
         }
     }
 }
+
+/// <summary>
+/// The small model behind "Only my voice": turns some sound of somebody talking into numbers that are near each other for one voice
+/// and further apart for two. Loaded only while that switch is on. 15 to 30 ms for the first words (measured).
+/// </summary>
+internal sealed class SpeakerModel : IVoiceModel
+{
+    private readonly SpeakerEmbeddingExtractor extractor;
+    private readonly Lock busy = new();
+    private bool disposed;
+
+    /// <exception cref="FileNotFoundException">The file is missing. The native library ends the whole program for that, so it is checked first.</exception>
+    public SpeakerModel(string file, int threads)
+    {
+        if (new FileInfo(file) is not { Exists: true, Length: > 0 }) throw new FileNotFoundException("Speaker model missing", file);
+        Native.Load();
+        extractor = new SpeakerEmbeddingExtractor(new SpeakerEmbeddingExtractorConfig { Model = file, NumThreads = threads, Provider = "cpu", Debug = 0 });
+    }
+
+    public float[]? Describe(float[] sound)
+    {
+        lock (busy)
+        {
+            if (disposed) return null;
+            using var stream = extractor.CreateStream();
+            stream.AcceptWaveform(Sound.Rate, sound);
+            stream.InputFinished();
+            return extractor.IsReady(stream) ? extractor.Compute(stream) : null;
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (busy)
+        {
+            if (disposed) return;
+            disposed = true;
+            extractor.Dispose();
+        }
+    }
+}

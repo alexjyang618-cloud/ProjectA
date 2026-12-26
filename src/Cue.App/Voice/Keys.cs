@@ -54,6 +54,10 @@ public sealed class Keys : IKeys, IDisposable
     public event Action? Escape;
     public event Action? TookOver;
     public event Action<Touch>? Touched;
+    public event Action? DictateDown;
+    public event Action? DictateUp;
+    public event Action? DictateTapped;
+    public event Action? DictateAborted;
     /// <summary>The keys stopped working or work again: see <see cref="Problem"/>. On the UI thread.</summary>
     public event Action? HealthChanged;
 
@@ -212,7 +216,7 @@ public sealed class Keys : IKeys, IDisposable
     {
         var s = settings();
         var asleep = off?.Invoke() == true;
-        watch.Configure(s.TalkKeys, s.TypeKey, signals, asleep);
+        watch.Configure(s.TalkKeys, s.TypeKey, signals, asleep, s.DictateKeys);
         // While an administrator's window is in front, Windows keeps keys from the hook but still answers registered
         // hotkeys. So combinations work there too: as a tap, because nobody tells when they are let go. When the hook does
         // see the key it keeps it, and the hotkey stays silent.
@@ -309,6 +313,7 @@ public sealed class Keys : IKeys, IDisposable
         GetCursorPos(out var at);
         var moved = at.X != cursor.X || at.Y != cursor.Y;
         cursor = at;
+        Screen.PointerWatch.See(at.X, at.Y);
         if (moved) { lastSeen = (uint)Environment.TickCount; }
         else if (GetLastInputInfo(ref info) && unchecked((int)(info.Time - lastSeen)) > 1500 && now - lastInstall > 10_000) Install();
         // And without any sign every ten minutes: it takes no time, and a hook that is gone means a dead talk key.
@@ -335,6 +340,7 @@ public sealed class Keys : IKeys, IDisposable
             // Typing into Cue's own box or settings is not a takeover.
             keep = watch.Key(k->VkCode, k->ScanCode, down, now, (acting || guiding) && Pid(GetForegroundWindow()) != Environment.ProcessId, signals);
             if (signals.Count > 0) { touch = new(TouchKind.Key); Raise(); Send(WM_SETTLE); }
+            else if (down && !keep) Screen.PointerWatch.Key(k->VkCode);
         }
         catch (Exception e) { Log.Error("keys", e); }       // an exception out of a hook ends the program
         return keep ? 1 : CallNextHookEx(keyboard, code, wParam, lParam);
@@ -399,6 +405,10 @@ public sealed class Keys : IKeys, IDisposable
                 case KeySignal.TalkTapped: Tell(TalkTapped); break;
                 case KeySignal.TalkAborted: Tell(TalkAborted); break;
                 case KeySignal.TypeBox: Tell(TypeBox); break;
+                case KeySignal.DictateDown: Tell(DictateDown); break;
+                case KeySignal.DictateUp: Tell(DictateUp); break;
+                case KeySignal.DictateTapped: Tell(DictateTapped); break;
+                case KeySignal.DictateAborted: Tell(DictateAborted); break;
                 case KeySignal.Escape: Tell(Escape); break;
                 case KeySignal.TookOver when guiding: var what = touch; Tell(() => Touched?.Invoke(what)); break;
                 case KeySignal.TookOver: Tell(TookOver); break;

@@ -40,7 +40,10 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
         keys.TalkAborted += () => TalkKey?.Invoke(false);
         conductor.Began += words => Heard?.Invoke(words);
         conductor.Facts.Changed += Tell;
+        conductor.Names.Changed += Tell;
+        conductor.Routines.Changed += Tell;
         if (ears.Takes is { } takes) takes.Changed += Tell;
+        if (ears.Own is { } own) own.Changed += Tell;
         models.Progress += OnProgress;
     }
 
@@ -73,7 +76,13 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
 
     public Task<IReadOnlyList<DayUse>> UsageAsync() => Task.Run<IReadOnlyList<DayUse>>(() => [.. ledger.Days(7).OrderBy(d => d.Day).Select(d => new DayUse(d.Day, d.Requests, d.Dollars))]);
 
-    public Task<IReadOnlyList<SceneRow>> ScenesAsync() => Task.Run<IReadOnlyList<SceneRow>>(() => [.. scenes.All.Select(s => new SceneRow(s.Name, About(s), s.Mood.Accent))]);
+    public Task<IReadOnlyList<SceneRow>> ScenesAsync() => Task.Run<IReadOnlyList<SceneRow>>(() => [.. scenes.All.Select(s => new SceneRow(s.Name, About(s), s.Mood.Accent, MoodWords.Line(s.Mood), !s.Mood.Off, Director?.Current is { } open && SceneNames.Same(open, s.Name)))]);
+
+    /// <summary>Knows which scene is open.</summary>
+    internal SceneDirector? Director { get; init; }
+    public void WrapScene() => app.WrapScene();
+    public Task<string?> SceneMoodAsync(string name, bool on) => Task.Run(async () =>
+        Director is null ? null : await Director.MoodAsync(name, on ? "on" : "off", CancellationToken.None) is { Ok: false } r ? r.Fact : null);
 
     private static string About(Scene s)
     {
@@ -85,18 +94,7 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
 
     public void OpenScene(string name) => app.OpenScene(name);
 
-    public Task<string?> RenameSceneAsync(string from, string to) => Task.Run(() =>
-    {
-        to = to.Trim();
-        if (to.Length == 0) return "A scene needs a name.";
-        if (scenes.Get(from) is not { } scene) return "That scene is gone.";
-        if (to.Equals(from, StringComparison.Ordinal)) return null;
-        var same = to.Equals(from, StringComparison.OrdinalIgnoreCase);
-        if (!same && scenes.Get(to) is not null) return $"There is a scene called {to} already.";
-        if (!scenes.Save(scene with { Name = to })) return "The scene could not be saved under that name.";
-        if (!same) scenes.Delete(from);
-        return (string?)null;
-    });
+    public Task<string?> RenameSceneAsync(string from, string to) => Task.Run(() => scenes.Rename(from, to));
 
     public Task<string?> DeleteSceneAsync(string name) => Task.Run(() => scenes.Delete(name) ? null : (string?)"The scene could not be deleted.");
 
@@ -108,11 +106,30 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
         return (string?)null;
     });
 
+    public IReadOnlyList<NameRow> Names => [.. conductor.Names.All.Reverse().Select(p => new NameRow(p.Heard, p.Heard, p.Meant, p.Times >= NameBook.Sure))];
+
+    public Task ForgetNameAsync(string id) => Task.Run(() =>
+    {
+        if (conductor.Names.All.FirstOrDefault(p => p.Heard == id) is { } pair) conductor.Names.Remove(pair);
+    });
+
+    public Task<IReadOnlyList<Cue.Core.Notes.Vault>> VaultsAsync() => conductor.Notes?.VaultsAsync() ?? Task.FromResult<IReadOnlyList<Cue.Core.Notes.Vault>>([]);
+
+    public Task<IReadOnlyList<RoutineRow>> RoutinesAsync() => Task.FromResult<IReadOnlyList<RoutineRow>>([.. conductor.Routines.All.Select(r => new RoutineRow(r.Name, string.Join('\n', r.Steps.Select((s, i) => $"{i + 1}. {s}"))))]);
+    public Task<string?> DeleteRoutineAsync(string name) => Task.Run(() => conductor.Routines.Remove(name));
+
     public Task<string?> StartWithWindowsAsync(bool on) => Task.Run(() =>
     {
         var problem = Autostart.Set(on);
         if (problem is null) home.Change(s => s with { StartWithWindows = on });
         return problem;
+    });
+
+    public Task<bool?> StartsWithWindowsAsync() => Task.Run(() =>
+    {
+        var on = Autostart.On();
+        if (on is { } now && now != home.Now.StartWithWindows) home.Change(s => s with { StartWithWindows = now });
+        return on;
     });
 
     public void OpenLogs() => _ = Task.Run(() => { Directory.CreateDirectory(logs); Open("explorer.exe", $"\"{logs}\""); });
@@ -145,9 +162,13 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
     public string? Microphone { get => home.Now.Microphone; set => home.Change(s => s with { Microphone = value }); }
     public void OpenMicrophonePrivacy() => Open("ms-settings:privacy-microphone", "");
 
+    public Task<(SoundCheck? Check, string? Problem)> SoundCheckAsync() => Task.Run(ears.NewSoundCheck);
+
     public int KeptTakes => ears.Takes?.Count ?? 0;
     public void OpenTakes() => _ = Task.Run(() => { if (ears.Takes is { } t) { Directory.CreateDirectory(t.Folder); Open("explorer.exe", $"\"{t.Folder}\""); } });
     public Task<string?> DeleteTakesAsync() => Task.Run(() => ears.Takes?.Clear() != false ? null : (string?)"Some of them are open in another program. Close it, then delete them again.");
+
+    public string OwnVoice => ears.Own?.Status ?? "";
 
     // ---- speech ----
 
@@ -181,6 +202,7 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
     // ---- the first try ----
 
     public string TalkKeyName => KeyWords.Say(home.Now.TalkKeys.FirstOrDefault() ?? "rightctrl");
+    public string TypeKeyName => KeyWords.Say(home.Now.TypeKey);
     public string MoreTalkKeys
     {
         get

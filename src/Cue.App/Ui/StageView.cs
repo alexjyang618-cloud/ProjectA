@@ -162,10 +162,10 @@ internal sealed class StageView : Canvas
     }
 
     /// <summary>Shows a message under the text, or in its place when there is none.</summary>
-    public void Say(string title, string body, Action close)
+    public void Say(string title, string body, Action close, IReadOnlyList<(string Word, bool Main, Action Click)>? buttons = null)
     {
         var fresh = noteDrop.Away;
-        note.Enter(new NoteAct(title, body, close), fresh || Calm);
+        note.Enter(new NoteAct(title, body, close, buttons), fresh || Calm);
         if (!Up) { Shine(OrbLook.Rest); Share = null; }
         noted = true;
         Refit(Calm, fresh || Calm);

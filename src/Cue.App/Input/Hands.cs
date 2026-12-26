@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using Cue.App.Screen;
 using Cue.Core;
+using Cue.Core.Pc;
 using Interop.UIAutomationClient;
 using static Cue.App.Screen.ScreenNative;
 
@@ -59,6 +60,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
     {
         Step.Type t => 12 + t.Text.Length / 60.0,
         Step.Write w => 12 + w.Text.Length / 60.0,
+        Step.PutBack b => 14 + b.What.Old.Length / 60.0,
         // Each of its waits is short, but a list that takes nothing goes through all of them.
         Step.Pick => 16,
         _ => 10,
@@ -68,6 +70,8 @@ public sealed partial class Hands(Eyes eyes) : IHands
     {
         _ when Away() => throw new MissedException("Windows shows a permission question or the lock screen, and no program can click or type there. The owner has to answer it first"),
         Step.Click c => Click(c, seen, ct),
+        Step.Hover h => Hover(h, seen, ct),
+        Step.PutBack b => PutBack(b, seen, ct),
         Step.Type t => Type(t, seen, ct),
         Step.Pick p => Pick(p, seen, ct),
         Step.Check c => Check(c, seen, ct),
@@ -117,6 +121,12 @@ public sealed partial class Hands(Eyes eyes) : IHands
         return now == front.Hwnd || now != 0 && !AppWindow.Own(now) && Pid(now) == front.Pid;
     }
 
+    /// <summary>Right before keys that change what is there: up to a second lies between the click into a field and them.</summary>
+    private static void StillOrStop(AppWindow front)
+    {
+        if (!StillThere(front)) throw new MissedException("another window came to the front, so I stopped before typing");
+    }
+
     // ---- the control -----------------------------------------------------------------------------------------------
 
     private static string Quote(string label) => label.Length == 0 ? "that control" : $"\"{Choose.Clean(label, 50)}\"";
@@ -138,7 +148,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
 
     /// <summary>The control as it is now: found again when the page rebuilt it, and scrolled into view.</summary>
     /// <param name="patient">Waits a moment for one that is greyed out: the states of a country come when the country is chosen.</param>
-    private Node Live(ScreenState seen, Control control, AppWindow front, CancellationToken ct, bool patient = false)
+    private Node Live(ScreenState seen, Control control, AppWindow front, CancellationToken ct, bool patient = false, bool greyed = false)
     {
         // The numbers belong to the window that was read. What came up over it since has numbers of its own.
         if (seen.Handle != 0 && front.Hwnd != (nint)seen.Handle) throw new MissedException($"{front.App} opened another window since. Look again first");
@@ -155,7 +165,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
         ct.ThrowIfCancellationRequested();
         if (Visible(now, front) is { W: < 3 } or { H: < 3 }) now = IntoView(now, ct) ?? now;
         for (var clock = Stopwatch.StartNew(); patient && !now.Enabled && clock.ElapsedMilliseconds < 600; now = uia.Again(now) ?? now) Pause(40, ct);
-        if (!now.Enabled) throw new MissedException($"{Quote(control)} is greyed out right now");
+        if (!now.Enabled && !greyed) throw new MissedException($"{Quote(control)} is greyed out right now");
         return now;
     }
 
@@ -208,8 +218,8 @@ public sealed partial class Hands(Eyes eyes) : IHands
             for (int attempt = 0; attempt < 2; attempt++)
             {
                 var hit = uia.At(px, py);
-                // No answer: the window itself is right, and that has to do.
-                if (hit is null || uia.Within(hit, node)) return (px, py, true);
+                // No answer: the window itself is right, and that has to do. Windows looked through what Cue shows there, and so will the click.
+                if (hit is null || uia.Within(hit, node) || Uia.Pid(hit) == Environment.ProcessId) return (px, py, true);
                 // The part around it: most apps do not look deeper, but a browser does, and means it.
                 if (uia.Within(node, hit))
                 {
@@ -242,21 +252,23 @@ public sealed partial class Hands(Eyes eyes) : IHands
         var control = Named(seen, step.N, step.Label);
         var front = InFront(seen, ct);
         var node = Live(seen, control, front, ct);
-        var did = step.Kind switch { ClickKind.Double => "double-clicked", ClickKind.Right => "right-clicked", _ => "clicked" };
+        var did = Pressed(step.Kind, step.Held);
         var place = Clickable(node, front, ct, out var cover);
         // Half under the edge of its list, or under a header that stays in place: a little scrolling frees it.
         if (place is null && !node.Popup && IntoView(node, ct) is { } moved) { node = moved; place = Clickable(node, front, ct, out cover); }
         // The open list of a drop-down is a window of its own, and the page behind it claims its entries too. Chosen without the mouse,
         // an entry is only marked and not taken.
         if (place is not { Sure: true } && node.Type == Kind.ListItem && OnOpenList(node, front) is { } entry) place = (entry.X, entry.Y, true);
-        if (place is not { Sure: true } && step.Kind == ClickKind.Single)
+        // Without the mouse no key can be held: it would let go of what is chosen.
+        if (place is not { Sure: true } && step is { Kind: ClickKind.Single, Held: HeldKey.None })
         {
             eyes.BeforeActing();
+            ShowPress(node, front);
             if (Use(node, ct)) return StepResult.Did($"{did} {Quote(control)}");
         }
         if (place is { } at)
         {
-            ClickAt(at.X, at.Y, step.Kind, front, ct);
+            ClickAt(at.X, at.Y, step.Kind, front, ct, step.Held);
             return StepResult.Did($"{did} {Quote(control)}");
         }
         if (cover == "out of view" && !front.IsDesktop && Choose.Meet(node.Box, Bounds(front.Hwnd)) is { W: >= 3, H: >= 3 })
@@ -273,15 +285,41 @@ public sealed partial class Hands(Eyes eyes) : IHands
         return front.Popups().Contains(GetAncestor(WindowFromPoint(new POINT { X = x, Y = y }), GA_ROOT)) ? (x, y) : null;
     }
 
-    private void ClickAt(int x, int y, ClickKind kind, AppWindow? front, CancellationToken ct)
+    private void ClickAt(int x, int y, ClickKind kind, AppWindow? front, CancellationToken ct, HeldKey held = HeldKey.None)
     {
+        var under = WindowUnder(x, y);
+        Pointer?.FlyTo(x, y);
         Sender.Glide(x, y, GlideMs, ct);
         Pause(12, ct);
         eyes.BeforeActing();
         ct.ThrowIfCancellationRequested();
         if (front is not null && !StillThere(front)) throw new MissedException("another window came to the front, so I did not click");
-        using (new LetThrough(x, y)) Sender.Click(x, y, kind == ClickKind.Double ? 2 : 1, kind == ClickKind.Right);
+        using (new LetThrough(x, y))
+        {
+            StillUnder(x, y, under, front);
+            Sender.Click(x, y, kind == ClickKind.Double ? 2 : 1, kind == ClickKind.Right, held switch { HeldKey.Ctrl => KeyCodes.Ctrl, HeldKey.Shift => KeyCodes.Shift, _ => 0 });
+            Pointer?.Click();
+        }
     }
+
+    private static nint WindowUnder(int x, int y) => GetAncestor(WindowFromPoint(new POINT { X = x, Y = y }), GA_ROOT);
+
+    /// <summary>
+    /// The pointer needs a moment to get there, and a notification that comes up meanwhile never gets to the front. So one more look at what lies
+    /// under the point, right before the press, when Cue's own overlay has stepped aside.
+    /// </summary>
+    /// <param name="was">What was there before the pointer moved.</param>
+    private static void StillUnder(int x, int y, nint was, AppWindow? front)
+    {
+        MayClickAt(x, y, front);
+        if (front is { IsDesktop: false }) return;
+        // Any window was right, or the desktop: then the one that was there, or a tip or menu of the same program.
+        var now = WindowUnder(x, y);
+        if (now != was && !AppWindow.Own(was) && Pid(now) != Pid(was)) throw new MissedException($"{AppWindow.Of(now, wait: false)?.App ?? "another window"} came up over that spot, so I did not click");
+    }
+
+    private static string Pressed(ClickKind kind, HeldKey held) =>
+        kind switch { ClickKind.Double => "double-clicked", ClickKind.Right => "right-clicked", _ => held == HeldKey.None ? "clicked" : held.ToString().ToLowerInvariant() + "+clicked" };
 
     private int GlideMs
     {
@@ -350,8 +388,8 @@ public sealed partial class Hands(Eyes eyes) : IHands
         int x = (int)Math.Floor(sx), y = (int)Math.Floor(sy);
         MayClickAt(x, y, front);
         // A click in another window brings that one forward, so only a click in the front window checks for it.
-        ClickAt(x, y, step.Kind, front, ct);
-        var did = step.Kind switch { ClickKind.Double => "double-clicked", ClickKind.Right => "right-clicked", _ => "clicked" };
+        ClickAt(x, y, step.Kind, front, ct, step.Held);
+        var did = Pressed(step.Kind, step.Held);
         return StepResult.Did($"{did} at {step.X} {step.Y}{(step.Name.Length > 0 ? $", {Quote(step.Name)}" : "")}");
     }
 
@@ -370,8 +408,8 @@ public sealed partial class Hands(Eyes eyes) : IHands
         ct.ThrowIfCancellationRequested();
         int x = (int)Math.Floor(box.MidX), y = (int)Math.Floor(box.MidY);
         MayClickAt(x, y, front);
-        ClickAt(x, y, step.Kind, front, ct);
-        return StepResult.Did($"{step.Kind switch { ClickKind.Double => "double-clicked", ClickKind.Right => "right-clicked", _ => "clicked" }} {Quote(words)}");
+        ClickAt(x, y, step.Kind, front, ct, step.Held);
+        return StepResult.Did($"{Pressed(step.Kind, step.Held)} {Quote(words)}");
     }
 
     /// <summary>Nothing of another program lies over this point.</summary>
@@ -414,43 +452,48 @@ public sealed partial class Hands(Eyes eyes) : IHands
             front = InFront(seen, ct);
             var node = Live(seen, control, front, ct);
             if (node.Password) throw new MissedException("that is a password field. Only the owner types passwords");
-            if (control.Role == "slider") return Slide(node, control, text, ct);
+            if (control.Role == "slider") { ShowWork(node, front); return Slide(node, control, text, ct); }
             if (When(node, control, text, front, ct) is { } filled) return filled;
             var held = eyes.Uia.Focus() is { } f && eyes.Uia.Same(f.Element, node.Element);
             field = held ? node : IntoField(node, control, front, ct);
             where = $" into {Quote(control)}";
+            ShowWork(field, front);
             // type 4 "" empties the field.
             if (text.Length == 0)
             {
                 eyes.BeforeActing();
-                SelectAll(field, ct);
+                var gone = WrittenOver(field, front, whole: true);
+                SelectAll(field, front, ct);
+                StillOrStop(front);
                 Sender.Chord(0x2E);
-                return StepResult.Did($"emptied {Quote(control)}");
+                return Noted(StepResult.Did($"emptied {Quote(control)}"), gone, "");
             }
             if (control.Role != "textarea" && (field.Value.Length > 0 || field.Type != Kind.Edit && node.Value.Length > 0))
             {
-                SelectAll(field, ct);
+                SelectAll(field, front, ct);
                 replaced = true;
             }
             // The click landed somewhere in the text. The end is where more text belongs.
-            else if (control.Role == "textarea" && !held && !Terminals.Contains(front.Exe)) { Sender.Chord(KeyCodes.Ctrl, 0x23); Pause(15, ct); }
+            else if (control.Role == "textarea" && !held && !Terminals.Contains(front.Exe)) { StillOrStop(front); Sender.Chord(KeyCodes.Ctrl, 0x23); Pause(15, ct); }
         }
         else
         {
             front = InFront(seen, ct);
             field = Cursor(front, ct);
+            ShowWork(field, front);
         }
         eyes.BeforeActing();
+        var under = WrittenOver(field, front, replaced);
         Enter(text, field, front, PasteFrom, ct, old: replaced ? field?.Value : null);
         var count = new System.Globalization.StringInfo(text.TrimEnd('\n')).LengthInTextElements;
-        return StepResult.Did($"typed {count} character{(count == 1 ? "" : "s")}{where}{(replaced ? ", replacing what was there" : "")}{(text.EndsWith('\n') ? ", then Enter" : "")}");
+        return Noted(StepResult.Did($"typed {count} character{(count == 1 ? "" : "s")}{where}{(replaced ? ", replacing what was there" : "")}{(text.EndsWith('\n') ? ", then Enter" : "")}"), under, text);
     }
 
     /// <summary>
     /// Selects all of a field, so that what is typed takes its place. The fields of old programs do not all know Ctrl+A, the one inside
     /// a drop-down never did, but every one of them knows the message for it.
     /// </summary>
-    private static void SelectAll(Node field, CancellationToken ct)
+    private static void SelectAll(Node field, AppWindow front, CancellationToken ct)
     {
         if (Uia.Window(field) is not 0 and var hwnd)
         {
@@ -458,6 +501,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
             if (kind.Contains("COMBOBOX", StringComparison.OrdinalIgnoreCase) && SendMessageTimeoutW(hwnd, InputNative.CB_SETEDITSEL, 0, unchecked((nint)(int)0xFFFF0000), SMTO_ABORTIFHUNG, 300, out _) != 0) return;
             if (kind.Contains("EDIT", StringComparison.OrdinalIgnoreCase) && SendMessageTimeoutW(hwnd, InputNative.EM_SETSEL, 0, -1, SMTO_ABORTIFHUNG, 300, out _) != 0) return;
         }
+        StillOrStop(front);
         Sender.Chord(KeyCodes.Ctrl, 'A');
         Pause(25, ct);
     }
@@ -496,14 +540,18 @@ public sealed partial class Hands(Eyes eyes) : IHands
     {
         var text = step.Text.Replace("\r\n", "\n").Replace('\r', '\n');
         if (text.Length == 0) return StepResult.Did("wrote nothing, the text was empty");
+        if (step.Dictated) MayDictate();
         var front = InFront(seen, ct);
         var field = Cursor(front, ct);
+        ShowWork(field, front);
+        if (step.Dictated) text = ForPlace(text, field, front);
         var selected = field is not null && PageText.Selection(field) is not null || seen.Selection is not null && front.Hwnd == (nint)seen.Handle;
         eyes.BeforeActing();
+        var under = WrittenOver(field, front, false);
         // A last line break here is the end of the block, not an Enter that would send a message.
-        Enter(text.TrimEnd('\n'), field, front, WritePasteFrom, ct, write: true);
+        Enter(step.Dictated ? text : text.TrimEnd('\n'), field, front, WritePasteFrom, ct, write: true, breaks: step.Dictated);
         var words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
-        return StepResult.Did(selected ? $"replaced the selected text with {words} word{(words == 1 ? "" : "s")}" : $"wrote {words} word{(words == 1 ? "" : "s")} at the cursor");
+        return Noted(StepResult.Did(selected ? $"replaced the selected text with {words} word{(words == 1 ? "" : "s")}" : $"wrote {words} word{(words == 1 ? "" : "s")} at the cursor"), under, text);
     }
 
     /// <summary>Puts the cursor into a field: a click, like the owner would, and the direct way when that did not do it.</summary>
@@ -574,9 +622,10 @@ public sealed partial class Hands(Eyes eyes) : IHands
 
     /// <summary>Line breaks at the end are the Enter key. Those inside the text are line breaks, never "send".</summary>
     /// <param name="old">What the field held and the text has to replace.</param>
-    private void Enter(string text, Node? field, AppWindow front, int pasteFrom, CancellationToken ct, bool write = false, string? old = null)
+    /// <param name="breaks">The line breaks at the end are part of the text, too: they are pasted with it, and nothing is sent.</param>
+    private void Enter(string text, Node? field, AppWindow front, int pasteFrom, CancellationToken ct, bool write = false, string? old = null, bool breaks = false)
     {
-        var body = text.TrimEnd('\n');
+        var body = breaks ? text : text.TrimEnd('\n');
         var enters = Math.Min(text.Length - body.Length, 3);
         var terminal = Terminals.Contains(front.Exe);
         var before = field?.Value;
@@ -588,21 +637,28 @@ public sealed partial class Hands(Eyes eyes) : IHands
             var done = false;
             if (paste)
             {
-                var result = Paster.Paste(body, front.Hwnd, () => { if (terminal) Sender.Chord(KeyCodes.Shift, KeyCodes.Insert); else Sender.Chord(KeyCodes.Ctrl, 'V'); }, ct);
+                using var trip = Paster.Paste(body, front, () => { StillOrStop(front); if (terminal) Sender.Chord(KeyCodes.Shift, KeyCodes.Insert); else Sender.Chord(KeyCodes.Ctrl, 'V'); }, ct);
+                var result = trip.Result;
                 Log.Info("hands", $"paste {result}");
                 // Typing it after all when it did arrive would write it twice, so a doubtful paste gets the full time to show.
                 done = result == Pasted.Taken || result == Pasted.Perhaps && !Unchanged(field, before, body, front, ct);
+                // A busy app may still come to the paste keys. First that must bring nothing, whatever happens next.
+                var left = done || result == Pasted.Unavailable ? Withdrawn.Safe : trip.Withdraw();
+                done |= left == Withdrawn.Taken;
                 if (!StillThere(front)) throw new MissedException("another window came to the front while I was writing");
+                if (left == Withdrawn.Unsure) throw new MissedException($"{front.App} is busy, and the text may still arrive there. Wait a moment, then look before you write it again") { Moved = true };
                 if (!done && result == Pasted.Ignored && field is null && write) throw new MissedException($"{front.App} did not take the text. Click where it should go, then ask again");
                 if (!done && body.Length > 4000) throw new MissedException($"{front.App} did not take the text, and it is too long to type");
             }
-            if (!done) Keys(body, front, terminal, ct);
+            // Typed, a line break at the end is the Enter key, and that sends.
+            if (!done) Keys(breaks ? body.TrimEnd('\n') : body, front, terminal, ct);
             if (!paste && Unchanged(field, before, body, front, ct)) throw new MissedException(field is { Type: Kind.Spinner } ? "I typed, but the field takes only numbers and did not take that" : "I typed, but the field still shows what it had before");
         }
         if (field is not null && old is { Length: > 0 } && body.Length > 0 && Beside(field, old, body, ct) is not null)
         {
             // Before anything is sent off with Enter: once more, with the keys that every field knows.
             Log.Info("hands", "the old text was still there");
+            StillOrStop(front);
             Sender.Chord(0x24);
             Sender.Chord(KeyCodes.Shift, 0x23);
             Pause(25, ct);
@@ -707,6 +763,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
         var before = GetForegroundWindow();
         if (!everywhere) InFront(seen, ct);
         else if (Blocked(Pid(before)) && !AppWindow.Own(before)) throw new MissedException("the app in front runs as administrator, and Windows ignores my keys while it is");
+        if ((Has(KeyCodes.Ctrl) || Has(KeyCodes.Shift)) && (Has('C') || Has('X') || Has('V') || Has(KeyCodes.Insert))) { Paster.Rest(2500, ct); if (!everywhere) InFront(seen, ct); }
         eyes.BeforeActing();
         ct.ThrowIfCancellationRequested();
         Sender.Chord([.. keys]);
@@ -856,25 +913,31 @@ public sealed partial class Hands(Eyes eyes) : IHands
         var end = Visible(b, front);
         if (end.W < 3 || end.H < 3) throw new MissedException($"{Quote(to)} is out of view");
         int ex = (int)Math.Floor(end.MidX), ey = (int)Math.Floor(end.MidY);
+        var under = WindowUnder(start.X, start.Y);
+        Pointer?.FlyTo(start.X, start.Y);
         Sender.Glide(start.X, start.Y, GlideMs, ct);
         eyes.BeforeActing();
         var held = false;
         using var through = new LetThrough(start.X, start.Y);
         try
         {
+            StillUnder(start.X, start.Y, under, front);
             Sender.Hold(start.X, start.Y);
             held = true;
+            Pointer?.Click();
             Pause(120, ct);
             // Apps see a drag only after a few pixels, and only when the pointer comes in small steps.
             var sign = ex >= start.X ? 1 : -1;
             Sender.Glide(start.X + 6 * sign, start.Y + (ey >= start.Y ? 4 : -4), 40, ct);
             Pause(40, ct);
+            Pointer?.Follow(ex, ey, 320);
             Sender.Glide(ex, ey, 320, ct);
             // The target needs a moment to notice what hovers over it.
             Pause(160, ct);
             if (!StillThere(front)) throw new MissedException("another window came to the front during the drag");
             Sender.LetGo();
             held = false;
+            Pointer?.Click();
         }
         finally
         {

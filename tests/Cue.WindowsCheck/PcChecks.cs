@@ -635,6 +635,9 @@ public static class PcChecks
             if (await Timed("a page in the browser behind", new Step.Go("www.iana.org")) > 1500) wrong.Add("a new tab in the browser behind was slow");
             await Task.Delay(500);
             if (browser.Length > 0 && Desk.ExeOf(Front()) != browser) wrong.Add("the browser is not in front at the end");
+            // "My browser": the shell says which program that is, and the list of windows which one is its window.
+            if (browser.Length > 0 && ((IKnowsBrowser)shell).Browser != browser) wrong.Add("the shell names another browser");
+            if (browser.Length > 0 && !Cue.App.Screen.AppWindow.List(null).Any(w => w.Exe == browser && !w.WebApp)) wrong.Add("the list of windows does not show the browser");
             return (wrong.Count == 0, (wrong.Count > 0 ? "WRONG: " + string.Join("; ", wrong) + ". " : "") + $"browser {browser}; " + string.Join("; ", notes));
         }
         finally { foreach (var w in Desk.All().Where(w => !before.Contains(w))) await Close(w); }
@@ -660,6 +663,27 @@ public static class PcChecks
         notes.Add($"sleeps {(Machine.SleepsTheOldWay() ? "the classic way" : "by switching the screen off")}");
         var unknown = await Do(shell, new Step.System("self destruct"));
         return ((up.Ok || up.Fact.Contains("speakers")) && media.Ok && saved && !unknown.Ok, string.Join("; ", notes));
+    }
+
+    /// <summary>Only what asks. No radio, no output and no power is touched: that would disturb whoever sits at this PC.</summary>
+    public static async Task<(bool Ok, string Note)> SwitchesAreReadAndNothingIsSwitched(string outDir)
+    {
+        using var shell = NewShell(outDir);
+        var clock = Stopwatch.StartNew();
+        var battery = await Do(shell, new Step.System("battery"));
+        var outputs = await Do(shell, new Step.System("output"));
+        var nothing = await Do(shell, new Step.System("output Flibbertigibbet"));
+        // A PC without these radios says so in a sentence.
+        var wifi = await Do(shell, new Step.System("wifi"));
+        var bluetooth = await Do(shell, new Step.System("bluetooth"));
+        var fast = clock.ElapsedMilliseconds;
+        var light = await Do(shell, new Step.System("nightlight"));
+        var closed = false;
+        for (var i = 0; i < 40 && !(closed = !light.Ok || Launcher.SettingsWindow() == 0); i++) await Task.Delay(50);
+        if (!light.Ok && Launcher.SettingsWindow() is not 0 and var left) PcNative.PostMessageW(left, PcNative.WM_CLOSE, 0, 0);
+        var ok = battery.Ok && (outputs.Ok || outputs.Fact.Contains("sound")) && !nothing.Ok && OutputSwitch.Knows() && shell.CallOff() is null && closed && fast < 20_000
+            && new[] { wifi, bluetooth }.All(r => r.Ok || r.Fact.Contains("shows no") || r.Fact.Contains("Windows did not")) && (light.Ok || light.Fact.Contains("could not see"));
+        return (ok, $"{battery.Fact}; {outputs.Data ?? outputs.Fact}; {nothing.Fact}; {wifi.Fact}; {bluetooth.Fact} in {fast} ms; {light.Fact}; hibernates: {Power.Hibernates()}");
     }
 
     public static async Task<(bool Ok, string Note)> UnknownThingsGetOnePlainSentence(string outDir)

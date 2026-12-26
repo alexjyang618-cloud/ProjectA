@@ -142,6 +142,20 @@ internal static class Documents
         return null;
     }
 
+    /// <summary>Every file or folder with exactly this name that was opened lately and is there now.</summary>
+    public static IReadOnlyList<string> Lately(string name)
+    {
+        if (name.Length < 2 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return [];
+        var links = new List<FileInfo>();
+        foreach (var folder in new[] { Environment.GetFolderPath(Environment.SpecialFolder.Recent), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Office\Recent") })
+        {
+            // Windows calls the shortcut of a second file with this name "Chapter 2.docx (2).lnk".
+            try { if (Directory.Exists(folder)) links.AddRange(new DirectoryInfo(folder).EnumerateFiles("*.lnk").Where(f => f.Name.StartsWith(Titles.Bare(name), StringComparison.OrdinalIgnoreCase))); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        return [.. links.OrderByDescending(l => l.LastWriteTimeUtc).Take(40).Select(l => Target(l.FullName)).OfType<string>().Where(p => Titles.Leaf(p).Equals(name, StringComparison.OrdinalIgnoreCase) && Good(p)).Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+
     private static string? Target(string shortcut)
     {
         object? link = null;

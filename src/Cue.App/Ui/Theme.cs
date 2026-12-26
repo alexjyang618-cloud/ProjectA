@@ -110,6 +110,9 @@ internal static class Theme
 
     /// <summary>The colours to use now: light or dark as Windows is set for apps, or those of high contrast. Windows rebuild when <see cref="Changed"/> comes.</summary>
     public static Palette Now => Forced ?? (SystemParameters.HighContrast ? windows ??= Palette.FromWindows() : dark ? Palette.Night : Palette.Light);
+    /// <summary>For what is drawn right on another program: the colours that are seen there, which need not be those of Windows' mode. A dark player on a light desktop.</summary>
+    /// <param name="ground">It is dark there. Null: not known.</param>
+    public static Palette On(bool? ground) => Now is var now && (now.HighContrast || ground is null) ? now : ground.Value ? Palette.Night : Palette.Light;
     /// <summary>For the checks: draw with these colours whatever Windows is set to.</summary>
     internal static Palette? Forced { get; set; }
     /// <summary>For the checks: as if the owner had just changed Windows' colours.</summary>

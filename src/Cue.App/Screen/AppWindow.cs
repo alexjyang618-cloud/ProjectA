@@ -113,6 +113,14 @@ internal sealed record AppWindow(nint Hwnd, int Pid, int AppPid, string Exe, str
         return ScreenNative.Title(h).Length > 0;
     }
 
+    /// <summary>A site installed as an app has a window of the browser's program, and is not the browser.</summary>
+    private static bool IsWebApp(nint h)
+    {
+        try { return Pc.Desk.AppIdOf(h).Contains("_crx_", StringComparison.Ordinal); }
+        // The list of windows matters more than this.
+        catch (Exception e) { Log.Error("webapp", e); return false; }
+    }
+
     public static IReadOnlyList<OpenWindow> List(AppWindow? front, int most = 24)
     {
         var handles = new List<nint>();
@@ -131,7 +139,7 @@ internal sealed record AppWindow(nint Hwnd, int Pid, int AppPid, string Exe, str
                 var p = new WINDOWPLACEMENT { length = System.Runtime.InteropServices.Marshal.SizeOf<WINDOWPLACEMENT>() };
                 if (GetWindowPlacement(h, ref p)) box = ToBox(p.rcNormalPosition);
             }
-            list.Add(new OpenWindow(list.Count + 1, h, w.App, Choose.Clean(w.Title, 100), box, small, front is not null && h == front.Hwnd));
+            list.Add(new OpenWindow(list.Count + 1, h, w.App, Choose.Clean(w.Title, 100), box, small, front is not null && h == front.Hwnd, w.Exe, AppNames.IsBrowser(w.Exe) && IsWebApp(h)));
         }
         return list;
     }

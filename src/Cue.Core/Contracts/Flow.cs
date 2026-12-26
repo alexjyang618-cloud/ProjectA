@@ -107,6 +107,8 @@ public sealed record TurnInput
     /// <summary>The owner wants to be shown, so Claude is told of the step for it.</summary>
     public Way Way { get; init; }
     public required ScreenState Screen { get; init; }
+    /// <summary>What "this" in the request may be: where the owner's pointer was. Its number belongs to Screen. Null for every request without such a word.</summary>
+    public Pointed? Pointer { get; init; }
     /// <summary>The controls and windows are those of the turn before, so they need not be told again.</summary>
     public bool SameScreen { get; init; }
     /// <summary>
@@ -174,6 +176,20 @@ public interface IOpenEars
     event Action? Voiced;
 }
 
+/// <summary>Ears that are told what the talk key does while a take runs, and that say at once when nothing more can come.</summary>
+public interface IKeyEars
+{
+    /// <summary>
+    /// The owner holds the key down in a hands-free take: no silence ends it from now on, only <see cref="IEars.StopAsync"/>. False: that
+    /// was a tap or a shortcut, and the take is hands-free as before. Nothing happens when the take is over already.
+    /// </summary>
+    void Held(bool down);
+    /// <summary>After <see cref="IEars.StopAsync"/>: the key is down again, so the last take waits for no more sound and gives its words.</summary>
+    void Hurry();
+    /// <summary>The microphone of a take with the key held does not work, and <see cref="IEars.Problem"/> says why. A hands-free one says so with Finished.</summary>
+    event Action? Broke;
+}
+
 /// <summary>The microphone and speech recognition, on this PC.</summary>
 public interface IEars
 {
@@ -218,4 +234,9 @@ public interface IKeys
     /// </summary>
     bool Guiding { get => false; set { } }
     event Action<Touch>? Touched { add { } remove { } }
+    /// <summary>The same four for a dictation key: what is said is written at the cursor.</summary>
+    event Action? DictateDown { add { } remove { } }
+    event Action? DictateUp { add { } remove { } }
+    event Action? DictateTapped { add { } remove { } }
+    event Action? DictateAborted { add { } remove { } }
 }

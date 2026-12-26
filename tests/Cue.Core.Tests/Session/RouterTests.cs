@@ -277,6 +277,9 @@ public class RouterTests
     [InlineData("cancel my reminders", "reminder", "", true)]
     [InlineData("cancel the pasta timer", "timer", "pasta", false)]
     [InlineData("turn off the alarm", "alarm", "", false)]
+    [InlineData("cancel the timer for the pasta", "timer", "pasta", false)]
+    [InlineData("stop the egg timer", "timer", "egg", false)]
+    [InlineData("cancel the kitchen timer", "timer", "kitchen", false)]
     public void Cancelling_timers(string words, string kind, string label, bool all) => Assert.Equal(new TimerPick(kind, label, all), router.Match(words, null)?.Timers);
 
     [Fact]
@@ -312,8 +315,8 @@ public class RouterTests
         Assert.Null(One("go to sleep"));
         Assert.Null(One("lock the door"));
         Assert.Null(One("take a screenshot and send it to sam"));
-        Assert.Null(One("shut down"));
-        Assert.Null(One("restart the computer"));
+        Assert.Equal(new Step.System("shutdown"), One("shut down"));
+        Assert.Equal(new Step.System("restart"), One("restart the computer"));
         Assert.Null(One("open youtube settings"));
         Assert.Null(One("brighter"));
         Assert.Equal(new Step.Brightness(0, 10), One("brightness up 10"));
@@ -339,6 +342,7 @@ public class RouterTests
     [InlineData("set a timer for eight minutes for the pasta", 480, "Pasta")]
     [InlineData("start a 25 minute timer called focus", 1500, "Focus")]
     [InlineData("set another timer for ten minutes", 600, "")]
+    [InlineData("set a kitchen timer for ten minutes", 600, "Kitchen")]
     public void Timer(string words, int seconds, string label) => Assert.Equal(new Step.Timer(TimeSpan.FromSeconds(seconds), label), One(words));
 
     [Theory]
@@ -346,6 +350,8 @@ public class RouterTests
     [InlineData("set a timer for five")]
     [InlineData("set a timer for ten minutes and play some music")]
     [InlineData("set two timers for ten minutes")]
+    [InlineData("pause the timer for ten minutes and then go on")]
+    [InlineData("don't set a timer for ten minutes")]
     [InlineData("set a timer for when the game starts")]
     public void Unsure_about_timers_goes_to_claude(string words) => Assert.Null(router.Match(words, Browser));
 
@@ -364,7 +370,7 @@ public class RouterTests
     [InlineData("remind me at 1 pm to call", "2026-12-24 13:00", "Call")]
     [InlineData("set an alarm for 7:15 am", "2026-12-24 07:15", "Alarm")]
     [InlineData("wake me up at seven in the morning", "2026-12-24 07:00", "Alarm")]
-    public void Reminders(string words, string at, string label) => Assert.Equal(new Step.Remind(DateTime.Parse(at, System.Globalization.CultureInfo.InvariantCulture), label), One(words));
+    public void Reminders(string words, string at, string label) => Assert.Equal(new Step.Remind(DateTime.Parse(at, System.Globalization.CultureInfo.InvariantCulture), label), One(words) is Step.Remind r ? r with { In = null } : null);
 
     [Theory]
     [InlineData("remind me to call mom")]

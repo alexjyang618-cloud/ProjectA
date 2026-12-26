@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Cue.Core.Session;
 
 namespace Cue.Core.Claude;
 
@@ -173,17 +174,51 @@ public sealed class UsageLedger
 
     // ---- The file ----
 
+    private const int Format = 1;
     private sealed record Saved(int Version, List<UsageDay> Days);
 
-    private void Load()
+    /// <summary>The file was held by another program at the start. What it says is added before anything is written over it.</summary>
+    private bool unread;
+
+    private void Load() { try { Add(SmallFile.Text(path, 5)); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error("usage load", e); unread = true; } }
+
+    /// <summary>Adds what the file says to what is known. A day or a line that makes no sense is left out, and the rest counts.</summary>
+    private void Add(string? text)
     {
+        if (text is null) return;
+        var sound = true;
         try
         {
-            if (!File.Exists(path)) return;
-            var saved = JsonSerializer.Deserialize<Saved>(File.ReadAllBytes(path), Options);
-            foreach (var d in saved?.Days ?? []) days[d.Day] = [.. d.Lines];
+            using var doc = JsonDocument.Parse(text);
+            // A newer Cue may count in another way. What looks the same is taken, and its own file is kept.
+            sound = doc.RootElement.Num("version") is null or Format;
+            foreach (var d in doc.RootElement.List("days"))
+            {
+                if (!DateOnly.TryParseExact(d.Str("day"), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)) { sound = false; continue; }
+                if (!d.TryGetProperty("lines", out var some) || some.ValueKind != JsonValueKind.Array) sound = false;
+                foreach (var l in d.List("lines"))
+                    try
+                    {
+                        if (l.Deserialize<UsageLine>(Options) is { Model: not null } line && double.IsFinite(line.Dollars) && double.IsFinite(line.FirstTextMs)) Join(day, line); else sound = false;
+                    }
+                    catch (Exception e) when (e is JsonException or NotSupportedException or ArgumentException or InvalidOperationException) { sound = false; }
+            }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NotSupportedException or ArgumentException) { Log.Error("usage load", e); }
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { Log.Error("usage load", e); sound = false; }
+        if (!sound) SmallFile.KeepBroken(path, path + ".broken");
+    }
+
+    private void Join(DateOnly day, UsageLine line)
+    {
+        if (!days.TryGetValue(day, out var lines)) days[day] = lines = [];
+        var i = lines.FindIndex(l => l.Model == line.Model && l.Tier == line.Tier);
+        if (i < 0) { lines.Add(line); return; }
+        var was = lines[i];
+        lines[i] = was with
+        {
+            Requests = was.Requests + line.Requests, Turns = was.Turns + line.Turns, Input = was.Input + line.Input, CacheRead = was.CacheRead + line.CacheRead,
+            CacheWrite = was.CacheWrite + line.CacheWrite, Output = was.Output + line.Output, Dollars = was.Dollars + line.Dollars, FirstTextMs = was.FirstTextMs > 0 ? was.FirstTextMs : line.FirstTextMs,
+        };
     }
 
     private void Touch()
@@ -211,28 +246,19 @@ public sealed class UsageLedger
         lock (writing)
         {
             byte[] bytes;
+            string? held = null;
+            if (unread)
+                try { held = SmallFile.Text(path, 3); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error("usage load", e); return; }
             lock (gate)
             {
+                if (unread) { Add(held); unread = false; }
                 if (!dirty) return;
                 dirty = false;
-                bytes = JsonSerializer.SerializeToUtf8Bytes(new Saved(1, [.. days.Keys.Select(Copy)]), Options);
+                bytes = JsonSerializer.SerializeToUtf8Bytes(new Saved(Format, [.. days.Keys.Select(Copy)]), Options);
             }
-            for (var attempt = 1; ; attempt++)
-            {
-                try
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                    File.WriteAllBytes(path + ".tmp", bytes);
-                    File.Move(path + ".tmp", path, true);
-                    return;
-                }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-                {
-                    // A virus scanner or a backup may hold the file for a moment.
-                    if (attempt == 3) { Log.Error("usage save", e); lock (gate) dirty = true; return; }
-                    Thread.Sleep(80 * attempt);
-                }
-            }
+            try { SmallFile.WriteWhole(path, bytes); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error("usage save", e); lock (gate) dirty = true; }
         }
     }
 }

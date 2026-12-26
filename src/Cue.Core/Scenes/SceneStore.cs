@@ -21,6 +21,9 @@ public sealed class SceneStore(DataFolders folders)
 
     public string Folder { get; } = Path.Combine(folders.Roaming, "scenes");
 
+    /// <summary>What the open scene's mood has changed on this PC. Not among the scenes: it is about this PC only.</summary>
+    internal string MoodFile { get; } = Path.Combine(folders.Local, "scene-mood.json");
+
     /// <summary>Every scene, last used first. Reads the disk only the first time; later changes on disk show up a moment later.</summary>
     public IReadOnlyList<Scene> All
     {
@@ -67,14 +70,67 @@ public sealed class SceneStore(DataFolders folders)
 
     /// <summary>Writes the scene over the one with the same name. True when it is safely on disk.</summary>
     /// <param name="keepBackup">Only a time or a note changed: the .bak stays the last version with other windows.</param>
-    public bool Save(Scene scene, bool keepBackup = false)
+    /// <param name="before">The scene as it was when it was opened. When it had other parts, this one becomes the .bak, however often the scene was written since.</param>
+    public bool Save(Scene scene, bool keepBackup = false, Scene? before = null)
     {
-        if (!Write(scene, keepBackup)) return false;
+        if (!Write(scene, keepBackup, before)) return false;
         Changed?.Invoke();
         return true;
     }
 
-    private bool Write(Scene scene, bool keepBackup)
+    /// <summary>Gives the scene another name, also one that differs only in small things ("Resume" and "Résumé"). Null when it worked, else why not.</summary>
+    public string? Rename(string from, string to)
+    {
+        to = to.Trim();
+        if (to.Length == 0) return "A scene needs a name.";
+        lock (gate)
+        {
+            Refresh();
+            var mine = entries.Values.FirstOrDefault(e => e.Scene.Name.Equals(from, StringComparison.OrdinalIgnoreCase)) ?? entries.Values.FirstOrDefault(e => SceneNames.Same(e.Scene.Name, from));
+            if (mine is null) return "That scene is gone.";
+            if (mine.Scene.Name.Equals(to, StringComparison.Ordinal)) return null;
+            if (entries.Values.FirstOrDefault(e => e.Path != mine.Path && SceneNames.Same(e.Scene.Name, to)) is { } other) return $"There is a scene called {other.Scene.Name} already.";
+            var small = SceneNames.Same(mine.Scene.Name, to);
+            if (!Write(mine.Scene with { Name = to }, true, null)) return "The scene could not be saved under that name.";
+            if (!small)
+            {
+                try
+                {
+                    // Its earlier version goes along.
+                    if (File.Exists(Backup(mine.Path)) && entries.Values.FirstOrDefault(e => e.Scene.Name == to) is { } renamed) Retry(() => File.Copy(Backup(mine.Path), Backup(renamed.Path), true));
+                    Retry(() => File.Delete(mine.Path));
+                    if (File.Exists(Backup(mine.Path))) Retry(() => File.Delete(Backup(mine.Path)));
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error("scenes rename", e); }
+                if (!File.Exists(mine.Path)) entries.Remove(mine.Path);
+                Publish();
+            }
+        }
+        Changed?.Invoke();
+        return null;
+    }
+
+    /// <summary>Brings back the version before, with the windows it had then. The present one becomes the .bak, so doing it twice changes nothing. Null when there is no other version.</summary>
+    public Scene? Back(string name)
+    {
+        Scene back;
+        lock (gate)
+        {
+            Refresh();
+            if (entries.Values.FirstOrDefault(e => SceneNames.Same(e.Scene.Name, name)) is not { FromBackup: false } now) return null;
+            Scene? old;
+            try { old = File.Exists(Backup(now.Path)) ? SceneJson.Read(File.ReadAllText(Backup(now.Path)), now.Scene.Name) : null; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error("scenes back", e); return null; }
+            if (old is null || SceneBounds.SameParts(old, now.Scene)) return null;
+            // Its windows and its note, but when it was used and for how long stays true.
+            back = now.Scene with { Items = old.Items, LeftOff = old.LeftOff };
+            if (!Write(back, false, null)) return null;
+        }
+        Changed?.Invoke();
+        return back;
+    }
+
+    private bool Write(Scene scene, bool keepBackup, Scene? before)
     {
         lock (gate)
         {
@@ -85,8 +141,9 @@ public sealed class SceneStore(DataFolders folders)
             {
                 Directory.CreateDirectory(Folder);
                 var bytes = new UTF8Encoding(false).GetBytes(SceneJson.Write(scene));
+                if (before is not null && !SceneBounds.SameParts(before, scene)) Retry(() => File.WriteAllText(Backup(path), SceneJson.Write(before)));
                 // A broken file never replaces a good backup.
-                if (old is { FromBackup: false } && File.Exists(path) && !(keepBackup && File.Exists(Backup(path)))) Retry(() => File.Copy(path, Backup(path), true));
+                else if (old is { FromBackup: false } && File.Exists(path) && !((keepBackup || before is not null) && File.Exists(Backup(path)))) Retry(() => File.Copy(path, Backup(path), true));
                 var tmp = path + ".tmp";
                 Retry(() => { using var f = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None); f.Write(bytes); f.Flush(true); });
                 Retry(() => File.Move(tmp, path, true));

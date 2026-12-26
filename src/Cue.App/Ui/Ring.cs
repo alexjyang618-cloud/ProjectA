@@ -11,7 +11,8 @@ namespace Cue.App.Ui;
 
 /// <summary>
 /// Shows the owner where to click. A window of its own, no larger than the ring and its words, that lets every click through, never gets the
-/// keyboard and is left out of screenshots. A thread asks for the place of the control some times a second, and the ring goes with it.
+/// keyboard and is left out of screenshots. A thread asks for the place of the control some times a second, and the ring goes with it. The same
+/// thread has small pictures of the control taken, so that the line goes around its shape. Where that is not possible it is a rounded box.
 /// </summary>
 internal sealed class Ring : IRing, IDisposable
 {
@@ -29,6 +30,7 @@ internal sealed class Ring : IRing, IDisposable
     private readonly RingWindow window;
     private readonly Frost frost;
     private readonly AutoResetEvent wake = new(false);
+    private readonly Helper tracer = new("Cue ring shape");
     private int turn;                       // grows with every Show and Hide: whoever has an older one is late
     private volatile Boxed? now;
 
@@ -37,15 +39,28 @@ internal sealed class Ring : IRing, IDisposable
     private Glide x = new(0, Pace), y = new(0, Pace), w = new(0, Pace), h = new(0, Pace);
     private const double Pace = 0.05;
     private RECT last;
+    private Box shown;
+    private bool? ground;
+    private Traced shape;                   // what was found in the picture of the control, and how large the control was in it
+    private Box pictured;
+    private bool known;
     private bool frames, gone;
     private TimeSpan lastFrame;
 
     private sealed record Boxed(Box Box);
 
-    /// <summary>The part of the screen that it covers, in pixels; empty when it is not there. On the UI thread.</summary>
+    /// <summary>The part of the screen that it covers, in pixels; empty when it is not there. Also raised when its line goes around something else in there. On the UI thread.</summary>
     public event Action<RECT>? Placed;
     public event Action<bool>? Sight;
     public Box? Now => now?.Box;
+
+    // For Cue's own pointer, on the UI thread, while Placed is raised.
+    /// <summary>Where the control is that the ring stands around, or is on its way to. Null: it is not up.</summary>
+    public Box? Goal => view.Up ? new(x.Target, y.Target, w.Target, h.Target) : null;
+    /// <summary>What its line goes around there: the control, or the shape in it.</summary>
+    public Box Shown => shown;
+    /// <summary>What the line lies on is dark. Null: not known.</summary>
+    public bool? Ground => ground;
 
     /// <summary>For the checks.</summary>
     internal RingView View => view;
@@ -68,7 +83,8 @@ internal sealed class Ring : IRing, IDisposable
         var mine = Interlocked.Increment(ref turn);
         now = null;
         wake.Set();
-        Post(mine, () => { if (view.Up) view.Go(Calm); words = view.Say(mark.Caption); });
+        // The last one is over, also when its Hide came too late to be done: what goes by its place must not take this one for the same.
+        Post(mine, () => { if (view.Up) view.Go(Calm); Tell(default); words = view.Say(mark.Caption); (shape, pictured, known) = (default, default, false); });
         Worker.Run("Cue ring", () => { Watch(mark, mine); return true; });
     }
 
@@ -86,6 +102,10 @@ internal sealed class Ring : IRing, IDisposable
         var follow = new Follow(eyes, mark);
         bool? seen = null;
         var (missed, same) = (0, 0);
+        var tracing = Tracing.Of(mark, settings(), Area.Around(mark.Place).Scale);
+        Task<Traced?>? job = null;
+        long since = 0;
+        Box of = default;
         while (Volatile.Read(ref turn) == mine)
         {
             Box? at = null;
@@ -98,6 +118,20 @@ internal sealed class Ring : IRing, IDisposable
             {
                 same = now?.Box == box ? same + 1 : 0;
                 now = new(box);
+                if (tracing is { } ways)
+                {
+                    var ms = Environment.TickCount64;
+                    if (job is null && settings().Pictures && ways.Due(ms, box, same > 0)) (job, since, of) = (tracer.Run(() => Look(ways, box)), ms, box);
+                    // The first line is drawn around the shape at once when that is known soon enough. After that nobody waits for it.
+                    if (job is not null && seen != true) Task.WaitAny([job], Tracing.Wait);
+                    if (Volatile.Read(ref turn) != mine) return;
+                    if (job is { IsCompleted: true })
+                    {
+                        if (ways.Take(job.IsCompletedSuccessfully ? job.Result : null) is { } found) { var size = of; Post(mine, () => Shape(found, size)); }
+                        job = null;
+                    }
+                    else if (job is not null && Environment.TickCount64 - since > Tracing.Late) { Log.Info("ring", "the picture of the control took too long"); tracing = null; }
+                }
                 // Now and then also when it stands still: a menu that opened since would lie over it.
                 if (same % 6 == 0 || seen != true) Post(mine, () => Stand(box));
                 if (seen != true) Sight?.Invoke(true);
@@ -114,7 +148,29 @@ internal sealed class Ring : IRing, IDisposable
         }
     }
 
+    /// <summary>The shape of the control on the screen now. The picture is gone when this returns. Null: no picture, or the last one again.</summary>
+    private static Traced? Look(Tracing ways, Box box)
+    {
+        try
+        {
+            var around = ways.Around(box);
+            if (Eyes.SecretWindows().Any(b => b.Hits(around)) || Camera.Crop(around) is not { } p) return null;
+            var print = 14695981039346656037UL;
+            foreach (var one in p.Pixels) print = (print ^ one) * 1099511628211UL;
+            return ways.New(print) ? Tracer.Trace(p.Pixels, p.W, p.H, box with { X = box.X - p.Area.X, Y = box.Y - p.Area.Y }, ways.Scale) : null;
+        }
+        catch (Exception e) { Log.Error("ring", e); return null; }
+    }
+
     // ---- on the UI thread ----
+
+    private void Shape(Traced found, Box of)
+    {
+        (shape, pictured, known) = (found, of, true);
+        if (!view.Up) return;               // it is drawn when the ring comes
+        Lay();
+        Wake();
+    }
 
     private bool Calm => settings().ReducedMotion || !(Stage.Moves ?? SystemParameters.ClientAreaAnimation);
 
@@ -127,8 +183,9 @@ internal sealed class Ring : IRing, IDisposable
         if (!view.Up)
         {
             window.Appear();
-            Lay();              // WPF may have moved it to where it thinks the window is
+            // First up, then its place: only a ring that is up says where it is, and the pointer and the orb wait for that.
             view.Come(Calm);
+            Lay();              // WPF may have moved it to where it thinks the window is
         }
         Watch();
         Wake();
@@ -159,14 +216,20 @@ internal sealed class Ring : IRing, IDisposable
         var scale = VisualTreeHelper.GetDpi(view).DpiScaleX;
         Rect In(Box b) => new((b.X - left) / scale, (b.Y - top) / scale, b.W / scale, b.H / scale);
         view.Put(In(spot.Ring), spot.Corner / scale, In(spot.Words), spot.Side, scale);
+        // A control of which only a part can still be seen has a box around that part.
+        var fits = shape.Path is not null && Tracing.Alike(pictured, new(0, 0, w.Target, h.Target));
+        view.Trace(fits ? shape.Path : null, 1 / scale, new((control.X - left) / scale, (control.Y - top) / scale),
+            new((area.Whole.Left - left) / scale, (area.Whole.Top - top) / scale, area.Whole.Width / scale, area.Whole.Height / scale), known ? shape.Dark : null, Calm);
         if (frost.Picture is not null) Frosted();
-        if (view.Up || !view.Dark) Tell(new() { Left = left + (int)room, Top = top + (int)room, Right = right - (int)room, Bottom = bottom - (int)room });
+        // One that fades has said that it is gone, though it may still glide.
+        if (view.Up) Tell(new() { Left = left + (int)room, Top = top + (int)room, Right = right - (int)room, Bottom = bottom - (int)room },
+            PointerSpot.Shown(new(x.Target, y.Target, w.Target, h.Target), fits ? shape.Path : null, area.Scale), known ? shape.Dark : null);
     }
 
-    private void Tell(RECT place)
+    private void Tell(RECT place, Box thing = default, bool? dark = null)
     {
-        if (place.Left == last.Left && place.Top == last.Top && place.Right == last.Right && place.Bottom == last.Bottom) return;
-        last = place;
+        if (place.Left == last.Left && place.Top == last.Top && place.Right == last.Right && place.Bottom == last.Bottom && thing == shown && dark == ground) return;
+        (last, shown, ground) = (place, thing, dark);
         Placed?.Invoke(place);
     }
 
@@ -227,6 +290,7 @@ internal sealed class Ring : IRing, IDisposable
         if (frames) CompositionTarget.Rendering -= OnFrame;
         Theme.Changed -= OnTheme;
         frost.Dispose();
+        tracer.Dispose();
         window.Close();
     }
 

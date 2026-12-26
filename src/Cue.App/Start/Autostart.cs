@@ -1,5 +1,6 @@
 using System.Security;
 using Cue.Core;
+using Cue.Core.Pc;
 using Microsoft.Win32;
 
 namespace Cue.App.Start;
@@ -32,6 +33,18 @@ internal static class Autostart
             Log.Error("autostart", e);
             return "Windows did not allow the change.";
         }
+    }
+
+    /// <summary>Whether Windows really starts Cue, as its own lists say it: the switch may be off in Task Manager, or gone with an uninstall. Null when Windows does not tell.</summary>
+    public static bool? On()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(Run);
+            using var approved = Registry.CurrentUser.OpenSubKey(Approved);
+            return StartupEntry.Works(key?.GetValue(Name) as string, approved?.GetValue(Name) as byte[], File.Exists);
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or SecurityException or IOException) { Log.Error("autostart", e); return null; }
     }
 
     /// <summary>Cue may have been moved to another folder since it was switched on.</summary>

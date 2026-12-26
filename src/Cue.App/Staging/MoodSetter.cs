@@ -12,45 +12,82 @@ namespace Cue.App.Staging;
 /// <summary>Sound, dark mode and music of a scene. Each part is tried on its own; one that does not work never stops the others.</summary>
 internal static class MoodSetter
 {
+    /// <summary>Starts the music of a scene. The rest of a mood goes through <see cref="PutAsync"/>.</summary>
     /// <param name="behind">Puts a window behind all others, so that the music's window does not cover the scene.</param>
-    public static async Task SetAsync(SceneMood mood, Action<nint> behind, CancellationToken ct)
+    public static Task SetAsync(SceneMood mood, Action<nint> behind, CancellationToken ct)
     {
-        await Task.WhenAll(
-            mood.Volume is { } level ? Limited.Run("volume", TimeSpan.FromSeconds(2), false, () => Volume(level), ct) : Task.CompletedTask,
-            mood.Dark is { } dark ? Limited.Run("dark mode", TimeSpan.FromSeconds(3), false, () => Dark(dark), ct) : Task.CompletedTask);
+        ct.ThrowIfCancellationRequested();
         // Music may take long to start. It goes on after the scene is up, and the scene never waits for it.
         if (mood.Music.Length > 0) _ = Task.Run(async () =>
         {
             try { await MusicAsync(mood.Music, behind); }
             catch (Exception e) { Log.Error("scenes music", e); }
         }, CancellationToken.None);
+        return Task.CompletedTask;
     }
 
-    private static bool Volume(int level)
+    /// <summary>How sound and dark mode are now. What does not answer in time is null.</summary>
+    public static async Task<MoodNow> ReadAsync(string? output, CancellationToken ct)
+    {
+        var sound = Limited.Run("volume", TimeSpan.FromSeconds(1.5), new MoodNow { Output = output ?? "" }, () => Sound(output), ct);
+        var dark = Limited.Run<(bool?, bool?)>("dark mode", TimeSpan.FromSeconds(1), (null, null), Dark, ct);
+        var (apps, windows) = await dark;
+        return await sound with { AppsDark = apps, WindowsDark = windows };
+    }
+
+    public static Task PutAsync(MoodNow values, CancellationToken ct) => Task.WhenAll(
+        values.Volume is not null || values.Muted is not null ? Limited.Run("volume", TimeSpan.FromSeconds(2), false, () => Sound(values), ct) : Task.CompletedTask,
+        values.AppsDark is not null || values.WindowsDark is not null ? Limited.Run("dark mode", TimeSpan.FromSeconds(3), false, () => Dark(values.AppsDark, values.WindowsDark), ct) : Task.CompletedTask);
+
+    /// <summary>The device with this id, or the one that plays now. Null when it is not there: a PC without speakers has none.</summary>
+    private static MMDevice? Device(MMDeviceEnumerator devices, string? output)
+    {
+        if (string.IsNullOrEmpty(output)) return devices.HasDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia) ? devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia) : null;
+        foreach (var d in devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
+        {
+            if (d.ID == output) return d;
+            d.Dispose();
+        }
+        return null;
+    }
+
+    private static MoodNow Sound(string? output)
     {
         using var devices = new MMDeviceEnumerator();
-        // A PC without speakers has none.
-        if (!devices.HasDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia)) return false;
-        using var device = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        using var device = Device(devices, output);
+        if (device is null) return new() { Output = output ?? "" };
         var volume = device.AudioEndpointVolume;
-        volume.MasterVolumeLevelScalar = Math.Clamp(level, 0, 100) / 100f;
-        // A PC that the owner muted stays silent, in a lecture above all. Only the silence of another scene ends here.
-        if (level <= 0) volume.Mute = silenced = true;
-        else if (silenced) volume.Mute = silenced = false;
+        return new() { Output = device.ID, Volume = (int)Math.Round(volume.MasterVolumeLevelScalar * 100), Muted = volume.Mute };
+    }
+
+    private static bool Sound(MoodNow values)
+    {
+        using var devices = new MMDeviceEnumerator();
+        using var device = Device(devices, values.Output);
+        if (device is null) return false;
+        var volume = device.AudioEndpointVolume;
+        // Muted first and heard last, so that nothing is loud for a moment.
+        if (values.Muted == true) volume.Mute = true;
+        if (values.Volume is { } level) volume.MasterVolumeLevelScalar = Math.Clamp(level, 0, 100) / 100f;
+        if (values.Muted == false) volume.Mute = false;
         return true;
     }
 
-    private static volatile bool silenced;
+    private const string Colours = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
-    private static bool Dark(bool dark)
+    /// <summary>Windows is light where it says nothing.</summary>
+    private static (bool? Apps, bool? Windows) Dark()
     {
-        const string path = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
-        var light = dark ? 0 : 1;
-        using (var key = Registry.CurrentUser.CreateSubKey(path))
+        using var key = Registry.CurrentUser.OpenSubKey(Colours);
+        return (key?.GetValue("AppsUseLightTheme") is 0, key?.GetValue("SystemUsesLightTheme") is 0);
+    }
+
+    private static bool Dark(bool? apps, bool? windows)
+    {
+        using (var key = Registry.CurrentUser.CreateSubKey(Colours))
         {
-            if (key.GetValue("AppsUseLightTheme") is int a && a == light && key.GetValue("SystemUsesLightTheme") is int s && s == light) return true;
-            key.SetValue("AppsUseLightTheme", light, RegistryValueKind.DWord);
-            key.SetValue("SystemUsesLightTheme", light, RegistryValueKind.DWord);
+            if (apps is { } a) key.SetValue("AppsUseLightTheme", a ? 0 : 1, RegistryValueKind.DWord);
+            if (windows is { } w) key.SetValue("SystemUsesLightTheme", w ? 0 : 1, RegistryValueKind.DWord);
         }
         // Running apps and the taskbar repaint when they hear this. Hung ones are skipped.
         SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, "ImmersiveColorSet", SMTO_ABORTIFHUNG, 150, out _);
