@@ -43,6 +43,8 @@ internal sealed class ClaudeProcess
     public int Number { get; } = Interlocked.Increment(ref numbers);
     /// <summary>Completes with null when the process is loaded, or with the reason why it never will be.</summary>
     public Task<Failure?> Ready => ready.Task;
+    /// <summary>Of Claude Code, such as "2.1.357". Known as soon as it is loaded; null when it does not say.</summary>
+    public string? Version { get; private set; }
     public bool Alive => Volatile.Read(ref over) == 0;
     /// <summary>Requests served, and tokens in the conversation now.</summary>
     public int Requests { get; set; }
@@ -213,6 +215,7 @@ internal sealed class ClaudeProcess
                 TaskCompletionSource? answer;
                 lock (gate) asked.Remove(e.Obj("response").Str("request_id") ?? "", out answer);
                 answer?.TrySetResult();
+                Version ??= e.Obj("response").Obj("response").Str("claude_code_version");
                 ready.TrySetResult(null);
                 return;
             case "conversation_reset": reset = true; return;

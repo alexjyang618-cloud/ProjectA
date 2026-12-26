@@ -50,7 +50,12 @@ public sealed record Exchange(int Id, DateTime At, string Request, string Outcom
 {
     /// <summary>The whole answer, while this is the newest request.</summary>
     public string Answer { get; init; } = "";
+    /// <summary>What "next" and "done" go on with: the owner was being shown the way.</summary>
+    public Way Way { get; init; }
 }
+
+/// <summary>Who does the clicking. Asked: the owner asked where or how, and Claude decides whether to show it. Theirs: the clicks are the owner's, and Cue presses nothing.</summary>
+public enum Way { None, Asked, Theirs }
 
 /// <summary>How a request ended. Paused: it stopped by itself where it can go on, such as after an hour of work.</summary>
 public enum Ending { Done, Failed, Declined, Stopped, Paused }
@@ -85,6 +90,7 @@ public sealed record Work(int Id, DateTime At, string Request, Ending Ending = E
     /// <summary>Step by step, for a job that goes on.</summary>
     public IReadOnlyList<string> Facts { get; init; } = [];
     public Tier Tier { get; init; }
+    public Way Way { get; init; }
     /// <summary>The jobs that this one went on from, by their Id: "also set them all to active" is nothing without its list.</summary>
     public IReadOnlyList<int> After { get; init; } = [];
 
@@ -98,6 +104,8 @@ public sealed record TurnInput
 {
     public required string Request { get; init; }
     public bool First { get; init; } = true;
+    /// <summary>The owner wants to be shown, so Claude is told of the step for it.</summary>
+    public Way Way { get; init; }
     public required ScreenState Screen { get; init; }
     /// <summary>The controls and windows are those of the turn before, so they need not be told again.</summary>
     public bool SameScreen { get; init; }
@@ -143,11 +151,27 @@ public interface IPrompt
 /// <summary>Picks the model for a request and knows how much was used today.</summary>
 public interface ITierPolicy
 {
-    Tier Start(string request, ScreenState screen);
+    /// <param name="way">The owner is being shown the way, also when the words are only "next".</param>
+    Tier Start(string request, ScreenState screen, bool way = false);
     /// <summary>The next stronger tier, or null when there is none or today's limit forbids it.</summary>
     Tier? Escalate(Tier from);
     /// <summary>A long request goes on in a new conversation: the tier it may have now. Lower than before when the plan is nearly used.</summary>
     Tier GoOn(Tier from) => from;
+}
+
+/// <summary>
+/// Ears that can stay open for a few seconds after an answer, without a key. They are strict: only a voice that begins now and is about as
+/// loud as the owner was in the last request counts.
+/// </summary>
+public interface IOpenEars
+{
+    /// <summary>
+    /// Starts such a take. False: not possible now, for example because the owner's loudness is not known. It ends like a hands-free one, with
+    /// <see cref="IEars.Finished"/>, and with "" after some seconds in which the owner said nothing.
+    /// </summary>
+    bool Open();
+    /// <summary>The owner has begun to talk. Partial and Level only come after this.</summary>
+    event Action? Voiced;
 }
 
 /// <summary>The microphone and speech recognition, on this PC.</summary>
@@ -167,6 +191,10 @@ public interface IEars
     event Action<string>? Finished;
 }
 
+public enum TouchKind { Click, Key, Wheel }
+/// <summary>Something the owner did in another app. Of a key only that there was one. The place is that of a click, in screen pixels.</summary>
+public readonly record struct Touch(TouchKind Kind, double X = 0, double Y = 0);
+
 /// <summary>Global keys. All events come on the UI thread.</summary>
 public interface IKeys
 {
@@ -184,4 +212,10 @@ public interface IKeys
     event Action? TookOver;
     /// <summary>True while Cue itself sends input, so its own keys never count as the owner's.</summary>
     bool Acting { get; set; }
+    /// <summary>
+    /// True while Cue shows the owner where to click and waits for it. Then what they do comes as <see cref="Touched"/> and never as
+    /// <see cref="TookOver"/>. Escape works as ever.
+    /// </summary>
+    bool Guiding { get => false; set { } }
+    event Action<Touch>? Touched { add { } remove { } }
 }

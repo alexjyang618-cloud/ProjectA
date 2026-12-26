@@ -29,13 +29,16 @@ public sealed class RecentTalk(IClock clock)
     /// <summary>Cue's last answer ended with a question, so the next words may be the answer to it.</summary>
     public bool JustAsked => All.LastOrDefault() is { } last && clock.Now - last.At < TimeSpan.FromMinutes(3) && last.Answer.TrimEnd(' ', '\n', '\r', '*', '_', '"', '”', ')').EndsWith('?');
 
+    /// <summary>Whether the newest request showed the owner the way. A plain command such as "volume 30" in between is no end of that.</summary>
+    public Way Way => Now().LastOrDefault()?.Way ?? Way.None;
+
     /// <param name="answer">What was said or written, whole: for "copy that". Only the newest is kept.</param>
-    public Exchange Add(string request, string outcome, string app, string title, string answer = "")
+    public Exchange Add(string request, string outcome, string app, string title, string answer = "", Way way = Way.None)
     {
         lock (gate)
         {
             Fade();
-            var e = new Exchange(++count, clock.Now, Words.Cut(request, 300), Words.Cut(outcome, 300), app, Words.Cut(title, 100)) { Answer = answer };
+            var e = new Exchange(++count, clock.Now, Words.Cut(request, 300), Words.Cut(outcome, 300), app, Words.Cut(title, 100)) { Answer = answer, Way = way };
             all = [.. all.TakeLast(Most - 1).Select(x => x.Answer.Length > 0 ? x with { Answer = "" } : x), e];
             return e;
         }

@@ -89,7 +89,7 @@ public sealed partial class Safety : ISafety
         switch (step)
         {
             case Step.Click { Kind: not ClickKind.Right } c when seen.Find(c.N) is { IsField: false } at:
-                return at.Role == "button" && SubmitName(at.Label) && Many() || Unclear(at.Label.Length > 0 ? at.Label : c.Label ?? "", at.Role) || asks && at.Role == "button" || c.Kind == ClickKind.Double && Listed(at);
+                return at.Role == Control.Words && (asks || Unclear(at.Label, "button") || RiskyWords.MeantBy(at.Label) is { } meant && Unclear(meant, "button")) || at.Role == "button" && SubmitName(at.Label) && Many() || Unclear(at.Label.Length > 0 ? at.Label : c.Label ?? "", at.Role) || asks && at.Role == "button" || c.Kind == ClickKind.Double && Listed(at);
             case Step.Pick p: return Unclear(p.Option, "listitem") || Unclear(p.Option, "menuitem") || seen.Find(p.N) is { } list && Unclear(list.Label, list.Role);
             case Step.Check k when seen.Find(k.N) is { } box: return Unclear(box.Label.Length > 0 ? box.Label : k.Label ?? "", box.Role);
             case Step.Point p: return asks || Unclear(p.Name, "button");
@@ -121,7 +121,7 @@ public sealed partial class Safety : ISafety
             if (!Surface.Vault(seen)) given.Add(seen);
             asking = Risk.None;
             offered = null;
-            var verdict = Rule(step, seen, picture, settings);
+            var verdict = Rule(step, WithDrawn(seen), picture, settings);
             KeepForUndo(seen);
             if (verdict.Ruling != Ruling.Refuse) Remember(step, seen);
             if (offered is { } o) (agreed.TryGetValue(o.Button, out var forms) ? forms : agreed[o.Button] = []).Add(o.Form);
@@ -186,7 +186,7 @@ public sealed partial class Safety : ISafety
 
     private Verdict Click(int n, string? said, ClickKind kind, ScreenState seen)
     {
-        return seen.Find(n) is { } c ? Click(c, said, kind, seen) : Refuse("What I wanted to click is not there any more.");
+        return seen.Find(n) is { } c ? c.Role == Control.Words ? ClickDrawn(c, said, kind, seen) : Click(c, said, kind, seen) : Refuse("What I wanted to click is not there any more.");
     }
 
     private Verdict Click(Control c, string? said, ClickKind kind, ScreenState seen)
@@ -294,14 +294,20 @@ public sealed partial class Safety : ISafety
         if (p.Kind == ClickKind.Right) return Verdict.Allow;
         // Claude read the name from a picture; what Windows knows about that place counts as well.
         var (x, y) = picture.ToScreen(p.X, p.Y);
+        return Spot(x, y, p.Name, p.Kind, seen) is { Ruling: not Ruling.Allow } v ? v : DrawnAt(x, y, p.Kind, seen) ?? Verdict.Allow;
+    }
+
+    /// <summary>A click on a place of the screen that is called this in a picture.</summary>
+    private Verdict Spot(double x, double y, string name, ClickKind kind, ScreenState seen)
+    {
         var under = seen.Controls.Where(c => !c.Box.Empty && x >= c.Box.X && x <= c.Box.Right && y >= c.Box.Y && y <= c.Box.Bottom).MinBy(c => c.Box.W * c.Box.H);
         var by = under is null ? default : RiskyWords.Of(under.Label, under.Role, under.On);
-        if (by.Risk == Risk.None) by = RiskyWords.Of(p.Name, "button");
-        if (OpenRules.Program(p.Name)) return Ask($"Open “{Shown(p.Name)}”? It is a program.");
-        if (under is not null && (p.Kind == ClickKind.Double || !Surface.Explorer(seen)) && !under.IsField && Program(under, seen) is { } program) return program;
+        if (by.Risk == Risk.None) by = RiskyWords.Of(name, "button");
+        if (OpenRules.Program(name)) return Ask($"Open “{Shown(name)}”? It is a program.");
+        if (under is not null && (kind == ClickKind.Double || !Surface.Explorer(seen)) && !under.IsField && Program(under, seen) is { } program) return program;
         if (under is not null && Closes(under)) return Close(seen);
-        if (under is not null && Upload(under, p.Kind, seen) is { } upload) return upload;
-        return Press(by, under, by.Risk != Risk.None && under is not null && RiskyWords.Of(under.Label, under.Role).Risk != Risk.None ? under.Label : p.Name, seen);
+        if (under is not null && Upload(under, kind, seen) is { } upload) return upload;
+        return Press(by, under, by.Risk != Risk.None && under is not null && RiskyWords.Of(under.Label, under.Role).Risk != Risk.None ? under.Label : name, seen);
     }
 
     private Verdict Drag(Step.Drag d, ScreenState seen)
@@ -384,7 +390,7 @@ public sealed partial class Safety : ISafety
     {
         var target = n is { } i ? seen.Find(i) : Focused(seen);
         if (n is not null && target is null) return Refuse("The field I wanted to type in is not there any more.");
-        if (target is not null && Surface.Password(target) || target is null && focusLost && seen.Controls.Any(Surface.Password))
+        if (target is not null && Surface.Password(target) || target is null && focusLost && PasswordShown(seen))
             return Refuse("I never type into password fields. Please type that one yourself.");
         if (Surface.Vault(seen)) return Refuse("I don't type into apps that keep passwords.");
 
@@ -461,7 +467,7 @@ public sealed partial class Safety : ISafety
         var place = moved ?? Surface.Of(seen, target);
         var main = keys[^1];
         var bare = keys.Count == 1;
-        if (keys.All(x => x is not ("ctrl" or "alt" or "win")) && main.Length == 1 && (target is not null && Surface.Password(target) || target is null && focusLost && seen.Controls.Any(Surface.Password)))
+        if (keys.All(x => x is not ("ctrl" or "alt" or "win")) && main.Length == 1 && (target is not null && Surface.Password(target) || target is null && focusLost && PasswordShown(seen)))
             return Refuse("I never type into password fields. Please type that one yourself.");
 
         // In an app that keeps passwords, shortcuts copy them.
@@ -548,7 +554,9 @@ public sealed partial class Safety : ISafety
     private static readonly Risk[] Final = [Risk.Buy, Risk.Submit, Risk.Send, Risk.Post, Risk.Delete, Risk.Discard, Risk.Uninstall, Risk.Install, Risk.Power, Risk.SignOut];
     /// <summary>The letter of a key that would press a button in a dialog: y, or alt+y.</summary>
     private static char? Letter(IReadOnlyList<string> keys) => keys[^1] is [>= 'a' and <= 'z' and var c] && (keys.Count == 1 || keys.Count == 2 && keys[0] == "alt") ? c : null;
-    private static IEnumerable<Control> Buttons(ScreenState seen, params Risk[] risks) => seen.Controls.Where(c => c.Role is "button" or "" && risks.Contains(RiskyWords.Of(c.Label, c.Role).Risk));
+    /// <summary>Of the lines in a picture only those that are such a name and nothing else: a letter full of the word "send" has no button.</summary>
+    private static IEnumerable<Control> Buttons(ScreenState seen, params Risk[] risks) => seen.Controls.Where(c => c.Role is "button" or "" && risks.Contains(RiskyWords.Of(c.Label, c.Role).Risk))
+        .Concat(seen.Drawn.Where(c => (RiskyWords.MeantBy(c.Label) ?? c.Label) is var name && RiskyWords.Of(name, "button") is var by && risks.Contains(by.Risk) && by.Phrase == RiskyWords.Fold(name)));
 
     // ---- commands ----
 
@@ -682,6 +690,8 @@ public sealed partial class Safety : ISafety
         {
             case Step.Click c:
                 if (asking is Risk.Send or Risk.Post) sent = true;
+                // Like a place in a picture.
+                if (seen.Find(c.N) is { Role: Control.Words }) { if (c.Kind != ClickKind.Right) { focus = null; focusLost = true; tabbed = replacing = false; moved = null; bar = ""; } break; }
                 Submitted(c, seen);
                 if (seen.Find(c.N) is { Role: "checkbox" or "radio" or "switch" } ticked) { own.Tick(ticked.Label); Entry(seen, ticked.Label, ticked.On == true ? "off" : "on", chosen: true); }
                 // An entry of an open list, or of any other: what it says is Cue's own choice, but it fills nothing in for sure.

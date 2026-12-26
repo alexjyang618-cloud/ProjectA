@@ -14,9 +14,9 @@ internal sealed class MicMeter : IDisposable
     public event Action<double>? Level;
 
     /// <summary>Null once sound comes in, else why there is none.</summary>
-    public Task<string?> StartAsync(string? device) => Task.Run(async () =>
+    public Task<string?> StartAsync(string? device, string mode = "default") => Task.Run(async () =>
     {
-        var made = new Mic(() => device);
+        var made = new Mic(() => device, () => mode);
         var first = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         double loudest = 0;
         var last = Stopwatch.GetTimestamp();

@@ -20,16 +20,19 @@ public static partial class NameRepair
          "services", "settings", "sound", "store", "teams", "terminal", "things", "tips", "todo", "weather", "word"];
 
     /// <param name="words">What was heard.</param>
-    public static string Fix(string words, IReadOnlyList<string> apps, IReadOnlyList<string> scenes)
+    /// <param name="own">The owner's own words, which are put right anywhere: see <see cref="OwnWords"/>.</param>
+    public static string Fix(string words, IReadOnlyList<string> apps, IReadOnlyList<string> scenes, IReadOnlyList<string>? own = null)
     {
         if (words.Length == 0) return words;
+        own ??= [];
+        words = OwnWords.Fix(words, own);
         if (scenes.Count > 0) words = SceneName().Replace(words, m => Swap(m, [.. scenes.Select(s => (s, Spoken.Compact(s)))], 0.5));
         if (apps.Count == 0) return words;
         (string, string)[]? names = null;
         return AppName().Replace(words, m =>
         {
             var heard = m.Groups["x"].Value;
-            if (Never().IsMatch(heard) || AppMatch.Find(heard, apps) is not null || scenes.Any(s => Spoken.Compact(s) == Spoken.Compact(heard))) return m.Value;
+            if (Never().IsMatch(heard) || OwnWords.Has(heard, own) || AppMatch.Find(heard, apps) is not null || scenes.Any(s => Spoken.Compact(s) == Spoken.Compact(heard))) return m.Value;
             return Swap(m, names ??= [.. apps.SelectMany(Forms).Distinct()], 0.4);
         });
     }
@@ -79,7 +82,7 @@ public static partial class NameRepair
         return key.ToString().ToUpperInvariant();
     }
 
-    private static int Edits(string a, string b)
+    internal static int Edits(string a, string b)
     {
         var row = new int[b.Length + 1];
         for (var j = 0; j <= b.Length; j++) row[j] = j;

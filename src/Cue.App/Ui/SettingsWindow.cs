@@ -187,14 +187,60 @@ public sealed class SettingsWindow : Window
             meter.Start();
         });
         meter = new(model, () => Now.Microphone, Calm, mic) { Margin = new(-Orb.Collar, 8, 0, -4) };
+        var micMode = Parts.Pick("Sound of the microphone", new("default", "As for every app"), Now.MicMode,
+            () => Task.FromResult<IReadOnlyList<Choice>>([new("speech", "Windows setting for speech"), new("raw", "Without effects")]),
+            c => { Change(s => s with { MicMode = c.Id }); meter.Start(); });
         Fill();
-        refresh = () => { if (recorder is null) Problem(); };
+        var (takes, count) = Takes();
+        refresh = () => { if (recorder is null) Problem(); count(); };
         return Page("Talking", "Hold a talk key while you speak. Or tap it, speak, and stop.",
             Parts.Tall("Talk keys", Parts.Note("Each of these works. A key you add here stops doing its usual job."), keys, hint, test),
             Parts.Row("Key for typing instead", Parts.Note("Opens a box for a request in writing."), type),
             Parts.Tall("Microphone", null, meter),
+            Parts.Tall("Sound of the microphone", Parts.Note("If Cue often mishears you, try another one. Which is best differs per laptop."), micMode),
+            takes,
             Parts.Tall("After a tap, send when it is quiet for", Parts.Note("Longer if Cue cuts you off, shorter if it waits too long."),
-                Parts.Slider("Quiet before sending", 0.4, 3, 0.1, Now.SilenceMs / 1000.0, v => v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " seconds", v => Change(s => s with { SilenceMs = (int)Math.Round(v * 1000) }))));
+                Parts.Slider("Quiet before sending", 0.4, 3, 0.1, Now.SilenceMs / 1000.0, v => v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " seconds", v => Change(s => s with { SilenceMs = (int)Math.Round(v * 1000) }))),
+            Parts.Row("Keep listening after an answer", Parts.Note("For about six seconds a follow-up needs no key. Windows shows its microphone sign meanwhile, and Cue may take words from the room for a request."),
+                Switch(Now.OpenMic, on => Change(s => s with { OpenMic = on }))),
+            OwnWordsBox.Make(() => Now, Change));
+    }
+
+    /// <summary>The switch that keeps the last requests with their sound, what is there now, and the way to be rid of it.</summary>
+    private (Border Row, Action Count) Takes()
+    {
+        var kept = Parts.Note("");
+        var trouble = Parts.Note("");
+        trouble.Foreground = Theme.Now.Trouble;
+        trouble.Visibility = Visibility.Collapsed;
+        StackPanel buttons = null!, below = null!;
+        var open = Parts.Button("Open folder", model.OpenTakes);
+        var delete = Parts.Sure("Delete now", "Delete them?", () => Parts.Run(async () =>
+        {
+            var problem = await model.DeleteTakesAsync();
+            trouble.Text = problem ?? "";
+            trouble.Visibility = problem is null ? Visibility.Collapsed : Visibility.Visible;
+            if (problem is not null) Parts.Announce(trouble);
+            Count();
+        }));
+        delete.Margin = new(6, 0, 0, 0);
+        buttons = new() { Orientation = Orientation.Horizontal, Margin = new(0, 10, 0, 0), Children = { open, delete } };
+        below = new StackPanel { Margin = new(0, 10, 0, 0), Children = { kept, trouble, buttons } };
+        void Count()
+        {
+            var n = model.KeptTakes;
+            kept.Text = n switch { 0 => "None is kept right now.", 1 => "1 is kept right now.", _ => $"{n} are kept right now." };
+            buttons.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+            // Also with the switch off when some are left, because another program had them open.
+            below.Visibility = Now.KeepTakes || n > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        var row = Parts.Row("Keep the last 20 requests", Parts.Note("To find out why Cue mishears. The sound of each request and the words Cue heard are then on this PC's disk, and nowhere else, and the microphone stays on a second longer each time. Switching it off deletes them."),
+            Switch(Now.KeepTakes, on => { Change(s => s with { KeepTakes = on }); Count(); }));
+        var beside = row.Child;
+        row.Child = null;
+        row.Child = new StackPanel { Children = { beside, below } };
+        Count();
+        return (row, Count);
     }
 
     private CheckBox Switch(bool on, Action<bool> changed) => Parts.Switch(on, () => !Calm, changed);
@@ -460,7 +506,7 @@ public sealed class SettingsWindow : Window
         var trouble = Parts.Note("");
         trouble.Foreground = Theme.Now.Trouble;
         trouble.Visibility = Visibility.Collapsed;
-        void Fill() => claude.Child = Parts.Marked(ClaudeWords(model.Claude), model.Claude.State switch { BrainState.Ready => true, BrainState.Starting => null, _ => false });
+        void Fill() => claude.Child = Parts.Marked(ClaudeWords(model.Claude), model.Claude.State switch { BrainState.Ready => model.Claude.Message.Length == 0, BrainState.Starting => null, _ => false });
         Fill();
         refresh = Fill;
         var check = Parts.Button("Check again", () => Parts.Run(model.CheckClaudeAsync));

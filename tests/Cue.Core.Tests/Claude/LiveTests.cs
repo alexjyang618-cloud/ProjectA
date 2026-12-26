@@ -7,7 +7,7 @@ using Xunit.Abstractions;
 
 namespace Cue.Core.Tests.Claude;
 
-/// <summary>Runs only when CUE_LIVE is set: it asks the real Claude, on the plan that is signed in here. "1" is about 25 turns; "quick" about 14, on the quick model only.</summary>
+/// <summary>Runs only when CUE_LIVE is set: it asks the real Claude, on the plan that is signed in here. "1" is about 27 turns; "quick" about 16, on the quick model only.</summary>
 public sealed class LiveFactAttribute : FactAttribute
 {
     public static string? Asked => Environment.GetEnvironmentVariable("CUE_LIVE");
@@ -64,6 +64,38 @@ public class LiveTests(ITestOutputHelper output)
         {
             await using var talk = brain.Begin(tier);
             return (await Ask(talk, what, text, picture)).Lines;
+        }
+    }
+
+    /// <summary>With the real prompt, as Cue runs it after an update of Claude Code. Two turns.</summary>
+    [LiveFact]
+    public async Task The_self_test_passes_with_the_real_Claude()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "cue-live", Guid.NewGuid().ToString("N"));
+        var folders = new DataFolders(Path.Combine(root, "r"), Path.Combine(root, "l"));
+        var verdict = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Log.Sink = l =>
+        {
+            try { output.WriteLine("    " + l); } catch (InvalidOperationException) { }
+            if (l.Contains("self-test of", StringComparison.Ordinal)) verdict.TrySetResult(l);
+        };
+        try
+        {
+            var ledger = new UsageLedger(folders, new SystemClock());
+            var rules = new Cue.Core.Language.Prompt().System(new Settings(), ["Google Chrome", "Notepad", "Spotify"]);
+            using var brain = new ClaudeBrain(() => new Settings { Power = "saver" }, folders, () => rules, ledger);
+            brain.WatchVersions();
+            brain.Warm(Tier.Quick);
+            for (var i = 0; i < 400 && brain.Health.State != BrainState.Ready; i++) await Task.Delay(100);
+            await Task.Delay(500);
+            brain.PretendUnused(TimeSpan.FromMinutes(2));
+            Assert.EndsWith("passed", await verdict.Task.WaitAsync(TimeSpan.FromMinutes(2)));
+            output.WriteLine(ledger.Summary());
+        }
+        finally
+        {
+            Log.Sink = null;
+            try { Directory.Delete(root, true); } catch (IOException) { }
         }
     }
 

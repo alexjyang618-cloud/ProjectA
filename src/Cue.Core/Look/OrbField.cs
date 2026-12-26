@@ -213,6 +213,7 @@ public sealed class OrbField
     private static double Pose(OrbLook look) => look switch
     {
         OrbLook.Listening => 150,                                    // the swell of the voice halfway out
+        OrbLook.Open => 1400,                                        // the breath at its fullest
         OrbLook.Reading => 450,
         OrbLook.Searching or OrbLook.Command => 700,
         OrbLook.Thinking => 900,

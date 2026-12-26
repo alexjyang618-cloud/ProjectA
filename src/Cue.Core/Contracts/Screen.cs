@@ -17,6 +17,8 @@ public readonly record struct Box(double X, double Y, double W, double H)
 /// </summary>
 public sealed record Control(int N, string Role, string Label, Box Box, bool? On = null, string? Value = null, bool Focused = false)
 {
+    /// <summary>The role of a line in <see cref="ScreenState.Drawn"/>: words that Cue recognised in a picture. They can be clicked, and nothing else.</summary>
+    public const string Words = "text";
     public bool IsField => Role is "field" or "textarea" or "search";
 }
 
@@ -35,6 +37,8 @@ public sealed record ScreenState
     public long Handle { get; init; }
     public Box Bounds { get; init; }
     public IReadOnlyList<Control> Controls { get; init; } = [];
+    /// <summary>Lines that Windows says nothing about and that were recognised on this PC in a picture of the window. Numbered on from the controls.</summary>
+    public IReadOnlyList<Control> Drawn { get; init; } = [];
     public IReadOnlyList<OpenWindow> Windows { get; init; } = [];
     /// <summary>Visible text, only when the read asked for it.</summary>
     public string? Text { get; init; }
@@ -57,7 +61,7 @@ public sealed record ScreenState
     public bool TextWhole { get; init; }
     public double ReadMs { get; init; }
 
-    public Control? Find(int n) => n >= 1 && n <= Controls.Count && Controls[n - 1].N == n ? Controls[n - 1] : Controls.FirstOrDefault(c => c.N == n);
+    public Control? Find(int n) => n >= 1 && n <= Controls.Count && Controls[n - 1].N == n ? Controls[n - 1] : Controls.FirstOrDefault(c => c.N == n) ?? Drawn.FirstOrDefault(c => c.N == n);
 
     public static ScreenState None { get; } = new() { App = "Desktop" };
 }

@@ -12,14 +12,14 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
     private const double PlanNearlyUsed = 0.92;
     private const int BigScreen = 90;
 
-    public Tier Start(string request, ScreenState screen)
+    public Tier Start(string request, ScreenState screen, bool way = false)
     {
         var s = settings();
         if (Saving(s)) return Tier.Quick;
         // What is left of the plan is saved, but not on a list that goes into a form: there the quick model saved a wrong box in one
         // job of three (measured), and wrong data that is saved in silence costs the owner more than the plan does. Their decision.
         if (s.Power != "best" && ledger.PlanNearlyUsed(PlanNearlyUsed) && !ListJob(Folded(request))) return Tier.Quick;
-        var want = Judge(request, screen);
+        var want = Judge(request, screen, way);
         if (s.Power == "best" && want == Tier.Quick) want = Tier.Smart;
         while (want != Tier.Quick && ledger.Limited(want)) want--;
         return want;
@@ -50,10 +50,13 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
 
     internal static string Folded(string request) => Spaces().Replace(request.Trim().ToLowerInvariant().Replace('’', '\''), " ");
 
-    internal static Tier Judge(string request, ScreenState screen)
+    internal static Tier Judge(string request, ScreenState screen, bool way = false)
     {
         var text = Folded(request);
         if (AskedForMore().IsMatch(text)) return Tier.Deep;
+        // Where something is in an app has to be known, not read off the screen. The quick model sends the owner to Review for the
+        // margins in most tries, and they click where the ring is (measured). "Next" after that is one more part of the way.
+        if (way || Language.ShowMe.Asked(request)) return Tier.Smart;
         var words = text.Count(c => c == ' ') + 1;
         // "Compare", "fix this": with so few words the screen says it all, and quick hands over when it does not.
         if (words <= 2) return Tier.Quick;

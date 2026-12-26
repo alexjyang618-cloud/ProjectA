@@ -47,6 +47,8 @@ internal abstract class FakeWindow(FakeDesktop pc, string app, string exe)
     public virtual string? Url => null;
     public virtual bool Blocked => false;
     public abstract IEnumerable<Item> Items();
+    /// <summary>What can only be seen: words that no control says, as Cue recognises them in a picture of the window.</summary>
+    public virtual IEnumerable<Item> Drawn() => [];
     public virtual string Text => string.Join("\n", Items().Select(i => i.Value is { Length: > 0 } v ? $"{i.Label}: {v}" : i.Label));
     /// <summary>The key of the control that has the cursor.</summary>
     public string? Focus { get; set; }
@@ -133,10 +135,13 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
     public NotesApp Notes { get; }
     public SheetApp Sheet { get; }
     public SettingsApp Prefs { get; }
+    public WriterApp Writer { get; }
     public Disk Disk { get; } = new();
 
     public int Volume = 60, Brightness = 80;
     public bool Muted, Dark, Locked;
+    /// <summary>As it was before Cue could recognise words in a picture.</summary>
+    public bool Blind;
     public string Clipboard = "";
     /// <summary>The file that was cut in Explorer.</summary>
     public string? Cut;
@@ -153,7 +158,7 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
 
     public FakeDesktop(DateTime now)
     {
-        Mail = new(this); Browser = new(this); Music = new(this); Calendar = new(this, now); Chat = new(this); Notes = new(this); Sheet = new(this); Prefs = new(this);
+        Mail = new(this); Browser = new(this); Music = new(this); Calendar = new(this, now); Chat = new(this); Notes = new(this); Sheet = new(this); Prefs = new(this); Writer = new(this);
     }
 
     // ---- windows ----
@@ -178,10 +183,12 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
             if (Front is not { } f) return ScreenState.None with { Windows = list };
             var items = f.Blocked ? [] : f.Items().ToList();
             var controls = items.Select((c, i) => new Control(i + 1, c.Role, c.Label, new Box(20, 40 + 24 * i, 220, 20), c.On, c.Value is { Length: > 80 } v ? v[..80].ReplaceLineEndings(" ") : c.Value?.ReplaceLineEndings(" "), c.Key == f.Focus)).ToList();
-            reads.Add(controls, Tuple.Create(f, items));
+            var painted = f.Blocked || Blind ? [] : f.Drawn().ToList();
+            var drawn = painted.Select((c, i) => new Control(controls.Count + i + 1, Control.Words, c.Label, new Box(400, 40 + 24 * i, 10 * c.Label.Length, 20))).ToList();
+            reads.Add(controls, Tuple.Create(f, (List<Item>)[.. items, .. painted]));
             return new ScreenState
             {
-                App = f.App, Exe = f.Exe, Title = f.Title, Url = f.Url, Handle = f.Handle, Bounds = new Box(0, 0, 1600, 1000), Controls = controls, Windows = list,
+                App = f.App, Exe = f.Exe, Title = f.Title, Url = f.Url, Handle = f.Handle, Bounds = new Box(0, 0, 1600, 1000), Controls = controls, Drawn = drawn, Windows = list,
                 Text = text && !f.Blocked ? f.Text : null, Selection = f.Selection, Blocked = f.Blocked, ReadMs = 5,
                 MoreAbove = f.Hidden?.Above > 0, MoreBelow = f.Hidden?.Below > 0, TextWhole = text && f.TextWhole,
                 MoreLeft = f.Beside?.Left > 0, MoreRight = f.Beside?.Right > 0,
@@ -208,7 +215,7 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
             {
                 if (!reads.TryGetValue(seen.Controls, out var read) || n < 1 || n > read.Item2.Count) return null;
                 var key = read.Item2[n - 1].Key;
-                return f.Items().FirstOrDefault(i => i.Key == key);
+                return f.Items().Concat(f.Drawn()).FirstOrDefault(i => i.Key == key);
             }
             switch (step)
             {
@@ -267,6 +274,21 @@ internal sealed class FakeDesktop : IEyes, IHands, IShell
         if (box.Role == "radio" && !on) return StepResult.Miss($"\"{box.Label}\" goes off when another one of its group is chosen. Check that one");
         click();
         return StepResult.Did($"{(on ? "ticked" : "cleared")} \"{box.Label}\"");
+    }
+
+    /// <summary>The owner's own click, which is in no log. False: there is no such thing in front.</summary>
+    /// <param name="shown">The control that was shown, for two with one name.</param>
+    public bool Click(string label, Control? shown)
+    {
+        lock (gate)
+        {
+            if (Front is not { } f) return false;
+            var items = f.Items().ToList();
+            if ((shown is { } c && items.ElementAtOrDefault(c.N - 1) is { } same && same.Label == label ? same : items.FirstOrDefault(i => i.Label == label)) is not { } item) return false;
+            if (item.Field is not null || item.Role == "password") f.Focus = item.Key;
+            item.Click?.Invoke();
+            return true;
+        }
     }
 
     // ---- shell ----

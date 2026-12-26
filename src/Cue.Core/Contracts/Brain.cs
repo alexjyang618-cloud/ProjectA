@@ -37,7 +37,7 @@ public interface IWebSearch
 }
 
 public enum BrainState { Starting, Ready, NotInstalled, SignedOut, LimitReached, Offline, Broken }
-/// <summary>Message is a full sentence for the owner that says what to do next.</summary>
+/// <summary>Message is a full sentence for the owner that says what to do next. Ready with a message: it works, but there is something to know.</summary>
 public sealed record BrainHealth(BrainState State, string Message = "", DateTimeOffset? LimitResets = null);
 
 /// <summary>Claude could not answer. The message is for the owner.</summary>

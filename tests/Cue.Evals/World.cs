@@ -11,10 +11,12 @@ internal sealed class World : IStage, IAsker, IVoiceOut, IClock
     private readonly DateTime start = new(2026, 12, 23, 14, 0, 0);
     private readonly object gate = new();
 
-    public World() { Pc = new FakeDesktop(start); Stagehand = new FakeScenes(Pc); }
+    public World() { Pc = new FakeDesktop(start); Stagehand = new FakeScenes(Pc); Owner = new Owner(this); }
 
     public FakeDesktop Pc { get; }
     public FakeScenes Stagehand { get; }
+    /// <summary>What the owner does with their own hands when they are shown where.</summary>
+    public Owner Owner { get; }
     public Conductor Conductor { get; set; } = null!;
 
     /// <summary>What the pretend owner does with questions.</summary>
@@ -89,18 +91,6 @@ internal sealed class FakeScenes(FakeDesktop pc) : ISceneRunner
     public void Put(Step.Put put) => Puts.Add(put);
     public Task<StepResult> CurtainAsync(string text, CancellationToken ct) { Shown = true; Current = Staged; return Task.FromResult(StepResult.Did("the scene is up")); }
     public void Abandon() { Staged = null; Puts.Clear(); }
-}
-
-internal sealed class NoKeys : IKeys
-{
-    public event Action? TalkDown { add { } remove { } }
-    public event Action? TalkUp { add { } remove { } }
-    public event Action? TalkTapped { add { } remove { } }
-    public event Action? TalkAborted { add { } remove { } }
-    public event Action? TypeBox { add { } remove { } }
-    public event Action? Escape { add { } remove { } }
-    public event Action? TookOver { add { } remove { } }
-    public bool Acting { get; set; }
 }
 
 internal sealed class NoEars : IEars

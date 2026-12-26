@@ -232,15 +232,15 @@ public sealed class Stage : IStage, IAsker, IDisposable
         kept = false;
         if (show.Mode is Mode.Hidden) { Clear(); return; }
         Rehearsed();
-        if (show.Mode is Mode.Listening && was is not Mode.Listening) listens++;
+        if (show.Mode is Mode.Listening && was is not Mode.Listening && !show.Open) listens++;
         var view = window.View;
         view.Calm = Calm;
-        var hint = listens <= 3 ? FirstTimes : "";
+        var hint = listens <= 3 && !show.Open ? FirstTimes : "";
         var same = view.Up && view.Act?.Takes(show) == true;
         // A new answer gets its whole time. The same one again (only the trail changed) does not start over.
         var read = same && was == show.Mode && before.Line == show.Line && before.Card == show.Card;
         // An error that comes again is news: the owner has just tried again.
-        if (!read || before.More != show.More || total <= 0 || show.Mode is Mode.Error)
+        if (!read || before.More != show.More || before.Open != show.Open || total <= 0 || show.Mode is Mode.Error)
         {
             (left, total) = Time(show) is > 0 and var t ? (t, t) : (0, 0);
             early = show.Stay > TimeSpan.Zero ? Math.Max(0, total - show.Stay.TotalSeconds) : 0;
@@ -257,13 +257,38 @@ public sealed class Stage : IStage, IAsker, IDisposable
         else view.Enter(StageActs.For(show, view, hands, hint), StageActs.Look(show), show.Mode is Mode.Error);
         if (view.Act is { Live: false }) window.Through = true;
         Ring();
+        if (aside = Covers()) { view.Leave(); Visible = false; Around(); Wake(); return; }
         Reveal(was is Mode.Hidden && !view.NoteUp);
         if (was != show.Mode && settings().Sounds)
         {
-            if (show.Mode is Mode.Listening) Sounds.Play("listen");
+            // Nobody pressed a key, so nothing has to be confirmed. And the owner is talking already.
+            if (show.Mode is Mode.Listening) { if (!show.Open) Sounds.Play("listen"); }
             // A spoken answer is its own sign that Cue is done.
-            else if (show.Mode is Mode.Answer && settings().Speak != "always") Sounds.Play("done");
+            // And an answer that comes back after an "okay" into the open microphone is not a new one.
+            else if (show.Mode is Mode.Answer && !before.Open && settings().Speak != "always") Sounds.Play("done");
         }
+    }
+
+    private UiNative.RECT ring;             // where the owner is shown something, in pixels
+    private bool aside;                     // the overlay is away because it would lie over that
+
+    /// <summary>The ring is here now, or nowhere. The overlay must not hide what the owner is to click, so it steps aside for as long. On the UI thread.</summary>
+    internal void MakeRoom(UiNative.RECT place) => Try("ring", () =>
+    {
+        ring = place;
+        // It went, and what comes next says what the overlay shows then.
+        if (place.Width > 0 && shown.Doing is Doing.Showing && question is null && typing is null && Covers() != aside) Put(shown);
+    });
+
+    /// <summary>The orb and a short pill, where they hang on the monitor in front.</summary>
+    private bool Covers()
+    {
+        // Between two rings it does not come down for half a second.
+        if (shown is { Yours: true, Mode: Mode.Thinking, Doing: Doing.Nothing }) return aside;
+        if (shown.Doing is not Doing.Showing || ring.Width <= 0) return false;
+        var here = window.Where ?? Area.OfFront();
+        double middle = (here.Work.Left + here.Work.Right) / 2.0, half = 110 * here.Scale;
+        return ring.Right > middle - half && ring.Left < middle + half && ring.Top < here.Work.Top + 124 * here.Scale && ring.Bottom > here.Work.Top;
     }
 
     private static bool Working(Show show) => show.Mode is Mode.Thinking or Mode.Acting;
@@ -297,7 +322,8 @@ public sealed class Stage : IStage, IAsker, IDisposable
     /// <summary>What lies around the overlay and follows what it shows: the glow on the screen's border, and the place of the stop button.</summary>
     private void Around()
     {
-        if (Busy && window.Where is { } screen) glow.Come(screen, Calm, window.Handle); else if (glow.Up) glow.Go(Calm);
+        // Where the owner is shown the way, the PC is theirs.
+        if (Busy && !shown.Yours && window.Where is { } screen) glow.Come(screen, Calm, window.Handle); else if (glow.Up) glow.Go(Calm);
         var at = window.OnScreen(StopSign());
         if (at.Left == stopAt.Left && at.Top == stopAt.Top && at.Right == stopAt.Right && at.Bottom == stopAt.Bottom) return;
         stopAt = at;
@@ -376,6 +402,8 @@ public sealed class Stage : IStage, IAsker, IDisposable
         return show.Mode switch
         {
             _ when show.More => 0,
+            // An answer stays as long as the microphone after it is open. The conductor ends that.
+            Mode.Answer when show.Open => show.Stay.TotalSeconds + 4,
             Mode.Answer when show.Card.Trim().Length > 0 => Math.Clamp(7 + Words(show.Line) * 0.25 + Words(show.Card) * 0.3, 12, 75),
             Mode.Answer => Math.Clamp(2.8 + Words(show.Line) * 0.33, 4, 20),
             Mode.Error => Math.Clamp(5 + Words(show.Line) * 0.4, 8, 20),

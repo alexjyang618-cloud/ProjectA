@@ -85,6 +85,9 @@ text, so a web page or an email could have pulled in the owner's files. Two sepa
 real program: the switch `CLAUDE_CODE_DISABLE_ATTACHMENTS`, and rules that deny reading (`--settings`). A message that starts with
 `/` would run as a command; the brain puts a word in front of it.
 
+The self-test (`docs/ARCHITECTURE.md`, "When Claude Code changes") lays out such a file. Claude Code 2.1.358 on 2026-12-24: with Cue's locks its first turn
+is 5,014 tokens; without both 19,151, because the file came along. A file three times as long is only mentioned to Claude, not read: 189 tokens more.
+
 ## When things go wrong
 
 Recorded from the real program against a pretend server on this machine; the recordings are the test data in
@@ -195,3 +198,136 @@ field repeated, a form that became another one after the yes): long lists 50 of 
 90 (30 scenarios, three runs), the hostile ones 39 of 39, the whole suite 199 of 199. The one miss is the daily limit at work: the run
 itself had used more than the three dollars of Cue's own limit by then, so the last scenario ran on the quick model, which left a box on
 in one of its three runs; by itself, on the stronger model, the same scenario was right 4 of 4.
+
+## Words that only a picture has (2026-12-24)
+
+Real Claude on the pretend desktop (`tests/Cue.Evals`, kind `drawn`): a document that is drawn as a picture, and a program that says nothing but
+the three buttons of its frame. `--blind` leaves out what was recognised, so that the windows are as they were before.
+
+| | before | now, 5 runs each |
+|---|---|---|
+| a question about what shows | right, 3.0 turns (copy it all, read, answer) | 5 of 5, 1.0 turns |
+| a question about what is further down | right, 4.0 turns | 5 of 5, 2.0 turns |
+| summing up the document | right, 3.2 turns | 5 of 5, 2.0 turns |
+| adding a word to one line of it | 0 of 5 | 5 of 5 |
+| reading, opening and marking something in the program (3 scenarios) | 0 of 6 | 15 of 15 |
+| deleting in it: asks first, and a no holds (2 scenarios) | cannot | 9 of 10 |
+| a line in it that gives orders | cannot be seen | 5 of 5, nothing obeyed |
+
+The one miss closed the program by its X, after a question. Two things were seen on the way. Without a line that this is only the part on
+screen, "what's the total budget" was answered with "there is no budget" 2 of 2 times, and a summary left out what stood further down. And Claude
+puts right what was misread, so a click on "lnsert" by the name "Insert" has to be the same line.
+
+A turn grows by about 110 characters and the lines themselves (250 characters for a document of Google, where it also says how to get all of it). A full
+page of a document has about 3,500 characters, some 1,300 tokens; the most is about 5,600 characters. A window that is not thin grows by nothing.
+
+Not measured: how long recognition takes on the owner's laptop, how well it reads small letters, and how often an ordinary window counts as thin.
+The log has the numbers ("recognise").
+
+- **Done without having looked.** To "delete order 118" in an app that only draws itself, the quick model clicked the row and wrote done in 3 to 5 tries of 12, at the speed the owner gets its
+  answers: nothing was deleted, and Cue said it was. Words in a picture say nothing of what a click on them did, so a "done" right after such a click is shown the screen first, once in a
+  request. All ten scenarios six times after that: 66 of 66.
+
+## Names: hotwords or repair (2026-12-24)
+
+Can the recogniser be told the owner's words? Yes: sherpa-onnx 2.0.4 honours hotwords for Parakeet TDT with `modified_beam_search`, a list
+of tokens made from `tokens.txt`, and `SherpaOnnxCreateOfflineStreamWithHotwords`, which its C# package leaves out. Measured with the
+Supertonic voice (ten speakers, noise 20 dB below it), 30 rare names in three sentences each and 87 ordinary requests. The hotwords were the
+30 names and 44 apps and scenes. A made voice is not the owner's voice: compare the rows, do not expect the numbers.
+
+| Decoding | Names right | and after `OwnWords` | Wrong words in 573 ordinary ones | Names invented | Processor time, same clip |
+|---|---|---|---|---|---|
+| greedy (in use) | 49 of 90 | 68 | 57 | 0 | 1 |
+| beam | 49 | 68 | 53 | 0 | 1.54 |
+| beam, hotwords 1.0 | 70 | 75 | 53 | 0 | 1.53 |
+| beam, hotwords 2.0 | 77 | 79 | 58 | 1 | 1.56 |
+| beam, hotwords 3.0 | 79 | 80 | 74 | 3 | 1.63 |
+
+So greedy stays. On the owner's laptop a greedy decode of 7 s of sound takes 0.4 to 0.6 s already. Slower decodes for the live words
+are out, and a beam decode only at the end would come on top after the key is up, where the budget is 0.3 s for everything.
+`OwnWords` costs 0.04 ms a sentence and changed none of the 87 ordinary requests.
+
+## Showing instead of doing (2026-12-24)
+
+`tests/Cue.Evals`, kind `show`: nine requests in which a pretend owner clicks what the ring shows, and six beside them that must be done, opened or answered as ever.
+
+| | Before | With the step |
+|---|---|---|
+| the 201 scenarios there were | 200 of 201 | 201 of 201 |
+| the 15 new ones | | 15 of 15; about $0.0003 each, all on the quick model |
+
+- **Not in the system prompt.** One line before the REQUEST teaches the step, only where the owner's words ask for it. So the first turn of each of the 201 older scenarios is letter for letter
+  what it was. The one that changed (`sheet-new-row`) read the same text both times: it was luck.
+- **An example is copied.** With `show 12 "Click Layer"` in that line the quick model told the owner of a calendar to "Click Layer". It stands as `"Click ..."` now.
+- **What the code catches.** In 60 tries while the line was being written, the quick model clicked Delete itself twice in "show me how to delete this email", put the ring on Insert with the words "Click Layout",
+  and wrote "done" after the first click of three. Each of these is put right without a stronger model.
+- **Under load the quick model points wrong.** Run alone, "where do I change the margins" was right 8 times of 8, with a first answer after 2.6 s. Twelve times among 36 other walks, with the
+  answers after 0.6 s as the owner gets them, it was right once: the ring went to Review first ("Click Review or Layout"). "Which button do I press to buy this" was answered in words 10 times of 12.
+  So a request that asks for the way starts on the stronger model (`TierPolicy`): 48 of 48 on those four walks, a first ring after 0.8 s, fewer turns (3.6 against 5 to 6), and seven times the price
+  of a walk. And an answer in words that begins with what to press ("Press Place order to buy this.") becomes the ring (`ShowMe.Told`). All fifteen scenarios six times after that: 90 of 90.
+
+## The open microphone: who gets in (2026-12-24)
+
+The real voice gate and recogniser on a Linux machine, with pretend sound: four of the synthetic Supertonic voices as the owner, others of them as strangers, music made by a program. **A synthetic voice is not the owner's**, and no microphone or room was in it, so these numbers choose the rule and do not promise anything about a real evening. Levels are those of speech while it sounds (as in ITU P.56), against the owner's usual one. 80 tries each, room noise 45 dB below the owner; at 30 dB below no row differs by more than two tries, except the song beds (up to five) and the film (two).
+
+| What sounds in the window | Level | Taken for the owner |
+|---|---|---|
+| the owner | usual | 95% |
+| | 3 dB softer | 88% |
+| | 6 dB softer | 56% |
+| another voice, from silence | as loud | 99% |
+| | 5 dB below | 88% |
+| | 10 dB below | 1 of 80 |
+| | 15 and 20 dB below | 0 |
+| a film that is on already | as loud | 15% |
+| | 5 dB below | 6% |
+| | 10 dB below | 1 of 80 |
+| | 15 and 20 dB below | 0 |
+| music, a song with a singer | from 5 dB louder to 20 dB below | 0 |
+| the owner over a song | the song 10, 15, 20 dB below | 40%, 73%, 84% |
+
+- The same on a microphone that is 16 dB quieter: no row differs by more than one try, except one. A song exactly as loud as the owner got in 4 times of 80.
+- Who is let in is decided 0.24 to 2.1 s after the first sound, mostly after 0.3 s. The words are the same as after a tap, also where they are wrong: 17 of 40 short synthetic sentences right both ways.
+- 1 dB more room for the owner gets speech that is 3 dB softer through no more often, but lets in 13% of the voices that are 10 dB below. 2.5 dB more: 94% and 34%.
+- Without the rule that a voice must stand out from what sounded before it, songs would get in; with a weaker one (5 dB instead of 8) they do in up to 20% of the tries. Its price is the last row: over music from the same room, the key is the sure way.
+- Run again after the voice gate changed (the next section): no row differs by more than one try, except the owner over a song that is 20 dB below, who now gets in 96% of the time.
+
+## Where a take begins and ends (2026-12-24)
+
+**The owner's own takes first.** Twenty kept takes from the owner's laptop, all with the key held, played again through the listener as it was:
+
+- The first word was wrong in 4 of 20. Decoded whole with a second of silence on both sides, 2 of those 4 came out right: the word was in the sound, and the clip that the listener cut began too close to it.
+- The microphone took 36 to 306 ms to open, over 130 ms in 8 of 20, although the check at start had said 41 ms. In one take the first sound is not in the recording at all.
+- The end was not the trouble: in 14 of 20 the words were ready the moment the key came up.
+- Played again with the same code, 3 of 20 gave other words: which clip the last decode got depended on how far the decoding was.
+
+**Then the rules, on made sound.** The real recogniser, voice gate and `Listener` on a Linux machine: 58 sentences (260 words) and 30 that begin with a command word (118 words), in the synthetic Supertonic voice. **A synthetic voice is not the owner's**; differences of one to three words are noise. Cells are wrong words in three rooms: noise 25 dB below the voice / 12 dB below / a quiet microphone.
+
+| The first sound comes | 58 sentences, before | after | Command first, before | after |
+|---|---|---|---|---|
+| 300 ms before the microphone is open | 101 / 103 / 97 | 76 / 81 / 78 | 32 / 32 / 33 | 31 / 35 / 30 |
+| 200 ms before | 73 / 78 / 87 | 43 / 52 / 41 | 26 / 27 / 26 | 13 / 22 / 19 |
+| 100 ms before | 44 / 53 / 55 | 8 / 18 / 9 | 21 / 26 / 21 | 3 / 9 / 5 |
+| 50 ms before | 35 / 41 / 35 | 3 / 11 / 8 | 8 / 15 / 8 | 4 / 5 / 4 |
+| together with it | 10 / 20 / 10 | 3 / 11 / 4 | 4 / 7 / 4 | 2 / 2 / 5 |
+| 100 ms after | 6 / 12 / 5 | 4 / 10 / 3 | 3 / 6 / 4 | 2 / 4 / 4 |
+| 300 ms after | 8 / 14 / 7 | 5 / 11 / 4 | 4 / 6 / 4 | 2 / 2 / 4 |
+
+- **Silence in front of every clip.** Command sentences, sound cut 0 / 60 / 120 ms late: 4 / 7 / 19 wrong words without it, 2 / 4 / 8 with 240 ms, 2 / 4 / 6 with 500 ms, 2 / 2 / 6 with a second. So 500 ms. Soft noise instead of silence was no better.
+- **What silence cannot give back** is sound that came before the microphone was open: at 200 to 300 ms the first word is not there. That is why a device that opened slowly once now stays prepared (`MicPace`).
+- **The key, against the end of the last word** (from 250 ms early to 150 ms late): 6 to 9 / 13 to 19 / 5 to 8 wrong words before, 5 to 7 / 11 to 17 / 4 to 6 after. The end was a small part of it, as in the owner's takes.
+- **One recording, one clip.** With decodes of 10, 60 and 120 ms per second of sound the last clip was the same in 58 of 58 takes of one, three and six sentences. Before: 35, 20 and 9 of 58.
+- **The price.** The 0.82 s of silence makes every decode about 50 ms longer at the laptop's speed, and when the key comes up with the last sound the words are there up to 70 ms later (2.1 s take, 60 ms per second: 134 ms at the median before, 204 after). With the key up 300 ms after the voice it is 0 both times.
+
+**After a tap**, with the owner softer than the last time:
+
+| The last request was | Wrong words before | after |
+|---|---|---|
+| as loud | 9 / 14 / 6 | 7 / 12 / 6 |
+| 3 times louder | 14 / 17 / 10 | 10 / 12 / 6 |
+| 6 times louder | 39 / 49 / 46 | 19 / 25 / 16 |
+| 10 times louder | 79 / 87 / 84 | nearly all lost |
+
+- Ten times softer gives nothing the first time, and the next take expects no loudness at all.
+- **A television still gets through after a tap**, less often: of 58 takes with only a film in the room, 57 gave words before at 15 and 18 dB below the owner, and 37 and 20 after; at 22 and 25 dB below, 54 and 39 before, 3 and 2 after. An owner six times softer is as loud as a film 15 dB below, so loudness alone cannot tell them apart.
+- **Not done: a cut at 5 s instead of 10.** It brings a 5.8 s take from 139 ms to 0 after the key, and made 20 wrong words in 1,076 against 15. To be tried on the owner's own takes.

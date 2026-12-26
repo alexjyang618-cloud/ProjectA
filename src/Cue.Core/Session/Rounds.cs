@@ -16,6 +16,9 @@ internal static class Limits
     public const int Refusals = 2, AllRefusals = 5;
     /// <summary>One picture more for each round.</summary>
     public const int Pictures = 8, AllPictures = 60;
+    /// <summary>The most that one walk shows, and how long it may take with everything the owner does in it.</summary>
+    public const int Shows = 30;
+    public static readonly TimeSpan Walk = TimeSpan.FromMinutes(20);
 
     /// <summary>
     /// Tokens of one conversation: when Claude is told to write down what is left, when a new one starts after a round, and when it

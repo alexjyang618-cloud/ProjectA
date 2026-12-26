@@ -55,6 +55,8 @@ internal sealed class LiveTurn
     public Task Over => over.Task;
     public bool Answered => reader.Answered;
     public bool AnyLine => reader.AnyLine;
+    public bool AnyTool => reader.AnyTool;
+    public bool Streamed => reader.Streamed;
     public string Said => reader.Said;
     public int Context => reader.Context;
     public Failure? Failure => reader.Failure;

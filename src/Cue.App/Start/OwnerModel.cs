@@ -40,6 +40,7 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
         keys.TalkAborted += () => TalkKey?.Invoke(false);
         conductor.Began += words => Heard?.Invoke(words);
         conductor.Facts.Changed += Tell;
+        if (ears.Takes is { } takes) takes.Changed += Tell;
         models.Progress += OnProgress;
     }
 
@@ -139,10 +140,14 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
     // ---- microphone ----
 
     public Task<IReadOnlyList<Choice>> MicrophonesAsync() => Task.Run<IReadOnlyList<Choice>>(() => [.. Ears.Microphones().Select(m => new Choice(m.Id, m.Name))]);
-    public Task<string?> StartMeterAsync(string? microphone) => meter.StartAsync(microphone);
+    public Task<string?> StartMeterAsync(string? microphone) => meter.StartAsync(microphone, home.Now.MicMode);
     public void StopMeter() => meter.Stop();
     public string? Microphone { get => home.Now.Microphone; set => home.Change(s => s with { Microphone = value }); }
     public void OpenMicrophonePrivacy() => Open("ms-settings:privacy-microphone", "");
+
+    public int KeptTakes => ears.Takes?.Count ?? 0;
+    public void OpenTakes() => _ = Task.Run(() => { if (ears.Takes is { } t) { Directory.CreateDirectory(t.Folder); Open("explorer.exe", $"\"{t.Folder}\""); } });
+    public Task<string?> DeleteTakesAsync() => Task.Run(() => ears.Takes?.Clear() != false ? null : (string?)"Some of them are open in another program. Close it, then delete them again.");
 
     // ---- speech ----
 

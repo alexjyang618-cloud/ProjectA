@@ -1,7 +1,10 @@
 namespace Cue.Core.Session;
 
-/// <summary>Paused: nothing is wrong, only the most that one request may take is reached, or Claude cannot be asked for now. It can go on later.</summary>
-internal enum EndKind { Done, Failed, Declined, Stopped, Paused }
+/// <summary>
+/// Paused: nothing is wrong, only the most that one request may take is reached, or Claude cannot be asked for now. It can go on later.
+/// Quiet: it is over and there is nothing to say, so the stage just goes dark.
+/// </summary>
+internal enum EndKind { Done, Failed, Declined, Stopped, Paused, Quiet }
 
 /// <summary>How a request ended. Line is the last thing the owner reads.</summary>
 internal sealed record RunEnd(EndKind Kind, string Line)
@@ -54,6 +57,13 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     public IReadOnlyList<string> Facts => facts;
     /// <summary>Cue has clicked, typed or moved something, so the owner's own mouse and keyboard now mean "stop".</summary>
     public bool Acting { get; set; }
+    /// <summary>The owner is shown where to click, so they have the PC and not Cue. From the first ring on, until Cue does something itself.</summary>
+    public bool Walk { get; set; }
+    /// <summary>Who does the clicking. Known when it begins, from the owner's words and the walk before.</summary>
+    public Way Way { get; set; }
+    /// <summary>A ring was up. Then "next" goes on with that, whatever the words were at first.</summary>
+    public bool Rang { get; set; }
+    public Way Left => Rang ? Way.Theirs : Way;
 
     /// <summary>The owner's own words: the request and the answers to Cue's questions. The only text safety rules trust.</summary>
     public string OwnersWords => answers.Count == 0 ? Request : Request + "\n" + string.Join('\n', answers.Select(a => a.Answer));
@@ -134,7 +144,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
             Put = [.. entered.Fields.Select(f => (f.Field, f.Values, f.Count))], Clicked = [.. entered.Clicks.Select(c => (c.Label, c.Count))], Lines = entered.Lines, Rounds = new(rounds),
             Missed = [.. real.Where(f => Trouble.Any(t => f.StartsWith(t, StringComparison.Ordinal))).TakeLast(5).Select(f => M(f, 120))], Notes = [.. Few([.. real.Where(Note)]).Select(f => M(f, 300))],
             Said = M(Card.Length > 0 ? Card : Said, 2_000), Data = results is [.., var last] ? (M(last.What, 200), M(last.Text, 2_000)) : null,
-            Facts = [.. Few([.. real.SkipLast(25).Where(Note)]).Concat(real.TakeLast(25)).Select(f => M(f, 4_100))], Tier = Tier ?? default,
+            Facts = [.. Few([.. real.SkipLast(25).Where(Note)]).Concat(real.TakeLast(25)).Select(f => M(f, 4_100))], Tier = Tier ?? default, Way = Left,
         };
     }
 
@@ -271,6 +281,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         (From, Maybe) = (before, null);
         since = more + since;
         Request = more.Length > 0 ? Joined(before.Request, more) : before.Request;
+        Way = Language.ShowMe.Of(more, before.Way, goesOn: true);
         // The ledger, the answers, and the facts with every note are told on their own. Once is enough.
         Works = [.. parents, before with { Lines = [], Put = before.Lines.Count > 1 ? [] : before.Put, Clicked = before.Lines.Count > 1 ? [] : before.Clicked, Notes = [], Missed = [], Answers = [] }];
         (facts, answers, places, other) = (before.Facts, before.Answers, before.Places, before.Other);
@@ -282,7 +293,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     /// <summary>Claude is shown 4,000 characters of a request. The newest words must be among them, so the old ones give way.</summary>
     public static string Joined(string request, string words) => $"{Words.Cut(request, Math.Max(200, 3_900 - words.Length)).TrimEnd(' ', '.', ',')}. {Spoken.Upper(words)}";
 
-    public Show Show() => new() { Mode = Mode, Heard = Request, Line = Line, Card = Card, Trail = Trail, Tier = Tier, Doing = Doing };
+    public Show Show() => new() { Mode = Mode, Heard = Request, Line = Line, Card = Card, Trail = Trail, Tier = Tier, Doing = Doing, Yours = Walk };
 
     /// <summary>True for the first caller only: a request is written into the history once.</summary>
     public bool Record() => Interlocked.Exchange(ref recorded, 1) == 0;
@@ -307,6 +318,9 @@ internal interface IRunHost
     /// <param name="owns">Cue is using the desktop, so the owner's own mouse or keyboard means "let me".</param>
     void Acting(Run run, bool sending, bool owns);
     void Speak(Run run, string text);
+    /// <summary>Puts up the ring and waits with it for the owner. It goes when this is disposed of. Null: it cannot be shown here, or the request is over.</summary>
+    /// <param name="sight">The ring can be seen, or not any more.</param>
+    Guide? Guide(Run run, Mark mark, Action<bool> sight) => null;
     /// <summary>Shows a question and waits for a click, typed words or the owner's voice. "yes" or "no" when yesNo; null: dismissed.</summary>
     Task<string?> AskAsync(Run run, string what, string? detail, bool yesNo, CancellationToken ct);
 }

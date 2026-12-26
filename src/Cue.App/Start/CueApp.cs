@@ -36,6 +36,7 @@ internal sealed class CueApp : IDisposable
     private readonly Mouth mouth;
     private readonly Keys keys;
     private readonly Stage stage;
+    private readonly Ring ring;
     private readonly SceneStore scenes;
     private readonly SceneHost host;
     private readonly SceneDirector director;
@@ -72,12 +73,14 @@ internal sealed class CueApp : IDisposable
         models = new SpeechModels(folders);
         others = new OtherSound(folders.Local, () => home.Now.QuietOthers);
         scenes = new SceneStore(folders);
-        ears = new Ears(Now, models, others, pretend?.Mic) { Apps = () => shell.Apps, Scenes = () => scenes.Names };
+        ears = new Ears(Now, models, others, pretend?.Mic) { Apps = () => shell.Apps, Scenes = () => scenes.Names, Takes = new TakeStore(Path.Combine(folders.Local, "takes"), () => home.Now.KeepTakes, Version) };
+        _ = Task.Run(ears.Takes.Tidy);
         mouth = new Mouth(Now, models, others);
         host = new SceneHost(folders);
         director = new SceneDirector(scenes, host, new Backstage(this), clock, Now, BriefAsync);
         conductor = new Conductor(keys, ears, eyes, new Hands(eyes), shell, brain, prompt, new StepReader(), new Safety(), new TierPolicy(Now, ledger),
-            director, mouth, stage, stage, clock, Now, folders);
+            director, mouth, stage, stage, clock, Now, folders) { Ring = ring = new Ring(ui, eyes, Now) };
+        ring.Placed += stage.MakeRoom;
 
         stage.Submitted += text => _ = conductor.SubmitAsync(text);
         stage.Left += conductor.WentDark;
@@ -104,10 +107,12 @@ internal sealed class CueApp : IDisposable
         models.Progress += OnProgress;
         // At the very first start the list comes a second after Claude's first process, which was told of no apps.
         shell.AppsChanged += () => brain.Warm(Tier.Quick);
+        brain.Doubted += words => stage.Toast("Claude Code", words);
         SystemEvents.SessionSwitch += OnSession;
         SystemEvents.PowerModeChanged += OnPower;
 
         Show();
+        brain.WatchVersions();
         brain.Warm(Tier.Quick);
         if (home.Now.StartWithWindows) _ = Task.Run(Autostart.Refresh);
         if (!home.Now.Onboarded) ShowWelcome();
@@ -171,6 +176,7 @@ internal sealed class CueApp : IDisposable
         else if (brain.Health.State is not (BrainState.Ready or BrainState.Starting)) ShowSettings(thisPc);
         else if (keys.Problem is not null) ShowSettings(talking);
         else if (!models.Installed || ears.Damaged) ShowWelcome(speech);
+        else if (Problem() == brain.Health.Message) ShowSettings(thisPc);
         else ShowWelcome(microphone);
     }
 
@@ -225,7 +231,8 @@ internal sealed class CueApp : IDisposable
     {
         eyes.Settings = after;
         if (!before.TalkKeys.SequenceEqual(after.TalkKeys) || before.TypeKey != after.TypeKey) keys.Reload();
-        if (before.Microphone != after.Microphone) ears.Reload();
+        if (before.Microphone != after.Microphone || before.MicMode != after.MicMode) ears.Reload();
+        if (before.KeepTakes && !after.KeepTakes && ears.Takes is { } takes) _ = Task.Run(takes.Clear);
         if (before.Voice != after.Voice)
         {
             mouth.Reload();
@@ -287,7 +294,9 @@ internal sealed class CueApp : IDisposable
         if (keys.Problem is { } k) return k;
         if (!models.Installed && (models.Running(ModelKind.Hearing)?.Text ?? models.Problem(ModelKind.Hearing)) is { } r) return r;
         // Loading takes two seconds at every start and is no problem.
-        return ears is { Ready: false, Starting: false, Problem: { } e } ? e : null;
+        if (ears is { Ready: false, Starting: false, Problem: { } e }) return e;
+        // Last, because Cue still works: Claude is ready, but something about it is new.
+        return brain.Health.Message is { Length: > 0 } doubt ? doubt : null;
     }
 
     /// <summary>Asks the quick model for the "where you left off" note of a scene.</summary>
@@ -312,7 +321,7 @@ internal sealed class CueApp : IDisposable
         SystemEvents.PowerModeChanged -= OnPower;
         void Try(Action a) { try { a(); } catch (Exception e) { Log.Error("close", e); } }
         // What the owner notices first: keys, sound and windows.
-        Try(tray.Dispose); Try(conductor.Dispose); Try(keys.Dispose); Try(mouth.Dispose); Try(stage.Dispose); Try(others.Dispose);
+        Try(tray.Dispose); Try(conductor.Dispose); Try(keys.Dispose); Try(mouth.Dispose); Try(ring.Dispose); Try(stage.Dispose); Try(others.Dispose);
         Try(Flush);
         // A driver or a hung program must not keep Cue from leaving.
         var rest = Task.Run(() => { Try(meter.Dispose); Try(ears.Dispose); Try(models.Dispose); Try(brain.Dispose); Try(director.Dispose); Try(host.Dispose); Try(shell.Dispose); Try(eyes.Dispose); });

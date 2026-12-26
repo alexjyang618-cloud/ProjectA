@@ -62,6 +62,7 @@ internal static class Words
         Step.Run => Core.Doing.Command,
         Step.Scene or Step.Stage or Step.Put or Step.Curtain => Core.Doing.Scene,
         Step.Wait => Core.Doing.Slow,
+        Step.Show => Core.Doing.Showing,
         _ => Core.Doing.Working,
     };
 
@@ -76,6 +77,7 @@ internal static class Words
         Step.Scroll => "Scrolling",
         Step.Drag => "Dragging",
         Step.Point p => $"Clicking {Name(p.Name, "a spot")}",
+        Step.Show => "Your turn",
         Step.Look or Step.Read => "Reading the screen",
         Step.See => "Taking a look",
         Step.Wait => "Waiting a moment",
@@ -120,6 +122,7 @@ internal static class Words
         Step.Scroll s => s.ToEnd ? (s.Notches < 0 ? "Went to the top" : "Went to the bottom") : (s.Notches < 0 ? "Scrolled up" : "Scrolled down") + (s.Page ? " a page" : ""),
         Step.Drag => "Dragged it over",
         Step.Point p => $"Clicked {Name(p.Name, "a spot")}",
+        Step.Show s => $"Showed {Label(s.N, seen, "a spot")}",
         Step.Open o => $"Opened {Thing(o.What)}",
         Step.Focus f => $"Switched to {Window(f.Window, seen)}",
         Step.Close c => $"Closed {Window(c.Window, seen)}",

@@ -76,11 +76,15 @@ public static class UiChecks
         new("searching", new() { Mode = Mode.Thinking, Line = "Searching the web", Doing = Doing.Searching }),
         new("command", new() { Mode = Mode.Acting, Line = "Running a command", Doing = Doing.Command }),
         new("slow", new() { Mode = Mode.Thinking, Line = "Claude is slow to answer. Still waiting", Doing = Doing.Slow }),
+        new("showing", new() { Mode = Mode.Acting, Line = "Your turn", Doing = Doing.Showing, Yours = true }),
         new("long-step", new() { Mode = Mode.Acting, Line = "Clicking \u201CAccept the invitation and add it to your calendar\u201D in the window", Doing = Doing.Clicking }),
         new("acting-trail", new() { Mode = Mode.Acting, Heard = "find a jazz playlist and make it quiet", Line = "Pressing play", Trail = ["Opened Spotify", "Searched for late night jazz", "Opened the playlist Late Night Jazz", "Set the volume to 25"] }),
         new("acting-scene", new() { Mode = Mode.Acting, Heard = "open my thesis scene", Line = "Setting the stage for Thesis", Progress = 0.6, Trail = ["Opened chapter3.docx", "Opened Zotero"], Doing = Doing.Scene }),
         new("answer-short", new() { Mode = Mode.Answer, Heard = "how many ounces in a cup", Line = "Eight fluid ounces." }, Share: 1),
         new("answer-ending", new() { Mode = Mode.Answer, Heard = "how many ounces in a cup", Line = "Eight fluid ounces." }, Share: 0.4),
+        new("answer-open", new() { Mode = Mode.Answer, Heard = "how many ounces in a cup", Line = "Eight fluid ounces.", Open = true }, Share: 0.8),
+        new("answer-long-open", new() { Mode = Mode.Answer, Heard = "why is my laptop fan so loud", Line = "Chrome is using most of the processor right now, mainly one tab with a video call. Closing that tab, or the call, should make the fan slow down within a minute.", Open = true }, Share: 0.8),
+        new("answer-table-open", new() { Mode = Mode.Answer, Heard = "what is the weather in Boston this week", Line = "Dry except Thursday, when it rains from noon.", Card = Weather, Open = true }, Height: 680, Share: 0.8),
         new("answer-long", new() { Mode = Mode.Answer, Heard = "why is my laptop fan so loud", Line = "Chrome is using most of the processor right now, mainly one tab with a video call. Closing that tab, or the call, should make the fan slow down within a minute." }),
         new("answer-table", new() { Mode = Mode.Answer, Heard = "what is the weather in Boston this week", Line = "Dry except Thursday, when it rains from noon.", Card = Weather }, Height: 640),
         new("answer-card", new() { Mode = Mode.Answer, Heard = "how do I move my thesis to latex", Line = "About an hour, in this order.", Card = Essay }, Height: 860),
@@ -689,6 +693,110 @@ public static class UiChecks
         finally { Stage.HideFromCapture = false; other.Close(); }
         return (wrong.Count == 0, wrong.Count == 0 ? follows + "; the border glows on all sides while Cue works, and only then" : string.Join("; ", wrong));
     }
+
+    /// <summary>The ring and its words over a light and a dark app, in both sets of colours, at 100 and 150 %, and on its way in.</summary>
+    public static Task<(bool Ok, string Note)> RingPictures(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var made = 0;
+        (string Name, Box Control, string Words)[] marks =
+        [
+            ("button", new(280, 60, 96, 30), "Click Layout"), ("icon", new(300, 90, 20, 20), "The settings are here"), ("field", new(60, 150, 480, 34), "Type a word from its name"),
+            ("foot", new(260, 262, 120, 30), "Click here to make the PDF, and then choose the folder in which it is to be kept"),
+        ];
+        try
+        {
+            foreach (var night in new[] { false, true })
+                foreach (var (name, control, words) in marks)
+                    foreach (var scale in new[] { 1.0, 1.5 })
+                        foreach (var ms in scale > 1 ? new[] { 1000 } : [90, 1000])
+                        {
+                            Theme.Force(night ? Palette.Night : Palette.Light);
+                            Pair(System.IO.Path.Combine(outDir, $"ring-{name}-{(night ? "dark" : "light")}-{scale * 100:0}{(ms < 1000 ? "-coming" : "")}.png"), 640, 300, scale, () =>
+                            {
+                                var view = new RingView { Width = 640, Height = 300 };
+                                return (view, () =>
+                                {
+                                    var size = view.Say(words);
+                                    var px = new Box(control.X * scale, control.Y * scale, control.W * scale, control.H * scale);
+                                    var spot = RingSpot.Of(px, new(0, 0, 640 * scale, 300 * scale), scale, size.Width, size.Height);
+                                    Rect In(Box b) => new(b.X / scale, b.Y / scale, b.W / scale, b.H / scale);
+                                    view.Put(In(spot.Ring), spot.Corner / scale, In(spot.Words), spot.Side, scale);
+                                    view.Come(ms >= 1000);
+                                    for (var t = 0; t < ms; t += 10) view.Step(0.01);
+                                });
+                            });
+                            made++;
+                        }
+        }
+        finally { Theme.Force(null); }
+        return Task.FromResult((true, $"{made} pictures"));
+    }
+
+    /// <summary>
+    /// The real ring around a button of a real window: it stands around it, goes with it, lets a click through to it, does not take the front,
+    /// is in no screenshot and not read by Cue, and goes when the button goes. The window belongs to a program of its own, as Cue never reads its own.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> TheRing(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var wrong = new List<string>();
+        const string script = """
+            Add-Type -AssemblyName System.Windows.Forms
+            $f = New-Object Windows.Forms.Form -Property @{ Text = 'Ring check'; Width = 640; Height = 420; StartPosition = 'Manual'; Left = 200; Top = 260 }
+            $b = New-Object Windows.Forms.Button -Property @{ Text = 'Archive'; Left = 60; Top = 60; Width = 120; Height = 32 }
+            $m = New-Object Windows.Forms.Button -Property @{ Text = 'Move'; Left = 60; Top = 300; Width = 120; Height = 32 }
+            $m.Add_Click({ $f.Left += 120 })
+            $b.Add_Click({ $f.Text = 'Clicked'; $b.Visible = $false })
+            $f.Controls.AddRange(@($b, $m)); $f.Add_Shown({ $f.Activate() }); [Windows.Forms.Application]::Run($f)
+            """;
+        using var app = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell.exe") { ArgumentList = { "-NoProfile", "-Sta", "-WindowStyle", "Hidden", "-Command", script }, CreateNoWindow = true, UseShellExecute = false })!;
+        using var eyes = new Cue.App.Screen.Eyes();
+        using var ring = new Ring(Dispatcher.CurrentDispatcher, eyes, () => new Settings());
+        var seen = new List<bool>();
+        ring.Sight += on => { lock (seen) seen.Add(on); };
+        async Task<bool> Until(Func<bool> done, int ms) { for (var c = Stopwatch.StartNew(); c.ElapsedMilliseconds < ms; await Task.Delay(30)) if (done()) return true; return done(); }
+        static void Press(double x, double y)
+        {
+            System.Windows.Forms.Cursor.Position = new((int)x, (int)y);
+            mouse_event(2, 0, 0, 0, 0); mouse_event(4, 0, 0, 0, 0);
+        }
+        try
+        {
+            ScreenState state = ScreenState.None;
+            for (var i = 0; i < 40 && !state.Controls.Any(c => c.Label == "Archive"); i++) { await Task.Delay(250); state = await eyes.LookAsync(false, CancellationToken.None); }
+            if (state.Controls.FirstOrDefault(c => c.Label == "Archive") is not { } button) return (false, "the window of the check never came up");
+            var front = UiNative.GetForegroundWindow();
+            ring.Show(new("Click Archive", button.Box, state, button));
+            if (!await Until(() => ring.Now is not null && ring.View.Up && !ring.View.Moving, 3000)) return (false, "the ring never came");
+            // Only for the picture of this check.
+            UiNative.Hide(ring.Handle, false);
+            await Task.Delay(300);
+            Screen(System.IO.Path.Combine(outDir, "live-ring.png"));
+            UiNative.Hide(ring.Handle, true);
+            if (UiNative.GetForegroundWindow() != front) wrong.Add("it took the front");
+            var again = await eyes.LookAsync(true, CancellationToken.None);
+            if (again.Handle != state.Handle || (again.Text ?? "").Contains("Click Archive") || again.Controls.Any(c => c.Label.Contains("Click Archive"))) wrong.Add("Cue reads its own ring");
+
+            // The window moves: the ring goes with it.
+            var move = state.Controls.First(c => c.Label == "Move");
+            var before = ring.Now!.Value;
+            Press(move.Box.MidX, move.Box.MidY);
+            if (!await Until(() => ring.Now is { } n && Math.Abs(n.X - before.X - 120) < 3, 2000)) wrong.Add($"it did not go with its window ({before.X} to {ring.Now?.X})");
+            await Task.Delay(400);
+
+            // A click in the middle of it lands on the button, and with the button the ring goes.
+            var at = ring.Now ?? before;
+            Press(at.MidX, at.MidY);
+            if (!await Until(() => { app.Refresh(); return app.HasExited || ring.Now is null; }, 3000)) wrong.Add("it stays although its button is gone, or the click did not come through");
+            if (!await Until(() => ring.View.Dark, 1000)) wrong.Add("it can still be seen");
+            lock (seen) if (!seen.SequenceEqual([true, false])) wrong.Add("it said: " + string.Join(", ", seen));
+        }
+        finally { ring.Hide(); try { app.Kill(true); } catch (InvalidOperationException) { } }
+        return (wrong.Count == 0, wrong.Count == 0 ? "it stands around the button, goes with it, lets the click through and leaves with it" : string.Join("; ", wrong));
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern void mouse_event(uint flags, int x, int y, uint data, nuint extra);
 
     /// <summary>
     /// While a download runs, the windows hear "changed" several times a second. A button must stay the same one through
@@ -1828,6 +1936,9 @@ public static class UiChecks
         public void Press(bool down) => TalkKey?.Invoke(down);
         public string? KeyProblem => null;
         public bool KeysPaused { get; set; }
+        public int KeptTakes { get; private set; } = 7;
+        public void OpenTakes() { }
+        public Task<string?> DeleteTakesAsync() { KeptTakes = 0; return Task.FromResult<string?>(null); }
         public Task<IReadOnlyList<Choice>> VoicesAsync() => Task.FromResult<IReadOnlyList<Choice>>([new("ava", "Ava (natural)"), new("david", "David")]);
         public void Preview(string voice, double speed, string text) { }
         public Task<IReadOnlyList<DayUse>> UsageAsync() => Task.FromResult<IReadOnlyList<DayUse>>(Empty ? [] :

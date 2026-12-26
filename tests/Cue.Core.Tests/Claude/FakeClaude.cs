@@ -67,7 +67,7 @@ internal sealed class FakeClaude : IChild
                         interrupt?.TrySetResult();
                         continue;
                     }
-                    await Send(Answer(e.Str("request_id")!));
+                    await Send(Answer(e.Str("request_id")!, what == "initialize" ? world.Version : null));
                     continue;
                 }
                 var content = e.Obj("message").List("content").ToList();
@@ -95,7 +95,8 @@ internal sealed class FakeClaude : IChild
         Exit();
     }
 
-    private static string Answer(string id) => $$$$$"""{"type":"control_response","response":{"subtype":"success","request_id":"{{{{{id}}}}}","response":{}}}""";
+    private static string Answer(string id, string? version = null) =>
+        $$$$$"""{"type":"control_response","response":{"subtype":"success","request_id":"{{{{{id}}}}}","response":{{{{{(version is null ? "{}" : $$"""{"claude_code_version":"{{version}}"}""")}}}}}}}""";
 
     // ---- What a turn can do ----
 
@@ -167,6 +168,10 @@ internal sealed class World
     public bool? SignedIn { get; set; } = true;
     public bool Installed { get; set; } = true;
     public int LoadMs { get; set; }
+    /// <summary>What it says about its version when it is loaded. Null: nothing, like the ones before.</summary>
+    public string? Version { get; set; }
+    /// <summary>What "claude --version" says.</summary>
+    public string? VersionAsked { get; set; }
     public int Context { get; set; } = 1000;
     public int Alive => Started.Count(f => !f.HasExited);
 
@@ -175,6 +180,7 @@ internal sealed class World
     {
         Find = () => Installed ? typeof(World).Assembly.Location : null,
         Start = spec => { var f = new FakeClaude(this, spec); Started.Enqueue(f); return f; },
+        Version = (_, _) => Task.FromResult(VersionAsked),
         Status = (exe, _) => Task.FromResult(new ClaudeStatus(exe, SignedIn)),
     };
 }

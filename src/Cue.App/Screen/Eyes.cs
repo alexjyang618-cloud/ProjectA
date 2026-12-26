@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Cue.App.Input;
 using Cue.Core;
+using Cue.Core.Sight;
 using Interop.UIAutomationClient;
 using static Cue.App.Screen.ScreenNative;
 
@@ -20,7 +21,7 @@ internal sealed record Reading(AppWindow? Front, Box Frame, IReadOnlyList<Node> 
 /// Reads the front window through UI Automation and takes pictures of the screen. Safe from any thread. Every read runs
 /// on a thread of its own and has a hard limit; when an app is slow, the state holds what was found until then.
 /// </summary>
-public sealed class Eyes : IEyes, IDisposable
+public sealed partial class Eyes : IEyes, IDisposable
 {
     /// <summary>No read of the controls takes longer than this; most take a tenth of it. The text of a page gets as much time again: who asks for it cannot go on without.</summary>
     public const int HardMs = 900, TextMs = 1800;
@@ -86,6 +87,7 @@ public sealed class Eyes : IEyes, IDisposable
         public volatile PageText.Reach? Reach;
         public volatile Edges? Edges;
         public volatile Sides? Sides;
+        public volatile Recognised.Kept Drawn = Recognised.Kept.Nothing;
         public volatile Node? Focus;
         public volatile IReadOnlyList<Box> Vaults = [];
         public readonly List<Node> Nodes = [];
@@ -165,18 +167,20 @@ public sealed class Eyes : IEyes, IDisposable
         var url = secret || !AppNames.IsBrowser(front.Exe) ? null : Address(nodes, page, d);
         if (AppNames.IsSecretPage(front.Exe, front.Title, url)) { secret = true; controls = [.. controls.Select(c => c with { Value = null })]; }
         var words = secret || string.IsNullOrEmpty(d.Text) ? null : d.Text;
+        IReadOnlyList<Control> drawn = secret ? [] : [.. d.Drawn.Lines.Select((l, i) => new Control(controls.Count + 1 + i, Control.Words, l.Text, l.Box))];
+        if (drawn.Count > 0 && words?.StartsWith(PageText.OnlyDrawn, StringComparison.Ordinal) == true) words = PageText.Recognised + words[PageText.OnlyDrawn.Length..];
         var rest = edges is not null && picked.Rest is { } lost && (words is null || lost.Labels.Any(l => !words.Contains(l, StringComparison.Ordinal))) ? picked.Rest : null;
         var state = new ScreenState
         {
             App = front.App, Exe = front.Exe, Title = Choose.Clean(front.Title, 200), Url = url, Handle = front.Hwnd, Bounds = d.Frame,
-            Controls = controls, Windows = d.Windows, Text = words, Selection = secret ? null : d.Selection,
+            Controls = controls, Drawn = drawn, Windows = d.Windows, Text = words, Selection = secret ? null : d.Selection,
             // What did not fit on the list was not shown either.
             MoreBelow = rest is not null ? true : edges?.Below, MoreAbove = later is not null ? true : edges?.Above,
             MoreRight = d.Sides?.Right, MoreLeft = d.Sides?.Left,
             // The rest of a screen stands a hair further down than its beginning, so that the two are told apart and put together.
             ScrolledTo = edges?.At + (later is { } l2 ? 0.01 * Math.Clamp((l2.Next - edges!.Box.Y) / Math.Max(1, edges.Box.H), 0.01, 1) : 0),
             TextWhole = words is not null && rest is null && Extent.Covers(d.Reach, edges),
-            Blocked = d.Blocked, Partial = d.Partial || picked.Cut, ReadMs = d.Clock.Elapsed.TotalMilliseconds,
+            Blocked = d.Blocked, Partial = d.Partial || picked.Cut || drawn.Count > 0 && d.Drawn.Cut, ReadMs = d.Clock.Elapsed.TotalMilliseconds,
         };
         var reload = nodes.FirstOrDefault(n => n.Type == Kind.Button && n.Web && n.Box.Y < d.Frame.Y + 130 * d.Scale
             && (n.Name.StartsWith("Reload", StringComparison.OrdinalIgnoreCase) || n.Name.StartsWith("Refresh", StringComparison.OrdinalIgnoreCase) || n.Name.StartsWith("Stop", StringComparison.OrdinalIgnoreCase)));
@@ -280,6 +284,8 @@ public sealed class Eyes : IEyes, IDisposable
 
         var nodes = d.Copy();
         var page = MainPage(nodes, d.Frame);
+        var drawing = whole ? Recognise(d, ui, front, root, nodes, page) : null;
+        var drawingFor = Stopwatch.StartNew();
         // Beside the rest, so that it mostly costs nothing. An app that was too slow to show all of its window is not asked for more.
         var extent = whole ? new TaskCompletionSource<Edges?>(TaskCreationOptions.RunContinuationsAsynchronously) : null;
         // First what goes on below, as ever. Only then to the side: it never keeps the first answer waiting, and may come to nothing.
@@ -308,6 +314,10 @@ public sealed class Eyes : IEyes, IDisposable
         var waited = Stopwatch.StartNew();
         if (extent is not null && Task.WhenAny(extent.Task).Wait(Extent.WaitMs) && extent.Task.IsCompletedSuccessfully) d.Edges = extent.Task.Result;
         if (across is not null && Task.WhenAny(across).Wait(Math.Max(0, Extent.WaitMs - (int)waited.ElapsedMilliseconds)) && across.IsCompletedSuccessfully) d.Sides = across.Result;
+        if (drawing is null) return;
+        var room = Math.Min(DrawnMs - drawingFor.ElapsedMilliseconds, limitMs - 100 - d.Clock.ElapsedMilliseconds);
+        if (Task.WhenAny(drawing).Wait((int)Math.Max(0, room)) && drawing.IsCompletedSuccessfully) d.Drawn = drawing.Result;
+        else Log.Info("recognise", "not in time");
     }
 
     /// <summary>Fills in the controls. False when it could not see all of the window.</summary>

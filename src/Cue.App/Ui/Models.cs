@@ -48,6 +48,12 @@ public interface ISettingsModel : IMicrophoneModel
     /// <summary>While true the window records a new key: the talk key and the typed-box key must do nothing.</summary>
     bool KeysPaused { set; }
 
+    /// <summary>How many requests are kept on the disk with their sound. Quick: the window asks for it at every change.</summary>
+    int KeptTakes { get; }
+    void OpenTakes();
+    /// <summary>Null when all are gone, else why not.</summary>
+    Task<string?> DeleteTakesAsync();
+
     /// <summary>Voices of this PC, best first. Id is what goes into Settings.Voice.</summary>
     Task<IReadOnlyList<Choice>> VoicesAsync();
     /// <summary>Speaks the text with a voice that is not saved yet. Interrupts itself.</summary>

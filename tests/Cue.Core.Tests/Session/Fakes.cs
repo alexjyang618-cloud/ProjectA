@@ -16,9 +16,27 @@ internal sealed class FakeKeys : IKeys
     public void Box() => TypeBox?.Invoke();
     public void Esc() => Escape?.Invoke();
     public void Touch() => TookOver?.Invoke();
+    public volatile bool GuidingNow;
+    public bool Guiding { get => GuidingNow; set => GuidingNow = value; }
+    public event Action<Touch>? Touched;
+    /// <summary>What the real keys do: while Cue shows the way it is no taking over.</summary>
+    public void Owner(Touch touch) { if (GuidingNow) Touched?.Invoke(touch); else if (ActingNow) TookOver?.Invoke(); }
 }
 
-internal sealed class FakeEars : IEars
+internal sealed class FakeRing : IRing
+{
+    public readonly ConcurrentQueue<Mark> Marks = new();
+    public volatile bool Up;
+    /// <summary>What comes up can be seen at once.</summary>
+    public bool Seen = true;
+    public Box? Now { get; set; }
+    public event Action<bool>? Sight;
+    public void Show(Mark mark) { Up = true; Now = Seen ? mark.Place : null; Marks.Enqueue(mark); Sight?.Invoke(Seen); }
+    public void Hide() => Up = false;
+    public void See(bool on) { Now = on ? Marks.Last().Place : null; Sight?.Invoke(on); }
+}
+
+internal sealed class FakeEars : IEars, IOpenEars
 {
     public bool Ready { get; set; } = true;
     public string? Problem { get; set; }
@@ -29,6 +47,11 @@ internal sealed class FakeEars : IEars
     public void Start(bool handsFree) { Calls.Enqueue(handsFree ? "start hands-free" : "start"); if (StartFails is { } e) throw e; }
     public Task<string> StopAsync() { Calls.Enqueue("stop"); return Slow?.Task ?? Task.FromResult(Words); }
     public void Cancel() => Calls.Enqueue("cancel");
+    /// <summary>What an open microphone says when it is asked to start.</summary>
+    public bool Opens = true;
+    public bool Open() { Calls.Enqueue("open"); if (StartFails is { } e) throw e; return Opens; }
+    public event Action? Voiced;
+    public void Voice() => Voiced?.Invoke();
     public event Action<string>? Partial; public event Action<double>? Level; public event Action<string>? Finished;
     public void Hear(string words) => Partial?.Invoke(words);
     public void Loud(double level) => Level?.Invoke(level);
@@ -197,7 +220,9 @@ internal sealed class FakePolicy : ITierPolicy
 {
     public Func<string, Tier> First = _ => Tier.Quick;
     public Tier Top = Tier.Deep;
-    public Tier Start(string request, ScreenState screen) => First(request);
+    /// <summary>For each request, whether the policy was told that the owner is being shown the way.</summary>
+    public readonly ConcurrentQueue<(string Request, bool Way)> Started = new();
+    public Tier Start(string request, ScreenState screen, bool way = false) { Started.Enqueue((request, way)); return First(request); }
     public Tier? Escalate(Tier from) => from < Top ? from + 1 : null;
     public Func<Tier, Tier> Later = t => t;
     public int Asked;

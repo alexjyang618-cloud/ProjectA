@@ -19,6 +19,7 @@ internal static class StageActs
     public static OrbLook Look(Show show) => show.Mode switch
     {
         Mode.Listening => OrbLook.Listening,
+        Mode.Answer when show.Open => OrbLook.Open,
         Mode.Asking => OrbLook.Waiting,
         Mode.Thinking or Mode.Acting => show.Doing switch
         {
@@ -30,6 +31,8 @@ internal static class StageActs
             Doing.Command => OrbLook.Command,
             Doing.Scene => OrbLook.Scene,
             Doing.Slow => OrbLook.Slow,
+            // It waits for the owner, as it does at a question.
+            Doing.Showing => OrbLook.Waiting,
             _ => show.Mode is Mode.Thinking ? OrbLook.Thinking : OrbLook.Working,
         },
         _ => OrbLook.Rest,

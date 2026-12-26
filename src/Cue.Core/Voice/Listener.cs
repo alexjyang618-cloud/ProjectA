@@ -12,6 +12,8 @@ public enum ListenEnd { Silence, NoSpeech, TooLong, Failed }
 /// live words, and at once in every short pause. So the words are usually ready when the owner lets the key go or the
 /// silence after a tap has passed, and only the last bit is ever waited for.
 /// All times are counted in samples, not on a clock, so a slow computer never ends a take early.
+/// Where a take begins, ends and is cut is decided as the sound comes in, never by how far the decoding is. So the last
+/// decode always gets the same clip, and one recording always gives the same words, on a slow computer too.
 /// </summary>
 public sealed class Listener : IDisposable
 {
@@ -21,18 +23,24 @@ public sealed class Listener : IDisposable
     /// <summary>At most this much sound between two decodes for the live words; more on a slow computer.</summary>
     public const int PartialMs = 400;
     /// <summary>A pause this long is decoded at once: it may be the end.</summary>
-    public const int PauseMs = 160;
-    /// <summary>After the last sound of a voice this much still belongs to it: a soft "s" or "f".</summary>
-    public const int EdgeMs = 64;
+    public const int PauseMs = 128;
+    /// <summary>After the last sound of a voice this much still belongs to it: a soft "s", or the gap before a last "t". Every clip that covers the end stops here.</summary>
+    public const int EdgeMs = 128;
     /// <summary>The key often comes up before the last word is over. Recording goes on this long at most, less when it is quiet.</summary>
-    public const int TailMs = 250;
+    public const int TailMs = 280;
     public const int GiveUpMs = 6000, MostMs = 120_000;
     /// <summary>Hands-free: extra silence after words that want more, such as "what's the weather in".</summary>
     public const int ThinkMs = 900;
-    /// <summary>Sound before the first voice that is given to the recogniser.</summary>
-    private const int LeadMs = 320;
+    /// <summary>Sound before the first voice that is given to the recogniser. With the key held all of it is the owner's, a soft first word too; more than this is only silence.</summary>
+    private const int LeadMs = 640, HeldLeadMs = 1500;
+    /// <summary>Silence behind every clip: without it the recogniser drops or bends the last word.</summary>
+    private const int PadMs = 320;
+    /// <summary>And before every clip: the recogniser needs a run-in, or "Close" comes out as "Pose". More brought nothing, soft noise instead of silence neither (measured).</summary>
+    private const int FrontMs = 500;
     /// <summary>Longer takes are cut at a pause and the finished part is not decoded again: keeps time and memory level.</summary>
     private const int LongMs = 10_000, LongestMs = 16_000;
+    /// <summary>A silence this long in the middle of a take is left out of every clip: the owner was thinking, with the key held.</summary>
+    private const int GapMs = 5000;
     /// <summary>The model invents "Yeah." and "Okay." for clips under half a second, so short ones get silence behind them.</summary>
     private const int ShortestMs = 1000;
 
@@ -54,7 +62,10 @@ public sealed class Listener : IDisposable
     private int voiced;                     // frames with a voice
     private int start = -1;                 // where the first voice began
     private int lastVoice;                  // where the latest voice ended
-    private readonly List<int> pauses = new();       // middles of pauses, for cutting long takes
+    private readonly List<int> pauses = new();       // where the clip of each pause ends, for cutting long takes
+    private readonly Dictionary<int, string> ready = new();     // the words up to such an end: a cut there needs no decode of its own
+    private readonly Queue<(int At, bool Silent)> cuts = new();     // where the take is cut, not decoded yet; silent: nobody spoke in that part
+    private int cutAt;                      // the latest cut, or where the take begins
     private bool pauseNoted;
 
     private int from;                       // the first sample not yet in 'done'
@@ -63,7 +74,7 @@ public sealed class Listener : IDisposable
     private int decodedTo;                  // the last decode covered the sound up to here
     private double decodeMs = 150;          // how long the last decode took
     private string shown = "";
-    private bool finishing, cancelled, closed, handsFree, ended;
+    private bool finishing, over, cancelled, closed, handsFree, ended;
     private int releasedAt;
     private long releasedTicks;
 
@@ -80,6 +91,7 @@ public sealed class Listener : IDisposable
     {
         (this.decode, this.gate, this.silenceMs, this.handsFree) = (decode, gate, Math.Clamp(silenceMs, 300, 5000), handsFree);
         gate.Reset();
+        if (handsFree) gate.Tapped();
         new Thread(Work) { IsBackground = true, Name = "Cue words", Priority = ThreadPriority.AboveNormal }.Start();
     }
 
@@ -87,12 +99,14 @@ public sealed class Listener : IDisposable
     public bool HandsFree
     {
         get { lock (key) return handsFree; }
-        set { lock (key) handsFree = value; }
+        set { lock (key) { handsFree = value; if (value) gate.Tapped(); } }
     }
 
     public bool Spoke { get { lock (key) return spoke; } }
     /// <summary>The loudest frame so far, to tell a muted microphone from a quiet room.</summary>
     public float Loudest { get { lock (key) return loudness.Count == 0 ? 0 : loudness.Max(); } }
+    /// <summary>Where the first voice began and the latest one ended, in samples from the start of the take; null when nobody spoke.</summary>
+    public (int First, int Last)? Voiced { get { lock (key) return spoke ? (start, lastVoice) : null; } }
     public TimeSpan Length { get { lock (key) return TimeSpan.FromSeconds((double)heard / Sound.Rate); } }
 
     /// <summary>The next sound, in any amount.</summary>
@@ -114,13 +128,13 @@ public sealed class Listener : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void HearFrame()
     {
-        lock (key) if (closed || cancelled || heard >= Ms(MostMs)) return;
+        lock (key) if (closed || cancelled || over || heard >= Ms(MostMs)) return;
         var level = Sound.Rms(frame);
         var voice = gate.Hear(frame);
         ListenEnd? end = null;
         lock (key)
         {
-            if (closed || cancelled) return;
+            if (closed || cancelled || over) return;
             if (heard + Frame > sound.Length) Array.Resize(ref sound, Math.Min(sound.Length * 2, Ms(MostMs) + Frame));
             frame.CopyTo(sound, heard);
             heard += Frame;
@@ -132,14 +146,21 @@ public sealed class Listener : IDisposable
             speaking = speaking ? recent >= 2 : recent >= 3;
             if (voice && speaking)
             {
+                if (spoke && heard - Frame - lastVoice >= Ms(GapMs)) Gap();
                 voiced++;
                 lastVoice = heard;
                 pauseNoted = false;
-                if (start < 0) start = Math.Max(0, heard - 4 * Frame);
+                if (start < 0)
+                {
+                    start = Math.Max(0, heard - 4 * Frame);
+                    from = cutAt = Math.Max(0, start - Ms(handsFree ? LeadMs : HeldLeadMs));
+                }
                 spoke = true;
             }
             var quiet = heard - lastVoice;
-            if (spoke && !pauseNoted && quiet >= Ms(260)) { pauseNoted = true; pauses.Add(lastVoice + quiet / 2); }
+            if (spoke && !pauseNoted && quiet >= Ms(260)) { pauseNoted = true; pauses.Add(lastVoice + Ms(EdgeMs)); }
+            if (finishing) over = Over();
+            else if (spoke && quiet == 0) CutLong();        // in silence it may be over, and what is there is decoded already
 
             if (!finishing && !ended)
             {
@@ -163,7 +184,7 @@ public sealed class Listener : IDisposable
     {
         lock (key)
         {
-            if (!finishing) { finishing = true; releasedAt = heard; releasedTicks = Stopwatch.GetTimestamp(); }
+            if (!finishing) { finishing = true; releasedAt = heard; releasedTicks = Stopwatch.GetTimestamp(); over = Over(); }
         }
         wake.Set();
         return final.Task;
@@ -203,15 +224,10 @@ public sealed class Listener : IDisposable
                 {
                     if (cancelled) return;
                     decodeMs = clock.Elapsed.TotalMilliseconds;
-                    if (job == Job.Cut)
-                    {
-                        done = HeardText.Join(done, HeardText.Clean(text));
-                        words = ""; from = to; decodedTo = to;
-                        pauses.RemoveAll(p => p <= to);
-                        continue;
-                    }
+                    if (job == Job.Cut) { Cut(to, text); continue; }
                     words = HeardText.Clean(text, voiced * VoiceGate.FrameMs);
                     decodedTo = to;
+                    ready[to] = text;
                     if (finishing) continue;
                     // The model ends every clip like a sentence. The owner is still talking, so no full stop yet.
                     text = HeardText.Join(done, words).TrimEnd('.');
@@ -237,32 +253,75 @@ public sealed class Listener : IDisposable
     private (Job, float[], int) Next()
     {
         if (cancelled) return (Job.Stop, [], 0);
-        var quiet = heard - lastVoice;
+        while (cuts.TryDequeue(out var cut))
+        {
+            // A part in which nobody spoke has no words, and the recogniser would invent some.
+            if (cut.Silent) { Cut(cut.At, ""); continue; }
+            if (!ready.TryGetValue(cut.At, out var text)) return (Job.Cut, Clip(from, cut.At), cut.At);
+            Cut(cut.At, text);
+        }
+        // Sound past the edge would only make this clip another one than the last.
+        var end = spoke ? Math.Min(heard, lastVoice + Ms(EdgeMs)) : heard;
         if (finishing)
         {
-            // The sound of the moment the key came up arrives one or two buffers later.
-            var after = heard - releasedAt;
-            var over = after >= Ms(TailMs) || heard >= Ms(MostMs) || Stopwatch.GetElapsedTime(releasedTicks).TotalMilliseconds > TailMs + 200
-                || (spoke ? quiet >= Ms(200) || (after >= Frame && quiet >= Ms(EdgeMs)) : after >= Ms(100));
+            // Only for a microphone that stopped sending: then nothing more comes that could end the take.
+            if (!over && Stopwatch.GetElapsedTime(releasedTicks).TotalMilliseconds > TailMs + 200) over = true;
             if (!over) return (Job.None, [], 0);
             // After a tap the key was not held while anybody spoke, so faint sound is more likely a television than the owner.
             if (!spoke && (handsFree || !MaybeSpoke())) return (Job.Final, [], 0);
-            var covered = spoke ? decodedTo >= Math.Min(heard, lastVoice + Ms(EdgeMs)) || lastVoice <= from : decodedTo > 0;
-            return covered ? (Job.Final, [], 0) : (Job.Words, Clip(from, heard), heard);
+            var covered = spoke ? decodedTo >= end || lastVoice <= from : decodedTo > 0;
+            return covered ? (Job.Final, [], 0) : (Job.Words, Clip(from, end), end);
         }
-        if (!spoke) return (Job.None, [], 0);
-
-        if (heard - from > Ms(LongMs))
-        {
-            var cut = pauses.LastOrDefault(p => p - from >= Ms(LongMs) / 2);
-            if (cut == 0 && heard - from > Ms(LongestMs)) cut = Quietest(from + Ms(LongMs) / 2, heard - Ms(800));
-            if (cut > 0) return (Job.Cut, Clip(from, cut), cut);
-        }
-        if (lastVoice + Ms(EdgeMs) <= decodedTo) return (Job.None, [], 0);        // nothing new was said
+        if (!spoke || lastVoice + Ms(EdgeMs) <= decodedTo || lastVoice <= from) return (Job.None, [], 0);        // nothing new was said
+        var quiet = heard - lastVoice;
+        if (quiet >= Ms(PauseMs)) return (Job.Words, Clip(from, end), end);
+        // In the first moment of silence it waits for the pause: a decode that starts now would only hold up the one that counts.
         var wait = Math.Max(Ms(PartialMs), Ms(2.5 * decodeMs));
-        var due = heard - Math.Max(decodedTo, start) >= wait;
-        var paused = quiet >= Ms(PauseMs) && decodedTo < lastVoice + Ms(EdgeMs);
-        return due || paused ? (Job.Words, Clip(from, heard), heard) : (Job.None, [], 0);
+        return quiet == 0 && heard - Math.Max(decodedTo, start) >= wait ? (Job.Words, Clip(from, end), end) : (Job.None, [], 0);
+    }
+
+    /// <summary>The part up to here is finished.</summary>
+    private void Cut(int to, string text)
+    {
+        done = HeardText.Join(done, HeardText.Clean(text));
+        words = ""; from = decodedTo = to;
+        ready.Clear();
+    }
+
+    /// <summary>After the key came up: has everything come in that belongs to the take?</summary>
+    private bool Over()
+    {
+        // The sound of the moment the key came up arrives one or two buffers later.
+        var after = heard - releasedAt;
+        var quiet = heard - lastVoice;
+        return after >= Ms(TailMs) || heard >= Ms(MostMs)
+            || (spoke ? quiet >= Ms(200) || (after >= Frame && quiet >= Ms(EdgeMs)) : after >= Ms(100));
+    }
+
+    private void CutLong()
+    {
+        if (heard - cutAt <= Ms(LongMs)) return;
+        var cut = pauses.LastOrDefault(p => p - cutAt >= Ms(LongMs) / 2);
+        if (cut == 0 && heard - cutAt > Ms(LongestMs)) cut = Quietest(cutAt + Ms(LongMs) / 2, heard - Ms(800));
+        if (cut == 0) return;
+        cuts.Enqueue((cut, false));
+        cutAt = cut;
+        pauses.Clear();
+    }
+
+    /// <summary>
+    /// The owner goes on after a long silence. What was said before it is finished, with the words that its pause was decoded
+    /// to, and the silence belongs to no clip: the next one begins a little before the voice, as the first one does. Without
+    /// this the whole silence would be decoded in front of the next words, piece by piece, while the owner waits.
+    /// </summary>
+    private void Gap()
+    {
+        var (end, next) = (lastVoice + Ms(EdgeMs), heard - 4 * Frame - Ms(LeadMs));
+        if (next <= Math.Max(end, cutAt)) return;
+        if (lastVoice > cutAt) cuts.Enqueue((end, false));
+        cuts.Enqueue((next, true));
+        cutAt = next;
+        pauses.Clear();
     }
 
     /// <summary>The gate heard nobody, but there was sound well above the room: a whisper or one very short word.</summary>
@@ -283,10 +342,8 @@ public sealed class Listener : IDisposable
 
     private float[] Clip(int a, int b)
     {
-        // Long silence before the first word only costs time.
-        if (a == 0 && start > Ms(LeadMs)) a = start - Ms(LeadMs);
-        var clip = new float[Math.Max(b - a, Ms(ShortestMs))];
-        Array.Copy(sound, a, clip, 0, b - a);
+        var clip = new float[Math.Max(Ms(FrontMs) + b - a + Ms(PadMs), Ms(ShortestMs))];
+        Array.Copy(sound, a, clip, Ms(FrontMs), b - a);
         return clip;
     }
 
