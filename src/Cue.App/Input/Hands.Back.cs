@@ -27,6 +27,7 @@ public sealed partial class Hands
         if (field is null || field.Password || Terminals.Contains(front.Exe)) return null;
         // Pages that draw their text themselves take the keys in a field that holds nothing.
         if (field.Box.W < 40 || field.Box.H < 12 || eyes.PageIn(front) is { } page && AppNames.IsDrawn(page)) return null;
+        if (whole && !field.Values) Log.Info("hands", $"the old text is not kept: what has the keyboard (type {field.Type}) tells no value");
         if (whole) return field.Values && field.Value.Length is > 0 and <= MostOld ? new(field, field.Value, false) : null;
         if (Chosen(field) is not { Length: > 0 } old) return null;
         if (field.Values && field.Value.Length > 0 && FieldText.Same(field.Value, old)) return new(field, field.Value, false);

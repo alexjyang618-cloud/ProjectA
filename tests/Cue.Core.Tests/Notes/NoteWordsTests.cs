@@ -40,6 +40,7 @@ public class NoteWordsTests
     [InlineData("jot milk and eggs down", "Milk and eggs")]
     [InlineData("add call the bank to my notes", "Call the bank")]
     [InlineData("add milk to today's notes", "Milk")]
+    [InlineData("add a line for the kids at the bakery to my notes", "A line for the kids at the bakery")]
     [InlineData("add milk to my daily note", "Milk")]
     [InlineData("add to my notes: call the bank", "Call the bank")]
     [InlineData("add to my notes that the milk is off", "The milk is off")]
@@ -81,6 +82,10 @@ public class NoteWordsTests
     [InlineData("add this to my notes")]
     [InlineData("add the main points to my notes")]
     [InlineData("take a note of the license plate")]
+    // Not the words of the note, but what they are to be about: somebody has to write them first.
+    [InlineData("Add a line about the garden to my note.")]
+    [InlineData("add a few words about the trip to my notes")]
+    [InlineData("add another short paragraph on the budget to today's notes")]
     [InlineData("Note: this")]
     // Somewhere else than the owner's notes.
     [InlineData("add a note to the invoice")]

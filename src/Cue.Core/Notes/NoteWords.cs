@@ -41,7 +41,7 @@ public static partial class NoteWords
             // "Add a note to Mia's contact", "to the invoice", "to slide three": that is where it goes, and not what it says.
             return to.Groups["b"].Value is var todo && char.IsLower(todo[0]) && !Goal().IsMatch(todo) && todo.Contains(' ') && !Seen(todo) ? todo : null;
         if (About().Match(s) is { Success: true } about && Words(about) is { } topic) return topic;
-        if (Down().Match(s) is { Success: true } down) return Seen(down.Groups["b"].Value) ? null : down.Groups["b"].Value;
+        if (Down().Match(s) is { Success: true } down) return Seen(down.Groups["b"].Value) || Written().IsMatch(down.Groups["b"].Value) ? null : down.Groups["b"].Value;
         if (Loose().Match(s) is { Success: true } loose && !NoNote().IsMatch(loose.Groups["b"].Value)) return Words(loose);
         return null;
 
@@ -91,6 +91,8 @@ public static partial class NoteWords
     [GeneratedRegex(@"^down$|^(?:(?:the|her|his|their|its|this|that|what)\s+(?:\w+\s+){0,2}|(?:phone|email|mail|web|street|zip|page)\s+)?(?:numbers?|address(?:es)?|names?|links?|urls?|codes?|prices?|dates?|times?|titles?|quotes?|sentence|paragraph|page|details|points|highlights|summary)(?: down)?$", Any)] private static partial Regex Thing();
     [GeneratedRegex(@"\b(?:on|from|in|of) (?:the|this|my|that) (?:screen|page|web ?page|website|site|window|email|mail|message|document|picture|photo|slide|video|tab|article)\b", Any)] private static partial Regex OnScreen();
     [GeneratedRegex(@" (?:in|into|to|on) (?:my |the |a |this |that )?(?:notepad|one ?note|word|notion|evernote|google (?:docs?|keep)|keep|sticky notes?|excel|todoist|apple notes|document|doc|page|slide|file|email|sheet|spreadsheet|calendar)$", Any)] private static partial Regex Elsewhere();
+    /// <summary>"Add a line about the garden to my note": that text has yet to be written, and "A line about the garden" is not it.</summary>
+    [GeneratedRegex(@"^(?:an?|one|another|some|two|three) (?:\w+ ){0,2}(?:lines?|sentences?|paragraphs?|words?|bullets?|bullet points?|summary) (?:about|on|describing|explaining)\b", Any)] private static partial Regex Written();
     /// <summary>Written down, a reminder would never ring.</summary>
     [GeneratedRegex(@"(?:,|\band|\bthen|\balso) (?:then |also |please )*(?:remind me|set (?:a |an )?(?:\w+ )?(?:timer|alarm|reminder)|wake me)\b", Any)] private static partial Regex Reminder();
     [GeneratedRegex(@"^(?:says|reads) ", Any)] private static partial Regex Says();

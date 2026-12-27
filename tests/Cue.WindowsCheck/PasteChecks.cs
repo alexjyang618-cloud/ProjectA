@@ -17,9 +17,12 @@ public static class PasteChecks
     private static readonly Lazy<Eyes> EyesOnce = new(() => new Eyes());
     private static readonly Lazy<Hands> HandsOnce = new(() => new Hands(EyesOnce.Value));
 
-    /// <summary>A text field that sleeps once: at Ctrl (before it comes to V), or at the message to copy.</summary>
-    private static string SlowField(string id, int ms, bool atCopy) => $$"""
-        Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
+    /// <summary>
+    /// A text field that sleeps once: at Ctrl (before it comes to V), or at the message to copy. PowerShell only makes the program and starts
+    /// it: a window of PowerShell's own counts as a terminal, and into a terminal Cue types what it would paste elsewhere.
+    /// </summary>
+    private static string SlowField(string id, int ms, bool atCopy, string exe) => $$"""
+        Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -OutputType WindowsApplication -OutputAssembly '{{exe}}' -TypeDefinition @'
         using System; using System.Threading; using System.Windows.Forms;
         public class SlowBox : TextBox
         {
@@ -30,11 +33,15 @@ public static class PasteChecks
                 if (now && go.WaitOne(0)) { go.Reset(); Thread.Sleep({{ms}}); }
                 base.WndProc(ref m);
             }
+            [STAThread] static void Main()
+            {
+                Form f = new Form(); f.Text = "Cue slow field"; f.Width = 700; f.Height = 400;
+                SlowBox b = new SlowBox(); b.Multiline = true; b.MaxLength = 0; b.Dock = DockStyle.Fill; b.AccessibleName = "Letter";
+                f.Controls.Add(b); f.Shown += delegate { f.Activate(); b.Focus(); }; Application.Run(f);
+            }
         }
         '@
-        $f = New-Object System.Windows.Forms.Form; $f.Text = 'Cue slow field'; $f.Width = 700; $f.Height = 400
-        $b = New-Object SlowBox; $b.Multiline = $true; $b.MaxLength = 0; $b.Dock = 'Fill'; $b.AccessibleName = 'Letter'
-        $f.Controls.Add($b); $f.Add_Shown({ $f.Activate(); $b.Focus() }); [System.Windows.Forms.Application]::Run($f)
+        Start-Process -FilePath '{{exe}}' -Wait
         """;
 
     private static async Task<(bool Ok, string Note)> Slow(string outDir, int ms, bool atCopy, Func<nint, EventWaitHandle, Task<(bool Ok, string Note)>> check)
@@ -42,7 +49,9 @@ public static class PasteChecks
         var id = "cue-check-" + Guid.NewGuid().ToString("N");
         using var go = new EventWaitHandle(false, EventResetMode.ManualReset, id);
         await Put(Owners);
-        return await ScreenInputChecks.WithScript(outDir, "Cue slow field", SlowField(id, ms, atCopy), hwnd => check(hwnd, go));
+        var exe = Path.Combine(Path.GetTempPath(), id + ".exe");
+        try { return await ScreenInputChecks.WithScript(outDir, "Cue slow field", SlowField(id, ms, atCopy, exe), hwnd => check(hwnd, go)); }
+        finally { try { File.Delete(exe); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
     }
 
     private static async Task<(bool Ok, string Note)> PasteInto(string outDir, int ms) => await Slow(outDir, ms, atCopy: false, async (hwnd, go) =>
