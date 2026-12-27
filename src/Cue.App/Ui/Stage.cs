@@ -25,6 +25,18 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
     public event Action? Closed;
     /// <summary>The owner opened the box for a request of their own, or put it away without sending. On the UI thread.</summary>
     public event Action<bool>? Typing;
+    /// <summary>
+    /// What the type key asked for is done: the box has the keyboard, or it was put away, or it could not come. The keys that the
+    /// owner pressed meanwhile can go where they belong now. On the UI thread.
+    /// </summary>
+    public event Action? Settled;
+    /// <summary>
+    /// A window came to the front by itself while the owner types, and the box takes the keyboard back: until <see cref="Settled"/>
+    /// the owner's keys should wait. On the UI thread.
+    /// </summary>
+    public event Action? Lost;
+    /// <summary>Whether the owner has just clicked or pressed a shortcut that leads elsewhere: then a window that comes to the front is their doing.</summary>
+    public Func<bool> OwnerActed { get; set; } = () => false;
     /// <summary>The stop button was pressed by something that is not the mouse, such as a screen reader. On the UI thread.</summary>
     public event Action? Stopped;
     /// <summary>Where the stop button is on the screen: left, top, right, bottom in pixels, all 0 when there is none. On the UI thread.</summary>
@@ -52,6 +64,7 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
     private Func<string, TypeAct>? box;     // makes the same box again, for other colours
     private nint before;                    // the app that had the focus before the typed box took it
     private bool hadFocus, gone;
+    private int tookBack;                   // times this box took the keyboard back from a window that came by itself
 
     private double level;
     private long levelAt;
@@ -103,7 +116,20 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
         window.Deactivated += (_, _) => Try("deactivated", () =>
         {
             // A click somewhere else puts the typed box away, as a search box does. The words are kept for the next time.
-            if (typing is not null && (question is null || over) && hadFocus) CloseBox(false);
+            if (typing is null || question is not null && !over || !hadFocus) return;
+            hadFocus = false;
+            if (tookBack == 0 && !OwnerActed())
+            {
+                // Nobody clicked and no shortcut led there: a window came to the front by itself, or Windows moved the keyboard while the
+                // box took it. It must not get what the owner is typing. Once: a window that insists has a reason.
+                tookBack++;
+                Lost?.Invoke();
+                ui.BeginInvoke(DispatcherPriority.Input, () => Try("take back", TakeBack));
+                return;
+            }
+            // Who it was, Windows knows a moment later.
+            _ = Task.Delay(60).ContinueWith(_ => Log.Info("stage", $"the typed box lost the keyboard to {UiNative.Who(UiNative.GetForegroundWindow())}"), TaskScheduler.Default);
+            CloseBox(false, "another window came to the front");
         });
         window.Closing += (_, e) => e.Cancel = !gone;
         Theme.Changed += OnTheme;
@@ -170,10 +196,14 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
     }
 
     /// <summary>Opens the typed box with the cursor in it. When it is open already, closes it.</summary>
-    public void ToggleTypeBox() => Post("type box", () => { if (typing is not null && (question is null || over)) CloseBox(true); else OpenBox(); });
+    public void ToggleTypeBox() => Post("type box", () =>
+    {
+        try { if (typing is not null && (question is null || over)) CloseBox(true, "the type key again"); else OpenBox(); }
+        finally { Settled?.Invoke(); }
+    });
 
     /// <summary>Opens the typed box with the cursor in it.</summary>
-    public void OpenTypeBox() => Post("type box", OpenBox);
+    public void OpenTypeBox() => Post("type box", () => { try { OpenBox(); } finally { Settled?.Invoke(); } });
 
     /// <summary>Esc: what stays only because the pointer is on it goes too.</summary>
     public void Dismiss() => Post("dismiss", () => { dismissedAt = Stopwatch.GetTimestamp(); if (kept) Clear(); });
@@ -241,7 +271,7 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
         {
             // The owner is typing the next request; only the talk key (or a question, above) takes the stage from them.
             if (show.Mode is not Mode.Listening) return;
-            CloseBox(true);
+            CloseBox(true, "the talk key");
         }
         // Whoever reads an answer or reaches for its buttons keeps it. It leaves when the pointer does, or with Esc.
         if (show.Mode is Mode.Hidden && near && total > 0 && Stopwatch.GetElapsedTime(dismissedAt).TotalSeconds > 0.5) { kept = true; return; }
@@ -567,7 +597,7 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
     private void Open(Question q)
     {
         if (q.Answer.IsCompleted) return;
-        if (typing is not null) CloseBox(true);
+        if (typing is not null) CloseBox(true, "a question came");
         Rehearsed();
         question = q;
         kept = false;
@@ -626,7 +656,7 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
     private void OpenBox()
     {
         if (question is not null) { OpenOver(); return; }
-        if (typing is not null) { window.TakeFocus(); typing.Box.Focus(); return; }
+        if (typing is not null) { window.TakeFocus(out _); typing.Box.Focus(); return; }
         TypeRequest();
     }
 
@@ -634,16 +664,18 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
     {
         window.View.Calm = Calm;
         var (start, past) = Lines.Open();
-        StartTyping(text => new("", text, past, sent => Try("submit", () => Send(sent)), () => Try("close box", () => CloseBox(true))), start);
+        StartTyping(text => new("", text, past, sent => Try("submit", () => Send(sent)), () => Try("close box", () => CloseBox(true, "Esc"))), start);
         Typing?.Invoke(true);
     }
 
     private void StartTyping(Func<string, TypeAct> make, string text, bool focus = true)
     {
         Rehearsed();
+        var began = Stopwatch.GetTimestamp();
         var fresh = !window.View.Up;
         before = Below();
         hadFocus = false;
+        tookBack = 0;
         box = make;
         typing = make(text);
         kept = false;
@@ -654,8 +686,9 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
         window.Typing = true;
         Reveal(fresh && !window.View.NoteUp);
         if (!focus) return;
-        window.TakeFocus();
+        var got = window.TakeFocus(out var how);
         Focus();
+        Log.Info("stage", $"the typed box {(got ? "has" : "DID NOT GET")} the keyboard ({how}) {Stopwatch.GetElapsedTime(began).TotalMilliseconds:0} ms after it was asked for");
     }
 
     private void Focus()
@@ -663,6 +696,22 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
         if (typing is null) return;
         typing.Box.Focus();
         System.Windows.Input.Keyboard.Focus(typing.Box);
+    }
+
+    /// <summary>The box has the keyboard again, and what the owner typed meanwhile goes into it. Where Windows does not allow that, the box is put away as before.</summary>
+    private void TakeBack()
+    {
+        try
+        {
+            if (typing is null || question is not null && !over) return;
+            var front = UiNative.GetForegroundWindow();
+            var who = front == window.Handle ? "nobody, in the end," : UiNative.Who(front);
+            var got = window.TakeFocus(out var how);
+            Focus();
+            Log.Info("stage", $"{who} took the keyboard from the typed box unasked; the box {(got ? "has it back" : "DID NOT GET IT BACK")} ({how})");
+            if (!got) CloseBox(false, "another window came to the front");
+        }
+        finally { Settled?.Invoke(); }
     }
 
     /// <summary>The app that gets the focus back. After a click on the icon by the clock the taskbar has it, and no request is about the taskbar.</summary>
@@ -685,9 +734,10 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
         window.Through = true;
     }
 
-    private void CloseBox(bool giveBack)
+    private void CloseBox(bool giveBack, string why)
     {
         if (typing is null) return;
+        Log.Info("stage", "the typed box was put away: " + why);
         Lines.Close(typing.Box.Text);
         StopTyping(giveBack);
         if (over && question is { } q) { Again(q, giveBack); Typing?.Invoke(false); return; }
@@ -782,13 +832,14 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
         if (gone || window.IsVisible || window.View.Up) return;
         var view = window.View;
         glow.Prepare(Area.OfFront());
-        foreach (var show in new Show[]
+        var shows = new Show[]
         {
             new() { Mode = Mode.Acting, Line = "warm", Trail = ["warm", "up"] }, new() { Mode = Mode.Error, Line = "warm" },
             new() { Mode = Mode.Answer, Line = "warm", Card = "# warm\n- **up** `now`\n\n|a|b|\n|-|-|\n|1|2|" }, new() { Mode = Mode.Asking, YesNo = true, Line = "warm", Detail = "warm" },
-        })
+        };
+        // The box for typing too: whoever presses its key types at once, and a text field is slow to make the first time.
+        foreach (var act in shows.Select(show => StageActs.For(show, view, null)).Append(new TypeAct("", "warm", new(["up"]), _ => { }, () => { })))
         {
-            var act = StageActs.For(show, view, null);
             act.Resources.MergedDictionaries.Add(view.Resources);
             act.Near(true);
             act.Want(400);

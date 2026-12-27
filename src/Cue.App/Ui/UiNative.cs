@@ -124,19 +124,37 @@ internal static class UiNative
         return sb.ToString();
     }
 
+    /// <summary>A window for the log: its program and its kind, never its title.</summary>
+    public static string Who(nint hwnd)
+    {
+        if (hwnd == 0) return "no window";
+        GetWindowThreadProcessId(hwnd, out var pid);
+        var program = "a program that is gone";
+        try { using var p = System.Diagnostics.Process.GetProcessById(pid); program = p.ProcessName; }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        return $"{program} ({ClassName(hwnd)})";
+    }
+
     /// <summary>
     /// Brings one of Cue's own windows to the front, or gives the front back to another app. Windows allows that only to the
     /// app that had the last input. Tries a plain call, then joins the front thread's input for a moment (never a hung one),
     /// then taps Alt, which unlocks the foreground; the blank key keeps Alt from opening a menu.
     /// </summary>
-    public static bool Raise(nint hwnd)
+    public static bool Raise(nint hwnd) => Raise(hwnd, out _);
+
+    /// <param name="how">For the log: which of the ways it took.</param>
+    public static bool Raise(nint hwnd, out string how)
     {
+        how = "no window";
         if (hwnd == 0 || !IsWindow(hwnd)) return false;
+        how = "it was in front";
         if (GetForegroundWindow() == hwnd) return true;
+        how = "asked";
         if (SetForegroundWindow(hwnd) && GetForegroundWindow() == hwnd) return true;
         var front = GetForegroundWindow();
         if (front != 0 && !IsHungAppWindow(front) && !IsHungAppWindow(hwnd))
         {
+            how = "joined the app in front";
             var theirs = GetWindowThreadProcessId(front, out _);
             var me = GetCurrentThreadId();
             var joined = theirs != 0 && theirs != me && AttachThreadInput(me, theirs, true);
@@ -144,12 +162,15 @@ internal static class UiNative
             finally { if (joined) AttachThreadInput(me, theirs, false); }
             if (GetForegroundWindow() == hwnd) return true;
         }
+        how = "tapped Alt";
         const ushort alt = 0x12, blank = 0xE8;
         const uint up = 2;
         Tap([(alt, 0), (blank, 0), (blank, up)]);
         try { SetForegroundWindow(hwnd); }
         finally { Tap([(alt, up)]); }
-        return GetForegroundWindow() == hwnd;
+        if (GetForegroundWindow() == hwnd) return true;
+        how = "refused";
+        return false;
     }
 
     private static void Tap((ushort Key, uint Flags)[] keys) =>

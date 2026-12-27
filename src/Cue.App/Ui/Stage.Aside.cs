@@ -20,7 +20,7 @@ public sealed partial class Stage
     /// <summary>The box over a question. Without words to put right there is no use for it: the question has a box itself, or buttons.</summary>
     private void OpenOver()
     {
-        if (over) { if (typing is not null) { window.TakeFocus(); Focus(); } return; }
+        if (over) { if (typing is not null) { window.TakeFocus(out _); Focus(); } return; }
         if (!Lines.Any) return;
         // While its own box has the focus, the app below is known already.
         var app = typing is null ? 0 : before;
@@ -77,7 +77,7 @@ public sealed partial class Stage
         if (typing is not null)
         {
             if (!voice) return;
-            CloseBox(true);
+            CloseBox(true, "the talk key");
         }
         // The line was sent. Either it ends the request with its question, or it was nothing and the question is asked again.
         else if (voice || show.Mode is Mode.Asking) Again(q, true);
