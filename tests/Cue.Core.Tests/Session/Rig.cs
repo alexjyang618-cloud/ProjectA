@@ -8,6 +8,7 @@ internal sealed class Rig : IDisposable
     public readonly VirtualTime Time = new();
     public readonly FakeKeys Keys = new();
     public readonly FakeEars Ears = new();
+    public readonly FakeRing Ring = new();
     public readonly FakePc Pc = new();
     public readonly FakePrompt Prompt = new();
     public readonly FakeBrain Brain;
@@ -19,19 +20,21 @@ internal sealed class Rig : IDisposable
     public readonly DataFolders Folders;
     public readonly Conductor Conductor;
 
+    public Rig(bool real) : this(real ? r => r.Safety.Real = new() : null) { }
+
     public Rig(Action<Rig>? before = null)
     {
         var folder = Path.Combine(Path.GetTempPath(), "cue-tests", Guid.NewGuid().ToString("N"));
         Folders = new DataFolders(folder, folder);
         Brain = new FakeBrain(Prompt);
         before?.Invoke(this);
-        Conductor = new Conductor(Keys, Ears, Pc, Pc, Pc, Brain, Prompt, new FakeReader(), Safety, Policy, Scenes, Stage, Stage, Stage, Time, () => Settings, Folders, Time);
+        Conductor = new Conductor(Keys, Ears, Pc, Pc, Pc, Brain, Prompt, new FakeReader(), Safety, Policy, Scenes, Stage, Stage, Stage, Time, () => Settings, Folders, Time) { Ring = Ring };
     }
 
     /// <summary>Lets the work on other threads go on, moving the clock a little each time, until something is true.</summary>
-    public async Task Until(Func<bool> done, string what = "the condition", double stepMs = 5)
+    public async Task Until(Func<bool> done, string what = "the condition", double stepMs = 5, int realSeconds = 10)
     {
-        var limit = Environment.TickCount64 + 10_000;
+        var limit = Environment.TickCount64 + realSeconds * 1000;
         while (!done())
         {
             if (Environment.TickCount64 > limit)
@@ -48,10 +51,10 @@ internal sealed class Rig : IDisposable
     /// <summary>Holds the key, says it, lets go.</summary>
     public void Speak(string words) { Ears.Words = words; Keys.Down(); Keys.Up(); }
 
-    public async Task Ask(string words, double stepMs = 5)
+    public async Task Ask(string words, double stepMs = 5, int realSeconds = 10)
     {
         Speak(words);
-        await Until(() => !Conductor.Busy && Conductor.Recent.All.LastOrDefault()?.Request == words, "the request to end", stepMs);
+        await Until(() => !Conductor.Busy && Conductor.Recent.All.LastOrDefault()?.Request == Cue.Core.Language.AddressRules.Masked(words), "the request to end", stepMs, realSeconds);
     }
 
     public IReadOnlyList<string> FactsOf(int turn) { lock (Prompt.Turns) return Prompt.Turns[turn].Done; }

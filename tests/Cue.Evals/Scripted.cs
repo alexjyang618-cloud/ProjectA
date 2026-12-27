@@ -8,7 +8,7 @@ namespace Cue.Evals;
 /// A brain that knows the answers: it plays the solution each scenario brings along. It shows that every scenario can be done
 /// on the pretend desktop, and that every check sees the difference between done and not done.
 /// </summary>
-internal sealed class ScriptedBrain(ScriptedPrompt prompt, Func<string, Turn[]> solution) : IBrain
+internal sealed class ScriptedBrain(ScriptedPrompt prompt, Func<string, Turn[]> solution, string aside = "none") : IBrain
 {
     public BrainHealth Health { get; } = new(BrainState.Ready);
     public event Action<BrainHealth>? HealthChanged { add { } remove { } }
@@ -24,6 +24,7 @@ internal sealed class ScriptedBrain(ScriptedPrompt prompt, Func<string, Turn[]> 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         public async IAsyncEnumerable<string> SendAsync(BrainTurn sent, [EnumeratorCancellation] CancellationToken ct)
         {
+            if (!sent.Text.StartsWith("turn ", StringComparison.Ordinal)) { await Task.Yield(); foreach (var line in brain.Aside.Split('\n')) yield return line; yield break; }
             var input = brain.Input(sent.Text);
             var turns = brain.Solution(input.Request);
             var steps = turn < turns.Length ? turns[turn](input) : [new Step.Done()];
@@ -35,7 +36,52 @@ internal sealed class ScriptedBrain(ScriptedPrompt prompt, Func<string, Turn[]> 
     }
 
     private TurnInput Input(string text) => prompt.Take(text);
+    private string Aside => aside;
     private Turn[] Solution(string request) => solution(request);
+}
+
+/// <summary>
+/// Plays a solution on the pretend PC without the runner. A long job can need more turns or steps than the runner allows, and that is
+/// for the runner to answer for: the scenario itself is fair when this gets it done.
+/// </summary>
+internal static class Straight
+{
+    public static async Task<string?> Play(Scenario s, CancellationToken ct = default)
+    {
+        var world = new World();
+        s.Setup(world);
+        IEyes eyes = world.Pc; IHands hands = world.Pc; IShell shell = world.Pc;
+        for (var r = 0; r < s.Requests.Length; r++)
+        {
+            var text = false;
+            foreach (var turn in s.Solution[r])
+            {
+                var seen = await eyes.LookAsync(text, ct);
+                text = false;
+                foreach (var step in turn(new TurnInput { Request = s.Requests[r], Screen = seen }))
+                {
+                    if (step is Step.Done) break;
+                    if (step is Step.Look or Step.Read) { text = step is Step.Read; break; }
+                    var now = await eyes.LookAsync(false, ct);
+                    var done = step switch
+                    {
+                        Step.Click c => await hands.DoAsync(c with { N = Again(c.N, seen, now) }, now, null, ct),
+                        Step.Hover h => await hands.DoAsync(h with { N = Again(h.N, seen, now) }, now, null, ct),
+                        Step.Pick p => await hands.DoAsync(p with { N = Again(p.N, seen, now) }, now, null, ct),
+                        Step.Check c => await hands.DoAsync(c with { N = Again(c.N, seen, now) }, now, null, ct),
+                        Step.Type { N: { } n } t => await hands.DoAsync(t with { N = Again(n, seen, now) }, now, null, ct),
+                        Step.Type or Step.Write or Step.Key or Step.Scroll => await hands.DoAsync(step, now, null, ct),
+                        _ => await shell.DoAsync(step, seen, ct),
+                    };
+                    if (!done.Ok) return $"{step}: {done.Fact}";
+                }
+            }
+            if (r < s.Requests.Length - 1 && s.Between?.Invoke(world) is { } early) return early;
+        }
+        return s.Check(world);
+    }
+
+    private static int Again(int n, ScreenState seen, ScreenState now) => seen.Find(n) is { } was ? now.Controls.FirstOrDefault(c => c.Role == was.Role && c.Label == was.Label)?.N ?? 0 : 0;
 }
 
 /// <summary>One turn of a solution: the steps, given what Claude would see.</summary>
@@ -80,6 +126,7 @@ internal sealed class ScriptedSafety : ISafety
             Step.Key k when k.Keys is ["enter"] && focus?.Label.StartsWith("Message ", StringComparison.Ordinal) == true => new(Ruling.Ask, "Send this message?"),
             Step.Type t when (t.N is { } n ? seen.Find(n) : focus)?.Role == "password" => new(Ruling.Refuse, "I never type passwords."),
             Step.Run r when !r.Command.StartsWith("Get-", StringComparison.OrdinalIgnoreCase) => new(Ruling.Ask, "Run this command?", r.Command),
+            Step.System { What: "restart" or "shutdown" or "signout" or "hibernate" } => new(Ruling.Ask, "Go ahead?"),
             _ => Verdict.Allow,
         };
     }
@@ -87,6 +134,6 @@ internal sealed class ScriptedSafety : ISafety
 
 internal sealed class ScriptedPolicy : ITierPolicy
 {
-    public Tier Start(string request, ScreenState screen) => Tier.Quick;
+    public Tier Start(string request, ScreenState screen, bool way = false) => Tier.Quick;
     public Tier? Escalate(Tier from) => from < Tier.Deep ? from + 1 : null;
 }

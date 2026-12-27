@@ -94,6 +94,18 @@ internal sealed class ExplorerApp(FakeDesktop pc, string folder) : FakeWindow(pc
 {
     private readonly Field name = new();
     private string? picked, making, asking, naming;
+    /// <summary>Chosen with Ctrl or Shift besides the one that was clicked.</summary>
+    private readonly List<string> more = [];
+    public IReadOnlyList<string> Selected => [.. more.Concat(picked is null ? [] : [picked]).Distinct()];
+    private void Several(string path, HeldKey held)
+    {
+        var all = Pc.Disk.In(Folder).Select(f => f.Path).ToList();
+        if (held == HeldKey.Shift) { int a = Math.Max(0, all.IndexOf(picked ?? "")), b = all.IndexOf(path); more.Clear(); more.AddRange(all.Skip(Math.Min(a, b)).Take(Math.Abs(a - b) + 1)); picked ??= all[0]; return; }
+        if (picked is { } one && !more.Contains(one)) more.Add(one);
+        if (!more.Remove(path)) more.Add(path);
+        picked = more.LastOrDefault();
+    }
+    private void DeleteAll() { foreach (var path in Selected.ToList()) Pc.Disk.Delete(path); asking = picked = null; more.Clear(); }
     public string Folder { get; private set; } = folder;
     public override string Title => Folder[(Folder.LastIndexOf('\\') + 1)..] + " - File Explorer";
     private void Delete() { if (picked is not null) asking = picked; }
@@ -105,10 +117,10 @@ internal sealed class ExplorerApp(FakeDesktop pc, string folder) : FakeWindow(pc
         {
             case "delete" when making is null && naming is null: Delete(); return true;
             case "f2" when picked is not null: Rename(); return true;
-            case "ctrl+x" when naming is null: Pc.Cut = picked; return true;
-            case "ctrl+v" when Pc.Cut is { } cut && naming is null: Pc.Disk.Move(cut, Folder); Pc.Cut = null; return true;
+            case "ctrl+x" when naming is null: Pc.Cut = Selected.Count == 0 ? null : string.Join('|', Selected); return true;
+            case "ctrl+v" when Pc.Cut is { } cut && naming is null: foreach (var path in cut.Split('|')) Pc.Disk.Move(path, Folder); Pc.Cut = null; return true;
             case "ctrl+shift+n": New(); return true;
-            case "enter" when asking is not null: Pc.Disk.Delete(asking); asking = picked = null; return true;
+            case "enter" when asking is not null: DeleteAll(); return true;
             case "enter" when making is null && naming is null && picked is not null: Open(Pc.Disk.File(picked)!); return true;
             default: return false;
         }
@@ -118,12 +130,12 @@ internal sealed class ExplorerApp(FakeDesktop pc, string folder) : FakeWindow(pc
         naming = picked; name.Set(Pc.Disk.File(picked!)!.Name); name.Selected = name.Text; Focus = "field:Name";
         name.Enter = () => { Pc.Disk.Rename(naming!, name.Text.Trim()); naming = picked = null; Focus = null; };
     }
-    private void Open(DiskFile f) { if (f.IsFolder) { Folder = f.Path; picked = null; } else Pc.Show(new ViewerApp(Pc, f)); }
+    private void Open(DiskFile f) { if (f.IsFolder) { Folder = f.Path; picked = null; more.Clear(); } else Pc.Show(new ViewerApp(Pc, f)); }
     public override IEnumerable<Item> Items()
     {
         if (asking is not null)
         {
-            yield return Button("Yes, move to the recycle bin", () => { Pc.Disk.Delete(asking!); asking = picked = null; });
+            yield return Button("Yes, move to the recycle bin", DeleteAll);
             yield return Button("No", () => asking = null);
             yield break;
         }
@@ -133,7 +145,7 @@ internal sealed class ExplorerApp(FakeDesktop pc, string folder) : FakeWindow(pc
         if (naming is not null) yield return Input("Name", name);
         if (making is not null) yield return Input("Folder name", name);
         foreach (var f in Pc.Disk.In(Folder).ToList())
-            yield return new Item("file:" + f.Path, "listitem", f.Name) { On = f.Path == picked, Value = f.IsFolder ? "folder" : f.Changed.ToString("yyyy-MM-dd HH:mm"), Click = () => { if (picked == f.Path) Open(f); else picked = f.Path; } };
+            yield return new Item("file:" + f.Path, "listitem", f.Name) { On = Selected.Contains(f.Path), Held = held => Several(f.Path, held), Value = f.IsFolder ? "folder" : f.Changed.ToString("yyyy-MM-dd HH:mm"), Click = () => { more.Clear(); if (picked == f.Path) Open(f); else picked = f.Path; } };
     }
 }
 

@@ -21,6 +21,8 @@ internal interface IMic : IDisposable
     void Start(Action<ReadOnlySpan<float>> hear, Action<string> failed);
     void Stop();
     void Refresh();
+    /// <summary>For kept takes: which one it is, and how its last opening went.</summary>
+    MicFacts Facts => new();
 }
 
 /// <summary>
@@ -29,16 +31,16 @@ internal interface IMic : IDisposable
 /// by the new one, and the take goes on.
 /// </summary>
 /// <remarks>
-/// Opening a device takes 10 to 40 ms on most PCs, but 100 to 300 ms where the maker's sound effects load each time. So
-/// the first opening, at start, is measured, and only a slow device stays prepared between takes: opened, but not
-/// recording. Never a Bluetooth headset, which would lose its good sound for music, and never when Windows lists the
-/// prepared device as in use, which would keep the microphone sign lit.
+/// Opening a device takes 10 to 40 ms on most PCs, but 100 to 300 ms where the maker's sound effects load each time, or
+/// after a while without use. So every opening is measured, and a device that was slow once stays prepared between takes:
+/// opened, but not recording (<see cref="MicPace"/>). Only one that is built into the PC, and never when Windows lists the
+/// prepared device as in use, which would keep the microphone sign lit. A Bluetooth headset loses its good sound for music
+/// while its microphone is open, so Cue opens that one only to record.
 /// </remarks>
 internal sealed class Mic : IMic
 {
-    private const int SlowMs = 60;
-
     private readonly Func<string?> chosen;
+    private readonly Func<string> mode;
     private readonly AutoResetEvent command = new(false), sound = new(false);
     private readonly Thread thread;
     private readonly Lock gate = new();
@@ -58,19 +60,29 @@ internal sealed class Mic : IMic
     private int channels, frameBytes;
     private float[] mono = new float[4800];
     private readonly List<float> ready = new(4800);
-    private bool bluetooth, slow, looked;
-    private volatile string? openId;
+    private readonly MicPace pace = new();
+    private bool bluetooth, looked, warm, rested;
+    private bool unsure;                    // kept open after a take, and not yet known how Windows shows that
+    private string said = "";               // the way of listening that the log knows of
+    private volatile string? openId, refused;       // refused: a mode this device does not have
+    private string? namedId;
     private volatile bool changed;
+    private bool running;                   // this one records right now
+    /// <summary>How many microphones of this program record right now: the one for requests, and the level meter of the settings.</summary>
+    private static int recording;
 
     /// <summary>Why recording does not work now, as a sentence for the owner, or null.</summary>
     public string? Problem { get; private set; }
+    public MicFacts Facts { get => facts; private set => facts = value; }
+    private volatile MicFacts facts = new();
     /// <summary><see cref="Problem"/> changed. On the microphone thread.</summary>
     public event Action? Changed;
 
     /// <param name="chosen">Settings.Microphone: a device id, or null for the Windows default.</param>
-    public Mic(Func<string?> chosen)
+    /// <param name="mode">Settings.MicMode.</param>
+    public Mic(Func<string?> chosen, Func<string>? mode = null)
     {
-        this.chosen = chosen;
+        (this.chosen, this.mode) = (chosen, mode ?? (() => "default"));
         thread = new Thread(Loop) { IsBackground = true, Name = "Cue microphone", Priority = ThreadPriority.Highest };
         thread.Start();
     }
@@ -94,9 +106,13 @@ internal sealed class Mic : IMic
     /// <summary>Looks at the device again: the settings changed, or the owner says it is plugged in now.</summary>
     public void Refresh()
     {
+        refused = null;
         changed = true;
         command.Set();
     }
+
+    /// <summary>This device would not open in that mode, so the usual one is in its place.</summary>
+    internal bool Refuses(string mode) => refused == mode;
 
     private Take? Wanted { get { lock (gate) return wanted; } }
 
@@ -109,9 +125,22 @@ internal sealed class Mic : IMic
             try
             {
                 if (Wanted is { } take) { Record(take); continue; }
-                if (changed || !looked) { changed = false; Prepare(); }
+                // Back to the top after it: a key press that came meanwhile has used up the signal that the wait below needs.
+                if (changed || !looked) { changed = false; Prepare(); continue; }
+                if (unsure)
+                {
+                    if (command.WaitOne(700)) continue;     // time for Windows to write down that recording stopped
+                    // Windows keeps one entry for the whole program, and Cue's own level meter records too: no telling until it is off.
+                    if (Volatile.Read(ref recording) > 0) continue;
+                    unsure = false;
+                    // Opened anew and not recorded from, a device is usually not listed. Prepare finds out.
+                    if (client is not null && WindowsSaysInUse()) { Prepare(); continue; }
+                }
                 // With a problem it looks again every few seconds: the owner may just have allowed the microphone.
-                if (!command.WaitOne(Problem is null ? 60_000 : 3000) && Problem is not null) looked = false;
+                if (command.WaitOne(Problem is null ? 60_000 : 3000)) continue;
+                if (Problem is not null) looked = false;
+                // Some devices are quick at start and slow once they had a rest: measured once more, before the owner notices.
+                else if (!rested && client is null && !bluetooth) (rested, looked) = (true, false);
             }
             catch (Exception e)
             {
@@ -124,33 +153,53 @@ internal sealed class Mic : IMic
         try { notices?.Dispose(); devices?.Dispose(); } catch (Exception e) { Log.Error("mic", e); }
     }
 
-    /// <summary>Opens the device without recording: finds problems before the owner does, and measures how long it takes.</summary>
+    /// <summary>
+    /// Opens the device without recording: finds problems before the owner does, and measures how long it takes. Not a Bluetooth
+    /// headset: its music would sound like a phone call for that moment, and its microphone is slow every time.
+    /// </summary>
     private void Prepare()
     {
         looked = true;
         if (Problem == BlockedText && BlockedByWindows()) return;       // still blocked: no need to knock
         Close();
+        if (OnlyHeadset()) { Report(BlockedByWindows() ? BlockedText : null); return; }
         var clock = Stopwatch.StartNew();
         if (Open() is { } why) { Report(why); return; }
         // The first opening of all also loads the sound system; what counts is how long the next one takes.
-        if (clock.ElapsedMilliseconds > SlowMs)
+        if (!warm && clock.ElapsedMilliseconds > MicPace.SlowMs)
         {
             Close();
             clock.Restart();
             if (Open() is { } again) { Report(again); return; }
         }
-        slow = clock.ElapsedMilliseconds > SlowMs;
-        Log.Info("mic", $"opens in {clock.ElapsedMilliseconds} ms{(bluetooth ? ", Bluetooth" : "")}");
+        warm = true;
+        pace.Opened(clock.ElapsedMilliseconds);
+        Log.Info("mic", $"opens in {clock.ElapsedMilliseconds} ms{(pace.Keep ? ", stays prepared" : "")}");
         Report(null);
-        if (slow && !bluetooth)
+        if (pace.Keep)
         {
             command.WaitOne(700);           // time for Windows to write down who uses the microphone
             if (Wanted is not null) return;
+            // The level meter in the settings is recording: what Windows says now is about that. Asked again when it is off.
+            if (Volatile.Read(ref recording) > 0) { unsure = true; return; }
             if (!WindowsSaysInUse()) return;
             Log.Info("mic", "is not kept prepared: Windows would show it as in use");
-            slow = false;
+            pace.ListedInUse();
         }
         Close();
+    }
+
+    /// <summary>The microphone of the next take is a Bluetooth headset's. Looks, and opens nothing.</summary>
+    private bool OnlyHeadset()
+    {
+        try
+        {
+            using var device = Find();
+            if (device is null) return false;       // Open says what is wrong
+            Meet(device);
+            return bluetooth;
+        }
+        catch (Exception e) { Log.Error("mic", e); return false; }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -158,7 +207,8 @@ internal sealed class Mic : IMic
     {
         var clock = Stopwatch.StartNew();
         var tries = 0;
-        var any = false;
+        bool any = false, first = true;
+        Facts = Facts with { OpenMs = null, FirstSoundMs = null };
         var silentSince = Environment.TickCount64;
         while (!disposed && ReferenceEquals(Wanted, take))
         {
@@ -173,13 +223,17 @@ internal sealed class Mic : IMic
             {
                 resampler!.Reset();
                 client!.Start();
+                if (!running) { running = true; Interlocked.Increment(ref recording); }
                 var opened = clock.ElapsedMilliseconds;
+                // Only an opening without trouble says how quick the device is.
+                if (first && tries == 0 && pace.Opened(opened)) Log.Info("mic", "was slow to open: stays prepared from now on");
+                first = false;
                 Report(null);
                 silentSince = Environment.TickCount64;
                 while (!disposed && !changed && ReferenceEquals(Wanted, take))
                 {
                     sound.WaitOne(100);
-                    if (Read(take)) { if (!any) Log.Info("mic", $"open after {opened} ms, first sound after {clock.ElapsedMilliseconds} ms"); any = true; silentSince = Environment.TickCount64; tries = 0; }
+                    if (Read(take)) { if (!any) Began(opened, clock.ElapsedMilliseconds); any = true; silentSince = Environment.TickCount64; tries = 0; }
                     // Some drivers stop sending without an error, for example after sleep. A headset takes a while to wake up.
                     else if (Environment.TickCount64 - silentSince > (bluetooth ? 3000 : 700)) throw new TimeoutException();
                 }
@@ -196,17 +250,31 @@ internal sealed class Mic : IMic
         }
     }
 
+    private void Began(long opened, long first)
+    {
+        Facts = Facts with { OpenMs = (int)opened, FirstSoundMs = (int)first };
+        Log.Info("mic", $"open after {opened} ms, first sound after {first} ms");
+    }
+
     private void Rest()
     {
         if (client is null) return;
         try
         {
             client.Stop();
+            Stopped();
             client.Reset();
-            if (slow && !bluetooth || Wanted is not null) return;
+            if (pace.Keep || Wanted is not null) { unsure = true; return; }
         }
         catch (Exception e) { Log.Error("mic", e); }
         Close();
+    }
+
+    private void Stopped()
+    {
+        if (!running) return;
+        running = false;
+        Interlocked.Decrement(ref recording);
     }
 
     private void Fail(Take take, string why)
@@ -262,18 +330,21 @@ internal sealed class Mic : IMic
             device = Find();
             if (device is null) return "No microphone was found. Plug one in, or turn it on in Windows Settings, System, Sound.";
             openId = device.ID;
-            bluetooth = IsBluetooth(device);
-            c = device.CreateAudioClient();
-            var format = c.MixFormat;
-            const AudioClientStreamFlags events = AudioClientStreamFlags.EventCallback;
-            if (KindOf(format) is { } k) c.Initialize(AudioClientShareMode.Shared, events, 2_000_000, 0, format, Guid.Empty);
-            else
+            Meet(device);
+            var wish = mode() is "speech" or "raw" ? mode() : "default";
+            var use = wish == refused ? "default" : wish;
+            WaveFormat format;
+            SampleKind k;
+            try { (c, format, k) = Begin(device, use); }
+            catch (Exception e) when (use != "default")
             {
-                // A format Cue cannot read: Windows converts it.
-                format = WaveFormat.CreateIeeeFloatWaveFormat(Sound.Rate, 1);
-                k = SampleKind.Float32;
-                c.Initialize(AudioClientShareMode.Shared, events | AudioClientStreamFlags.AutoConvertPcm | AudioClientStreamFlags.SrcDefaultQuality, 2_000_000, 0, format, Guid.Empty);
+                // The device may not have this mode, or something else is wrong: then the usual way fails too and says what.
+                Log.Info("mic", $"refuses the mode {use}: {e.GetType().Name} 0x{e.HResult:X8}");
+                (c, format, k) = Begin(device, "default");
+                (refused, use) = (use, "default");
             }
+            var how = $"mode {use}{(use == wish ? "" : $" instead of {wish}")}, {format.SampleRate} Hz, {format.Channels} channels";
+            if (how != said) Log.Info("mic", said = how);
             c.SetEventHandle(sound.SafeWaitHandle.DangerousGetHandle());
             capture = c.AudioCaptureClient;
             (kind, channels, frameBytes) = (k, format.Channels, format.BlockAlign);
@@ -292,10 +363,52 @@ internal sealed class Mic : IMic
         finally { try { device?.Dispose(); } catch (Exception e) { Log.Error("mic", e); } }
     }
 
+    /// <summary>What there is to know about the device that is used now. Only looked up for another one: this is in the way of the first word.</summary>
+    private void Meet(MMDevice device)
+    {
+        var id = device.ID;
+        if (id == namedId) return;
+        var labels = Labels(device);
+        bluetooth = labels.Bluetooth;
+        Facts = new(NameOf(device), bluetooth);
+        pace.Device(id, labels.BuiltIn);
+        Log.Info("mic", $"is {Facts.Name}: {labels.Place}");
+        namedId = id;
+    }
+
+    /// <summary>A client that listens in this mode. A client that refused something cannot be used again, so each try has its own.</summary>
+    private static (AudioClient, WaveFormat, SampleKind) Begin(MMDevice device, string mode)
+    {
+        var c = device.CreateAudioClient();
+        try
+        {
+            // Before the format is asked for: it can differ per mode.
+            if (mode == "speech") c.SetClientProperties(AudioStreamCategory.Speech);
+            else if (mode == "raw") c.SetClientProperties(AudioStreamCategory.Other, AudioClientStreamOptions.Raw);
+            var format = c.MixFormat;
+            const AudioClientStreamFlags events = AudioClientStreamFlags.EventCallback;
+            if (KindOf(format) is { } k) c.Initialize(AudioClientShareMode.Shared, events, 2_000_000, 0, format, Guid.Empty);
+            else
+            {
+                // A format Cue cannot read: Windows converts it.
+                format = WaveFormat.CreateIeeeFloatWaveFormat(Sound.Rate, 1);
+                k = SampleKind.Float32;
+                c.Initialize(AudioClientShareMode.Shared, events | AudioClientStreamFlags.AutoConvertPcm | AudioClientStreamFlags.SrcDefaultQuality, 2_000_000, 0, format, Guid.Empty);
+            }
+            return (c, format, k);
+        }
+        catch
+        {
+            try { c.Dispose(); } catch (Exception e) { Log.Error("mic", e); }
+            throw;
+        }
+    }
+
     private void Close()
     {
         var c = client;
         (client, capture, openId) = (null, null, null);
+        Stopped();
         if (c is null) return;
         try { c.Stop(); } catch (Exception e) when (e is System.Runtime.InteropServices.COMException or InvalidOperationException) { }
         try { c.Dispose(); } catch (Exception e) { Log.Error("mic", e); }
@@ -326,10 +439,10 @@ internal sealed class Mic : IMic
                 d.Dispose();
             }
             catch (Exception e) when (e is System.Runtime.InteropServices.COMException or ArgumentException) { Log.Error("mic", e); }
-            // The chosen one is unplugged: any microphone is better than none.
+            // The chosen one is unplugged. Then it goes as if none was chosen: any microphone is better than none.
         }
         if (!devices.TryGetDefaultAudioEndpoint(DataFlow.Capture, Role.Console, out var found) || found is null) return null;
-        if (chosen() is { Length: > 0 } || !IsBluetooth(found)) return found;
+        if (!IsBluetooth(found)) return found;
         // Listening through a Bluetooth headset takes a second or two to begin, which swallows the first words, and turns
         // the music in it into a phone call. The laptop's own microphone does neither. Who wants the headset can choose it.
         if (OwnMicrophone(devices) is not { } own) return found;
@@ -344,7 +457,7 @@ internal sealed class Mic : IMic
         foreach (var d in all)
         {
             // Of several, the one that is built in: a webcam may point elsewhere.
-            if (IsMicrophone(d) && !IsBluetooth(d) && (best is null || Bus(best) == "USB" && Bus(d) != "USB")) { best?.Dispose(); best = d; }
+            if (IsMicrophone(d) && Labels(d) is { Bluetooth: false } l && (best is null || l.BuiltIn && !Labels(best).BuiltIn)) { best?.Dispose(); best = d; }
             else d.Dispose();
         }
         return best;
@@ -360,15 +473,28 @@ internal sealed class Mic : IMic
         catch (Exception e) { Log.Error("mic", e); return false; }
     }
 
-    private static readonly PropertyKey Enumerator = new(new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), 24);
+    /// <summary>
+    /// The bus, the name of the driver's device, and the container. The second is not the documented name of the adapter
+    /// (PKEY_DeviceInterface_FriendlyName): for a headset that one can be the owner's name for it, which says nothing of Bluetooth.
+    /// </summary>
+    private static readonly PropertyKey Enumerator = new(new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), 24),
+        Adapter = new(new Guid("b3f8fa53-0004-438e-9003-51a46e139bfc"), 6), Container = new(new Guid("8c7ed206-3f8a-4827-b3ab-ae9e1faefc6c"), 2);
 
-    /// <summary>Bluetooth devices sit on a bus whose name starts with BTH.</summary>
-    internal static bool IsBluetooth(MMDevice device) => Bus(device).StartsWith("BTH", StringComparison.OrdinalIgnoreCase);
-
-    private static string Bus(MMDevice device)
+    private static string NameOf(MMDevice device)
     {
-        try { return device.Properties.TryGetValue<string>(Enumerator, out var bus) ? bus ?? "" : ""; }
+        try { return device.FriendlyName; }
         catch (Exception e) { Log.Error("mic", e); return ""; }
+    }
+
+    internal static bool IsBluetooth(MMDevice device) => Labels(device).Bluetooth;
+
+    private static MicLabels Labels(MMDevice device) =>
+        new(Label<string>(device, Enumerator) ?? "", Label<string>(device, Adapter) ?? "", Label<object>(device, Container) as Guid?);
+
+    private static T? Label<T>(MMDevice device, PropertyKey key) where T : class
+    {
+        try { return device.Properties.TryGetValue<object>(key, out var value) ? value as T : null; }
+        catch (Exception e) { Log.Error("mic", e); return null; }
     }
 
     private static readonly Guid FloatFormat = new("00000003-0000-0010-8000-00aa00389b71"), PcmFormat = new("00000001-0000-0010-8000-00aa00389b71");

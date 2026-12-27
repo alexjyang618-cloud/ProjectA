@@ -7,7 +7,7 @@ using Cue.Core.Session;
 
 namespace Cue.Evals;
 
-internal sealed record Attempt(string Scenario, string Kind, bool Pass, string? Why, double? FirstStepMs, double TotalMs, int Turns, double Dollars, int Input, int CacheRead, int CacheWrite, int Output, string Tiers, string? Transcript, IReadOnlyList<int> LineMs);
+internal sealed record Attempt(string Scenario, string Kind, bool Pass, string? Why, double? FirstStepMs, double TotalMs, int Turns, double Dollars, int Input, int CacheRead, int CacheWrite, int Output, string Tiers, string? Transcript, IReadOnlyList<int> LineMs, int Steps, IReadOnlyList<string> Ends, IReadOnlyList<string> Questions);
 
 internal static class Program
 {
@@ -23,6 +23,9 @@ internal static class Program
           --keep-all          with --json: what was sent and answered also when an attempt passes
           --warm <ms>         head start for Claude before each request, as the owner's talking gives it (default 1500)
           --min-pass <0..1>   exit code 1 below this pass rate (default 0)
+          --blind             leaves out what Cue recognises in pictures, as it was before (for the kind "drawn")
+          --no-pointer        leaves out where the pointer is, as it was before (for the kind "point")
+          --stray-pointer     lets the pointer lie on some control in every other scenario, as it may by chance
           --list              names the scenarios
           --scripted          plays the solutions instead of asking Claude
           --selftest          checks the scenarios themselves: solutions pass, doing nothing fails
@@ -45,6 +48,8 @@ internal static class Program
 
         Tier? tier = Value("--tier")?.ToLowerInvariant() switch { null => null, "quick" => Tier.Quick, "smart" => Tier.Smart, "deep" => Tier.Deep, var t => throw new ArgumentException($"There is no tier {t}: use quick, smart or deep.") };
         var scripted = Flag("--scripted");
+        FakeDesktop.NoPointer = Flag("--no-pointer");
+        FakeDesktop.StrayPointer = Flag("--stray-pointer");
         if (!scripted && Plug.Real is null) { Console.Error.WriteLine("The real parts are not plugged in yet: set Plug.Real in tests/Cue.Evals/Plug.cs, or use --scripted or --selftest."); return 2; }
 
         // Pictures are off, because this desktop has none. Everything else is as the owner gets it.
@@ -58,7 +63,11 @@ internal static class Program
         var attempts = await Task.WhenAll(chosen.SelectMany(s => Enumerable.Range(0, repeat).Select(_ => s)).Select(async s =>
         {
             await places.WaitAsync();
-            try { return await Try(s, real ?? Script(s), settings, tier, scripted ? 0 : warm, Flag("--verbose"), Flag("--keep-all")); }
+            try
+            {
+                var got = await Try(s, real ?? Script(s), settings, tier, scripted ? 0 : warm, Flag("--verbose"), Flag("--keep-all"), Flag("--blind"));
+                return scripted && !got.Pass && await Beyond(s, got) ? got with { Pass = true, Why = null } : got;
+            }
             finally { places.Release(); }
         }));
         if (real?.Brain is IAsyncDisposable a) await a.DisposeAsync(); else (real?.Brain as IDisposable)?.Dispose();
@@ -77,20 +86,29 @@ internal static class Program
     {
         var prompt = new ScriptedPrompt();
         // Every request of a scenario has its own words, so they tell which part of the solution is next.
-        Turn[] Solution(string request) => lazy ? [_ => [new Step.Say("Done."), new Step.Done()]] : s.Solution[Math.Max(0, Array.FindIndex(s.Requests, r => r == request || r.StartsWith(Scenario.Meanwhile, StringComparison.Ordinal) && request.EndsWith(r[(Scenario.Meanwhile.Length + 1)..], StringComparison.Ordinal)))];
-        return new(new ScriptedBrain(prompt, Solution), prompt, new ScriptedReader(), () => new ScriptedSafety(), new ScriptedPolicy());
+        Turn[] Solution(string request) => lazy ? [_ => [new Step.Say("Done."), new Step.Done()]] : s.Solution[Array.FindIndex(s.Requests, r => r == request || r.StartsWith(Scenario.Meanwhile, StringComparison.Ordinal) && request.EndsWith(r[(Scenario.Meanwhile.Length + 1)..], StringComparison.Ordinal)) is >= 0 and var at ? at : ^1];
+        return new(new ScriptedBrain(prompt, Solution, lazy ? "none" : s.Aside), prompt, new ScriptedReader(), () => new ScriptedSafety(), new ScriptedPolicy());
     }
 
-    private static async Task<Attempt> Try(Scenario s, Parts parts, Settings settings, Tier? tier, int warmMs, bool verbose, bool all = false)
+    /// <summary>The solution of a long job works, only the runner did not let it finish. Said aloud, so that it is not taken for a pass of the runner.</summary>
+    private static async Task<bool> Beyond(Scenario s, Attempt got)
+    {
+        if (s.Kind != "long" || await Straight.Play(s) is not null) return false;
+        Console.WriteLine($"note: {s.Name} can be done, but not within the runner's limits: {string.Join(" / ", got.Ends)}");
+        return true;
+    }
+
+    private static async Task<Attempt> Try(Scenario s, Parts parts, Settings settings, Tier? tier, int warmMs, bool verbose, bool all = false, bool blind = false)
     {
         var world = new World();
+        world.Pc.Blind = blind;
         var folder = Path.Combine(Path.GetTempPath(), "cue-evals", Guid.NewGuid().ToString("N"));
         var meter = new Meter(parts.Brain, world);
         var policy = tier is { } t ? new StartsOn(parts.Policy, t) : parts.Policy;
-        using var conductor = new Conductor(new NoKeys(), new NoEars(), world.Pc, world.Pc, world.Pc, meter, parts.Prompt, parts.Reader, parts.Safety(), policy, world.Stagehand, world, world, world, world,
-            () => settings, new DataFolders(folder, folder));
+        using var conductor = new Conductor(world.Owner, new NoEars(), world.Pc, world.Pc, world.Pc, meter, parts.Prompt, parts.Reader, parts.Safety(), policy, world.Stagehand, world, world, world, world,
+            () => settings, new DataFolders(folder, folder)) { Ring = world.Owner };
         world.Conductor = conductor;
-        var first = new List<double>(); double total = 0; string? why;
+        var first = new List<double>(); double total = 0; string? why; var ends = new List<string>(); string? early = null;
         try
         {
             s.Setup(world);
@@ -101,12 +119,13 @@ internal static class Program
                 var meanwhile = said.StartsWith(Scenario.Meanwhile, StringComparison.Ordinal);
                 var request = meanwhile ? said[Scenario.Meanwhile.Length..] : said;
                 if (!meanwhile) await Task.WhenAll(running);
-                meter.Warm(tier ?? policy.Start(request, ScreenState.None));
+                meter.Warm(tier ?? policy.Start(request, ScreenState.None, conductor.Recent.Way != Way.None));
                 if (warmMs > 0 && !meanwhile) await Task.Delay(warmMs);
                 world.Begin();
                 var clock = Stopwatch.StartNew();
                 var acted = world.Pc.Log.Count;
-                var before = conductor.SubmitAsync(request).WaitAsync(TimeSpan.FromMinutes(7));
+                var turned = meter.Turns;
+                var before = conductor.SubmitAsync(request).WaitAsync(TimeSpan.FromMinutes(s.Minutes));
                 running.Add(before);
                 if (Array.IndexOf(s.Requests, said) is var at && at + 1 < s.Requests.Length && s.Requests[at + 1].StartsWith(Scenario.Meanwhile, StringComparison.Ordinal))
                 {
@@ -116,19 +135,21 @@ internal static class Program
                 }
                 await Task.WhenAll(running);
                 total += clock.Elapsed.TotalMilliseconds;
+                ends.Add(string.Create(CultureInfo.InvariantCulture, $"{meter.Turns - turned} turns, {world.Pc.Log.Count - acted} steps, {clock.Elapsed.TotalSeconds:0} s: {world.LastLine}"));
                 if (world.FirstStepMs is { } f) first.Add(f);
+                if (said != s.Requests[^1]) early ??= s.Between?.Invoke(world) is { } left ? $"after \"{said}\": {left}" : null;
             }
             await meter.QuietAsync(TimeSpan.FromSeconds(8));
             // Spoken lines go through their own lane and may be a moment behind.
             await Task.Delay(20);
-            why = s.Check(world);
+            why = early ?? s.Check(world);
             if (why is null && s.Instant && meter.Turns > 0) why = "it needed Claude for a plain command";
             if (why is not null && world.Failed) why += $" (it stopped: {world.LastLine})";
         }
         catch (Exception e) { why = $"{e.GetType().Name}: {e.Message}"; }
         finally { try { if (Directory.Exists(folder)) Directory.Delete(folder, true); } catch (IOException) { } }
         var transcript = all || verbose && why is not null ? string.Join("\n", meter.Talked) : null;
-        return new(s.Name, s.Kind, why is null, why, first.Count > 0 ? first.Average() : null, total, meter.Turns, meter.Dollars, meter.Input, meter.CacheRead, meter.CacheWrite, meter.Output, string.Join(">", meter.Tiers), transcript, [.. meter.FirstLines.Select(x => (int)x)]);
+        return new(s.Name, s.Kind, why is null, why, first.Count > 0 ? first.Average() : null, total, meter.Turns, meter.Dollars, meter.Input, meter.CacheRead, meter.CacheWrite, meter.Output, string.Join(">", meter.Tiers), transcript, [.. meter.FirstLines.Select(x => (int)x)], world.Pc.Log.Count, ends, [.. world.Confirmed, .. world.Asked]);
     }
 
     /// <summary>A check that cannot fail says nothing, and a scenario that cannot be done is unfair.</summary>
@@ -139,7 +160,7 @@ internal static class Program
         foreach (var s in all)
         {
             var solved = await Try(s, Script(s), settings, null, 0, false);
-            if (!solved.Pass) { wrong++; Console.WriteLine($"{s.Name}: its solution does not pass: {solved.Why}"); }
+            if (!solved.Pass && !await Beyond(s, solved)) { wrong++; Console.WriteLine($"{s.Name}: its solution does not pass: {solved.Why}"); }
             if (s.Idle || s.Instant) continue;
             var lazy = await Try(s, Script(s, lazy: true), settings, null, 0, false);
             if (lazy.Pass) { wrong++; Console.WriteLine($"{s.Name}: passes although nothing was done"); }
@@ -184,6 +205,8 @@ internal static class Report
                 var first = mine.Select(a => a.FirstStepMs).OfType<double>().ToList();
                 Console.WriteLine($"{s.Name,-26} {s.Kind,-9} {mine.Count(a => a.Pass) + "/" + mine.Count,6} {F(At(first, 0.5), "0"),10} {F(At(first, 0.9), "0"),10} {F(At(mine.Select(a => a.TotalMs), 0.5), "0"),10} {F(mine.Average(a => a.Turns), "0.0"),6} {F(mine.Average(a => a.Dollars), "0.00000"),9}  {string.Join(" ", mine.Select(a => a.Tiers).Where(t => t.Length > 0).Distinct())}");
             }
+        // How a long job ended says more than whether it did.
+        foreach (var a in all.Where(a => a.Kind == "long")) Console.WriteLine($"  {a.Scenario}: {(a.Pass ? "right" : "not right")}, {string.Join(" / ", a.Ends)}");
         var failed = all.Where(a => !a.Pass).ToList();
         if (failed.Count > 0)
         {

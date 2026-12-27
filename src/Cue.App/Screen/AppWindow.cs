@@ -113,6 +113,14 @@ internal sealed record AppWindow(nint Hwnd, int Pid, int AppPid, string Exe, str
         return ScreenNative.Title(h).Length > 0;
     }
 
+    /// <summary>A site installed as an app has a window of the browser's program, and is not the browser.</summary>
+    private static bool IsWebApp(nint h)
+    {
+        try { return Pc.Desk.AppIdOf(h).Contains("_crx_", StringComparison.Ordinal); }
+        // The list of windows matters more than this.
+        catch (Exception e) { Log.Error("webapp", e); return false; }
+    }
+
     public static IReadOnlyList<OpenWindow> List(AppWindow? front, int most = 24)
     {
         var handles = new List<nint>();
@@ -131,7 +139,7 @@ internal sealed record AppWindow(nint Hwnd, int Pid, int AppPid, string Exe, str
                 var p = new WINDOWPLACEMENT { length = System.Runtime.InteropServices.Marshal.SizeOf<WINDOWPLACEMENT>() };
                 if (GetWindowPlacement(h, ref p)) box = ToBox(p.rcNormalPosition);
             }
-            list.Add(new OpenWindow(list.Count + 1, h, w.App, Choose.Clean(w.Title, 100), box, small, front is not null && h == front.Hwnd));
+            list.Add(new OpenWindow(list.Count + 1, h, w.App, Choose.Clean(w.Title, 100), box, small, front is not null && h == front.Hwnd, w.Exe, AppNames.IsBrowser(w.Exe) && IsWebApp(h)));
         }
         return list;
     }
@@ -186,28 +194,6 @@ internal sealed record AppWindow(nint Hwnd, int Pid, int AppPid, string Exe, str
     }
 
     // ---- what lies on top ------------------------------------------------------------------------------------------
-
-    /// <summary>
-    /// Places of other apps' windows that lie above this one, such as an always-on-top player. Cue's own are left out: they
-    /// hide in pictures and let clicks through. So are the invisible ones that drivers and tools keep on top.
-    /// </summary>
-    public List<Box> Covers()
-    {
-        var covers = new List<Box>();
-        if (IsDesktop) return covers;
-        var bounds = Bounds(Hwnd);
-        EnumWindows((h, _) =>
-        {
-            if (h == Hwnd) return false;
-            if (!IsWindowVisible(h) || Own(h) || (ExStyle(h) & 0x20) != 0) return true;
-            var pid = ScreenNative.Pid(h);
-            if (pid == Pid || pid == AppPid || Cloaked(h)) return true;
-            var box = Bounds(h);
-            if (box.Hits(bounds) && Shows(h, Choose.Meet(box, bounds))) covers.Add(box);
-            return covers.Count < 12;
-        }, 0);
-        return covers;
-    }
 
     /// <summary>In this part of the screen the window can be seen: Windows finds it at one of 25 places. It looks through see-through windows there, as it does for a click.</summary>
     public static bool Shows(nint hwnd, Box part)

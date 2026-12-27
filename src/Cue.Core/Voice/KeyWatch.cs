@@ -7,6 +7,7 @@ public enum KeySignal
     Mask,
     /// <summary>The key press that <see cref="KeyWatch.Record"/> waits for is complete: see <see cref="KeyWatch.Recorded"/>.</summary>
     Recorded,
+    DictateDown, DictateUp, DictateTapped, DictateAborted,
 }
 
 /// <summary>
@@ -29,12 +30,19 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
     private const int MacroMs = 40;
     /// <summary>A little longer than the longest take of <see cref="Listener"/>.</summary>
     private const int LongestMs = Listener.MostMs + 5000;
+    /// <summary>Longer than the slowest auto-repeat of the accessibility settings, which is 2 seconds.</summary>
+    private const int SilentMs = 2500;
+    /// <summary>Time for Windows to take note of a key press.</summary>
+    private const int SeenMs = 150;
     private const uint RightCtrl = 0xA3;
 
     private readonly Dictionary<uint, long> down = [];      // key: time of the last down event
     private readonly HashSet<uint> kept = [];               // downs kept from other programs: their ups are kept too
     private readonly HashSet<uint> lifted = [];             // held by the owner, but Cue told Windows that they went up
+    private uint repeating;                                 // the key whose auto-repeat came last, 0 after any other press
     private KeySpec[] talks = [];
+    private KeySpec[] dictates = [];
+    private readonly HashSet<uint> spent = [];              // keys of a dictation chord that is over, not let go yet
     private KeySpec? type;
     private KeySpec? held;
     private long heldAt;
@@ -48,24 +56,31 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
 
     /// <summary>Entries that name no key are left out. With none left, right Ctrl works, so the owner is never locked out.</summary>
     /// <param name="off">Cue is paused: no key means anything. An empty list would not say that.</param>
-    public void Configure(IEnumerable<string> talkKeys, string typeKey, List<KeySignal> to, bool off = false)
+    /// <param name="dictateKeys">Keys whose words are written at the cursor. One that is a talk key or the typing key already stays that.</param>
+    public void Configure(IEnumerable<string> talkKeys, string typeKey, List<KeySignal> to, bool off = false, IEnumerable<string>? dictateKeys = null)
     {
         Reset(to);
+        dictates = [];
         if (off) { (talks, type) = ([], null); return; }
         talks = [.. talkKeys.Select(KeySpec.Parse).OfType<KeySpec>().Distinct()];
         if (talks.Length == 0) talks = [KeySpec.Parse("rightctrl")!];
         type = KeySpec.Parse(typeKey);
         if (type is not null && talks.Any(t => t.Main == type.Main && t.Mods == type.Mods)) type = null;
+        dictates = [.. (dictateKeys ?? []).Select(KeySpec.Parse).OfType<KeySpec>().Distinct().Where(d => !talks.Append(type).Any(t => t is not null && t.Main == d.Main && t.Mods == d.Mods))];
     }
 
     /// <summary>The screen was locked or the keys changed: whatever was held is over.</summary>
     public void Reset(List<KeySignal> to)
     {
+        var (from, dictating) = (to.Count, Dictating);
         if (held is not null) to.Add(KeySignal.TalkAborted);
         held = null;
+        Rename(to, from, dictating);
+        spent.Clear();
         down.Clear();
         kept.Clear();
         lifted.Clear();
+        repeating = 0;
     }
 
     /// <summary>
@@ -89,18 +104,49 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
     {
         // Right Alt on many layouts (AltGr) comes with a left Ctrl that nobody pressed.
         if (vk == 0xA2 && scan == 0x21D) return false;
-        return isKeyDown ? Down(vk, now, acting, to) : Up(vk, now, to);
+        var (from, dictating) = (to.Count, Dictating);
+        // The last key of a chord repeats for as long as it is held, also when the other one is up. To Windows, Win would look alone then.
+        if (isKeyDown && spent.Contains(vk) && down.TryGetValue(vk, out var last) && now - last < FreshMs) { down[vk] = now; return true; }
+        spent.Remove(vk);
+        var keep = isKeyDown ? Down(vk, now, acting, to) : Up(vk, now, to);
+        Rename(to, from, dictating);
+        return keep;
+    }
+
+    /// <summary>What is held is a dictation key. Everything about holding, tapping and losing it is as for a talk key; only the names differ.</summary>
+    private bool Dictating => held is { } key && Array.IndexOf(dictates, key) >= 0;
+
+    /// <summary>The press that was going on was a dictation: what was just said of its end gets that name.</summary>
+    private void Rename(List<KeySignal> to, int from, bool dictating)
+    {
+        if (!dictating) return;
+        for (var i = from; i < to.Count; i++)
+        {
+            if (to[i] is not (KeySignal.TalkUp or KeySignal.TalkTapped or KeySignal.TalkAborted)) continue;
+            to[i] = to[i] switch { KeySignal.TalkUp => KeySignal.DictateUp, KeySignal.TalkTapped => KeySignal.DictateTapped, _ => KeySignal.DictateAborted };
+            break;
+        }
+        if (!Dictating) spent.UnionWith(down.Keys.Where(k => KeySpec.ModOf(k) != Mods.None && !kept.Contains(k)));
     }
 
     private bool Down(uint vk, long now, bool acting, List<KeySignal> to)
     {
         var repeat = down.TryGetValue(vk, out var last) && now - last < FreshMs;
         down[vk] = now;
-        lifted.Remove(vk);
-        if (recording) { kept.Add(vk); if (!repeat) RecordDown(vk, to); return true; }
+        repeating = repeat ? vk : 0;
+        // A new press: what was said about the last one no longer counts. Its up may have been lost.
+        if (!repeat) { lifted.Remove(vk); kept.Remove(vk); }
+        // The repeats of a key that was down before are kept, but not its up: Windows waits for that one.
+        if (recording) { if (!repeat) { kept.Add(vk); RecordDown(vk, to); } return true; }
         // Windows has a held modifier as pressed already, so its repeats tell nobody anything. And a repeat of Win after the
         // mask could look like Win alone again, which opens Start.
-        if (repeat) return kept.Contains(vk) || held is not null && KeySpec.ModOf(vk) != Mods.None;
+        if (repeat)
+        {
+            if (kept.Contains(vk) || held is not null && KeySpec.ModOf(vk) != Mods.None) return true;
+            // Only a repeat that Windows gets makes a lifted key pressed again there.
+            lifted.Remove(vk);
+            return false;
+        }
 
         // Meant for Cue: the app in front must not close a draft over it. And with Ctrl held, Esc would open the Start menu.
         if (vk == KeySpec.Escape && (held is not null || acting))
@@ -123,6 +169,15 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
             if (talk.NeedsMask) to.Add(KeySignal.Mask);
             if (talk.Swallow) kept.Add(vk);
             return talk.Swallow;
+        }
+        foreach (var key in dictates)
+        {
+            if (!Pressed(key, vk, now)) continue;
+            (held, heldAt, copilotMods) = (key, now, false);
+            to.Add(KeySignal.DictateDown);
+            if (key.NeedsMask) to.Add(KeySignal.Mask);
+            if (key.Swallow) kept.Add(vk);
+            return key.Swallow;
         }
         if (type is not null && Pressed(type, vk, now))
         {
@@ -168,7 +223,7 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
         {
             if (k == vk && !key.Chord) continue;
             // A key whose up never came, for example behind the lock screen, must not block the talk key for ever.
-            if (k != vk && now - down[k] > 150 && !kept.Contains(k) && !isDown(k)) { down.Remove(k); continue; }
+            if (k != vk && Gone(k, now)) { Forget(k); continue; }
             var mod = KeySpec.ModOf(k);
             if (mod == Mods.None) return false;
             mods |= mod;
@@ -182,14 +237,17 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
     /// <summary>A mouse button or the wheel, outside Cue's own windows.</summary>
     public void Mouse(bool wheel, long now, bool acting, List<KeySignal> to)
     {
+        var (from, dictating) = (to.Count, Dictating);
         if (held is { } key && (key.Chord || key.OnModifier) && now - heldAt < ClickMs) { held = null; to.Add(KeySignal.TalkAborted); }
         else if (acting && !wheel) to.Add(KeySignal.TookOver);
+        Rename(to, from, dictating);
     }
 
     /// <summary>Call about every 100 ms while <see cref="Holding"/>, else now and then: finds key-ups that never came.</summary>
     public void Tick(long now, List<KeySignal> to)
     {
-        if (held is { } key && now - heldAt > 150)
+        var (from, dictating) = (to.Count, Dictating);
+        if (held is { } key && now - heldAt > SeenMs)
         {
             var mods = Mods.None;
             foreach (var k in down.Keys) if (Held(k)) mods |= KeySpec.ModOf(k);
@@ -197,12 +255,25 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
             var both = (mods & (Mods.Win | Mods.Shift)) == (Mods.Win | Mods.Shift);
             var gone = key.Copilot ? copilotMods && !both : key.Swallow || key.Chord ? (mods & key.Mods) != key.Mods : !Held(key.Main);
             copilotMods |= key.Copilot && both;
+            // A lifted key is up for Windows either way. But one that repeated all the time and is silent now was let go unseen.
+            gone |= Part(key, repeating) && lifted.Contains(repeating) && now - down.GetValueOrDefault(repeating) > SilentMs;
             if (gone || now - heldAt > LongestMs) End(now, to);
         }
         if (held is null && !recording)
             foreach (var k in down.Keys.ToArray())
-                if (!kept.Contains(k) && !isDown(k)) down.Remove(k);
+                if (Gone(k, now)) Forget(k);
+        Rename(to, from, dictating);
+        if (spent.Count > 0) spent.RemoveWhere(k => !down.ContainsKey(k));
     }
+
+    /// <summary>
+    /// The up of this key got lost, for example behind a prompt of Windows. Windows never had a kept key as pressed and has a lifted one
+    /// as up, so for those only the time tells: a key that is held repeats itself.
+    /// </summary>
+    private bool Gone(uint k, long now) => !isDown(k) && now - down[k] > (kept.Contains(k) || lifted.Contains(k) ? FreshMs : SeenMs);
+
+    /// <summary>It stays in <see cref="kept"/>: should its up come after all, other programs must not get half a key press.</summary>
+    private void Forget(uint k) { down.Remove(k); lifted.Remove(k); }
 
     private void RecordDown(uint vk, List<KeySignal> to)
     {

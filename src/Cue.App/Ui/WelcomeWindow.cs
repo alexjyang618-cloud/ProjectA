@@ -177,7 +177,7 @@ public sealed class WelcomeWindow : Window
             // "Claude Code is not installed. Open PowerShell, run ...": the first half is enough here, the steps stand below.
             var words = SettingsWindow.ClaudeWords(h);
             if (h.State is BrainState.NotInstalled or BrainState.SignedOut && words.IndexOf(" Open ", StringComparison.Ordinal) is > 0 and var cut) words = words[..cut];
-            body.Children.Add(Parts.Marked(words, h.State switch { BrainState.Ready => true, BrainState.Starting => null, _ => false }));
+            body.Children.Add(Parts.Marked(words, h.State switch { BrainState.Ready => h.Message.Length == 0, BrainState.Starting => null, _ => false }));
             void Add(FrameworkElement e, double above) { e.Margin = new(27, above, 0, 0); body.Children.Add(e); }
             if (h.State is BrainState.NotInstalled)
             {
@@ -317,7 +317,7 @@ public sealed class WelcomeWindow : Window
                 : !model.Speech.Ready ? ("Speech is not set up yet. Finish step 3 first.", false)
                 : model.Claude.State is BrainState.NotInstalled or BrainState.SignedOut ? ("Claude is not ready yet. Finish step 1 first.", false)
                 : model.Claude.State is not BrainState.Ready ? (SettingsWindow.ClaudeWords(model.Claude), model.Claude.State is BrainState.Starting ? null : false)
-                : triedOut ? (lastWords.Length > 0 ? $"Cue heard \u201C{lastWords}\u201D." : "Cue heard you.", true)
+                : triedOut ? (lastWords.Length > 0 ? $"Cue heard \u201C{lastWords}\u201D. Whenever a word is wrong, press {model.TypeKeyName} and fix it." : "Cue heard you.", true)
                 : ("Waiting for your first request.", null);
             if (now == shown) return;
             shown = now;

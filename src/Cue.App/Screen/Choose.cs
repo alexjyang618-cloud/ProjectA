@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Cue.Core;
+using Cue.Core.Language;
 
 namespace Cue.App.Screen;
 
@@ -13,14 +14,23 @@ internal static partial class Choose
 {
     public const int Most = 220, LabelMax = 100, ValueMax = 80;
 
-    public sealed record Picked(IReadOnlyList<Control> Controls, IReadOnlyList<Node> Nodes, bool Cut);
+    /// <param name="Rest">What was left out because there were too many. Null: nothing that matters.</param>
+    public sealed record Picked(IReadOnlyList<Control> Controls, IReadOnlyList<Node> Nodes, bool Cut, Rest? Rest = null);
 
-    private sealed class Candidate(Node node, string role, string label)
+    /// <summary>Controls that did not fit on the list, in the part that scrolls. The lowest rows of a list go first.</summary>
+    /// <param name="From">The height of the first of them.</param>
+    /// <param name="Next">Where the next list has to begin: with the last row that this one shows whole.</param>
+    public sealed record Rest(double From, double Next, IReadOnlyList<string> Labels);
+
+    private sealed class Candidate(Node node, string role, string label, IReadOnlyList<Node>? parts = null)
     {
+        /// <summary>The parts of a date or time field.</summary>
+        public readonly IReadOnlyList<Node>? Parts = parts;
+        public bool Focused => Node.Focused || Parts?.Any(p => p.Focused) == true;
         public readonly Node Node = node;
         public readonly string Role = role;
         public readonly string Label = label;
-        public readonly bool Loose = node.Type is Kind.Group or Kind.Text or Kind.Custom or Kind.Pane or Kind.Image;
+        public readonly bool Loose = parts is null && node.Type is Kind.Group or Kind.Text or Kind.Custom or Kind.Pane or Kind.Image;
         public bool Front = node.Popup;
         public bool Dropped;
         public double Score;
@@ -103,6 +113,9 @@ internal static partial class Choose
     [GeneratedRegex(@"password|passcode|passphrase|passwort|kennwort|mot de passe|contraseña|\bclave\b|\bsenha\b|wachtwoord|\bpin\b|\bcvv\b|\bcvc\b|security code|card number|seed phrase|recovery (?:phrase|key)|secret key|api key", RegexOptions.IgnoreCase)]
     private static partial Regex PrivateName();
 
+    /// <summary>A field that holds a password, a PIN or a card number, also when it shows it in the clear.</summary>
+    public static bool Private(Node n) => n.Password || n.Type is Kind.Edit or Kind.Document or Kind.ComboBox or Kind.Spinner && !n.Page && (PrivateName().IsMatch(n.Name) || PrivateName().IsMatch(n.Help));
+
     public static string? ValueOf(Node n, string role)
     {
         if (n.Password || role == "password" || role is "field" or "textarea" && (PrivateName().IsMatch(n.Name) || PrivateName().IsMatch(n.Help))) return null;
@@ -110,6 +123,9 @@ internal static partial class Choose
         // A cell of a spreadsheet is called "B4", and what it holds is its value.
         if (role is not ("field" or "textarea" or "search" or "popup") && !(role == "row" && !n.Web && n.Values)) return null;
         var value = Clean(n.Value, ValueMax);
+        // An empty field says so. Without that nobody could tell a form that was emptied after Save from one that cannot be read. Not for a
+        // big text area: some editors have text and still give an empty value.
+        if (value.Length == 0 && n.Values && role is "field" or "search" && n.Value.Length == 0) return "";
         // Some drop-downs repeat their choice as their name.
         return value.Length == 0 || value == Clean(n.Name, ValueMax) ? null : value;
     }
@@ -119,16 +135,28 @@ internal static partial class Choose
     /// <summary>What Chrome and Edge add to the name of a tab: "Inbox - Memory usage - 212 MB". It changes all the time, and a name that changes is not found again.</summary>
     [GeneratedRegex(@" [-–] [^-–]{3,40} [-–] [\d.,\s]+[KMGT]?[Bo]$")] private static partial Regex TabMemory();
 
-    public static string Label(Node n, string role)
+    public static string Label(Node n, string role, int most = LabelMax)
     {
-        var name = Clean(role == "tab" ? TabMemory().Replace(n.Name, "") : n.Name, LabelMax);
+        var name = Clean(role == "tab" ? TabMemory().Replace(n.Name, "") : role == "popup" ? WithoutValue(n) : n.Name, most);
         // Some apps name a row after the program class behind it ("Shop.Models.Order"); the text inside is what shows.
         if (name.Length > 0 && !(n.Inside.Length > 0 && !name.Contains(' ') && name.Count(c => c == '.') >= 2 && role is "listitem" or "row" or "treeitem" && LooksLikeType(name))) return name;
-        if (n.Help.Length > 0 && Clean(n.Help, LabelMax) is { Length: > 0 } help) return help;
+        if (n.Help.Length > 0 && Clean(n.Help, most) is { Length: > 0 } help) return help;
         // Never what is written in a field.
         if (role is "field" or "textarea" or "search" or "password") return FromId(n);
-        if (Clean(n.Inside, LabelMax) is { Length: > 0 } inside) return inside;
+        if (Clean(n.Inside, most) is { Length: > 0 } inside) return inside;
         return name.Length > 0 ? name : FromId(n);
+    }
+
+    /// <summary>
+    /// Many drop-downs of web pages put what they show behind their name: "Department Select...", then "Department Finance". A name that
+    /// changes is not found again, and the value stands beside it in the list anyway.
+    /// </summary>
+    private static string WithoutValue(Node n)
+    {
+        string name = n.Name.TrimEnd(), value = n.Value.Trim();
+        if (value.Length == 0 || name.Length <= value.Length || !name.EndsWith(value, StringComparison.Ordinal)) return n.Name;
+        var rest = name[..^value.Length];
+        return char.IsLetterOrDigit(rest[^1]) || rest.TrimEnd(' ', ',', ':', '-', '–', '\n', '\t', '\u00A0') is not { Length: > 0 } label ? n.Name : label;
     }
 
     private static bool LooksLikeType(string name) => name.All(c => char.IsLetterOrDigit(c) || c is '.' or '_' or '+' or '`') && !char.IsDigit(name[0]);
@@ -197,19 +225,23 @@ internal static partial class Choose
     // ---- the list --------------------------------------------------------------------------------------------------
 
     /// <param name="frame">The front window. Only what shows inside it counts, apart from menus.</param>
-    /// <param name="covers">Other apps' windows on top of it.</param>
-    public static Picked Pick(IReadOnlyList<Node> nodes, Box frame, IReadOnlyList<Box> covers, double scale, int most = Most)
+    /// <param name="part">The part that scrolls. What lies under another window, such as the taskbar, counts like everything else: a row that was left
+    /// out for that would be missing, and nobody would know. A click on it says what covers it.</param>
+    /// <param name="after">The list begins at this height, because the one before showed what is above.</param>
+    public static Picked Pick(IReadOnlyList<Node> nodes, Box frame, double scale, int most = Most, Box? part = null, double? after = null)
     {
+        bool InPart(Candidate c) => !c.Front && (part is not { } p || c.Node.Box.MidX > p.X && c.Node.Box.MidX < p.Right && c.Node.Box.MidY > p.Y);
         var all = new List<Candidate>();
-        // A see-through layer over everything (a dimmer, a game overlay) hides nothing.
-        var hiding = covers.Where(c => Overlap(c, frame) < 0.8 * Area(frame)).ToList();
+        var (dates, inside) = Dates(nodes);
         foreach (var n in nodes)
         {
             var box = n.Box;
+            if (inside.Contains(n)) continue;
             if (!n.Enabled || box.W <= 2 || box.H <= 2) continue;
-            if (!n.Popup && (!box.Hits(frame) || hiding.Any(c => Inside(box, c)))) continue;
-            if (Role(n, frame, scale) is not { } role) continue;
-            var c1 = new Candidate(n, role, Label(n, role));
+            if (!n.Popup && !box.Hits(frame)) continue;
+            var parts = dates.GetValueOrDefault(n);
+            if ((parts is null ? Role(n, frame, scale) : "field") is not { } role) continue;
+            var c1 = new Candidate(n, role, Label(n, role), parts);
             // A clickable background is not a button.
             if (c1.Loose && role != "textarea" && (c1.Label.Length == 0 || Area(box) > 0.25 * Area(frame))) continue;
             all.Add(c1);
@@ -217,6 +249,8 @@ internal static partial class Choose
         Layers(nodes, all, frame);
         Repeats(all);
         all.RemoveAll(c => c.Dropped);
+        // The rest of a crowded screen: what the list before showed makes room.
+        if (after is { } begin) all.RemoveAll(c => InPart(c) && !c.Focused && c.Node.Box.Y < begin);
 
         Score(all, scale);
         var cut = all.Count > most;
@@ -224,9 +258,58 @@ internal static partial class Choose
         var ordered = Reading(kept.Where(c => c.Front).ToList(), scale).Concat(Reading(kept.Where(c => !c.Front).ToList(), scale)).ToList();
         var controls = new List<Control>(ordered.Count);
         foreach (var c in ordered)
-            controls.Add(new Control(controls.Count + 1, c.Role, c.Label, c.Node.Box, State(c.Node, c.Role), ValueOf(c.Node, c.Role), c.Node.Focused));
-        return new Picked(controls, ordered.Select(c => c.Node).ToList(), cut);
+            controls.Add(new Control(controls.Count + 1, c.Role, c.Label, c.Node.Box, State(c.Node, c.Role), c.Parts is null ? ValueOf(c.Node, c.Role) : When(c.Parts), c.Focused));
+        // What has no name or is tiny is left out anywhere, and is no loss.
+        var lost = cut ? all.Except(kept).Where(c => InPart(c) && c.Label.Length > 0 && Math.Min(c.Node.Box.W, c.Node.Box.H) >= 8 * scale).ToList() : [];
+        Rest? rest = null;
+        if (lost.Count > 0)
+        {
+            var from = lost.Min(c => c.Node.Box.Y);
+            var whole = kept.Where(c => InPart(c) && c.Node.Box.Y < from).Select(c => c.Node.Box.Y).DefaultIfEmpty(from).Max();
+            // The controls of one row do not all begin at the same height.
+            rest = new(from, whole - 8 * scale, [.. lost.Select(c => c.Label)]);
+        }
+        return new Picked(controls, ordered.Select(c => c.Node).ToList(), cut, rest);
     }
+
+    /// <summary>
+    /// Everything with a name in the part that scrolls stands on the list. The end of a page is only the end when it does, however the list
+    /// came to be short: a slow app, a limit, or a window that hangs over the screen. Compared by place, because a row can stand on the list
+    /// as the link in it, and names change.
+    /// </summary>
+    /// <param name="listed">What the list was made of; now: everything that is in the window.</param>
+    /// <param name="after">The list began at this height, because the one before showed what is above.</param>
+    public static bool AllListed(IReadOnlyList<Node> listed, IReadOnlyList<Node> now, Box part, double? after, Box frame, double scale)
+    {
+        bool Counts(Node n) => !n.Popup && !n.Page && n.Box.MidX > part.X && n.Box.MidX < part.Right && n.Box.MidY > part.Y && n.Box.Y >= (after ?? double.MinValue)
+            && Clean(n.Name, LabelMax).Length > 0 && Math.Min(n.Box.W, n.Box.H) >= 8 * scale;
+        // A list or a pane around the rows covers them all and says nothing about them.
+        return Pick(now, frame, scale, int.MaxValue).Nodes.Where(Counts).All(n => listed.Any(l => Math.Abs(l.Box.MidY - n.Box.MidY) < Math.Max(l.Box.H, n.Box.H) / 2 && Overlap(l.Box, n.Box) > 0.3 * Math.Min(Area(l.Box), Area(n.Box))));
+    }
+
+    /// <summary>
+    /// The date and time fields of a web page: a field with one number field each for month, day and year inside, and a button for a
+    /// calendar. Claude sees one field, and <see cref="Input.Hands"/> fill in its parts.
+    /// </summary>
+    private static (Dictionary<Node, List<Node>> Dates, HashSet<Node> Inside) Dates(IReadOnlyList<Node> nodes)
+    {
+        var dates = new Dictionary<Node, List<Node>>();
+        var inside = new HashSet<Node>();
+        var numbers = nodes.Where(n => n is { Type: Kind.Spinner, Web: true }).ToList();
+        if (numbers.Count < 2) return (dates, inside);
+        foreach (var field in nodes.Where(n => n is { Web: true, Values: true, Texts: false } && n.Type is Kind.Edit or Kind.Group))
+        {
+            // The browser names each part after the whole: "Month Start date".
+            var parts = numbers.Where(p => p.Order > field.Order && Inside(p.Box, field.Box) && p.Name.Contains(field.Name, StringComparison.Ordinal)).OrderBy(p => p.Order).ToList();
+            if (parts.Count < 2 || WhenText.Kinds([.. parts.Select(p => (p.Name, 0.0))]) is null && !(field.Type == Kind.Edit && parts.Count > 2)) continue;
+            dates[field] = parts;
+            inside.UnionWith(parts);
+            inside.UnionWith(nodes.Where(b => b.Type == Kind.Button && b.Web && b.Order > field.Order && Inside(b.Box, field.Box)));
+        }
+        return (dates, inside);
+    }
+
+    private static string? When(IReadOnlyList<Node> parts) => WhenText.Shown([.. parts.Select(p => (p.Name, p.Value))]) is { Length: > 0 } value ? value : null;
 
     /// <summary>A dialog or menu drawn inside the window: its controls come first, and what it covers cannot be clicked, so it goes.</summary>
     private static void Layers(IReadOnlyList<Node> nodes, List<Candidate> all, Box frame)
@@ -318,7 +401,7 @@ internal static partial class Choose
             if (Math.Min(c.Node.Box.W, c.Node.Box.H) < 8 * scale) c.Score -= 25;
             if (c.Node.Selected && c.Node.Selects) c.Score += 25;
             if (c.Front) c.Score += 500;
-            if (c.Node.Focused) c.Score += 1000;
+            if (c.Focused) c.Score += 1000;
         }
     }
 

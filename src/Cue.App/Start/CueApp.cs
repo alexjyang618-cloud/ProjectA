@@ -36,6 +36,8 @@ internal sealed class CueApp : IDisposable
     private readonly Mouth mouth;
     private readonly Keys keys;
     private readonly Stage stage;
+    private readonly Ring ring;
+    private readonly CuePointer pointer;
     private readonly SceneStore scenes;
     private readonly SceneHost host;
     private readonly SceneDirector director;
@@ -56,7 +58,7 @@ internal sealed class CueApp : IDisposable
         home = new SettingsHome(folders.Roaming);
         Log.Info("start", $"Cue {Version} on Windows {Environment.OSVersion.Version}, {RuntimeInformation.ProcessArchitecture}, {Environment.ProcessorCount} threads");
         Settings Now() => home.Now;
-        var clock = new SystemClock();
+        var clock = new SystemClock(TimeFormat.Hours24);
 
         // First what the owner sees and presses.
         stage = new Stage(ui, Now);
@@ -65,6 +67,8 @@ internal sealed class CueApp : IDisposable
 
         ledger = new UsageLedger(folders, clock);
         shell = new Shell(Now, folders);
+        shell.OwnSettings = ShowSettings;
+        Power.Failed = words => stage.Toast("Cue", words);
         var prompt = new Prompt();
         string Rules() => prompt.System(home.Now, shell.Apps);
         brain = pretend?.Brain(Now, folders, Rules, ledger) ?? new ClaudeBrain(Now, folders, Rules, ledger);
@@ -72,18 +76,29 @@ internal sealed class CueApp : IDisposable
         models = new SpeechModels(folders);
         others = new OtherSound(folders.Local, () => home.Now.QuietOthers);
         scenes = new SceneStore(folders);
-        ears = new Ears(Now, models, others, pretend?.Mic) { Apps = () => shell.Apps, Scenes = () => scenes.Names };
+        ears = new Ears(Now, models, others, pretend?.Mic) { Apps = () => shell.Apps, Scenes = () => scenes.Names, Takes = new TakeStore(Path.Combine(folders.Local, "takes"), () => home.Now.KeepTakes, Version),
+            Own = new OwnVoice(Path.Combine(folders.Local, "voice.bin"), () => home.Now is { OpenMic: true, OnlyMyVoice: true }, new SpeakerSource(models)) };
+        _ = ears.Own.Settle();
+        _ = Task.Run(ears.Takes.Tidy);
         mouth = new Mouth(Now, models, others);
         host = new SceneHost(folders);
         director = new SceneDirector(scenes, host, new Backstage(this), clock, Now, BriefAsync);
-        conductor = new Conductor(keys, ears, eyes, new Hands(eyes), shell, brain, prompt, new StepReader(), new Safety(), new TierPolicy(Now, ledger),
-            director, mouth, stage, stage, clock, Now, folders);
+        pointer = new CuePointer(ui, Now, () => stage.Where);
+        conductor = new Conductor(keys, ears, eyes, new Hands(eyes) { Pointer = pointer }, shell, brain, prompt, new StepReader(), new Safety { Hours24 = () => clock.Hours24 }, new TierPolicy(Now, ledger),
+            director, mouth, stage, stage, clock, Now, folders) { Ring = ring = new Ring(ui, eyes, Now), Pointer = pointer, InCall = CallWatch.InCall };
+        ring.Placed += stage.MakeRoom;
+        conductor.Notes = new Cue.Core.Notes.NoteBook(Now, folder => home.Change(s => s with { NotesFolder = folder }), Cue.Core.Notes.NotePlaces.Default, folders, clock);
+        // A note that could not be written when Cue was last open.
+        _ = conductor.Notes.PourAsync();
+        pointer.Join(ring);
 
+        stage.Lines = conductor.Lines;
         stage.Submitted += text => _ = conductor.SubmitAsync(text);
         stage.Left += conductor.WentDark;
-        stage.Closed += conductor.Cancel;
+        stage.Closed += conductor.PutAway;
         stage.Stopped += conductor.Cancel;
         stage.StopAt += keys.StopAt;
+        stage.RingAnswered += conductor.AnswerRing;
         stage.Typing += conductor.Typing;
         stage.Settled += keys.PassOn;
         stage.Lost += keys.Hold;
@@ -98,26 +113,33 @@ internal sealed class CueApp : IDisposable
         tray.Talk += conductor.Talk;
         tray.Type += conductor.Type;
         tray.OpenScene += OpenScene;
+        tray.WrapScene += WrapScene;
         tray.Pause += Pause;
         tray.OpenSettings += ShowSettings;
         tray.Fix += Fix;
         tray.Quit += () => Quit?.Invoke();
 
-        model = new OwnerModel(this, ui, home, brain, ledger, models, ears, mouth, keys, scenes, conductor, meter, log.Folder);
+        model = new OwnerModel(this, ui, home, brain, ledger, models, ears, mouth, keys, scenes, conductor, meter, log.Folder) { Director = director };
         home.Changed += OnSettings;
-        ledger.Changed += Show; brain.HealthChanged += _ => Show(); ears.Changed += Show; models.Changed += Show; keys.HealthChanged += Show; scenes.Changed += Show;
+        ledger.Changed += Show; brain.HealthChanged += _ => Show(); ears.Changed += Show; models.Changed += Show; keys.HealthChanged += Show; scenes.Changed += Show; director.Changed += Show;
         models.Progress += OnProgress;
         // At the very first start the list comes a second after Claude's first process, which was told of no apps.
         shell.AppsChanged += () => brain.Warm(Tier.Quick);
+        brain.Doubted += words => stage.Toast("Claude Code", words);
+        Input.Paster.Lost += words => stage.Toast("Clipboard", words);
         SystemEvents.SessionSwitch += OnSession;
         SystemEvents.PowerModeChanged += OnPower;
 
         Show();
+        brain.WatchVersions();
         brain.Warm(Tier.Quick);
         if (home.Now.StartWithWindows) _ = Task.Run(Autostart.Refresh);
         if (!home.Now.Onboarded) ShowWelcome();
         else if (!quiet) stage.Toast("Cue is ready", HowToAsk());
-        if (home.Now.Onboarded && Place.Temporary && folders == DataFolders.Default)
+        if (home.Trouble is { } trouble) stage.Toast("Settings", trouble);
+        if (Place.Standing == Cue.Core.Pc.Standing.Older && folders == DataFolders.Default)
+            stage.Toast("A newer Cue is installed", $"This is {Version}, and it changes nothing about the installed {Place.Settled ?? "one"}. To use that, quit this one from its icon by the clock and start Cue from the Start menu.");
+        if (home.Now.Onboarded && Place.Temporary && Place.Standing == Cue.Core.Pc.Standing.Newer && folders == DataFolders.Default)
             _ = Task.Run(() => { if (!Place.Settle()) stage.Toast("Cue", "Cue could not copy itself to your programs. Check that the disk is not full, restart the PC and start this Cue again."); });
         if (home.Now.SpeechWanted && !(models.Installed && models.VoiceInstalled)) model.SetUpSpeech();
         Log.Info("start", "all parts are up");
@@ -139,7 +161,12 @@ internal sealed class CueApp : IDisposable
         if (welcome is not null || !home.Now.Onboarded) ShowWelcome(); else conductor.Type();
     }
 
+    /// <summary>An older Cue.exe was started beside this one. It knocked and went, and the owner may have meant it as an update.</summary>
+    public void OlderStarted() => stage.Toast("A newer Cue is installed", "The file you opened is an older Cue, so it changed nothing. You can delete it.");
+
     public void OpenScene(string name) => _ = conductor.SubmitAsync($"open the {name} scene");
+
+    public void WrapScene() => _ = conductor.SubmitAsync("wrap up this scene");
 
     // ---- windows ----
 
@@ -176,6 +203,7 @@ internal sealed class CueApp : IDisposable
         else if (brain.Health.State is not (BrainState.Ready or BrainState.Starting)) ShowSettings(thisPc);
         else if (keys.Problem is not null) ShowSettings(talking);
         else if (!models.Installed || ears.Damaged) ShowWelcome(speech);
+        else if (Problem() == brain.Health.Message) ShowSettings(thisPc);
         else ShowWelcome(microphone);
     }
 
@@ -229,8 +257,12 @@ internal sealed class CueApp : IDisposable
     private void OnSettings(Settings before, Settings after)
     {
         eyes.Settings = after;
-        if (!before.TalkKeys.SequenceEqual(after.TalkKeys) || before.TypeKey != after.TypeKey) keys.Reload();
-        if (before.Microphone != after.Microphone) ears.Reload();
+        if (before.CuePointer && !after.CuePointer) pointer.Hide();
+        if (!before.TalkKeys.SequenceEqual(after.TalkKeys) || before.TypeKey != after.TypeKey || !before.DictateKeys.SequenceEqual(after.DictateKeys)) keys.Reload();
+        if (before.Microphone != after.Microphone || before.MicMode != after.MicMode) ears.Reload();
+        if (before.KeepTakes && !after.KeepTakes && ears.Takes is { } takes) _ = Task.Run(takes.Clear);
+        if (before.NotesFolder != after.NotesFolder) _ = conductor.Notes?.PourAsync();
+        if ((before.OpenMic, before.OnlyMyVoice) != (after.OpenMic, after.OnlyMyVoice)) _ = ears.Own?.Settle();
         if (before.Voice != after.Voice)
         {
             mouth.Reload();
@@ -266,13 +298,13 @@ internal sealed class CueApp : IDisposable
     }
 
     /// <summary>The lid was closed. A request must not go on clicking when the PC wakes up, perhaps the next morning.</summary>
-    private void OnPower(object sender, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Suspend) conductor.Cancel(); }
+    private void OnPower(object sender, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Suspend) conductor.Cancel(); else if (e.Mode == PowerModes.Resume) conductor.Woke(); }
 
     private void Show()
     {
         if (closed) return;
         var s = home.Now;
-        tray.Update(new TrayState(scenes.Names, UsageToday(), paused, Problem(), KeyWords.Either(s.TalkKeys), KeyWords.Say(s.TypeKey), waiting));
+        tray.Update(new TrayState(scenes.Names, UsageToday(), paused, Problem(), KeyWords.Either(s.TalkKeys), KeyWords.Say(s.TypeKey), waiting, director.Current));
         model?.Tell();
     }
 
@@ -292,7 +324,9 @@ internal sealed class CueApp : IDisposable
         if (keys.Problem is { } k) return k;
         if (!models.Installed && (models.Running(ModelKind.Hearing)?.Text ?? models.Problem(ModelKind.Hearing)) is { } r) return r;
         // Loading takes two seconds at every start and is no problem.
-        return ears is { Ready: false, Starting: false, Problem: { } e } ? e : null;
+        if (ears is { Ready: false, Starting: false, Problem: { } e }) return e;
+        // Last, because Cue still works: Claude is ready, but something about it is new.
+        return brain.Health.Message is { Length: > 0 } doubt ? doubt : null;
     }
 
     /// <summary>Asks the quick model for the "where you left off" note of a scene.</summary>
@@ -317,7 +351,7 @@ internal sealed class CueApp : IDisposable
         SystemEvents.PowerModeChanged -= OnPower;
         void Try(Action a) { try { a(); } catch (Exception e) { Log.Error("close", e); } }
         // What the owner notices first: keys, sound and windows.
-        Try(tray.Dispose); Try(conductor.Dispose); Try(keys.Dispose); Try(mouth.Dispose); Try(stage.Dispose); Try(others.Dispose);
+        Try(() => conductor.Notes?.Dispose()); Try(tray.Dispose); Try(conductor.Dispose); Try(keys.Dispose); Try(mouth.Dispose); Try(ring.Dispose); Try(pointer.Dispose); Try(stage.Dispose); Try(others.Dispose);
         Try(Flush);
         // A driver or a hung program must not keep Cue from leaving.
         var rest = Task.Run(() => { Try(meter.Dispose); Try(ears.Dispose); Try(models.Dispose); Try(brain.Dispose); Try(director.Dispose); Try(host.Dispose); Try(shell.Dispose); Try(eyes.Dispose); });

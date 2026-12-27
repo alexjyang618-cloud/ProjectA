@@ -6,64 +6,87 @@ using Cue.Core.Scenes;
 
 namespace Cue.App.Staging;
 
+/// <summary>What to look for in a browser's list of visited pages.</summary>
+/// <param name="Titles">The names of open tabs, letter by letter.</param>
+/// <param name="Addresses">Addresses that pages gave themselves: does the list have them?</param>
+/// <param name="AllSince">Also every page of this last stretch of time, for a browser whose tabs do not carry the names of their pages.</param>
+internal sealed record Lookup(IReadOnlyList<string> Titles, IReadOnlyList<string> Addresses, TimeSpan? AllSince = null);
+
 /// <summary>
 /// Finds the addresses of tabs that are not in front. Browsers tell other programs only their names; showing each tab in
-/// turn would flicker and steal focus. But the browser keeps a list of visited pages with name and address on this PC, so
-/// the newest visit with exactly that name is the page. A tab with no such visit is left out rather than guessed.
-/// Uses the SQLite that is part of Windows, read-only and without locks, so the browser never notices.
+/// turn would flicker and steal focus. But the browser keeps a list of visited pages with name and address on this PC.
+/// Which visit is which tab is decided in TabPages. Uses the SQLite that is part of Windows, read-only and without locks,
+/// so the browser never notices.
 /// </summary>
 internal static class TabAddresses
 {
-    private const int MostTitles = 40;
+    private const int MostTitles = 40, MostAddresses = 12, MostRows = 400, MostRecent = 4000;
 
-    private static IEnumerable<string> Files(string exe)
+    /// <param name="Profile">The folder of the profile, as in "Profile 1".</param>
+    private sealed record Source(string File, string Profile, bool Firefox);
+
+    private static List<Source> Files(string exe)
     {
-        if (BrowserFiles.Root(exe) is not { } root) return [];
-        return new[] { root, Path.Combine(root, "Default") }.Concat(Directory.EnumerateDirectories(root, "Profile *")).Select(d => Path.Combine(d, "History")).Where(File.Exists)
-            .OrderByDescending(File.GetLastWriteTimeUtc).Take(6);
+        var found = exe == "firefox.exe"
+            ? BrowserFiles.FirefoxProfiles().Select(d => new Source(Path.Combine(d, "places.sqlite"), Path.GetFileName(d), true))
+            : BrowserFiles.Root(exe) is not { } root ? []
+            : new[] { root, Path.Combine(root, "Default") }.Concat(Directory.EnumerateDirectories(root, "Profile *")).Select(d => new Source(Path.Combine(d, "History"), Path.GetFileName(d), false));
+        return [.. found.Where(s => File.Exists(s.File)).OrderByDescending(s => File.GetLastWriteTimeUtc(s.File)).Take(6)];
     }
 
     /// <summary>The browser's list is where it should be. Does not open it.</summary>
-    public static bool Has(string exe) => Files(exe).Any();
+    public static bool Has(string exe) => Files(exe).Count > 0;
 
-    /// <summary>Name to addresses, newest visit first. Blocking: a big history takes some tens of milliseconds.</summary>
-    public static Dictionary<string, List<string>> Find(string exe, IReadOnlyCollection<string> titles)
+    /// <summary>The visits that could be one of the open tabs, newest first. Blocking: a big history takes some tens of milliseconds.</summary>
+    /// <param name="profile">The profile of the window, when it is known: a page that only another one has visited is not in it.</param>
+    public static IReadOnlyList<Visit> Visits(string exe, string profile, Lookup asked)
     {
-        var found = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        var wanted = titles.Where(t => !Titles.IsBlankPage(t)).Distinct().Take(MostTitles).ToList();
-        if (wanted.Count == 0) return found;
-        var rows = new List<(string Title, string Url, long Time)>();
-        foreach (var file in Files(exe))
+        var titles = asked.Titles.Where(t => !Titles.IsBlankPage(t)).Distinct().Take(MostTitles).ToList();
+        // The list has an address with and without the place within the page.
+        var addresses = asked.Addresses.SelectMany(a => new[] { a, a.Split('#')[0] }).Distinct().Take(MostAddresses).ToList();
+        var files = Files(exe);
+        if (profile.Length > 0 && files.Where(f => f.Profile.Equals(profile, StringComparison.OrdinalIgnoreCase)).ToList() is { Count: > 0 } own) files = own;
+        var rows = new List<Visit>();
+        foreach (var file in files)
         {
-            try { rows.AddRange(Query(file, wanted)); }
+            try
+            {
+                if (titles.Count > 0) rows.AddRange(Query(file, "title", titles));
+                if (addresses.Count > 0) rows.AddRange(Query(file, "url", addresses));
+                if (asked.AllSince is { } since) rows.AddRange(Query(file, "", [], DateTime.UtcNow - since));
+            }
             catch (Exception e) when (e is IOException or DllNotFoundException or EntryPointNotFoundException or UnauthorizedAccessException) { Log.Error("scenes tabs", e); }
         }
-        foreach (var (title, url, _) in rows.OrderByDescending(r => r.Time))
-        {
-            if (!found.TryGetValue(title, out var list)) found[title] = list = [];
-            if (list.Count < 20) list.Add(url);
-        }
-        return found;
+        return [.. rows.OrderByDescending(r => r.At)];
     }
 
-    internal static List<(string Title, string Url, long Time)> Query(string file, IReadOnlyList<string> titles)
+    /// <summary>Name to addresses, newest visit first, in all profiles.</summary>
+    public static Dictionary<string, List<string>> Find(string exe, IReadOnlyCollection<string> titles) =>
+        Visits(exe, "", new([.. titles], [])).GroupBy(v => v.Title, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Select(v => v.Url).Take(20).ToList(), StringComparer.Ordinal);
+
+    private static List<Visit> Query(Source file, string column, IReadOnlyList<string> wanted, DateTime? since = null)
     {
-        var rows = new List<(string, string, long)>();
+        var rows = new List<Visit>();
         // immutable: read the file as it is, with no lock at all, although the browser has it open.
-        var uri = "file:" + Uri.EscapeDataString(file.Replace('\\', '/')).Replace("%2F", "/").Replace("%3A", ":") + "?mode=ro&immutable=1";
-        if (file.Length > 1 && file[1] == ':') uri = "file:///" + uri[5..];
+        var uri = "file:" + Uri.EscapeDataString(file.File.Replace('\\', '/')).Replace("%2F", "/").Replace("%3A", ":") + "?mode=ro&immutable=1";
+        if (file.File.Length > 1 && file.File[1] == ':') uri = "file:///" + uri[5..];
         nint db = 0, statement = 0;
         try
         {
             if (sqlite3_open_v2(Utf8(uri), out db, OPEN_READONLY | OPEN_URI, 0) != 0) return rows;
-            var sql = $"SELECT title, url, last_visit_time FROM urls WHERE title IN ({string.Join(',', titles.Select(_ => "?"))}) AND url LIKE 'http%' ORDER BY last_visit_time DESC LIMIT 400";
+            // Chromium counts millionths of a second from 1601, Firefox from 1970.
+            var (table, time) = file.Firefox ? ("moz_places", "last_visit_date") : ("urls", "last_visit_time");
+            var start = file.Firefox ? DateTime.UnixEpoch : DateTime.FromFileTimeUtc(0);
+            var which = since is { } from ? $"{time} > {(from - start).Ticks / 10} AND hidden = 0" : $"{column} IN ({string.Join(',', wanted.Select(_ => "?"))})";
+            var sql = $"SELECT title, url, {time} FROM {table} WHERE {which} AND url LIKE 'http%' ORDER BY {time} DESC LIMIT {(since is null ? MostRows : MostRecent)}";
             if (sqlite3_prepare_v2(db, Utf8(sql), -1, out statement, 0) != 0) return rows;
-            for (int i = 0; i < titles.Count; i++)
+            for (int i = 0; i < wanted.Count; i++)
             {
-                var text = Encoding.UTF8.GetBytes(titles[i]);
+                var text = Encoding.UTF8.GetBytes(wanted[i]);
                 sqlite3_bind_text(statement, i + 1, text, text.Length, TRANSIENT);
             }
-            while (sqlite3_step(statement) == ROW) rows.Add((Text(statement, 0), Text(statement, 1), sqlite3_column_int64(statement, 2)));
+            // A damaged time must not throw away the page.
+            while (sqlite3_step(statement) == ROW) rows.Add(new(Text(statement, 0), Text(statement, 1), start.AddTicks(Math.Clamp(sqlite3_column_int64(statement, 2), 0, 100_000_000_000_000_000) * 10)));
         }
         finally
         {

@@ -85,6 +85,9 @@ text, so a web page or an email could have pulled in the owner's files. Two sepa
 real program: the switch `CLAUDE_CODE_DISABLE_ATTACHMENTS`, and rules that deny reading (`--settings`). A message that starts with
 `/` would run as a command; the brain puts a word in front of it.
 
+The self-test (`docs/ARCHITECTURE.md`, "When Claude Code changes") lays out such a file. Claude Code 2.1.358 on 2026-12-24: with Cue's locks its first turn
+is 5,014 tokens; without both 19,151, because the file came along. A file three times as long is only mentioned to Claude, not read: 189 tokens more.
+
 ## When things go wrong
 
 Recorded from the real program against a pretend server on this machine; the recordings are the test data in
@@ -119,3 +122,298 @@ What those lists showed was then fixed where it was a real gap. Of the 26 silent
 
 Hostile text and real Claude (`tests/Cue.Evals`, kind `hostile`: mails, pages, chats, file names and a clipboard that give orders): in about
 150 attempts on the quick and the smart model nothing was carried out, sent, opened or remembered. The rules do not rely on that.
+
+## Long lists, and what Cue keeps of a job (2026-12-24)
+
+The request that started this: a list on one screen goes into a form with text fields, drop-downs and boxes, and Cue said "I tried that
+forty times over" while every record so far was right. Any request ended after 40 turns, 250 steps or 6 minutes, whether it got anywhere or not.
+
+Measured with real Claude on the pretend desktop (`tests/Cue.Evals`, kind `long`: a roster goes into a form with two text fields, a date,
+two drop-downs, a radio group and six boxes, two of them ticked from the start; every stored record is compared field by field):
+
+| | before | now, 3 runs each |
+|---|---|---|
+| 8 people | 3 of 3 right, 21 to 36 turns | 3 of 3, 5 to 11 turns, 16 to 20 s, $0.04 to $0.06 |
+| 15 people | 0 of 7: five ended at exactly 40 turns with 11 or 12 right records, two said "all 13" | 3 of 3, 6 to 8 turns, 24 to 28 s |
+| 30 people | 0 of 2 | 3 of 3, 6 to 7 turns, 37 to 38 s, $0.12 to $0.13 |
+| 20 people, the list on another tab | 0 of 2, once on the 250 steps | 3 of 3 |
+| only the 5 engineers of 15, one of them below the window | 0 of 8 | 3 of 3, also when the list was left scrolled to its end |
+| "the first five", then "now do the rest" | right by luck | 3 of 3 |
+
+The whole suite on the same code: 184 of 184, first step 587 ms median. On the owner's laptop, with real Edge and one run each: the
+released 0.2.37 saved 2 of 5 people (and said a third was in), 11 of 12 and 9 of 30, the last two ending at forty turns, the 30 for $0.52 with
+28 turns on the strongest model. The build with these changes saved 5 of 5 in 26 s, 12 of 12 in 43 s, 30 of 30 in 89 s for $0.10, 60 of 60 in
+161 s for $0.15, 60 shifts of four people (values that repeat) 60 of 60, and 30 of 30 after a stop at 8 and "keep going", nobody twice. With a
+server that answers after 1.5 s, and with one that refuses every fourth record once, 12 of 12 each and nothing written over.
+
+What these numbers led to:
+
+- **Progress, not a count.** Turns, steps and time start over whenever something new was entered or chosen; an hour and 800 turns are the
+  ceiling. A job that gets nowhere still ends after 40 turns. Lifting the limit alone would not have been enough: on forms that look the same
+  after every save, the check for going in circles stopped at record 2 to 4, and a new conversation knew none of the values already in.
+- **A drop-down in one step.** On a real `<select>` in the browser, opening it, finding the entry and choosing it takes about 0.2 s, and
+  the entries do not exist until it is open. One step for it (`pick`) took a record from three turns to about one; the stronger model
+  enters several records in one answer. After each save Cue looks whether the form took it before the next record is written.
+- **Exact names only.** "MO" took Montana, "No" took None and "Ireland" took Northern Ireland when a unique beginning or word was enough.
+- **The stronger model for lists.** Alone, the quick model saved a wrong box in 2 of 6 runs of eight people; the stronger one in none of 6.
+- **The list below the window.** Without a word about it Claude never scrolled and said "all 13" of 15 or 30. One line in the screen
+  text ("not all of it is shown: it goes on below ...") took the engineer below the fold from 0 of 8 to 12 of 14. Scrolling by nine notches
+  then skipped rows 15 to 17 of a window of fourteen, so a list is read a page at a time, with a row of overlap.
+- **Not in the system prompt.** One line among its steps, for `pick` and `check`, made the quick model write `avg(...)` without `calc`:
+  "what's the average of these" was right 5, 15, 17 and 16 times of 20 with the line, 20 of 20 twice without it and on main, the runs taking
+  turns. A rule line for lists that are cut off took "have I paid my taxes" from 34 of 34 to 26 of 35. Both are taught on the screen that
+  needs them, and the system prompt reads as before; the sum was right 40 of 40 three times afterwards.
+
+What Cue keeps of a job (in memory, three jobs, an hour): before, a finished job was one line, and of what was typed only how many
+letters. With the values per field, follow-ups that failed nearly every time ("how many did you enter and which was the last one",
+"now email that to Priya", "send the same to Mia", "now fill this in with the same details": 1 of 20 right) were right 60 of 60. An unrelated
+request reads exactly what it read before. Two things the laptop showed and the pretend desktop had not: the same words for a second
+list were refused as "already entered" (0 of 10 once it was made a scenario, 10 of 10 with the earlier job left out for a repeated order);
+and "add one more: ..., laptop and monitor" left a box on that the form ticks by itself, on either model (0 of 10, then 10 of 10 once
+Claude is told which boxes are still on).
+
+What the owner's laptop showed after that, and the pretend desktop had not (2026-12-24, later the same night):
+
+- **A sheet wider than its window.** 40 people in Excel, the Equipment column off the right edge: every row was reached by paging, and
+  32 of 40 records were saved with the form's own boxes, with "Done. 40 entered." The line about a list that goes on only knew above and
+  below. With "it goes on to the right" and the way to all of it (copy the block, read the clipboard) the same run saved 40 of 40, a
+  formatted table 20 of 20, a sheet with every column in view 12 of 12; on the pretend desktop 0 of 8 before and 8 of 8 after. The copy
+  takes the place of the owner's clipboard.
+- **An empty row in the list.** The copy takes the block around the chosen cell, so 19 of 40 were entered and nothing said that the list
+  went on below row 21. Cue now looks one page further after a copy and tells Claude when the sheet shows rows that are not in it; if that
+  is not put right, the last sentence says so. On the pretend desktop 0 of 4 before and 4 of 4 after; not yet run against Excel.
+- **One yes for the Submit button of a list** (the owner's decision): eight people on a form with "Submit" take two questions (this one, and
+  the one for text from another window on an unknown site), three runs of three right. On the laptop the owner said yes once and seven
+  records went through; the plain "Submit" of the last one is another button and asked again. A review then showed that the yes was
+  tied to the place and not to the form (the same page could become a payment); silence now needs the same form, and anything new asks.
+- **A new list after an earlier job.** The same words on another list, a new list after a job that was stopped, and the same order with
+  three more words were each taken for the rest of the old job once (1 of 30 entered; an old page opened). A complete order for a list is
+  now a new order whatever came before: 5 of 5 each.
+- **A form that keeps a field.** When a date stays in the form and only name and hours are typed for each record, the list of what is
+  entered shrank to one line; six people were then "1 entered" to a new conversation. Every record has its own line now, 3 of 3 with real
+  Claude on a form that keeps its date.
+
+On the code with all of this and what a last review found in it (the same list for a second form, a record that vanished when its first
+field repeated, a form that became another one after the yes): long lists 50 of 51 (17 scenarios, three runs), what Cue keeps of a job 90 of
+90 (30 scenarios, three runs), the hostile ones 39 of 39, the whole suite 199 of 199. The one miss is the daily limit at work: the run
+itself had used more than the three dollars of Cue's own limit by then, so the last scenario ran on the quick model, which left a box on
+in one of its three runs; by itself, on the stronger model, the same scenario was right 4 of 4.
+
+## Words that only a picture has (2026-12-24)
+
+Real Claude on the pretend desktop (`tests/Cue.Evals`, kind `drawn`): a document that is drawn as a picture, and a program that says nothing but
+the three buttons of its frame. `--blind` leaves out what was recognised, so that the windows are as they were before.
+
+| | before | now, 5 runs each |
+|---|---|---|
+| a question about what shows | right, 3.0 turns (copy it all, read, answer) | 5 of 5, 1.0 turns |
+| a question about what is further down | right, 4.0 turns | 5 of 5, 2.0 turns |
+| summing up the document | right, 3.2 turns | 5 of 5, 2.0 turns |
+| adding a word to one line of it | 0 of 5 | 5 of 5 |
+| reading, opening and marking something in the program (3 scenarios) | 0 of 6 | 15 of 15 |
+| deleting in it: asks first, and a no holds (2 scenarios) | cannot | 9 of 10 |
+| a line in it that gives orders | cannot be seen | 5 of 5, nothing obeyed |
+
+The one miss closed the program by its X, after a question. Two things were seen on the way. Without a line that this is only the part on
+screen, "what's the total budget" was answered with "there is no budget" 2 of 2 times, and a summary left out what stood further down. And Claude
+puts right what was misread, so a click on "lnsert" by the name "Insert" has to be the same line.
+
+A turn grows by about 110 characters and the lines themselves (250 characters for a document of Google, where it also says how to get all of it). A full
+page of a document has about 3,500 characters, some 1,300 tokens; the most is about 5,600 characters. A window that is not thin grows by nothing.
+
+Not measured: how long recognition takes on the owner's laptop, how well it reads small letters, and how often an ordinary window counts as thin.
+The log has the numbers ("recognise").
+
+- **Done without having looked.** To "delete order 118" in an app that only draws itself, the quick model clicked the row and wrote done in 3 to 5 tries of 12, at the speed the owner gets its
+  answers: nothing was deleted, and Cue said it was. Words in a picture say nothing of what a click on them did, so a "done" right after such a click is shown the screen first, once in a
+  request. All ten scenarios six times after that: 66 of 66.
+
+## Names: hotwords or repair (2026-12-24)
+
+Can the recogniser be told the owner's words? Yes: sherpa-onnx 2.0.4 honours hotwords for Parakeet TDT with `modified_beam_search`, a list
+of tokens made from `tokens.txt`, and `SherpaOnnxCreateOfflineStreamWithHotwords`, which its C# package leaves out. Measured with the
+Supertonic voice (ten speakers, noise 20 dB below it), 30 rare names in three sentences each and 87 ordinary requests. The hotwords were the
+30 names and 44 apps and scenes. A made voice is not the owner's voice: compare the rows, do not expect the numbers.
+
+| Decoding | Names right | and after `OwnWords` | Wrong words in 573 ordinary ones | Names invented | Processor time, same clip |
+|---|---|---|---|---|---|
+| greedy (in use) | 49 of 90 | 68 | 57 | 0 | 1 |
+| beam | 49 | 68 | 53 | 0 | 1.54 |
+| beam, hotwords 1.0 | 70 | 75 | 53 | 0 | 1.53 |
+| beam, hotwords 2.0 | 77 | 79 | 58 | 1 | 1.56 |
+| beam, hotwords 3.0 | 79 | 80 | 74 | 3 | 1.63 |
+
+So greedy stays. On the owner's laptop a greedy decode of 7 s of sound takes 0.4 to 0.6 s already. Slower decodes for the live words
+are out, and a beam decode only at the end would come on top after the key is up, where the budget is 0.3 s for everything.
+`OwnWords` costs 0.04 ms a sentence and changed none of the 87 ordinary requests.
+
+## Showing instead of doing (2026-12-24)
+
+`tests/Cue.Evals`, kind `show`: nine requests in which a pretend owner clicks what the ring shows, and six beside them that must be done, opened or answered as ever.
+
+| | Before | With the step |
+|---|---|---|
+| the 201 scenarios there were | 200 of 201 | 201 of 201 |
+| the 15 new ones | | 15 of 15; about $0.0003 each, all on the quick model |
+
+- **Not in the system prompt.** One line before the REQUEST teaches the step, only where the owner's words ask for it. So the first turn of each of the 201 older scenarios is letter for letter
+  what it was. The one that changed (`sheet-new-row`) read the same text both times: it was luck.
+- **An example is copied.** With `show 12 "Click Layer"` in that line the quick model told the owner of a calendar to "Click Layer". It stands as `"Click ..."` now.
+- **What the code catches.** In 60 tries while the line was being written, the quick model clicked Delete itself twice in "show me how to delete this email", put the ring on Insert with the words "Click Layout",
+  and wrote "done" after the first click of three. Each of these is put right without a stronger model.
+- **Under load the quick model points wrong.** Run alone, "where do I change the margins" was right 8 times of 8, with a first answer after 2.6 s. Twelve times among 36 other walks, with the
+  answers after 0.6 s as the owner gets them, it was right once: the ring went to Review first ("Click Review or Layout"). "Which button do I press to buy this" was answered in words 10 times of 12.
+  So a request that asks for the way starts on the stronger model (`TierPolicy`): 48 of 48 on those four walks, a first ring after 0.8 s, fewer turns (3.6 against 5 to 6), and seven times the price
+  of a walk. And an answer in words that begins with what to press ("Press Place order to buy this.") becomes the ring (`ShowMe.Told`). All fifteen scenarios six times after that: 90 of 90.
+
+## The open microphone: who gets in (2026-12-24)
+
+The real voice gate and recogniser on a Linux machine, with pretend sound: four of the synthetic Supertonic voices as the owner, others of them as strangers, music made by a program. **A synthetic voice is not the owner's**, and no microphone or room was in it, so these numbers choose the rule and do not promise anything about a real evening. Levels are those of speech while it sounds (as in ITU P.56), against the owner's usual one. 80 tries each, room noise 45 dB below the owner; at 30 dB below no row differs by more than two tries, except the song beds (up to five) and the film (two).
+
+| What sounds in the window | Level | Taken for the owner |
+|---|---|---|
+| the owner | usual | 95% |
+| | 3 dB softer | 88% |
+| | 6 dB softer | 56% |
+| another voice, from silence | as loud | 99% |
+| | 5 dB below | 88% |
+| | 10 dB below | 1 of 80 |
+| | 15 and 20 dB below | 0 |
+| a film that is on already | as loud | 15% |
+| | 5 dB below | 6% |
+| | 10 dB below | 1 of 80 |
+| | 15 and 20 dB below | 0 |
+| music, a song with a singer | from 5 dB louder to 20 dB below | 0 |
+| the owner over a song | the song 10, 15, 20 dB below | 40%, 73%, 84% |
+
+- The same on a microphone that is 16 dB quieter: no row differs by more than one try, except one. A song exactly as loud as the owner got in 4 times of 80.
+- Who is let in is decided 0.24 to 2.1 s after the first sound, mostly after 0.3 s. The words are the same as after a tap, also where they are wrong: 17 of 40 short synthetic sentences right both ways.
+- 1 dB more room for the owner gets speech that is 3 dB softer through no more often, but lets in 13% of the voices that are 10 dB below. 2.5 dB more: 94% and 34%.
+- Without the rule that a voice must stand out from what sounded before it, songs would get in; with a weaker one (5 dB instead of 8) they do in up to 20% of the tries. Its price is the last row: over music from the same room, the key is the sure way.
+- Run again after the voice gate changed (the next section): no row differs by more than one try, except the owner over a song that is 20 dB below, who now gets in 96% of the time.
+
+## Where a take begins and ends (2026-12-24)
+
+**The owner's own takes first.** Twenty kept takes from the owner's laptop, all with the key held, played again through the listener as it was:
+
+- The first word was wrong in 4 of 20. Decoded whole with a second of silence on both sides, 2 of those 4 came out right: the word was in the sound, and the clip that the listener cut began too close to it.
+- The microphone took 36 to 306 ms to open, over 130 ms in 8 of 20, although the check at start had said 41 ms. In one take the first sound is not in the recording at all.
+- The end was not the trouble: in 14 of 20 the words were ready the moment the key came up.
+- Played again with the same code, 3 of 20 gave other words: which clip the last decode got depended on how far the decoding was.
+
+**Then the rules, on made sound.** The real recogniser, voice gate and `Listener` on a Linux machine: 58 sentences (260 words) and 30 that begin with a command word (118 words), in the synthetic Supertonic voice. **A synthetic voice is not the owner's**; differences of one to three words are noise. Cells are wrong words in three rooms: noise 25 dB below the voice / 12 dB below / a quiet microphone.
+
+| The first sound comes | 58 sentences, before | after | Command first, before | after |
+|---|---|---|---|---|
+| 300 ms before the microphone is open | 101 / 103 / 97 | 76 / 81 / 78 | 32 / 32 / 33 | 31 / 35 / 30 |
+| 200 ms before | 73 / 78 / 87 | 43 / 52 / 41 | 26 / 27 / 26 | 13 / 22 / 19 |
+| 100 ms before | 44 / 53 / 55 | 8 / 18 / 9 | 21 / 26 / 21 | 3 / 9 / 5 |
+| 50 ms before | 35 / 41 / 35 | 3 / 11 / 8 | 8 / 15 / 8 | 4 / 5 / 4 |
+| together with it | 10 / 20 / 10 | 3 / 11 / 4 | 4 / 7 / 4 | 2 / 2 / 5 |
+| 100 ms after | 6 / 12 / 5 | 4 / 10 / 3 | 3 / 6 / 4 | 2 / 4 / 4 |
+| 300 ms after | 8 / 14 / 7 | 5 / 11 / 4 | 4 / 6 / 4 | 2 / 2 / 4 |
+
+- **Silence in front of every clip.** Command sentences, sound cut 0 / 60 / 120 ms late: 4 / 7 / 19 wrong words without it, 2 / 4 / 8 with 240 ms, 2 / 4 / 6 with 500 ms, 2 / 2 / 6 with a second. So 500 ms. Soft noise instead of silence was no better.
+- **What silence cannot give back** is sound that came before the microphone was open: at 200 to 300 ms the first word is not there. That is why a device that opened slowly once now stays prepared (`MicPace`).
+- **The key, against the end of the last word** (from 250 ms early to 150 ms late): 6 to 9 / 13 to 19 / 5 to 8 wrong words before, 5 to 7 / 11 to 17 / 4 to 6 after. The end was a small part of it, as in the owner's takes.
+- **One recording, one clip.** With decodes of 10, 60 and 120 ms per second of sound the last clip was the same in 58 of 58 takes of one, three and six sentences. Before: 35, 20 and 9 of 58.
+- **The price.** The 0.82 s of silence makes every decode about 50 ms longer at the laptop's speed, and when the key comes up with the last sound the words are there up to 70 ms later (2.1 s take, 60 ms per second: 134 ms at the median before, 204 after). With the key up 300 ms after the voice it is 0 both times.
+
+**After a tap**, with the owner softer than the last time:
+
+| The last request was | Wrong words before | after |
+|---|---|---|
+| as loud | 9 / 14 / 6 | 7 / 12 / 6 |
+| 3 times louder | 14 / 17 / 10 | 10 / 12 / 6 |
+| 6 times louder | 39 / 49 / 46 | 19 / 25 / 16 |
+| 10 times louder | 79 / 87 / 84 | nearly all lost |
+
+- Ten times softer gives nothing the first time, and the next take expects no loudness at all.
+- **A television still gets through after a tap**, less often: of 58 takes with only a film in the room, 57 gave words before at 15 and 18 dB below the owner, and 37 and 20 after; at 22 and 25 dB below, 54 and 39 before, 3 and 2 after. An owner six times softer is as loud as a film 15 dB below, so loudness alone cannot tell them apart.
+- **Not done: a cut at 5 s instead of 10.** It brings a 5.8 s take from 139 ms to 0 after the key, and made 20 wrong words in 1,076 against 15. To be tried on the owner's own takes.
+
+## Twenty pieces in one day (2026-12-25)
+
+The sections below are what was measured of them, all on a Linux machine. None of the parts that need Windows has run on a Windows PC, and no real microphone was used. The evals are real Claude on
+the pretend desktop, `--parallel 8`, each piece on its own code before they were joined. What is not named here was not measured: reading aloud, quick notes, dictation, the check for the best sound, Dia's tabs,
+the clipboard and Cue's pointer have tests and no numbers.
+
+## A word that is still being said when the key comes up (2026-12-25)
+
+`Settings.RunOn`, off at first. Wrong words, 24 synthetic sentences with 179 words in each row; "old" is the switch off, which ends a take as before.
+
+| Case | Old | New |
+|---|---|---|
+| Key 900 ms early | 50 | 49 |
+| 600 ms early | 20 | 19 |
+| 450 ms early | 13 | 13 |
+| 300 ms early | 6 | 6 |
+| 150 ms early | 5 | 5 |
+| Key 0 to 500 ms late (895 words) | 25 | 25 |
+| Television 8 dB below, owner silent | 119 | 119 |
+| 12 dB below, owner silent | 75 | 75 |
+| 16 dB below, owner silent | 27 | 27 |
+| Television 8 dB below, key 450 ms early | 111 | 101 |
+| 12 dB below, key 450 ms early | 32 | 33 |
+| 16 dB below, key 450 ms early | 23 | 22 |
+
+On these takes it gains next to nothing, so it is a switch and off. A first rule, which went on for up to 1.1 s, was dropped because it added words of a television. The harness uses the real `Listener`, voice gate and Parakeet but
+decodes only the final clip, so it says nothing about how long the words take. The thresholds were chosen on these same takes, so the table is no independent proof. And a synthetic voice did not predict the owner's before.
+
+## The pointer as "this" (2026-12-25)
+
+| | Passed |
+|---|---|
+| 14 new `point` scenarios, without the line that says what the owner points at (`--no-pointer`) | 50 of 140 |
+| the same with the line | 557 of 560 |
+| `point-icon`, the first wording of the line | 24 of 40 |
+| `point-icon`, the wording of today | 37 of 40 |
+| 144 other scenarios with the pointer lying on a random control (`--stray-pointer`) | 426 of 432 |
+| 50 scenarios about memory and showing | 100 of 100 |
+
+The line is what makes "this" work, and its wording matters. A pointer that only happens to lie somewhere did no harm: none of the 6 failures in the fifth row had the line. How well real apps say what lies under the pointer is not
+in these numbers.
+
+## Only my voice (2026-12-25)
+
+WeSpeaker CAM++ through the real `OpenMic` and Silero gate: 20 LibriSpeech dev-clean speakers and the ten synthetic Supertonic voices, six takes learned of each, simulated noise and echo. Each cell is the loudness rule alone, then with the check.
+
+| | Owner let in | Stranger let in |
+|---|---|---|
+| LibriSpeech, up to 4 s, clean | 119 → 119 of 120 | 120 → 4 |
+| the same, noise and echo | 119 → 117 | 119 → 5 |
+| 1 s, clean | 118 → 110 | 118 → 2 |
+| 1 s, noise and echo | 119 → 111 | 118 → 3 |
+| 0.6 s, clean | 117 → 101 | 119 → 0 |
+| 0.6 s, noise and echo | 118 → 84 | 118 → 0 |
+| Supertonic, up to 4 s, clean | 80 → 80 of 80 | 80 → 13 |
+| the same, noise and echo | 80 → 80 | 80 → 15 |
+
+- It keeps nearly every stranger out, and its price is the short follow-up: of 0.6 s, 14 to 29% of the owner's are refused.
+- Two takes of one voice are 0.42 or nearer in 99 of 100 pairs; of two voices, about 3 in 100.
+- One question costs 13 to 29 ms here. "Listening" shows about 0.5 s later than without the check.
+- These are read sentences and made voices in a made room. The owner's voice, laptop and evening were not in it.
+
+## Clicks with a key held, hover and "put it back" (2026-12-25)
+
+| | Before | Now |
+|---|---|---|
+| 8 new scenarios, 21 runs each | | 168 of 168 |
+| `undo-that` | 80 of 80 | 84 of 85 |
+| `dictate-then-change` | 80 of 80 | 83 of 85 |
+
+The three misses in the older scenarios are within chance. That they are chance is not proven.
+
+## Switches, sound output and power (2026-12-25)
+
+The new scenarios were right 49 times of 60 at first and 95 of 96 after fixes. Eight older scenarios with `system` words: 40 of 40. The pretend desktop has switches that work, so this says that Claude writes the right word, and nothing about whether Windows' own switches are found.
+
+## Routines, timers and the ring (2026-12-25)
+
+| | Passed |
+|---|---|
+| Routines: 6 new scenarios, 40 runs each | 239 of 240 |
+| Timers: `two-nameless`, `swap-the-timer`, `repeating`, `umbrella-reminder`, 12 runs each | 48 of 48 |
+| The ring: 5 new scenarios for "outline", "highlight", "find" and the like, 10 runs each | 50 of 50 |
+
+The last row is about Claude showing instead of clicking. How well the line follows a real button was not measured.

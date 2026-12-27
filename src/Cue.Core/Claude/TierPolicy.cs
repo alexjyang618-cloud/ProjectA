@@ -12,12 +12,14 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
     private const double PlanNearlyUsed = 0.92;
     private const int BigScreen = 90;
 
-    public Tier Start(string request, ScreenState screen)
+    public Tier Start(string request, ScreenState screen, bool way = false)
     {
         var s = settings();
         if (Saving(s)) return Tier.Quick;
-        if (s.Power != "best" && ledger.PlanNearlyUsed(PlanNearlyUsed)) return Tier.Quick;
-        var want = Judge(request, screen);
+        // What is left of the plan is saved, but not on a list that goes into a form: there the quick model saved a wrong box in one
+        // job of three (measured), and wrong data that is saved in silence costs the owner more than the plan does. Their decision.
+        if (s.Power != "best" && ledger.PlanNearlyUsed(PlanNearlyUsed) && !ListJob(Folded(request))) return Tier.Quick;
+        var want = Judge(request, screen, way);
         if (s.Power == "best" && want == Tier.Quick) want = Tier.Smart;
         while (want != Tier.Quick && ledger.Limited(want)) want--;
         return want;
@@ -32,12 +34,29 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
         return null;
     }
 
+    /// <summary>
+    /// Asked when the conversation of a job with items starts over. Such a job is a list being entered, so a plan that is nearly used
+    /// does not take its model away (see Start); Saver, the daily limit and usage that would be paid extra still do.
+    /// </summary>
+    public Tier GoOn(Tier from)
+    {
+        var s = settings();
+        if (Saving(s)) return Tier.Quick;
+        while (from != Tier.Quick && ledger.Limited(from)) from--;
+        return from;
+    }
+
     private bool Saving(Settings s) => s.Power == "saver" || ledger.PaysExtra || ledger.OverSoftLimit(s.DailySoftLimit);
 
-    internal static Tier Judge(string request, ScreenState screen)
+    internal static string Folded(string request) => Spaces().Replace(request.Trim().ToLowerInvariant().Replace('’', '\''), " ");
+
+    internal static Tier Judge(string request, ScreenState screen, bool way = false)
     {
-        var text = Spaces().Replace(request.Trim().ToLowerInvariant().Replace('’', '\''), " ");
+        var text = Folded(request);
         if (AskedForMore().IsMatch(text)) return Tier.Deep;
+        // Where something is in an app has to be known, not read off the screen. The quick model sends the owner to Review for the
+        // margins in most tries, and they click where the ring is (measured). "Next" after that is one more part of the way.
+        if (way || Language.ShowMe.Asked(request)) return Tier.Smart;
         var words = text.Count(c => c == ' ') + 1;
         // "Compare", "fix this": with so few words the screen says it all, and quick hands over when it does not.
         if (words <= 2) return Tier.Quick;
@@ -46,7 +65,7 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
 
         var judgement = Judgement().IsMatch(text) || Trouble().IsMatch(text);
         var writing = LongWriting().IsMatch(text) || words > 24 && Letter().IsMatch(text);
-        var steps = Actions().Count(text) >= 4 || words >= 60 || ManyItems().IsMatch(text);
+        var steps = Actions().Count(text) >= 4 || words >= 60 || ManyItems().IsMatch(text) || ListJob(text);
         var scene = NewScene().IsMatch(text);
         var vague = (screen.Controls.Count >= BigScreen || screen.Partial) && (Vague().IsMatch(text) || Picky().IsMatch(text));
         return judgement || writing || steps || scene || vague ? Tier.Smart : Tier.Quick;
@@ -79,6 +98,65 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
     /// <summary>The same thing to several items of a list: one missed or one too many is what the quick model gets wrong.</summary>
     [GeneratedRegex(@"\b(archive|delete|remove|move|mark|label|unsubscribe|rename|sort|reply to|answer|forward)\b.*\b(all|every|each|both|any)\b(?! (day|time|week|month))")]
     private static partial Regex ManyItems();
+
+    /// <summary>
+    /// A list that goes into a form, entry by entry. Measured on eight people with a form of boxes: the quick model saved a wrong box in
+    /// one run of three, the stronger one in none of six. So a miss here costs wrong data saved in silence, and a false hit costs a few
+    /// cents: in doubt it is a list. It takes a word for putting things in and several things, and then a place for them or, for
+    /// records, where they come from and go to; or a list they come from and somewhere they go; or one thing made for each of several.
+    /// "Enter", "input" and "register" need no place. "Add milk to my list", "put all my windows on the left", "copy all the text on this
+    /// page", "sign in to every site" and "put on some music for everyone" are none of that and stay quick.
+    /// </summary>
+    internal static bool ListJob(string text)
+    {
+        if (ForEach().IsMatch(text)) return true;
+        var record = Records().Match(text);
+        var several = record.Success || Several().IsMatch(text);
+        var whole = WholeList().IsMatch(text);
+        if ((several || whole) && Keying().IsMatch(text)) return true;
+        if (!Entering().IsMatch(text)) return false;
+        // One word is not both what goes in and where it goes: "put my contacts on the left".
+        var rest = record.Success ? text.Remove(record.Index, record.Length) : text;
+        return several && Place().IsMatch(rest) || record.Success && FromTo().IsMatch(text) || FromAList().IsMatch(text) || whole && Into().IsMatch(text);
+    }
+
+    /// <summary>"Press enter" is a key, and "make" and "create" alone say nothing: "create a table with all the months" is one thing.</summary>
+    [GeneratedRegex(@"(?<!\b(press|hit|tap|push|the) )\benter\b(?! (key|button|full ?screen)\b)|\b(put|add|fill|copy|type|input|transfer|import|log|record|register|key|sign (\w+ )?up|do (the|this|that) [\w ]{0,20}?forms?)\b")]
+    private static partial Regex Entering();
+
+    [GeneratedRegex(@"(?<!\b(press|hit|tap|push|the) )\benter\b(?! (key|button|full ?screen)\b)|\b(input|register|key in)\b")]
+    private static partial Regex Keying();
+
+    [GeneratedRegex(@"\b((each|every|everyone|everybody)\b(?! (day|time|week|month|morning|night))|everything (on|in|from)\b|all (of )?(the|these|those|my|our) \w+|all of them\b|them all\b|all \d+ \w+|(these|those) (in|into|onto|to)\b)")]
+    private static partial Regex Several();
+
+    /// <summary>Things that are kept as records, said as several: "these five people", "the 30 rows", "the vendors".</summary>
+    [GeneratedRegex(@"\b((these|those) (\w+ )?" + Kept + @"|(the|these|those|all|first|last|next|top|other) (\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty) (\w+ )?" + Kept + @"|the (new |other |remaining )?" + Kept + @"|(my|our) (\w+ )?(contacts|" + Kept + @"))\b")]
+    private static partial Regex Records();
+
+    private const string Kept = "(people|persons|names|rows|entries|records|customers|clients|vendors|suppliers|employees|hires|students|members|guests|users|leads|attendees|applicants|candidates|patients|participants|items|orders|lines|products|invoices|addresses|shifts|tasks|tickets)";
+
+    /// <summary>Not "page": what is on a page is read far more often than a page is filled.</summary>
+    [GeneratedRegex(@"\b(forms?|sheets?|spreadsheet|table|roster|list|crm|database|tracker|system|site|website|portal|workbook|calendar|contacts|excel)\b")]
+    private static partial Regex Place();
+
+    [GeneratedRegex(@"\bfrom\b.+\b(to|into|onto)\b")]
+    private static partial Regex FromTo();
+
+    /// <summary>The list said as one thing: "enter this list", "go through the list and enter them".</summary>
+    [GeneratedRegex(@"\b(this|that|the|my|our) [\w ]{0,20}?(list|sheet|spreadsheet|table|roster)\b")]
+    private static partial Regex WholeList();
+
+    /// <summary>"Copy the list into the form", "fill the form with the list". Not "copy the link from the table" and not "put this on the list".</summary>
+    [GeneratedRegex(@"\b(list|sheet|spreadsheet|table|roster)\b.*\b(into|onto) (the|this|that|my|our|a) [\w ]{0,20}?(forms?|crm|database|tracker|system|site|website|portal|calendar|contacts|app)\b|\bforms? (with|from|using) (the|this|that|my|our) [\w ]{0,20}?(list|sheet|spreadsheet|table|roster)\b")]
+    private static partial Regex Into();
+
+    /// <summary>"The song in this list to my favourites" and "milk on the list and send it to Mia" are one thing each: "in" and "on" need "into".</summary>
+    [GeneratedRegex(@"\b((from|off) (this|that|the|my|our) [\w ]{0,20}?(list|sheet|spreadsheet|table|roster)\b.*\b(to|into|onto) |(on|in) (this|that|the|my|our) [\w ]{0,20}?(list|sheet|spreadsheet|table|roster)\b.*\b(into|onto) )")]
+    private static partial Regex FromAList();
+
+    [GeneratedRegex(@"\b(make|create|add|write|book|schedule|set up|fill (in|out)) (a|an|one) [\w ]{1,30}?\b(for (each|every)\b(?! (day|time|week|month|morning|night))|per (person|row|entry|record|customer|client|vendor|employee|student|member|guest|user|lead|name|item|order|line|contact)\b)")]
+    private static partial Regex ForEach();
 
     [GeneratedRegex(@"\b(set ?up|build|make|create|prepare|stage|get)\b.*\b(scene|work ?space|desk|desktop) (for|to|with|so|where)\b|\bnew scene\b")]
     private static partial Regex NewScene();

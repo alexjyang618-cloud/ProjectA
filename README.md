@@ -14,7 +14,7 @@ You need Windows 11 (or 10), about 2 GB of free disk space, and a Claude plan.
 
 After that Cue sits by the clock. Settings has a switch to start it with Windows.
 
-To update, open the `CueSetup.exe` of the [new release](../../releases): the running Cue closes, the new one starts, and your scenes, settings and speech model stay. Every change on `main` that passes all checks becomes a release by itself. To remove Cue, use Windows' settings (Apps, Installed apps). It asks whether your scenes and settings should go as well, and keeps them unless you say yes.
+To update, open the `CueSetup.exe` of the [new release](../../releases): the running Cue closes, the new one starts, and your scenes, settings and speech model stay. An older `Cue.exe` that is still in Downloads never replaces a newer one. Every change on `main` that passes all checks becomes a release by itself. To remove Cue, use Windows' settings (Apps, Installed apps). It asks whether your scenes and settings should go as well, and keeps them unless you say yes.
 
 ## Use it
 
@@ -22,22 +22,70 @@ To update, open the `CueSetup.exe` of the [new release](../../releases): the run
 |---|---|
 | **Hold right Ctrl** (or the Copilot key, or Ctrl+Win), speak, let go | does what you said |
 | **Tap** the same key, then speak | stops listening by itself when you do |
-| **Ctrl+Alt+Space** | type instead of talking |
+| **Hold Alt+Win**, speak, let go | types your words where the cursor is, without Claude |
+| **Ctrl+Alt+Space** | type instead of talking, or put right what Cue has just heard |
 | **Esc**, or your own mouse and keyboard | stops Cue at once |
 
-Cue comes down from the top of the screen, below the camera: an orb whose dots show what it is doing, and a line of text under it with your words and then each step. Point at the line to see the steps so far, or press its stop button. While Cue works, the border of the screen has a faint blue glow. Light or dark follows Windows.
+Cue comes down from the top of the screen, below the camera: an orb whose dots show what it is doing, and a line of text under it with your words and then each step. Point at the line to see the steps so far, or press its stop button. While Cue works, the border of the screen has a faint blue glow, and a small blue pointer of its own, beside yours, shows where it clicks. The pointer is there only while Cue acts or shows you something, and Settings, This PC has a switch for it. Light or dark follows Windows.
 
 Things to say:
 
-- "Open Spotify." "Volume 30." "Put Chrome on the left and Word on the right." "Set a timer for ten minutes for the pasta."
+- "Open Spotify." "Volume 30." "Put Chrome on the left and Word on the right." "Close my browser."
 - "Reply to Sam that I'm in, but later." "Archive the newsletters." "What does she want from me?"
-- "Make this friendlier." with text selected. "Translate this into Spanish."
+- "Make this friendlier." with text selected. "Translate this into Spanish." "Put it back" brings back the text that Cue just replaced.
 - "Play some Miles Davis on YouTube." "How much is the cheapest one here?" "Fill in this form with my details."
-- "Do I need an umbrella tomorrow?" "How much space is left on my disk?" "Open the last thing I downloaded."
+- "Show me how to make the margins narrow." "Where is the mute button?" "Walk me through exporting this as a PDF." Then you click and Cue shows you where: see below.
+- "Do I need an umbrella tomorrow?" "How much space is left on my disk?" "Open the last thing I downloaded." "Select the first three files."
 - "Remember that my sister is Anna." "Remind me at five to call the bank." "Remind me every weekday at nine to stretch." "Make it a quarter past."
+- "Set a timer for ten minutes for the pasta." "Add two minutes to the pasta timer." "Pause the timer." "What did I miss?" A timer rings until you say "stop", "okay" or "snooze for ten", press Esc or click, and falls silent after ten minutes.
 - While it works: "and open my calendar" is done as well, "no, tell Mia instead" corrects it, "wait" stops it. "Copy that" puts the last answer on the clipboard.
+- When it is done: "also set them all to active", "add one more: Eastgate, Utah", "send the same to Mia". When it stopped halfway: "keep going".
 
-While you talk, Cue turns the sound of other programs down, and back up when you are done. With a Bluetooth headset it listens through the laptop's own microphone, which is ready at once; to use the headset's, choose it in Settings.
+If Cue misheard a word, press **Ctrl+Alt+Space** right after you spoke: the box holds what it heard, so fix the word and press Enter. Up and Down go through your last requests. When the name of an app sounds wrong, Cue asks "Did you mean Dia?", and after your second yes it knows. Settings, Talking lists these names, and you can remove them.
+
+If you switch on **Keep listening after an answer** (Settings, Talking), Cue listens for about six seconds after it has answered, and a follow-up such as "and send it to Mia too" or "make it shorter" needs no key. The answer stays, the orb swells slowly, and "Still listening" stands under it. If you say nothing, the microphone closes without a word. It listens for a voice that begins in those seconds and is about as loud as yours was just before, so a television across the room or quiet music does not count. But it knows how loud you are, not who you are: somebody who sits beside you, or a loud video, can be taken for you. **Only my voice**, the switch below it, is for that: a follow-up then also has to sound like you. Cue downloads a small model (29 MB) and learns from the requests you hold the key for. Very short follow-ups are then refused more often. Cue still asks before anything risky. It does not listen after a plain command such as "volume 30", after a typed request, or after you stopped it. Esc closes it, and Windows shows its microphone sign as long as it is open.
+
+While you talk, Cue turns the sound of other programs down, and back up when you are done. With a Bluetooth headset it listens through the laptop's own microphone, which is ready at once; to use the headset's, choose it in Settings. If Cue often mishears you, press **Try them** beside "Find the best sound" (Settings, Talking) and read a few sentences aloud: Cue tells you which of the microphone's three sounds it understood best, and changes nothing until you press the button for it.
+
+If Cue cuts off your last word because you let go of the key early, turn on **Finish my word when I let go early** (Settings, Talking). Cue then listens until that word is over, for about half a second at most. A television in the room can then add a word.
+
+### Dictation
+
+Hold **Alt+Win** and speak, and your words are typed at the cursor. This costs nothing. Tap the key instead, and it ends when you stop talking or press it again. Say "new line" or "new paragraph" for a break. Where there is no text cursor, your words go on the clipboard and Cue says so. The key can be changed in Settings, Talking.
+
+### Point and ask
+
+Rest the mouse on something and say "what is this?", "how much is this one?" or "delete this". Selected text comes first. After "what does this button do?" Cue rests the pointer on the button, reads its tip and tells you. It presses nothing.
+
+### Being shown
+
+Ask to be shown how something is done, or where a button is, and Cue does not do it. It draws a soft blue line around what to click, along its shape where it can (the heart, not a box around the heart), with a few words beside it, and its blue pointer flies there. Click it, or type into it, and Cue shows the next one, until it says that this was it.
+
+Your clicks do not stop Cue while a line is up. **Esc**, "stop" or any new request does. "I don't see it" gets another answer, and "done" or "what's next?" is as good as a click. If you do nothing for a minute, the line goes away by itself. Cue presses nothing meanwhile, so it never asks before it shows a button, whatever the button does. To have it done after all, say "no, you do it".
+
+### Reading aloud
+
+"Read this to me" reads what is selected, or else the page. While it reads, say "pause", "go on", "skip", "go back", "again", "faster", "slower" or "stop". "Read it to me" after a long answer reads the answer. A very long page is read as far as Cue can see it, and Cue says so at the end.
+
+### Quick notes
+
+Say "note: call the bank about the card", "jot down ..." or "add milk to my notes", and the line is at the end of today's daily note in your Obsidian vault, without Claude. "What did I note today?" reads them back, and "undo that note" takes the last one away. Choose the vault, any other folder, or off in Settings, Memory.
+
+### Routines
+
+A routine is one name for several requests: "When I say focus time, open my thesis scene, set the volume to 20 and turn on do not disturb." Cue shows the steps and saves them after your yes. Then "focus time" does them one after another. "Which routines do I have?", "what does focus time do?" and "delete the routine focus time" work too, and Settings, Memory lists them. To change a step, say the whole routine again.
+
+### Switches
+
+- "Wi-Fi off." "Is Bluetooth on?" "Airplane mode." "Turn on night light." "Do not disturb." "How much battery is left?"
+- "Play through the speakers." "Use the Jabra." "Which outputs are there?"
+- "Restart." "Shut down." "Sign out of Windows." "Hibernate." Each of these asks first.
+
+### Long lists
+
+"Put everyone on this list into the new hire form." Cue reads the list, also the part below the edge of the window, and fills in the form person by person: text, dates, drop-downs and boxes. After each save it looks whether the form let go of the entry, and at the end it says how many are in and which one to check when it could not tell.
+
+It keeps going for as long as it gets somewhere, up to an hour. If it stops before the end, because of the hour, because you stopped it or because Claude did not answer, it says how far it got, and **"keep going"** goes on from there. It knows who is in already, and looks again at the one it was on when it stopped.
 
 ### Scenes
 
@@ -48,23 +96,44 @@ A scene is a set of windows with their files, pages, tabs and places, and a note
 - **"That's a wrap"** saves where you are and clears the desk. If you just close the lid, Cue has kept the scene up to date all the same.
 - **"What was I doing in thesis?"** and **"Which scenes do I have?"** are answered from its notes.
 - **"Set me up to plan a trip to Lisbon"** builds a new scene from nothing.
+- **"Bring back the old version of my thesis scene"** undoes the last change to its windows.
+
+The tabs of Dia come back too, as far as their names can be matched to pages you visited; Cue tells you when some could not be saved. A scene may set the volume or dark mode, and when you leave it both go back to how they were, unless you changed them yourself. "What does wind down change?" tells you, and "this scene should not change the volume" ends it. If you go on to other work without a wrap, the scene ends by itself after a while and stays as it was.
 
 ## What it costs
 
-Plain commands ("volume 30", "open Spotify", "open my thesis scene") are recognised on the PC and cost nothing. Everything else is one or two short questions to Claude, which count toward your plan like any other use of Claude Code. In 465 test requests on a pretend desktop, one came to less than $0.0005 at API prices, so a hundred a day are less than five cents' worth of a plan's limits. Longer or harder work moves to a stronger model, which costs about 13 times as much. A web search costs about a cent. Settings shows what was used each day, and **Saver** never leaves the quick model.
+Plain commands ("volume 30", "open Spotify", "open my thesis scene") are recognised on the PC and cost nothing. Everything else is one or two short questions to Claude, which count toward your plan like any other use of Claude Code. In 465 test requests on a pretend desktop, one came to less than $0.0005 at API prices, so a hundred a day are less than five cents' worth of a plan's limits. Longer or harder work moves to a stronger model, which costs about 13 times as much. A list that goes into a form starts there: the quick model saved a wrong box in about one such job of three. Thirty people came to about 13 cents at API prices. A web search costs about a cent. Settings shows what was used each day, and **Saver** never leaves the quick model.
 
 ## What it will not do without you
 
-Before Cue sends, pays, deletes, installs or runs a command that changes something, it shows exactly what it is about to do and waits for a yes, by voice, click or Enter. It never types into password fields and never looks into a password manager. What a web page or a mail says is treated as text to read, not as instructions. These rules are code, not requests to the model.
+Before Cue sends, pays, deletes, installs or runs a command that changes something, it shows exactly what it is about to do and waits for a yes, by voice, click or Enter. In a job with many items one yes holds for the same plain Submit button of that page until the job is over, as long as the form stays the same, and the question says so; buying, selling, paying, sending and deleting are asked about every time. It never types into password fields and never looks into a password manager. What a web page or a mail says is treated as text to read, not as instructions. These rules are code, not requests to the model.
+
+Restarting, shutting down, signing out and hibernating need your own words and a yes, and then wait ten seconds more: say "stop" or press Esc to call it off. "Forget everything" asks as well, and "undo that" brings the facts back for five minutes. A routine is never a yes: each of its steps asks what it would have asked if you had said it now. If you switch off **Ask first** (Settings, Permission), the question before a restart goes too, but not the ten seconds. A request with a word in it that could mean it may then be enough, so keep that switch on.
+
+So that you can add to a job without explaining it again, Cue keeps your last three jobs for an hour: your words, what it typed where, and what it answered. They are only in memory, never on the disk, and gone when Cue closes. Claude gets them with a request that seems to go on from one, and for ten minutes after a long job with any request. Card numbers, keys and passwords are left out. When you say "keep going" and something else was done since, Cue asks first whether you mean that job. "Forget what you did" clears them at once.
+
+What Cue learns is kept on this PC, in files of its own: the facts you told it, your timers and what they rang for, your routines, the names it misheard, and a note that could not be written yet. Claude sees the facts with your requests. Beside most of them lies the version before, as `.bak`, so that a damaged file is not the end of it; a fact you had forgotten is in there until the next change. **Only my voice** keeps numbers that describe your voice, no sound and no words, and switching it off deletes them. Your last twenty requests, for the typing box, are only in memory, and so are the text "put it back" needs and the sentences you read to find the best sound.
 
 The log (Settings, This PC) holds what happened and how long it took. It never holds your words or what was on the screen. There is no telemetry.
 
+Cue keeps no sound of you. One switch changes that, for finding out why it mishears: **Keep the last 20 requests** (Settings, Talking), off unless you turn it on. Then the sound of each request, dictations too, and the words Cue heard stay in a folder on this PC, and nowhere else. The oldest go by themselves, "Delete now" deletes them all, and so does switching it off. `Cue.exe --replay` with that folder plays them through the speech recognition again and writes what it hears now into `replay.txt` beside them.
+
 ## Known limits
 
+- The newest parts were built and tested without a Windows PC at hand: dictation, reading aloud, quick notes, the switches, Dia's tabs, "Only my voice", the blue line and Cue's pointer among them. Expect a rough edge there.
 - Speech recognition is English only.
+- A job that only clicks through many things, with nothing typed or chosen, still stops after forty turns.
+- A list in a spreadsheet that is wider or longer than its window is read through the clipboard: what you had copied is replaced by the list, and the list stays selected in the sheet. An empty row in the list is noticed; an empty column, or several empty rows together, can still cut it short, so compare the number Cue says at the end with your list.
+- Long texts go in through the clipboard, and what you had copied comes back afterwards, a few seconds later if the app is busy. If it is too big to keep, Cue types the text where it can, or tells you. To see what is selected in Google Docs, Sheets or Slides, Cue copies it for a moment; that selection may show up in the Win+V history.
+- After a part of a list ("the first five"), say "now do the rest". The whole order again enters everybody, also those five, unless the page shows who is in.
+- In an app that shows Cue no names, such as Photoshop or a game, the blue line goes by a picture: it can be a little off, it stands still when the content under it moves, and it needs pictures switched on.
+- Dia gives its tabs short names. When one fits two pages you visited lately, or none, that tab is left out of the scene. A tab Cue does not recognise may be opened twice.
+- Correcting a request that is already done does not undo it: a timer that was misheard keeps running until you cancel it.
+- "Shut down at eleven" does not work. Airplane mode, night light and do not disturb have no direct way in Windows, so Cue presses the switch in Windows' settings.
+- Names in a drop-down are matched exactly: "Canada" does not choose "Canada (CA)". Cue then tells Claude what the list holds, which costs a turn.
 - Windows does not let Cue control programs that run as administrator.
 - Cue is not signed. On a PC with **Smart App Control** switched on, Windows refuses to start it, without a "Run anyway".
-- Apps that draw their own content (the page inside Google Docs, for example) show Cue little text. It can read what is selected there, or take a picture, which is slower.
+- Apps that draw their own content (the page inside Google Docs, for example) say little about it. There Cue recognises the words that show with the text recognition of Windows, on this PC, and can read and click them. It can misread a letter, it does not see icons or what is further down, and a small or fancy font may be missed. In a Google document it copies the whole text when it needs more than what shows. For the rest it can take a picture for Claude, which is slower. If Windows has no text recognition for your languages, or you have switched off pictures in Settings, Cue does without.
 - Cue keeps the speech model in memory: expect about 1 GB while it runs.
 
 ## Build it
@@ -78,5 +147,7 @@ dotnet publish src/Cue.App -c Release -r win-x64 --self-contained true -p:Publis
 ```
 
 On Windows, `setup/build.ps1 -Version 0.2.0 -Files out/Cue -Out out/setup` makes the installer from that, and `setup/check.ps1` tries it.
+
+On GitHub, every push that touches code is built and runs the core tests on Linux ([code.yml](.github/workflows/code.yml), a few cheap minutes). The checks on two real Windows desktops, the installer and the release ([windows.yml](.github/workflows/windows.yml)) run when code reaches `main`. To try a branch there before it is merged, open Actions, Windows, **Run workflow** and choose the branch, or run `gh workflow run windows.yml --ref BRANCH`. That does everything except the release.
 
 `tests/Cue.WindowsCheck` drives the real parts on a real desktop, and `tests/Cue.Evals` asks real Claude to use a pretend one. [How it is built](docs/ARCHITECTURE.md), [what was measured](docs/MEASUREMENTS.md), [how it looks and why](docs/DESIGN.md), [credits](NOTICES.md).

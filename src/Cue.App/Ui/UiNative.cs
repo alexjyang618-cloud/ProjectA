@@ -190,6 +190,9 @@ internal readonly record struct Area(UiNative.RECT Whole, UiNative.RECT Work, do
         return Of(UiNative.MonitorFromPoint(p, UiNative.MONITOR_DEFAULTTONEAREST));
     }
 
+    /// <summary>The monitor that has most of this, or is nearest.</summary>
+    public static Area Around(Cue.Core.Box place) => Of(UiNative.MonitorFromPoint(new UiNative.POINT { X = (int)place.MidX, Y = (int)place.MidY }, UiNative.MONITOR_DEFAULTTONEAREST));
+
     private static Area Of(nint monitor)
     {
         var info = new UiNative.MONITORINFO { cbSize = Marshal.SizeOf<UiNative.MONITORINFO>() };

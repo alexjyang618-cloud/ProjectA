@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using Cue.Core;
+using Cue.Core.Session;
 
 namespace Cue.App.Ui;
 
@@ -64,6 +65,9 @@ internal abstract class Act : DockPanel
 
     /// <summary>A question, or the head of a card.</summary>
     protected static TextBlock Head(string text) => text.Length > 160 ? Words(text, 15, 21, FontWeights.Medium) : Words(text, 16, 22, FontWeights.SemiBold);
+
+    /// <summary>Under an answer while the microphone is open after it. Not announced: the microphone would hear the screen reader say it.</summary>
+    protected const string StillOpen = "Still listening";
 
     /// <summary>What is less important.</summary>
     protected static TextBlock Small(string text) => Words(text, 13, 18, FontWeights.Normal, Now.Soft);
@@ -175,6 +179,7 @@ internal sealed class AnswerAct : Act
     public const int LongLine = 420;
     private readonly Show show;
     private readonly StackPanel tools;
+    private readonly TextBlock open = Small(StillOpen);
     private readonly bool card;
 
     public override double Most => card ? 480 : 400;
@@ -197,11 +202,14 @@ internal sealed class AnswerAct : Act
         shut.Margin = new(8, 0, 0, 0);
         tools = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Children = { copier, shut } };
 
+        open.Margin = new(0, card ? 12 : 6, 0, 0);
+        open.Visibility = show.Open ? Visibility.Visible : Visibility.Collapsed;
         if (!card)
         {
             var say = Words(line, 15, 23, FontWeights.Normal);
             Loaded += (_, _) => Announce(say);
             Down(new Even { Child = say });
+            Down(open);
             // They open when the pointer comes. Without one there is Esc, and "copy that".
             tools.Margin = new(0, 12, 0, 0);
             tools.Visibility = Visibility.Collapsed;
@@ -219,6 +227,8 @@ internal sealed class AnswerAct : Act
         top.Children.Add(new Even { Child = head });
         Down(top);
 
+        SetDock(open, Dock.Bottom);
+        Children.Add(open);
         LastChildFill = true;
         // The scroll bar stands in the margin of the card, so text and tables end where the buttons do.
         const double bar = 14;
@@ -243,6 +253,13 @@ internal sealed class AnswerAct : Act
     public static bool Fits(Show show) => show.Card.Trim().Length == 0 && PillAct.Fits(show.Line.Trim());
 
     public override bool Takes(Show s) => s.Mode is Mode.Answer && s.Line == show.Line && s.Card == show.Card && !Fits(s);
+
+    /// <summary>The line about the microphone comes and goes. Its room stays: what somebody is reading must not move twice.</summary>
+    public override void Update(Show show)
+    {
+        if (show.Open == (open.Visibility == Visibility.Visible)) return;
+        open.Visibility = show.Open ? Visibility.Visible : Visibility.Hidden;
+    }
 
     public override void Near(bool near)
     {
@@ -391,10 +408,8 @@ internal sealed class ConfirmAct : Act
 /// <summary>The typed box, and a question that needs words for an answer.</summary>
 internal sealed class TypeAct : Act
 {
-    private readonly IReadOnlyList<string> past;
+    private readonly PastLines past;
     private readonly TextBlock ghost;
-    private int back = -1;
-    private string draft = "";
 
     public TextBox Box { get; }
     public string Question { get; }
@@ -403,8 +418,8 @@ internal sealed class TypeAct : Act
     public override bool Live => true;
 
     /// <param name="question">Empty for a request of the owner's own.</param>
-    /// <param name="past">Earlier lines, newest first, for the up arrow.</param>
-    public TypeAct(string question, string start, IReadOnlyList<string> past, Action<string> send, Action close)
+    /// <param name="past">Earlier lines, for the up arrow.</param>
+    public TypeAct(string question, string start, PastLines past, Action<string> send, Action close)
     {
         Question = question;
         this.past = past;
@@ -422,7 +437,7 @@ internal sealed class TypeAct : Act
         TextBlock.SetLineHeight(Box, 22);
         if (Box.Style is null) { Box.Background = Brushes.Transparent; Box.Foreground = Now.Ink; Box.CaretBrush = Now.Ink; Box.BorderThickness = new(0); }
         AutomationProperties.SetName(Box, question.Length > 0 ? question : "Type a request for Cue");
-        AutomationProperties.SetHelpText(Box, (question.Length > 0 ? "Enter sends it, Escape skips the question." : "Enter sends it, Escape closes. The up arrow brings back the last one.") + " You can also hold the talk key and say it.");
+        AutomationProperties.SetHelpText(Box, (question.Length > 0 ? "Enter sends it, Escape skips the question." : "Enter sends it, Escape closes. The up arrow goes through your last requests.") + " You can also hold the talk key and say it.");
         ghost = Words(Empty, 15, 22, FontWeights.Normal, Now.Soft);
         ghost.IsHitTestVisible = false;
         ghost.Margin = new(0, 5, 0, 5);
@@ -446,11 +461,13 @@ internal sealed class TypeAct : Act
             {
                 case Key.Enter when !shift: e.Handled = true; Send(); break;
                 case Key.Escape: e.Handled = true; close(); break;
-                case Key.Up when Box.GetLineIndexFromCharacterIndex(Box.CaretIndex) <= 0: e.Handled = Recall(1); break;
-                case Key.Down when back >= 0 && Box.GetLineIndexFromCharacterIndex(Box.CaretIndex) >= Box.LineCount - 1: e.Handled = Recall(-1); break;
+                case Key.Up when Box.GetLineIndexFromCharacterIndex(Box.CaretIndex) <= 0: e.Handled = Recall(true); break;
+                case Key.Down when past.Back && Box.GetLineIndexFromCharacterIndex(Box.CaretIndex) >= Box.LineCount - 1: e.Handled = Recall(false); break;
             }
         };
         Box.CaretIndex = start.Length;
+        // Long words that were heard: the end is where the cursor is.
+        Box.Loaded += (_, _) => Box.ScrollToEnd();
     }
 
     private string Empty => Question.Length > 0 ? "Your answer" : "What should happen?";
@@ -459,14 +476,11 @@ internal sealed class TypeAct : Act
 
     private void Ghost() => ghost.Visibility = Box.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden;
 
-    private bool Recall(int by)
+    private bool Recall(bool back)
     {
-        var to = Math.Clamp(back + by, -1, past.Count - 1);
-        if (to == back) return past.Count > 0;
-        if (back < 0) draft = Box.Text;
-        back = to;
-        Box.Text = back < 0 ? draft : past[back];
-        Box.CaretIndex = Box.Text.Length;
+        if (past.Step(back, Box.Text) is not { } line) return past.Back;
+        Box.Text = line;
+        Box.CaretIndex = line.Length;
         return true;
     }
 }
@@ -507,7 +521,8 @@ internal sealed class NoteAct : Act
     public override Thickness Pad => new(18, 9, 9, 10);
     public override bool Live => true;
 
-    public NoteAct(string title, string text, Action close)
+    /// <param name="buttons">What can be done about it, for something that rings.</param>
+    public NoteAct(string title, string text, Action close, IReadOnlyList<(string Word, bool Main, Action Click)>? buttons = null)
     {
         var head = Words(title, 14, 20, FontWeights.SemiBold);
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { head } };
@@ -521,6 +536,22 @@ internal sealed class NoteAct : Act
         shut.VerticalAlignment = VerticalAlignment.Top;
         shut.Margin = new(16, 5, 0, 0);
         SetDock(shut, Dock.Right);
+        if (buttons is { Count: > 0 })
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 10, 0, 4) };
+            foreach (var (word, main, click) in buttons)
+            {
+                var b = new Button
+                {
+                    Style = Theme.Style("Cue.Capsule"), Height = 32, Padding = new(16, 0, 16, 0), Margin = new(row.Children.Count > 0 ? 8 : 0, 0, 0, 0), Focusable = false, Background = main ? Now.Main : Now.Hover,
+                    Content = Words(word, 13, 18, main ? FontWeights.SemiBold : FontWeights.Medium, main ? Now.OnMain : Now.Ink),
+                };
+                AutomationProperties.SetName(b, word);
+                b.Click += (_, _) => click();
+                row.Children.Add(b);
+            }
+            words.Children.Add(row);
+        }
         Down(new DockPanel { Children = { shut, words } });
         AutomationProperties.SetName(head, title + ". " + text);
         AutomationProperties.SetLiveSetting(head, AutomationLiveSetting.Assertive);

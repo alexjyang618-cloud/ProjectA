@@ -1,6 +1,8 @@
 // Adapted from OsmoDive (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text;
 using Cue.Core.Voice;
 using SherpaOnnx;
 
@@ -45,8 +47,10 @@ internal sealed class Parakeet : IDisposable
     /// <summary>Four threads: more hardly help this model, and the rest of the PC stays quick while the owner talks.</summary>
     public static int Threads(int processors) => Math.Clamp(processors / 2, 2, 4);
 
+    /// <param name="hotScore">Not null for a beam search, which is slower but can be given hotwords, each token of which then counts for
+    /// this much more. Only the replay asks for it.</param>
     /// <exception cref="FileNotFoundException">A model file is missing. The native library ends the whole program for that, so it is checked first.</exception>
-    public Parakeet(string folder, int threads)
+    public Parakeet(string folder, int threads, float? hotScore = null)
     {
         foreach (var f in Files)
             if (new FileInfo(Path.Combine(folder, f)) is not { Exists: true, Length: > 0 }) throw new FileNotFoundException("Speech model file missing", f);
@@ -62,17 +66,37 @@ internal sealed class Parakeet : IDisposable
         c.ModelConfig.NumThreads = threads;
         c.ModelConfig.Provider = "cpu";
         c.ModelConfig.Debug = 0;
+        // Hotwords work here with modified_beam_search, but each decode then takes 1.5 times as long: see docs/MEASUREMENTS.md.
         c.DecodingMethod = "greedy_search";
-        recognizer = new OfflineRecognizer(c);
+        if (hotScore is not { } score)
+        {
+            recognizer = new OfflineRecognizer(c);
+            return;
+        }
+        // To cut hotwords into tokens it wants a list with a score for each token. It is read once, while the recogniser is made.
+        var vocabulary = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllLines(vocabulary, HotVocabulary.From(File.ReadLines(c.ModelConfig.Tokens)));
+            c.DecodingMethod = "modified_beam_search";
+            c.HotwordsScore = score;
+            c.ModelConfig.ModelingUnit = "bpe";
+            c.ModelConfig.BpeVocab = vocabulary;
+            recognizer = new OfflineRecognizer(c);
+        }
+        finally { File.Delete(vocabulary); }
     }
 
     /// <summary>16 kHz mono sound to words. One call at a time; cannot be stopped halfway.</summary>
-    public string Decode(float[] sound)
+    public string Decode(float[] sound) => Decode(sound, null);
+
+    /// <param name="hotwords">Names to listen for in this sound, with "/" between them. Greedy search takes no notice of them.</param>
+    public string Decode(float[] sound, string? hotwords)
     {
         lock (busy)
         {
             if (disposed) return "";
-            using var stream = recognizer.CreateStream();
+            using var stream = hotwords is null ? recognizer.CreateStream() : Hot.Stream(recognizer, hotwords);
             stream.AcceptWaveform(Sound.Rate, sound);
             recognizer.Decode(stream);
             return stream.Result.Text ?? "";
@@ -87,6 +111,17 @@ internal sealed class Parakeet : IDisposable
             disposed = true;
             recognizer.Dispose();
         }
+    }
+
+    /// <summary>A stream with hotwords. The library can make one, but its C# package leaves the call out.</summary>
+    private static class Hot
+    {
+        [DllImport("sherpa-onnx-c-api")] private static extern IntPtr SherpaOnnxCreateOfflineStreamWithHotwords(HandleRef recognizer, byte[] hotwords);
+        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_handle")] private static extern ref HandleRef Handle(OfflineRecognizer recognizer);
+        [UnsafeAccessor(UnsafeAccessorKind.Constructor)] private static extern OfflineStream Wrap(IntPtr stream);
+
+        public static OfflineStream Stream(OfflineRecognizer recognizer, string hotwords) =>
+            Wrap(SherpaOnnxCreateOfflineStreamWithHotwords(Handle(recognizer), Encoding.UTF8.GetBytes(hotwords + "\0")));
     }
 }
 
@@ -219,6 +254,47 @@ internal sealed class NaturalVoice : IDisposable
             if (disposed) return;
             disposed = true;
             tts.Dispose();
+        }
+    }
+}
+
+/// <summary>
+/// The small model behind "Only my voice": turns some sound of somebody talking into numbers that are near each other for one voice
+/// and further apart for two. Loaded only while that switch is on. 15 to 30 ms for the first words (measured).
+/// </summary>
+internal sealed class SpeakerModel : IVoiceModel
+{
+    private readonly SpeakerEmbeddingExtractor extractor;
+    private readonly Lock busy = new();
+    private bool disposed;
+
+    /// <exception cref="FileNotFoundException">The file is missing. The native library ends the whole program for that, so it is checked first.</exception>
+    public SpeakerModel(string file, int threads)
+    {
+        if (new FileInfo(file) is not { Exists: true, Length: > 0 }) throw new FileNotFoundException("Speaker model missing", file);
+        Native.Load();
+        extractor = new SpeakerEmbeddingExtractor(new SpeakerEmbeddingExtractorConfig { Model = file, NumThreads = threads, Provider = "cpu", Debug = 0 });
+    }
+
+    public float[]? Describe(float[] sound)
+    {
+        lock (busy)
+        {
+            if (disposed) return null;
+            using var stream = extractor.CreateStream();
+            stream.AcceptWaveform(Sound.Rate, sound);
+            stream.InputFinished();
+            return extractor.IsReady(stream) ? extractor.Compute(stream) : null;
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (busy)
+        {
+            if (disposed) return;
+            disposed = true;
+            extractor.Dispose();
         }
     }
 }

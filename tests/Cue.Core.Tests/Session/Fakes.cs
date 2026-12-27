@@ -9,6 +9,11 @@ internal sealed class FakeKeys : IKeys
     public event Action? TypeBox; public event Action? Escape; public event Action? TookOver;
     public volatile bool ActingNow;
     public bool Acting { get => ActingNow; set => ActingNow = value; }
+    public event Action? DictateDown; public event Action? DictateUp; public event Action? DictateTapped; public event Action? DictateAborted;
+    public void DownToDictate() => DictateDown?.Invoke();
+    public void UpFromDictate() => DictateUp?.Invoke();
+    public void TapToDictate() => DictateTapped?.Invoke();
+    public void AbortDictate() => DictateAborted?.Invoke();
     public void Down() => TalkDown?.Invoke();
     public void Up() => TalkUp?.Invoke();
     public void Tap() => TalkTapped?.Invoke();
@@ -16,9 +21,27 @@ internal sealed class FakeKeys : IKeys
     public void Box() => TypeBox?.Invoke();
     public void Esc() => Escape?.Invoke();
     public void Touch() => TookOver?.Invoke();
+    public volatile bool GuidingNow;
+    public bool Guiding { get => GuidingNow; set => GuidingNow = value; }
+    public event Action<Touch>? Touched;
+    /// <summary>What the real keys do: while Cue shows the way it is no taking over.</summary>
+    public void Owner(Touch touch) { if (GuidingNow) Touched?.Invoke(touch); else if (ActingNow) TookOver?.Invoke(); }
 }
 
-internal sealed class FakeEars : IEars
+internal sealed class FakeRing : IRing
+{
+    public readonly ConcurrentQueue<Mark> Marks = new();
+    public volatile bool Up;
+    /// <summary>What comes up can be seen at once.</summary>
+    public bool Seen = true;
+    public Box? Now { get; set; }
+    public event Action<bool>? Sight;
+    public void Show(Mark mark) { Up = true; Now = Seen ? mark.Place : null; Marks.Enqueue(mark); Sight?.Invoke(Seen); }
+    public void Hide() => Up = false;
+    public void See(bool on) { Now = on ? Marks.Last().Place : null; Sight?.Invoke(on); }
+}
+
+internal sealed class FakeEars : IEars, IOpenEars, IKeyEars
 {
     public bool Ready { get; set; } = true;
     public string? Problem { get; set; }
@@ -29,6 +52,17 @@ internal sealed class FakeEars : IEars
     public void Start(bool handsFree) { Calls.Enqueue(handsFree ? "start hands-free" : "start"); if (StartFails is { } e) throw e; }
     public Task<string> StopAsync() { Calls.Enqueue("stop"); return Slow?.Task ?? Task.FromResult(Words); }
     public void Cancel() => Calls.Enqueue("cancel");
+    /// <summary>What an open microphone says when it is asked to start.</summary>
+    public bool Opens = true;
+    public bool Open() { Calls.Enqueue("open"); if (StartFails is { } e) throw e; return Opens; }
+    /// <summary>What the ears were told about the key while a take ran.</summary>
+    public readonly ConcurrentQueue<string> Key = new();
+    public void Held(bool down) => Key.Enqueue(down ? "held" : "tapped");
+    public void Hurry() => Key.Enqueue("hurry");
+    public event Action? Broke;
+    public void Break(string why) { Problem = why; Broke?.Invoke(); }
+    public event Action? Voiced;
+    public void Voice() => Voiced?.Invoke();
     public event Action<string>? Partial; public event Action<double>? Level; public event Action<string>? Finished;
     public void Hear(string words) => Partial?.Invoke(words);
     public void Loud(double level) => Level?.Invoke(level);
@@ -44,6 +78,8 @@ internal sealed class FakePc : IEyes, IHands, IShell
     public volatile TaskCompletionSource? Hold;
     public bool Deaf, EyesHang;
     public int Looks, Settles, Pictures;
+    /// <summary>Before every read: what a page does by itself meanwhile.</summary>
+    public Action? OnRead;
     /// <summary>Actions that were told to stop while they were held.</summary>
     public int Stopped;
     public readonly ConcurrentQueue<(Step Step, ScreenState Seen)> Did = new();
@@ -54,6 +90,7 @@ internal sealed class FakePc : IEyes, IHands, IShell
     public Task<ScreenState> SettleAsync(bool withText, TimeSpan atMost, CancellationToken ct) { Interlocked.Increment(ref Settles); return Read(withText, ct); }
     private async Task<ScreenState> Read(bool text, CancellationToken ct)
     {
+        OnRead?.Invoke();
         if (EyesHang) await new TaskCompletionSource().Task.WaitAsync(ct);
         return Screen with { Text = text ? Screen.Text ?? "the words of the page" : null };
     }
@@ -73,6 +110,10 @@ internal sealed class FakePc : IEyes, IHands, IShell
     }
 
     public IReadOnlyList<Step> Steps => [.. Did.Select(d => d.Step)];
+
+    /// <summary>A shutdown counts down.</summary>
+    public volatile bool Counting;
+    string? IShell.CallOff() { if (!Counting) return null; Counting = false; return "Called off."; }
 }
 
 internal static class Screens
@@ -109,7 +150,9 @@ internal sealed class FakePrompt : IPrompt
 {
     public readonly List<TurnInput> Turns = [];
     public string System(Settings settings, IReadOnlyList<string> apps) => "rules";
-    public string Turn(TurnInput input) { lock (Turns) { Turns.Add(input); return "turn " + (Turns.Count - 1); } }
+    /// <summary>So many characters more in every turn.</summary>
+    public int Pad;
+    public string Turn(TurnInput input) { lock (Turns) { Turns.Add(input); return $"turn {Turns.Count - 1} {new string('.', Pad)}"; } }
 }
 
 /// <summary>Plays a script: one entry per turn, of steps, plain text lines, exceptions, and tasks to wait for.</summary>
@@ -118,6 +161,9 @@ internal sealed class FakeBrain(FakePrompt prompt) : IBrain, IWebSearch
     public Func<string, string> Found = _ => "";
     public Task<string> SearchAsync(string words, CancellationToken ct) => Task.Run(() => Found(words), ct);
     public int Searchers;
+    /// <summary>What Claude says to a question that is no turn of a request, and those questions.</summary>
+    public Func<string, string> Aside = _ => "";
+    public readonly ConcurrentQueue<string> Asides = new();
     public void WarmSearch() => Interlocked.Increment(ref Searchers);
 
     private readonly ConcurrentQueue<Func<TurnInput, IEnumerable<object>>> script = new();
@@ -125,6 +171,8 @@ internal sealed class FakeBrain(FakePrompt prompt) : IBrain, IWebSearch
     public readonly ConcurrentQueue<Tier> Begun = new(), Warmed = new();
     public readonly ConcurrentQueue<Picture?> Pictures = new();
     public int Disposed;
+    /// <summary>How many tokens the conversation has after this many of its turns. Null: Claude does not tell.</summary>
+    public Func<int, int>? Size;
     public BrainHealth Health { get; } = new(BrainState.Ready);
     public event Action<BrainHealth>? HealthChanged { add { } remove { } }
     public event Action<TurnUsage>? Used { add { } remove { } }
@@ -141,13 +189,18 @@ internal sealed class FakeBrain(FakePrompt prompt) : IBrain, IWebSearch
         public event Action<BrainActivity>? Activity;
         public void Do(BrainActivity what) => Activity?.Invoke(what);
         public Tier Tier => tier;
-        public TurnUsage? LastUsage => null;
+        public TurnUsage? LastUsage { get; private set; }
+        private int sent;
         public ValueTask DisposeAsync() { Interlocked.Increment(ref brain.Disposed); return ValueTask.CompletedTask; }
         public async IAsyncEnumerable<string> SendAsync(BrainTurn turn, [EnumeratorCancellation] CancellationToken ct)
         {
+            // A question of its own, that no prompt was made for.
+            if (!turn.Text.StartsWith("turn ", StringComparison.Ordinal)) { brain.Asides.Enqueue(turn.Text); await Task.Yield(); foreach (var line in brain.Aside(turn.Text).Split('\n')) yield return line; yield break; }
             TurnInput input;
             lock (prompt.Turns) input = prompt.Turns[int.Parse(turn.Text.Split(' ')[1])];
             brain.Pictures.Enqueue(turn.Picture);
+            sent++;
+            LastUsage = brain.Size is { } size ? new TurnUsage("fake", 100, size(sent) - 200, 100, 10, 0, 1, 1) : null;
             var lines = brain.script.TryDequeue(out var next) ? next(input) : brain.Always?.Invoke(input) ?? [new Step.Done()];
             foreach (var line in lines)
             {
@@ -173,8 +226,13 @@ internal sealed class FakeSafety : ISafety
     public readonly ConcurrentQueue<Step> Checked = new();
     public Verdict Check(Step step, ScreenState seen, Picture? picture, string request, Settings settings) { Checked.Enqueue(step); return Real?.Check(step, seen, picture, request, settings) ?? Rule?.Invoke(step, seen, request) ?? Verdict.Allow; }
     public void Begin() => Real?.Begin();
+    public void GoesOn(Func<string> now) => Real?.GoesOn(now);
+    public void Told(string text, bool line, bool owners) => Real?.Told(text, line, owners);
     public string? Showing(ScreenState seen) => Real?.Showing(seen);
     public void Gave(string text, bool facts) => Real?.Gave(text, facts);
+    public void Several() => Real?.Several();
+    public void Missed(Step step, ScreenState seen) => Real?.Missed(step, seen);
+    public void Took(int control, string option, ScreenState seen) => Real?.Took(control, option, seen);
     public bool NeedsText(Step step, ScreenState seen) => Real?.NeedsText(step, seen) ?? false;
 }
 
@@ -182,8 +240,13 @@ internal sealed class FakePolicy : ITierPolicy
 {
     public Func<string, Tier> First = _ => Tier.Quick;
     public Tier Top = Tier.Deep;
-    public Tier Start(string request, ScreenState screen) => First(request);
+    /// <summary>For each request, whether the policy was told that the owner is being shown the way.</summary>
+    public readonly ConcurrentQueue<(string Request, bool Way)> Started = new();
+    public Tier Start(string request, ScreenState screen, bool way = false) { Started.Enqueue((request, way)); return First(request); }
     public Tier? Escalate(Tier from) => from < Top ? from + 1 : null;
+    public Func<Tier, Tier> Later = t => t;
+    public int Asked;
+    public Tier GoOn(Tier from) { Asked++; return Later(from); }
 }
 
 internal sealed class FakeScenes : ISceneRunner
@@ -205,14 +268,25 @@ internal sealed class FakeScenes : ISceneRunner
     public Task<StepResult> WrapAsync(string name, CancellationToken ct) => Call("wrap " + name);
     public Task<StepResult> WrapAsync(string name, bool close, CancellationToken ct) => Call((close ? "close " : "wrap ") + name);
     public Task<StepResult> DeleteAsync(string name, CancellationToken ct) => Call("delete " + name);
+    public readonly Dictionary<string, string> Moods = [];
+    public string? Taken;
+    public string? Replaces(string name) => name == Taken ? name : null;
+    public string MoodOf(string name) => Moods.GetValueOrDefault(name, "");
+    public Task<StepResult> MoodAsync(string name, string part, CancellationToken ct) => Call($"mood {name}: {part}");
+    public Task<StepResult> BackAsync(string name, CancellationToken ct) => Call("back " + name);
     public void Stage(string name) => Calls.Enqueue("stage " + name);
     public void Put(Step.Put put) => Calls.Enqueue("put " + put.What);
     public Task<StepResult> CurtainAsync(string text, CancellationToken ct) => Call("curtain " + text, ct);
     public void Abandon() => Calls.Enqueue("abandon");
 }
 
-internal sealed class FakeStage : IStage, IAsker, IVoiceOut, ISpeaks
+internal sealed partial class FakeStage : IStage, IAsker, IVoiceOut, ISpeaks, IRingStage
 {
+    /// <summary>What rings, as it stands on the stage now. Something new there counts as a toast too, for the tests that only want to see that it came.</summary>
+    public volatile RingCard? Ring;
+    public int Chimes;
+    public void Ringing(RingCard? card) { if (card is { Quiet: false } && card.Text != Ring?.Text) Toasts.Enqueue((card.Title, card.Text)); Ring = card; }
+    public void Chime() => Interlocked.Increment(ref Chimes);
     public event Action<bool>? Speaking;
     /// <summary>The voice has said everything.</summary>
     public void Silent() { Sound(true); Sound(false); }
@@ -220,7 +294,7 @@ internal sealed class FakeStage : IStage, IAsker, IVoiceOut, ISpeaks
     public readonly ConcurrentQueue<Show> Shows = new();
     public readonly ConcurrentQueue<(string Title, string Text)> Toasts = new();
     public readonly ConcurrentQueue<string> Said = new();
-    public readonly ConcurrentQueue<string> Questions = new();
+    public readonly ConcurrentQueue<string> Questions = new(), Details = new();
     public volatile TaskCompletionSource<bool> Yes = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public volatile TaskCompletionSource<string?> Answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public int Hushed, Closed;
@@ -232,6 +306,6 @@ internal sealed class FakeStage : IStage, IAsker, IVoiceOut, ISpeaks
     public void Toast(string title, string text) => Toasts.Enqueue((title, text));
     public void Say(string text) => Said.Enqueue(text);
     public void Stop() => Interlocked.Increment(ref Hushed);
-    public async Task<bool> ConfirmAsync(string what, string? detail, CancellationToken ct) { Questions.Enqueue(what); try { return await Yes.Task.WaitAsync(ct); } catch (OperationCanceledException) { Interlocked.Increment(ref Closed); return false; } }
+    public async Task<bool> ConfirmAsync(string what, string? detail, CancellationToken ct) { Questions.Enqueue(what); Details.Enqueue(detail ?? ""); try { return await Yes.Task.WaitAsync(ct); } catch (OperationCanceledException) { Interlocked.Increment(ref Closed); return false; } }
     public async Task<string?> AskAsync(string question, CancellationToken ct) { Questions.Enqueue(question); try { return await Answer.Task.WaitAsync(ct); } catch (OperationCanceledException) { Interlocked.Increment(ref Closed); return null; } }
 }

@@ -9,7 +9,7 @@ namespace Cue.App.Pc;
 /// Apps, windows, files, sound and the rest of Windows. Safe to call from any thread. Every step ends within its limit, whatever
 /// another program does: a miss says in one sentence what went wrong. Only cancelling throws (OperationCanceledException).
 /// </summary>
-public sealed class Shell : IShell, IDisposable
+public sealed class Shell : IShell, IKnowsBrowser, IDisposable
 {
     private readonly AppIndex apps;
     private readonly Forecast forecast;
@@ -37,11 +37,18 @@ public sealed class Shell : IShell, IDisposable
     }
 
     public IReadOnlyList<string> Apps => apps.Names;
+    /// <summary>Asked each time: the owner may choose another one while Cue runs.</summary>
+    string? IKnowsBrowser.Browser => PcNative.HandlerOf("https") is { Length: > 0 } exe ? exe : null;
 
     /// <summary>An app was installed or removed, or the first scan is done. Comes from a worker thread.</summary>
     public event Action? AppsChanged;
 
-    public void Dispose() { apps.Dispose(); forecast.Dispose(); }
+    /// <summary>Opens Cue's own settings window. Set by whoever has it; safe from any thread.</summary>
+    public Action? OwnSettings { get; set; }
+
+    public string? CallOff() => Power.CallOff();
+
+    public void Dispose() { Power.CallOff(); apps.Dispose(); forecast.Dispose(); }
 
     public async Task<StepResult> DoAsync(Step step, ScreenState seen, CancellationToken ct)
     {
@@ -85,6 +92,7 @@ public sealed class Shell : IShell, IDisposable
         Step.Volume s => Sound.Volume(s.Level, s.Move),
         Step.Media s => await NowPlaying.DoAsync(s.What, ct),
         Step.Brightness s => Machine.Brightness(s),
+        Step.System s when SystemWord.Parse(s.What) is { } word => await WindowsSwitches.DoAsync(word, OwnSettings, ct),
         Step.System s => await Machine.DoAsync(s.What, ct),
         Step.Find s => await Finder.DoAsync(s.Query, ct),
         Step.Run s => await CommandRun.DoAsync(s.Command, ct),

@@ -21,9 +21,14 @@ internal static class Sender
 {
     private static readonly ushort[] Modifiers = [0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C];
 
+    private static int sent;
+    /// <summary>Goes up with every key and click of Cue, so whoever waits for the answer to one knows when another followed. From any thread.</summary>
+    public static int Sent => Volatile.Read(ref sent);
+
     private static void Send(List<INPUT> inputs)
     {
         if (inputs.Count == 0) return;
+        Interlocked.Increment(ref sent);
         var all = Release();
         all.AddRange(inputs);
         SendNow(all);
@@ -137,12 +142,22 @@ internal static class Sender
     }
 
     /// <summary>Presses at the place given, in one packet with the move, so a hand on the mouse cannot pull the click away.</summary>
-    public static void Click(int x, int y, int count, bool right)
+    /// <param name="held">Ctrl or Shift, down around the click. It goes down and up in this same packet, so nothing that stops Cue in between can leave it down.</param>
+    public static void Click(int x, int y, int count, bool right, ushort held = 0)
     {
         var (down, up) = Button(right);
         var list = new List<INPUT> { MoveTo(x, y) };
         for (int n = 0; n < count; n++) { list.Add(Mouse(down)); list.Add(Mouse(up)); }
-        Send(list);
+        if (held == 0) { Send(list); return; }
+        list.Insert(0, Press(held, false));
+        list.Add(Press(held, true));
+        try { Send(list); }
+        catch (InputRefusedException)
+        {
+            // Windows may have taken the first part of it: neither the key nor the button may stay down.
+            try { SendNow([Mouse(up), Press(held, true)]); } catch (InputRefusedException) { }
+            throw;
+        }
     }
 
     public static void Hold(int x, int y) => Send([MoveTo(x, y), Mouse(Button(false).Down)]);

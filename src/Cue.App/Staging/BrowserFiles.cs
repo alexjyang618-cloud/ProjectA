@@ -19,11 +19,37 @@ internal static class BrowserFiles
             "vivaldi.exe" => Path.Combine(local, @"Vivaldi\User Data"),
             "chromium.exe" => Path.Combine(local, @"Chromium\User Data"),
             // Installed as a package, so its files lie in the package's own copy of the folder.
-            "dia.exe" => new[] { Path.Combine(local, @"Packages\TheBrowserCompany.Dia_ttt1ap7aakyb4\LocalCache\Local\Dia\User Data"), Path.Combine(local, @"Dia\User Data") }.FirstOrDefault(Directory.Exists) ?? "",
+            "dia.exe" => Packaged(local, "TheBrowserCompany.Dia", "Dia"),
+            "arc.exe" => Packaged(local, "TheBrowserCompany.Arc", "Arc"),
             "opera.exe" => Path.Combine(roaming, @"Opera Software\Opera Stable"),
             _ => "",
         };
         return root.Length > 0 && Directory.Exists(root) ? root : null;
+    }
+
+    /// <summary>The first folder that holds a list of visited pages: in the package's copy of AppData, or where a normal program would keep it.</summary>
+    private static string Packaged(string local, string package, string name)
+    {
+        try
+        {
+            var homes = Directory.EnumerateDirectories(Path.Combine(local, "Packages"), package + "_*").Take(4).SelectMany(p => new[] { Path.Combine(p, "LocalCache", "Local"), Path.Combine(p, "LocalState") }).Append(local);
+            var all = homes.SelectMany(h => new[] { Path.Combine(h, name, "User Data"), Path.Combine(h, "TheBrowserCompany", name, "User Data"), Path.Combine(h, "The Browser Company", name, "User Data") }).Where(Directory.Exists).ToList();
+            return all.FirstOrDefault(r => new[] { r }.Concat(Directory.EnumerateDirectories(r)).Any(d => File.Exists(Path.Combine(d, "History")))) ?? all.FirstOrDefault() ?? "";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; }
+    }
+
+    /// <summary>Firefox' profiles, from its installer and from the Store. Each has its list of visited pages in "places.sqlite".</summary>
+    public static IReadOnlyList<string> FirefoxProfiles()
+    {
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        try
+        {
+            var packages = Path.Combine(local, "Packages");
+            var store = Directory.Exists(packages) ? Directory.EnumerateDirectories(packages, "Mozilla.*").Take(4).Select(p => Path.Combine(p, "LocalCache", "Roaming")) : [];
+            return [.. store.Prepend(roaming).Select(r => Path.Combine(r, "Mozilla", "Firefox", "Profiles")).Where(Directory.Exists).SelectMany(Directory.EnumerateDirectories).Take(40)];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }
 
     /// <summary>

@@ -4,20 +4,24 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Cue.App.Input;
 using Cue.Core;
+using Cue.Core.Sight;
 using Interop.UIAutomationClient;
 using static Cue.App.Screen.ScreenNative;
 
 namespace Cue.App.Screen;
 
 /// <summary>What one read knows beyond the ScreenState: the live elements behind the numbers, for Hands.</summary>
+/// <param name="Edges">The part that scrolls, when it was found.</param>
+/// <param name="Rest">The controls that did not fit on the list and do not stand in the text either.</param>
+/// <param name="After">The list began at this height, because the one before showed what is above.</param>
 /// <param name="Vaults">Where a password manager's extension was open over the page.</param>
-internal sealed record Reading(AppWindow? Front, Box Frame, IReadOnlyList<Node> Nodes, Node? Page, Node? Reload, IReadOnlyList<Box> Vaults);
+internal sealed record Reading(AppWindow? Front, Box Frame, IReadOnlyList<Node> Nodes, Node? Page, Node? Reload, IReadOnlyList<Box> Vaults, Edges? Edges, Choose.Rest? Rest, double? After);
 
 /// <summary>
 /// Reads the front window through UI Automation and takes pictures of the screen. Safe from any thread. Every read runs
 /// on a thread of its own and has a hard limit; when an app is slow, the state holds what was found until then.
 /// </summary>
-public sealed class Eyes : IEyes, IDisposable
+public sealed partial class Eyes : IEyes, IDisposable
 {
     /// <summary>No read of the controls takes longer than this; most take a tenth of it. The text of a page gets as much time again: who asks for it cannot go on without.</summary>
     public const int HardMs = 900, TextMs = 1800;
@@ -32,6 +36,7 @@ public sealed class Eyes : IEyes, IDisposable
     private const int AskMs = 420;
 
     private readonly Watch watch = new();
+    private readonly Helper helper = new("Cue eyes extent");
     private readonly Lazy<Uia> uia = new(() => new Uia(), LazyThreadSafetyMode.ExecutionAndPublication);
     private readonly ConditionalWeakTable<IReadOnlyList<Control>, Reading> readings = [];
     /// <summary>Windows where the one question took too long lately, with the time to try it again.</summary>
@@ -62,6 +67,8 @@ public sealed class Eyes : IEyes, IDisposable
     public void Dispose()
     {
         watch.Dispose();
+        helper.Dispose();
+        pointing.Dispose();
         Wake.Quiet();
     }
 
@@ -78,8 +85,13 @@ public sealed class Eyes : IEyes, IDisposable
         public volatile IReadOnlyList<OpenWindow> Windows = [];
         public volatile bool Blocked, Partial = true;
         public volatile string? Selection, Text;
+        public volatile PageText.Reach? Reach;
+        public volatile Edges? Edges;
+        public volatile Sides? Sides;
+        public volatile Recognised.Kept Drawn = Recognised.Kept.Nothing;
         public volatile Node? Focus;
-        public volatile IReadOnlyList<Box> Covers = [], Vaults = [];
+        public volatile Under? Under;
+        public volatile IReadOnlyList<Box> Vaults = [];
         public readonly List<Node> Nodes = [];
         public Box Frame;
         public double Scale = 1;
@@ -146,27 +158,69 @@ public sealed class Eyes : IEyes, IDisposable
         var nodes = d.Copy();
         var secret = AppNames.IsSecret(front.Exe);
         Focused(nodes, d.Focus);
-        var picked = Choose.Pick(nodes, Choose.Meet(d.Frame, VirtualDesktop), d.Covers, d.Scale);
+        // The whole window, also what hangs over the edge of the screen: a list that is scrolled to its end shows its last rows there, and
+        // without them nobody would know that they are missing. A click on them says that they are out of view.
+        var edges = d.Edges;
+        var later = Later((nint)front.Hwnd, edges, nodes);
+        var picked = Choose.Pick(nodes, d.Frame, d.Scale, part: edges?.Box, after: later?.Next);
         var controls = picked.Controls;
         if (secret) controls = [.. controls.Select(c => c with { Value = null })];
         var page = MainPage(nodes, d.Frame);
         var url = secret || !AppNames.IsBrowser(front.Exe) ? null : Address(nodes, page, d);
         if (AppNames.IsSecretPage(front.Exe, front.Title, url)) { secret = true; controls = [.. controls.Select(c => c with { Value = null })]; }
+        var words = secret || string.IsNullOrEmpty(d.Text) ? null : d.Text;
+        IReadOnlyList<Control> drawn = secret ? [] : [.. d.Drawn.Lines.Select((l, i) => new Control(controls.Count + 1 + i, Control.Words, l.Text, l.Box))];
+        if (drawn.Count > 0 && words?.StartsWith(PageText.OnlyDrawn, StringComparison.Ordinal) == true) words = PageText.Recognised + words[PageText.OnlyDrawn.Length..];
+        var rest = edges is not null && picked.Rest is { } lost && (words is null || lost.Labels.Any(l => !words.Contains(l, StringComparison.Ordinal))) ? picked.Rest : null;
         var state = new ScreenState
         {
             App = front.App, Exe = front.Exe, Title = Choose.Clean(front.Title, 200), Url = url, Handle = front.Hwnd, Bounds = d.Frame,
-            Controls = controls, Windows = d.Windows, Text = secret || string.IsNullOrEmpty(d.Text) ? null : d.Text, Selection = secret ? null : d.Selection,
-            Blocked = d.Blocked, Partial = d.Partial || picked.Cut, ReadMs = d.Clock.Elapsed.TotalMilliseconds,
+            Controls = controls, Drawn = drawn, Windows = d.Windows, Text = words, Selection = secret ? null : d.Selection,
+            // What did not fit on the list was not shown either.
+            MoreBelow = rest is not null ? true : edges?.Below, MoreAbove = later is not null ? true : edges?.Above,
+            MoreRight = d.Sides?.Right, MoreLeft = d.Sides?.Left,
+            // The rest of a screen stands a hair further down than its beginning, so that the two are told apart and put together.
+            ScrolledTo = edges?.At + (later is { } l2 ? 0.01 * Math.Clamp((l2.Next - edges!.Box.Y) / Math.Max(1, edges.Box.H), 0.01, 1) : 0),
+            TextWhole = words is not null && rest is null && Extent.Covers(d.Reach, edges),
+            Pointer = secret ? null : Rest(d, controls, drawn),
+            OwnText = words is null ? 0 : d.Reach?.End ?? 0,
+            Blocked = d.Blocked, Partial = d.Partial || picked.Cut || drawn.Count > 0 && d.Drawn.Cut, ReadMs = d.Clock.Elapsed.TotalMilliseconds,
         };
         var reload = nodes.FirstOrDefault(n => n.Type == Kind.Button && n.Web && n.Box.Y < d.Frame.Y + 130 * d.Scale
             && (n.Name.StartsWith("Reload", StringComparison.OrdinalIgnoreCase) || n.Name.StartsWith("Refresh", StringComparison.OrdinalIgnoreCase) || n.Name.StartsWith("Stop", StringComparison.OrdinalIgnoreCase)));
-        var reading = new Reading(front, d.Frame, picked.Nodes, page, reload, d.Vaults);
+        var reading = new Reading(front, d.Frame, picked.Nodes, page, reload, d.Vaults, edges, rest, later?.Next);
         readings.AddOrUpdate(controls, reading);
         newest = reading;
         // The pieces of text were elements too, about one for every 30 characters.
         Sweep(nodes.Count + (d.Text?.Length ?? 0) / 30);
-        Log.Info("eyes", $"read {front.Exe}: {controls.Count} of {nodes.Count}, {d.Way}, {state.ReadMs:0} ms{(state.Blocked ? ", blocked" : "")}{(d.Partial ? ", partial" : "")}{(state.Text is { } t ? $", {t.Length} characters" : "")}");
+        Log.Info("eyes", $"read {front.Exe}: {controls.Count} of {nodes.Count}, {d.Way}, {state.ReadMs:0} ms{(state.Blocked ? ", blocked" : "")}{(d.Partial ? ", partial" : "")}{(edges is { Below: true } ? ", goes on below" : "")}{(state.MoreRight == true ? ", goes on to the right" : "")}{(state.Text is { } t ? $", {t.Length} characters" : "")}");
         return state;
+    }
+
+    /// <summary>The next list of this window begins at this height, for as long as it stands where it stood.</summary>
+    /// <param name="First">The control it begins with. On another page, or when the list was filled anew, it is not there, and the list begins at the top again.</param>
+    private sealed record Shown(nint Hwnd, double At, double Next, Node First, long Until);
+    private volatile Shown? shown;
+
+    /// <summary>For Hands: "scroll down page" on a screen that holds more than one list. False: this rest was shown already.</summary>
+    internal bool ShowRest(nint hwnd, Reading r)
+    {
+        if (r is not { Edges.At: { } at, Rest.Next: var next } || shown is { } s && s.Hwnd == hwnd && s.At == at && next <= s.Next) return false;
+        if (Extent.First(r.Nodes, r.Edges.Box, next) is not { } first) return false;
+        shown = new(hwnd, at, next, first, Environment.TickCount64 + 120_000);
+        return true;
+    }
+
+    /// <summary>The list begins at the top of the screen again. False: it did anyway.</summary>
+    internal bool ShowAll() => Interlocked.Exchange(ref shown, null) is not null;
+
+    private Shown? Later(nint hwnd, Edges? edges, List<Node> nodes)
+    {
+        // Not known where it is scrolled to, this once.
+        if (shown is not { } s || s.Hwnd == hwnd && edges?.At is null) return null;
+        if (s.Hwnd == hwnd && s.At == edges!.At && Environment.TickCount64 < s.Until && Extent.StillThere(nodes, s.First)) return s;
+        shown = null;
+        return null;
     }
 
     private int met;
@@ -211,7 +265,6 @@ public sealed class Eyes : IEyes, IDisposable
         // A window that has only just opened can be too busy for the first question. An empty screen would cost Claude a whole turn.
         if (root is null && !Stop()) { Thread.Sleep(50); root = ui.Root(front.Hwnd); }
         var popups = front.Popups().Select(ui.Root).OfType<IUIAutomationElement>().ToList();
-        d.Covers = front.Covers();
         if (root is null) { d.Way = "no root"; return; }
 
         // The keyboard and the selection first: "this" in the owner's words is most often there. While Cue's own box has the keyboard, there is nothing to ask.
@@ -222,6 +275,7 @@ public sealed class Eyes : IEyes, IDisposable
         }
         if (Stop()) return;
 
+        var pointer = AskPointer(d, ui, front);
         var views = front.WebViews();
         var web = views.Any(v => Choose.Area(Choose.Meet(Bounds(v), d.Frame)) > 0.5 * Choose.Area(d.Frame));
         // Never all of the time: the text comes after.
@@ -235,17 +289,41 @@ public sealed class Eyes : IEyes, IDisposable
 
         var nodes = d.Copy();
         var page = MainPage(nodes, d.Frame);
+        var drawing = whole ? Recognise(d, ui, front, root, nodes, page) : null;
+        var drawingFor = Stopwatch.StartNew();
+        // Beside the rest, so that it mostly costs nothing. An app that was too slow to show all of its window is not asked for more.
+        var extent = whole ? new TaskCompletionSource<Edges?>(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+        // First what goes on below, as ever. Only then to the side: it never keeps the first answer waiting, and may come to nothing.
+        var across = extent is null ? null : helper.Run(() =>
+        {
+            try { extent.TrySetResult(Extent.Read(ui, nodes, page, d.Frame, d.Scale, Stop)); } catch (Exception e) { extent.TrySetException(e); throw; }
+            return Extent.Across(ui, nodes, page, d.Frame, d.Scale, Stop);
+        });
         // The page can hold a selection while the keyboard is on one of its buttons, and a document keeps its selection while Cue has the keyboard.
         if (d.Selection is null && d.Focus is not { Editable: true } && !AppNames.IsSecret(front.Exe))
             d.Selection = PageText.Selection(page ?? nodes.Where(n => n is { Texts: true, Page: false, Type: Kind.Document or Kind.Edit }).MaxBy(n => Choose.Area(n.Box)));
         // A page drawn as a picture: what is selected in it can still be had the way the owner would copy it.
         var drawn = withText && page is not null && AppNames.IsDrawn(page.Value) && !Stop();
         if (drawn && d.Selection is null && GetForegroundWindow() == front.Hwnd)
-            d.Selection = Paster.Copy(front.Hwnd, (int)Math.Min(600, limitMs - 400 - d.Clock.ElapsedMilliseconds)) is { } copied && Choose.Tidy(copied, PageText.SelectionMost) is { Length: > 0 } tidy ? tidy : null;
+            d.Selection = Paster.Copy(front, (int)Math.Min(600, limitMs - 400 - d.Clock.ElapsedMilliseconds)) is { } copied && Choose.Tidy(copied, PageText.SelectionMost) is { Length: > 0 } tidy ? tidy : null;
         if (withText && !AppNames.IsSecret(front.Exe) && !Stop())
-            d.Text = (drawn && d.Selection is null ? PageText.OnlyDrawn : "") + PageText.Read(ui, root, popups, nodes, page, d.Focus, d.Frame, Stop);
+        {
+            var words = PageText.Read(ui, root, popups, nodes, page, d.Focus, d.Frame, Stop, out var reach);
+            // A drawn page has hardly any words, so they never are all of it.
+            d.Reach = drawn ? null : reach;
+            d.Text = (drawn && d.Selection is null ? PageText.OnlyDrawn : "") + words;
+        }
+        ui.NameTheChosen(nodes, () => Late(Math.Min(limitMs - 150, 620)));
         // The nodes are shared with the state made at the time limit, and a name that comes too late does no harm.
         ui.NameTheNameless(nodes, () => Late(Math.Min(limitMs - 150, 620)));
+        var waited = Stopwatch.StartNew();
+        if (extent is not null && Task.WhenAny(extent.Task).Wait(Extent.WaitMs) && extent.Task.IsCompletedSuccessfully) d.Edges = extent.Task.Result;
+        if (across is not null && Task.WhenAny(across).Wait(Math.Max(0, Extent.WaitMs - (int)waited.ElapsedMilliseconds)) && across.IsCompletedSuccessfully) d.Sides = across.Result;
+        if (pointer is not null) Task.WhenAny(pointer).Wait(Math.Max(0, PointerMs - (int)drawingFor.ElapsedMilliseconds));
+        if (drawing is null) return;
+        var room = Math.Min(DrawnMs - drawingFor.ElapsedMilliseconds, limitMs - 100 - d.Clock.ElapsedMilliseconds);
+        if (Task.WhenAny(drawing).Wait((int)Math.Max(0, room)) && drawing.IsCompletedSuccessfully) d.Drawn = drawing.Result;
+        else Log.Info("recognise", "not in time");
     }
 
     /// <summary>Fills in the controls. False when it could not see all of the window.</summary>
@@ -487,7 +565,7 @@ public sealed class Eyes : IEyes, IDisposable
     }
 
     /// <summary>Password managers that can be seen now. They are painted over in every picture.</summary>
-    private static List<Box> SecretWindows()
+    internal static List<Box> SecretWindows()
     {
         var found = new List<Box>();
         foreach (var w in AppWindow.List(null, 60))

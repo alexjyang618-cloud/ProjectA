@@ -154,4 +154,20 @@ public class StepReaderTests
         Assert.InRange(((Step.Card)steps[0]).Markdown.Length, 1, StepReader.MostBlock + 2_000);
         Assert.Equal(new Step.Done(), steps[1]);
     }
+
+    /// <summary>A field whose quote was forgotten must not swallow the rest of the form.</summary>
+    [Fact]
+    public async Task PicksAndChecksAfterAForgottenQuote()
+    {
+        var (steps, _) = await Read("type 4 \"Nora Lindqvist", "pick 7 \"Finance\"", "uncheck 9 \"Phone\"", "type 5 \"nora@x.example", "check 10", "type 6 \"x", "check 11 \"News\" off", "done");
+        Assert.Equal<Step>([new Step.Type(4, "Nora Lindqvist"), new Step.Pick(7, "Finance"), new Step.Check(9, "Phone", false), new Step.Type(5, "nora@x.example"), new Step.Check(10), new Step.Type(6, "x"), new Step.Check(11, "News", false), new Step.Done()], steps);
+    }
+
+    /// <summary>A step with a mistake in it is nothing to read out; a sentence that begins alike is.</summary>
+    [Fact]
+    public async Task ABrokenPickIsNotSaid()
+    {
+        Assert.Empty((await Read("check 9 boxes on this page")).Steps);
+        Assert.Equal<Step>([new Step.Say("Check the page for the exact opening hours.")], (await Read("Check the page for the exact opening hours.")).Steps);
+    }
 }

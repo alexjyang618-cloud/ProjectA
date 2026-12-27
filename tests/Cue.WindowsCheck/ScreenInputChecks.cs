@@ -16,12 +16,12 @@ namespace Cue.WindowsCheck;
 /// What an app received is read back by other means than Cue's own (a second UI Automation client, the window title, the
 /// clipboard), so a wrong answer cannot confirm itself. Notes hold times, since speed is part of the job.
 /// </summary>
-public static class ScreenInputChecks
+public static partial class ScreenInputChecks
 {
     private static readonly Lazy<Eyes> EyesOnce = new(() => new Eyes());
-    private static Eyes Eyes => EyesOnce.Value;
+    internal static Eyes Eyes => EyesOnce.Value;
     private static readonly Lazy<Hands> HandsOnce = new(() => new Hands(Eyes));
-    private static Hands Hands => HandsOnce.Value;
+    internal static Hands Hands => HandsOnce.Value;
 
     // ---- rules, no window needed -----------------------------------------------------------------------------------
 
@@ -33,14 +33,14 @@ public static class ScreenInputChecks
         var frame = new Box(0, 0, 1000, 800);
         var order = 0;
         Node N(int type, string name, double x, double y, double w = 80, double h = 24, bool invokes = false, string aria = "", bool web = false, bool dialog = false, bool popup = false, string value = "",
-            bool toggles = false, int toggle = 0, bool selects = false, bool selected = false, bool password = false, bool focused = false, string inside = "", string id = "", bool texts = false, bool focusable = false) =>
+            bool toggles = false, int toggle = 0, bool selects = false, bool selected = false, bool password = false, bool focused = false, string inside = "", string id = "", bool texts = false, bool focusable = false, bool expands = false) =>
             new()
             {
                 Type = type, Name = name, Box = new Box(x, y, w, h), Order = order++, Invokes = invokes, Aria = aria, Framework = web ? "Chrome" : "Win32", Dialog = dialog, Popup = popup,
                 Value = value, Values = value.Length > 0 || type == Kind.Edit, Toggles = toggles, Toggle = toggle, Selects = selects, Selected = selected, Password = password,
-                Focused = focused, Inside = inside, Id = id, Texts = texts, Focusable = focusable, HasKids = type == Kind.Document,
+                Focused = focused, Inside = inside, Id = id, Texts = texts, Focusable = focusable, Expands = expands, HasKids = type == Kind.Document,
             };
-        Choose.Picked Pick(int most, params Node[] nodes) => Choose.Pick(nodes, frame, [], 1, most);
+        Choose.Picked Pick(int most, params Node[] nodes) => Choose.Pick(nodes, frame, 1, most);
         string Show(Choose.Picked p) => string.Join(" | ", p.Controls.Select(c => $"{c.N} {c.Role} {c.Label}"));
 
         // Reading order, menus first, repeats gone.
@@ -54,6 +54,35 @@ public static class ScreenInputChecks
         var many = Enumerable.Range(0, 1000).Select(i => N(Kind.ListItem, "Row " + i, 10, 100 + i * 0.6, 600, 20)).Concat(Enumerable.Range(0, 40).Select(i => N(Kind.Button, "Tool " + i, i * 24, 10, 22, 22))).ToArray();
         var b = Pick(100, many);
         Is("crowd", b.Cut && b.Controls.Count == 100 && b.Controls.Count(c => c.Role == "button") == 40 && b.Controls.Any(c => c.Label == "Row 0"));
+        // The rows that were left out are the last ones, and from where on is known.
+        Is("cut from", b.Rest is { From: var y } && b.Controls.Where(c => c.Role == "listitem").All(c => c.Box.Y < y) && b.Controls.Count(c => c.Role == "listitem") == 60 && a.Rest is null);
+
+        // A screen that holds more than one list: page by page all of it, with one row twice, and the toolbar on every list.
+        foreach (var (tall, columns, high) in new[] { (38, 12, 20.0), (58, 7, 13), (10, 60, 60), (300, 1, 2.5) })
+        {
+            order = 0;
+            var pane = new Box(0, 40, 1000, 760);
+            Node[] crowd = [N(Kind.Button, "Compose", 5, 5), .. Enumerable.Range(0, tall).SelectMany(r => Enumerable.Range(0, columns).Select(k => N(k % 3 == 2 ? Kind.Link : k % 3 == 1 ? Kind.CheckBox : Kind.Button, $"Cell {r}-{k}", k * 990.0 / columns, 42 + r * high + k % 3, 900.0 / columns, 12)))];
+            var there = new HashSet<string>();
+            double? after = null;
+            var (lists, seam, toolbar) = (0, true, true);
+            for (; lists < 12; )
+            {
+                var one = Choose.Pick(crowd, frame, 1, part: pane, after: after);
+                var labels = one.Controls.Select(c => c.Label).ToList();
+                seam &= lists == 0 || labels.Any(there.Contains) && labels.Any(l => l != "Compose" && there.Contains(l));
+                toolbar &= labels.Contains("Compose");
+                there.UnionWith(labels);
+                lists++;
+                if (one.Rest is null) break;
+                if (one.Rest.Next <= (after ?? 0)) { lists = 99; break; }
+                after = one.Rest.Next;
+                // The next list begins with a control of this one, and another page has none like it.
+                var begins = Extent.First(one.Nodes, pane, one.Rest.Next);
+                seam &= begins is not null && Extent.StillThere(crowd, begins) && !Extent.StillThere(crowd.Select(n => N(n.Type, n.Name + " new", n.Box.X, n.Box.Y, n.Box.W, n.Box.H)), begins);
+            }
+            Is($"crowded {tall} by {columns}: {there.Count - 1} of {tall * columns} on {lists} lists, seam {seam}, toolbar {toolbar}", there.Count == tall * columns + 1 && lists <= 2 + tall * columns / 100 && seam && toolbar);
+        }
 
         // A dialog drawn in the page: first in the list, and what it covers is gone.
         order = 0;
@@ -82,6 +111,17 @@ public static class ScreenInputChecks
         order = 0;
         var sheet = Pick(220, N(Kind.DataItem, "B4", 10, 10, value: "Total 1,200"), N(Kind.DataItem, "Ann, hello", 10, 50, value: "x", web: true, aria: "row"));
         Is("cells: " + Show(sheet), sheet.Controls is [{ Role: "row", Label: "B4", Value: "Total 1,200" }, { Role: "row", Value: null }]);
+        order = 0;
+        var blank = Pick(220, N(Kind.Edit, "Full name", 10, 10, web: true), N(Kind.Edit, "Search", 10, 50, aria: "searchbox", web: true), N(Kind.Edit, "Password", 10, 90, web: true), N(Kind.Edit, "Letter", 10, 130, h: 200, web: true));
+        Is("empty fields: " + string.Join(" | ", blank.Controls.Select(x => $"{x.Role}={x.Value ?? "null"}")), string.Join(" | ", blank.Controls.Select(x => $"{x.Role}={x.Value ?? "null"}")) == "field= | search= | field=null | textarea=null");
+        // A date field is one field, whatever its own value says; two number fields in a frame are two. A drop-down's name does not change with what it shows.
+        order = 0;
+        var form = Pick(220, N(Kind.Edit, "Start date", 10, 10, 180, 32, value: "22027-12-24", web: true), N(Kind.Spinner, "Month Start date", 14, 14, 26, value: "03", web: true), N(Kind.Spinner, "Day Start date", 50, 14, 26, value: "09", web: true, focused: true),
+            N(Kind.Spinner, "Year Start date", 90, 14, 48, value: "2027", web: true), N(Kind.Button, "Show date picker Start date", 150, 14, 26, web: true), N(Kind.Group, "Start time", 10, 60, 150, 36, value: "14:30", invokes: true, web: true), N(Kind.Spinner, "Hours Start time", 14, 64, 26, value: "0", web: true),
+            N(Kind.Spinner, "Minutes Start time", 50, 64, 26, value: "0", web: true), N(Kind.Spinner, "AM/PM Start time", 90, 64, 26, value: "0", web: true), N(Kind.Group, "Room", 10, 110, 300, 40, value: "x", web: true), N(Kind.Spinner, "Width", 14, 114, value: "3", web: true), N(Kind.Spinner, "Height", 120, 114, value: "4", web: true),
+            N(Kind.ComboBox, "Department Finance", 10, 160, value: "Finance", web: true, expands: true), N(Kind.ComboBox, "Large", 10, 200, value: "Large", web: true, expands: true));
+        var shows = string.Join(" | ", form.Controls.Select(x => $"{x.Role} {x.Label}={x.Value}{(x.Focused ? "!" : "")}"));
+        Is("form: " + shows, shows == "field Start date=2027-03-09! | field Start time= | field Width=3 | field Height=4 | popup Department=Finance | popup Large=");
         Is("vaults", AppNames.IsSecretPage("chrome.exe", "Password Manager - Google Chrome", null) && AppNames.IsSecretPage("chrome.exe", "Passwords", "chrome://password-manager/passwords") && AppNames.IsSecretPage("msedge.exe", "x", "edge://settings/autofill/passwords")
             && AppNames.IsSecretPage("msedge.exe", "x", "https://vault.bitwarden.com/#/vault") && AppNames.IsSecretAddress("chrome-extension://nngceckbapebfimnlniiiahkandclblb/popup/index.html")
             // An article about them is no secret, and neither is another program.
@@ -91,6 +131,104 @@ public static class ScreenInputChecks
         Is("tidy", Choose.Tidy("a\r\n\r\n\r\n    b\rc", 100) == "a\n\n    b\nc");
         Is("join", Choose.Join([("Total", new Box(0, 0, 50, 20)), ("12", new Box(90, 1, 20, 20)), ("Next", new Box(0, 30, 50, 20)), ("••••", new Box(0, 60, 50, 20))], 100) == "Total  12\nNext"
             && Choose.Join([("A paragraph with a", new Box(0, 0, 400, 60)), ("bold", new Box(120, 20, 40, 20)), ("word.", new Box(164, 20, 40, 20))], 100) == "A paragraph with a bold word.");
+
+        // What goes on beyond the edge.
+        order = 0;
+        Edges? Edge(double at, double view) => Extent.Of(new Part(frame, at, view));
+        Is("edges", Edge(0, 40) is { Below: true, Above: false } && Edge(50, 40) is { Below: true, Above: true } && Edge(100, 40) is { Below: false, Above: true }
+            // One percent of a hundred screens is a screen, one of two screens a line.
+            && Edge(99, 1) is { Below: true } && Edge(99, 50) is { Below: false } && Edge(0, 99) is { Below: false } && Edge(-1, 100) is null && Edge(0, 0) is null && Edge(double.NaN, 40) is null);
+        Node[] Cells(int first, int shown, int filled) => [.. Enumerable.Range(0, shown).SelectMany(r => Enumerable.Range(0, 3).Select(c => N(Kind.DataItem, $"{(char)('A' + c)}{first + r}", 100 + c * 80, 740 - 24 * (shown - r), value: r < filled ? "x" : "")).Select(Cell))];
+        // An empty cell says that it has a value too.
+        static Node Cell(Node n) => new() { Type = n.Type, Name = n.Name, Box = n.Box, Order = n.Order, Values = true, Value = n.Value };
+        Is("sheet", Extent.Sheet(Cells(1, 20, 20), frame, 1) is { Below: true, Above: false, At: 0, Sheet: true } && Extent.Sheet(Cells(1, 20, 19), frame, 1) is { Below: true } && Extent.Sheet(Cells(1, 20, 12), frame, 1) is { Below: false }
+            && Extent.Sheet(Cells(8, 20, 3), frame, 1) is { Below: false, Above: true, At: > 0 } && Extent.Sheet(many, frame, 1) is null
+            // An app that leaves out the empty cells: the last filled row stands far above the edge.
+            && Extent.Sheet([.. Cells(1, 20, 20).Where(n => n.Box.Y < 500)], frame, 1) is { Below: false });
+        // Columns. An app says of an empty cell that it is empty, or leaves it out.
+        Node[] Grid(int first, int shown, int filled, double right = 960, bool blanks = true, int rows = 15) => [.. Enumerable.Range(0, rows).SelectMany(r => Enumerable.Range(0, shown).Where(c => blanks || first + c <= filled)
+            .Select(c => N(Kind.DataItem, $"{Letters(first + c)}{r + 1}", right - (shown - c) * 120, 200 + r * 30, 120, value: first + c <= filled ? "x" : "")).Select(Cell))];
+        static string Letters(int n) { var s = ""; for (; n > 0; n = (n - 1) / 26) s = (char)('A' + (n - 1) % 26) + s; return s; }
+        Is("columns", Extent.Columns(Grid(1, 6, 7), frame, 1) is { Right: true, Left: false } && Extent.Columns(Grid(1, 7, 7), frame, 1) is { Right: true } && Extent.Columns(Grid(1, 8, 7), frame, 1) is { Right: false, Left: false }
+            && Extent.Columns(Grid(3, 6, 7), frame, 1) is { Right: false, Left: true } && Extent.Columns(Grid(3, 4, 7), frame, 1) is { Right: true, Left: true }
+            // After Z comes AA.
+            && Extent.Columns(Grid(25, 4, 30), frame, 1) is { Right: true, Left: true } && Extent.Columns(Grid(25, 4, 27), frame, 1) is { Right: false }
+            // One cell in the last column is enough, and an empty heading is none.
+            && Extent.Columns([.. Grid(1, 6, 5), .. Grid(6, 1, 6, rows: 1)], frame, 1) is { Right: true }
+            // Without the empty cells: at the edge it goes on, and far from it nobody knows.
+            && Extent.Columns(Grid(1, 7, 7, blanks: false), frame, 1) is { Right: true } && Extent.Columns(Grid(1, 7, 7, right: 880, blanks: false), frame, 1) is { Right: null }
+            // Frozen or hidden columns leave a gap.
+            && Extent.Columns([.. Grid(1, 1, 9, right: 300), .. Grid(5, 4, 9)], frame, 1) is { Right: true, Left: null } && Extent.Columns([], frame, 1) is null && Extent.Columns(Grid(1, 1, 1), frame, 1) is null);
+        Node[] table = [.. Enumerable.Range(0, 10).Select(i => N(Kind.DataItem, $"Ann {i}, Sales", 100, 200 + i * 40, 1500, 30, web: true))];
+        var grid = new Part(new Box(100, 150, 850, 600), 0, 60);
+        Is("table to the side", Extent.TableRows(table, frame).Count == 10 && Extent.TableRows(table[..3], frame).Count == 0 && Extent.TableRows([.. Enumerable.Range(0, 9).Select(i => N(Kind.ListItem, "Film " + i, i * 200, 300, web: true))], frame).Count == 0
+            && Extent.Across(grid, table, frame) is { Right: true, Left: false } && Extent.Across(grid with { At = 100 }, table, frame) is { Right: false, Left: true } && Extent.Across(grid with { View = 98 }, table, frame) is { Right: false, Left: false }
+            && Extent.Across(grid with { At = -1 }, table, frame) is null && Extent.Across(grid with { Box = new Box(100, 150, 200, 60) }, table, frame) is null);
+        order = 0;
+        var mails = Enumerable.Range(0, 20).Select(i => N(Kind.ListItem, "Mail " + i, 10, 100 + i * 30, 280, 28)).ToList();
+        Node[] mail = [.. mails, N(Kind.Button, "Reply", 600, 110), N(Kind.Button, "Forward", 700, 110), N(Kind.TreeItem, "Inbox", 5, 60)];
+        var (rows, open, box) = (new Part(new Box(0, 90, 300, 700), 0, 10), new Part(new Box(300, 90, 700, 700), 0, 50), new Part(new Box(600, 100, 200, 100), 0, 50));
+        Is("main part", Extent.Main([open, rows, box], mail, frame) == rows && Extent.Main([box], mail, frame) is null && Extent.Main([box, new Part(frame, 0, 20)], mail, frame)?.Box == frame && Extent.Main([rows, open], [], frame) == open);
+        Is("samples", Extent.Samples(mail, null, frame) is [var middle] && middle == mails[10] && Extent.Samples([], null, frame).Count == 0);
+        Is("all of the text", Extent.Covers(new(frame, true, false), new(frame, true, false, 0)) && !Extent.Covers(new(frame, true, false), new(frame, true, true, 50)) && !Extent.Covers(new(frame, false, true), new(frame, true, false, 0))
+            // The page's own text says nothing about a list inside of it that fills while it scrolls.
+            && !Extent.Covers(new(frame, true, true), new(new Box(200, 100, 700, 600), true, false, 0)) && !Extent.Covers(null, new(frame, true, false, 0)));
+
+        // The walk once took four hundred of the 420 buttons on a screen, which ended within a row of twelve.
+        order = 0;
+        Node[] last = [N(Kind.Button, "Compose", 5, 5), .. Enumerable.Range(0, 420).Select(i => N(Kind.Button, "Box " + (781 + i), 10 + i % 12 * 80, 60 + i / 12 * 20, 70, 18))];
+        bool Whole(Node[] listed, Node[] now, Box part, double? after = null) => Choose.AllListed(listed, now, part, after, frame, 1);
+        Node bar = N(Kind.Button, "Status", 5, 780, 900, 16);
+        Is("all listed", Whole(last, last, frame) && !Whole(last[..^20], last, frame) && !Whole(last[..^1], last, frame) && Whole([], [], frame)
+            // What stands outside of the part, or was on the list before, does not count. A bar at the bottom proves nothing.
+            && Whole(last[1..], last, new Box(0, 50, 1000, 750)) && !Whole(last[121..], last, new Box(0, 50, 1000, 750)) && Whole(last[121..], last, new Box(0, 50, 1000, 750), 260) && !Whole([.. last[..^20], bar], [.. last, bar], frame)
+            // Another name at the same place is the same control, and a row can be there as the link in it.
+            && Whole([N(Kind.Link, "Ann", 20, 102, 300, 16)], [N(Kind.ListItem, "Ann, 3 new", 10, 100, 700, 20)], frame));
+        Is("on the screen", Extent.OnScreen(new Box(20, 20, 1100, 781), new Box(0, 0, 1024, 720)) == new Box(20, 0, 1100, 720) && Extent.OnScreen(new Box(20, 400, 500, 400), new Box(0, 0, 1024, 720)) == new Box(20, 320, 500, 400)
+            && Extent.OnScreen(new Box(-8, 0, 1040, 722), new Box(0, 0, 1024, 720)) is null && Extent.OnScreen(new Box(0, -300, 500, 400), new Box(0, -1080, 1920, 1040)) == new Box(0, -440, 500, 400));
+
+        // Page by page: of whatever length, nothing is passed over, and little is shown twice.
+        foreach (var (length, view, row) in new[] { (10_000.0, 700.0, 24.0), (3000, 200, 24), (900, 820, 40), (100_000, 400, 90), (1200, 640, 61) })
+            foreach (var down in new[] { true, false })
+            {
+                var pane = new Box(0, 0, 500, view);
+                Part At(double top) => new(pane, 100 * top / (length - view), 100 * view / length);
+                double top = down ? 0 : length - view, seenTo = down ? view : top;
+                var stops = 1;
+                var gap = false;
+                for (; stops < 2000 && Extent.Of(At(top)) is { } ends && (down ? ends.Below : ends.Above); stops++)
+                {
+                    top = Extent.Next(At(top), At(top), down, Extent.Overlap(pane, 1)) / 100 * (length - view);
+                    // The headings of the page cover the first 50 pixels.
+                    gap |= down ? top + 50 > seenTo : top + view < seenTo + 50;
+                    seenTo = down ? top + view : top;
+                }
+                Is($"pages of {view} in {length}, {(down ? "down" : "up")}: {stops} stops, gap {gap}", !gap && Math.Abs((down ? length : 0) - seenTo) <= 0.06 * view && stops <= 2 + length / view * (view < 300 ? 1.6 : 1.2));
+            }
+        Is("a page that grew", Extent.Moved(new(frame, 50, 10), new(frame, Extent.Next(new(frame, 50, 10), new(frame, 25, 5), true, 0.125), 5)) is > 0.87 and < 0.88);
+        Is("cut list", Extent.Overlap(new Box(0, 100, 500, 800), 1, 700) is > 0.37 and < 0.38 && Extent.Overlap(new Box(0, 100, 500, 800), 1, 120) == 0.8 && Extent.Overlap(new Box(0, 100, 500, 800), 1) == 0.125);
+
+        // A sheet with the wheel: the rows on screen, what one notch really moves, and what Windows says that it moves.
+        foreach (var (shownRows, each, says, fixedRows, listed) in new[] { (14, 3, 3, 0, 14), (35, 3, 3, 0, 29), (35, 3, 3, 1, 35), (8, 3, 3, 0, 8), (40, 6, 3, 0, 40), (40, 1, 3, 0, 40), (30, 3, -1, 0, 30), (20, 10, 10, 2, 20), (5, 3, 3, 0, 5) })
+            foreach (var down in new[] { true, false })
+            {
+                var top = down ? 0 : 200;
+                List<int> On() => [.. Enumerable.Range(1, fixedRows), .. Enumerable.Range(top + fixedRows + 1, shownRows - fixedRows)];
+                List<int> Listed() => [.. On().Take(listed)];
+                var met = new HashSet<int>(Listed());
+                var (most, stops) = (0, 0);
+                for (; stops < 200 && (down ? top < 200 : top > 0); stops++)
+                {
+                    var turns = 0;
+                    Extent.PageSheet(Listed(), On(), down, says, n => { turns++; top = Math.Max(0, top + n * each); return On(); }, () => false);
+                    most = Math.Max(most, turns);
+                    met.UnionWith(Listed());
+                }
+                var missing = Enumerable.Range(1, 200).Where(r => !met.Contains(r)).ToList();
+                Is($"sheet of {shownRows} by {each} ({says}, {fixedRows} fixed, {listed} listed) {(down ? "down" : "up")}: missing {string.Join(",", missing.Take(5))}, {stops} stops, {most} turns", missing.Count == 0 && most <= 5 && stops <= 6 + 200.0 / Math.Max(1, listed - fixedRows - each) * 1.4);
+            }
+        var filtered = new List<int> { 1, 5, 9, 14, 20, 21 };
+        Is("filtered", Extent.Correct(filtered, [21, 30, 44, 50, 51, 52], true, 2) == 0 && Extent.Correct(filtered, [30, 44, 50, 51, 52, 60], true, 2) < 0 && Extent.Skipped([1, 2, 3], [5, 6, 7], true) && !Extent.Skipped([1, 2, 3], [4, 5, 6], true) && Extent.Skipped([5, 6, 7], [1, 2, 3], false));
 
         // Keys.
         static short Us(char ch) => ch switch { '?' => 0x1BF, '=' => 0xBB, '1' => 0x31, _ => -1 };
@@ -113,6 +251,20 @@ public static class ScreenInputChecks
         Is($"video ({until})", until is > 400 and < 1200);
         return Task.FromResult((wrong.Count == 0, wrong.Count == 0 ? "all rules hold" : string.Join("; ", wrong)));
     }
+
+    /// <summary>The thread that is kept for small questions: one for many of them, another one while it hangs, and none after its end.</summary>
+    public static Task<(bool Ok, string Note)> KeptThread(string outDir) => Task.Run(() =>
+    {
+        using var helper = new Helper("check helper");
+        var threads = Enumerable.Range(0, 200).Select(_ => helper.Run(() => Environment.CurrentManagedThreadId).Result).Distinct().Count();
+        using var hang = new ManualResetEventSlim();
+        var stuck = helper.Run(() => { hang.Wait(5000); return 1; });
+        var beside = helper.Run(() => 2);
+        var other = beside.Wait(2000) && beside.Result == 2 && !stuck.IsCompleted;
+        hang.Set();
+        var on = stuck.Wait(2000) && helper.Run<int>(() => throw new InvalidOperationException()).ContinueWith(t => t.IsFaulted).Result && helper.Run(() => 3).Result == 3;
+        return (threads == 1 && other && on, $"200 questions on {threads} threads; beside one that hangs: {other}; goes on after it and after an error: {on}");
+    });
 
     // ---- Notepad ---------------------------------------------------------------------------------------------------
 
@@ -231,6 +383,27 @@ public static class ScreenInputChecks
         return (ok, string.Join(", ", list.Select(w => $"{w.N} {w.App} {w.Box.W:0}x{w.Box.H:0}{(w.Front ? " front" : "")}")) + $"; after minimizing, front is {later.App}");
     });
 
+    /// <summary>What the mouse pointer rests on: the File menu once it was moved there, nothing after typing, nothing where Cue put it, nothing over the taskbar.</summary>
+    public static Task<(bool Ok, string Note)> PointerSaysThis(string outDir) => WithNotepad(outDir, "pointer", async (_, _) =>
+    {
+        async Task<ScreenState> At(double x, double y) { SetCursorPos((int)x, (int)y); await Task.Delay(80); return await Eyes.LookAsync(false, default); }
+        var state = await Eyes.LookAsync(false, default);
+        var file = state.Controls.First(c => c.Role is "menu" or "menuitem" or "button" && c.Label.StartsWith("File", StringComparison.Ordinal));
+        await At(state.Bounds.MidX, state.Bounds.MidY);
+        var there = await At(file.Box.MidX, file.Box.MidY);
+        var on = there.Pointer?.N is { } n ? there.Find(n)?.Label : null;
+        PointerWatch.Key(0x41);
+        var typed = await Eyes.LookAsync(false, default);
+        await At(state.Bounds.MidX, state.Bounds.MidY);
+        Sender.Glide((int)file.Box.MidX, (int)file.Box.MidY, 0, default);
+        var cues = await Eyes.LookAsync(false, default);
+        // The lowest row of pixels: the taskbar, or at least not this window.
+        var screen = ScreenNative.MonitorOf((nint)state.Handle);
+        var below = screen.Bottom - 2 > state.Bounds.Bottom ? await At(screen.MidX, screen.Bottom - 2) : null;
+        return (on == file.Label && typed.Pointer is null && cues.Pointer is null && below?.Pointer is null,
+            $"on \"{on}\", read in {there.ReadMs:0} ms; after typing: {typed.Pointer is null}; where Cue put it: {cues.Pointer is null}; below the window: {(below is null ? "not tried" : below.Pointer is null)}");
+    });
+
     // ---- a web page in Edge ----------------------------------------------------------------------------------------
 
     /// <summary>A page read in a browser that nobody woke before: controls, address, text on and below the screen, no password.</summary>
@@ -346,6 +519,263 @@ public static class ScreenInputChecks
         var ok = down.Ok && some.Contains("some") && end.Ok && bottom.Contains("end") && top.Ok && back.Contains("top") && again.Fact.Contains("nothing moved");
         return (ok, $"{down.Fact} ({some}); {end.Fact} ({bottom}); {again.Fact}; {top.Fact} ({back})");
     });
+
+    // ---- what goes on beyond the edge ------------------------------------------------------------------------------
+
+    private static string Edge(ScreenState s) => $"above {s.MoreAbove?.ToString() ?? "?"}, below {s.MoreBelow?.ToString() ?? "?"}, at {s.ScrolledTo:0.#}{(s.Text is null ? "" : s.TextWhole ? ", all of the text" : ", some of the text")}";
+
+    /// <summary>A long page says that it goes on: below at the top, both ways in the middle, above at its end. Its text is all there without scrolling.</summary>
+    public static Task<(bool Ok, string Note)> LongPageGoesOn(string outDir) => WithEdge(outDir, async (hwnd, _) =>
+    {
+        var top = await LookAwake(hwnd);
+        var text = await Eyes.LookAsync(true, default);
+        await Hands.DoAsync(new Step.Scroll(5), top, null, default);
+        var some = await Eyes.SettleAsync(false, TimeSpan.FromSeconds(2), default);
+        await Hands.DoAsync(new Step.Scroll(1, true), some, null, default);
+        var end = await Eyes.SettleAsync(true, TimeSpan.FromSeconds(2), default);
+        var ok = top is { MoreBelow: true, MoreAbove: false } && text is { MoreBelow: true, TextWhole: true } && some is { MoreBelow: true, MoreAbove: true } && end is { MoreBelow: false, MoreAbove: true };
+        return (ok, $"top: {Edge(top)}; with text: {Edge(text)}; some way down: {Edge(some)}; end: {Edge(end)}");
+    });
+
+    /// <summary>A page that fits says nothing, although a small box on it scrolls.</summary>
+    public static Task<(bool Ok, string Note)> ShortPageGoesNowhere(string outDir) => WithEdge(outDir, async (hwnd, _) =>
+    {
+        var state = await LookAwake(hwnd);
+        var text = await Eyes.LookAsync(true, default);
+        return (state.MoreBelow != true && state.MoreAbove != true && text.MoreBelow != true, $"{Edge(state)}; with text: {Edge(text)}");
+    }, ShortPage);
+
+    /// <summary>A page like a mail program: the page stands still, and the list in it scrolls.</summary>
+    public static Task<(bool Ok, string Note)> ListInAPageGoesOn(string outDir) => WithEdge(outDir, async (hwnd, _) =>
+    {
+        var top = await LookAwake(hwnd);
+        await Hands.DoAsync(new Step.Scroll(1, true), top, null, default);
+        var end = await Eyes.SettleAsync(false, TimeSpan.FromSeconds(2), default);
+        return (top is { MoreBelow: true, MoreAbove: false } && end is { MoreBelow: false, MoreAbove: true } && end.Controls.LastOrDefault()?.Label == "Person 80", $"top: {Edge(top)}; end: {Edge(end)}, last: {end.Controls.LastOrDefault()?.Label}; the window is at {end.Bounds.Y:0} to {end.Bounds.Bottom:0} on a screen of {ScreenNative.VirtualDesktop.H:0}");
+    }, ListPage);
+
+    /// <summary>A long text in Notepad, too long to be read at once.</summary>
+    public static Task<(bool Ok, string Note)> LongTextGoesOn(string outDir) => WithNotepad(outDir, string.Join("\r\n", Enumerable.Range(1, 600).Select(i => $"Line {i} of a text that is much longer than the window.")), async (hwnd, _) =>
+    {
+        var top = await Eyes.LookAsync(true, default);
+        await Hands.DoAsync(new Step.Key(["ctrl", "end"]), top, null, default);
+        var end = await Eyes.SettleAsync(false, TimeSpan.FromSeconds(2), default);
+        return (top is { MoreBelow: true, MoreAbove: false, TextWhole: false } && end is { MoreBelow: false, MoreAbove: true }, $"top: {Edge(top)}; end: {Edge(end)}");
+    });
+
+    /// <summary>Three lines in Notepad: nothing more to see.</summary>
+    public static Task<(bool Ok, string Note)> ShortTextGoesNowhere(string outDir) => WithNotepad(outDir, "one\r\ntwo\r\nthree", async (_, _) =>
+    {
+        var state = await Eyes.LookAsync(true, default);
+        return (state.MoreBelow != true && state.MoreAbove != true, Edge(state));
+    });
+
+    /// <summary>From the top to the end by "scroll down page", as in a long job: every number that was on some screen, how many screens, and how it ended.</summary>
+    private static async Task<(List<int> Missing, int Stops, bool Ended, string Note)> PageThrough(int all, bool text, string word, Func<ScreenState, IEnumerable<int>> numbers, int most = 40)
+    {
+        var met = new HashSet<int>();
+        var facts = new List<string>();
+        var screens = new List<string>();
+        var state = await Eyes.LookAsync(text, default);
+        var seams = 0;
+        for (var stops = 1; ; stops++)
+        {
+            var here = numbers(state).ToHashSet();
+            if (stops > 1 && !here.Overlaps(met)) seams++;
+            met.UnionWith(here);
+            screens.Add(here.Count == 0 ? "none" : $"{here.Min()}-{here.Max()}{(here.Count == here.Max() - here.Min() + 1 ? "" : $" ({here.Count})")} at {state.ScrolledTo:0.###}");
+            var more = state.MoreBelow;
+            var done = await Hands.DoAsync(new Step.Scroll(1, Page: true), state, null, default);
+            facts.Add(done.Fact);
+            if (more != true || stops == most || !done.Ok)
+            {
+                var missing = Enumerable.Range(1, all).Where(n => !met.Contains(n)).ToList();
+                var ended = more == false && done.Fact.Contains("this is the end", StringComparison.Ordinal) && state.Bounds.Bottom <= ScreenNative.VirtualDesktop.Bottom + 2;
+                return (missing, stops, ended, $"{stops} screens, {all - missing.Count} of {all} seen{(missing.Count > 0 ? $", MISSING {string.Join(",", missing.Take(12))}" : "")}, {seams} without a row that was there before; {string.Join(" / ", facts.Distinct())}; {Edge(state)}; shown: {string.Join(", ", screens)}; window {Where(state.Bounds)}, screen {Where(ScreenNative.VirtualDesktop)}{(missing.Count == 0 ? "" : "; " + await Task.Run(() => WhereAre((nint)state.Handle, word, missing)))}");
+            }
+            state = await Eyes.SettleAsync(text, TimeSpan.FromSeconds(2), default);
+        }
+    }
+
+    private static string Where(Box b) => $"{b.Y:0} to {b.Bottom:0}";
+
+    /// <summary>What another client is told about rows that Cue did not list: where they are, and whether the app calls them hidden.</summary>
+    private static string WhereAre(nint hwnd, string word, List<int> missing)
+    {
+        try
+        {
+            using var uia = new UIA3Automation();
+            var root = uia.FromHandle(hwnd);
+            return string.Join(", ", new[] { missing[0], missing[^1] }.Distinct().Select(n => root.FindFirstDescendant(c => c.ByName($"{word} {n}")) is { } el
+                ? $"{word} {n} is at {el.BoundingRectangle.Top} to {el.BoundingRectangle.Bottom}{(el.IsOffscreen ? ", called hidden" : "")}" : $"{word} {n} is not there"));
+        }
+        catch (Exception e) { return e.GetType().Name; }
+    }
+
+    private static IEnumerable<int> Numbers(IEnumerable<string> lines, string word) =>
+        lines.SelectMany(l => System.Text.RegularExpressions.Regex.Matches(l, word + @" (\d+)\b").Select(m => int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)));
+    private static IEnumerable<int> Named(ScreenState s, string word) => Numbers(s.Controls.Select(c => c.Label), word);
+    /// <summary>Only what is on screen: the text of a page also has the rest, behind a mark.</summary>
+    private static IEnumerable<int> Written(ScreenState s, string word) => Numbers([(s.Text ?? "").Split("[Further")[0]], word);
+
+    /// <summary>A long page, paragraph by paragraph. Its text would have all of it at once; here only what stands on screen counts.</summary>
+    public static Task<(bool Ok, string Note)> PagesOfALongPage(string outDir) => WithEdge(outDir, async (_, _) =>
+    {
+        var (missing, stops, ended, note) = await PageThrough(70, true, "Paragraph", s => Written(s, "Paragraph"));
+        return (missing.Count == 0 && ended && stops < 15, note);
+    });
+
+    /// <summary>
+    /// The list in a page that stands still: every row, and at the end it says so. On a small screen, as on the servers, the window hangs over
+    /// the lower edge, and the last rows of the list are below it.
+    /// </summary>
+    public static Task<(bool Ok, string Note)> PagesOfAListInAPage(string outDir) => WithEdge(outDir, async (_, _) =>
+    {
+        var (missing, stops, ended, note) = await PageThrough(80, false, "Person", s => Named(s, "Person"));
+        return (missing.Count == 0 && ended && stops < 15, note);
+    }, ListPage);
+
+    /// <summary>The same in a window so small that nine notches of the wheel would jump over rows. And back up again.</summary>
+    [Limit(180)]
+    public static Task<(bool Ok, string Note)> PagesInASmallWindow(string outDir) => WithEdge(outDir, async (_, _) =>
+    {
+        var (missing, stops, ended, note) = await PageThrough(80, false, "Person", s => Named(s, "Person"));
+        var met = new HashSet<int>();
+        var state = await Eyes.LookAsync(false, default);
+        for (var i = 0; i < 40; i++)
+        {
+            met.UnionWith(Named(state, "Person"));
+            if (state.MoreAbove != true) break;
+            await Hands.DoAsync(new Step.Scroll(-1, Page: true), state, null, default);
+            state = await Eyes.SettleAsync(false, TimeSpan.FromSeconds(2), default);
+        }
+        var first = await Hands.DoAsync(new Step.Scroll(-1, Page: true), state, null, default);
+        return (missing.Count == 0 && ended && stops > 5 && met.Count == 80 && first.Fact.Contains("this is the beginning", StringComparison.Ordinal), $"down: {note}; up: {met.Count} of 80, {first.Fact}");
+    }, ListPage, "Press me", "", "--window-size=700,420");
+
+    /// <summary>More buttons on one screen than one list has room for: the next page is the rest of that screen, and only then it is scrolled. Every one is on some list.</summary>
+    [Limit(180)]
+    public static Task<(bool Ok, string Note)> PagesOfACrowdedPage(string outDir) => WithEdge(outDir, async (_, _) =>
+    {
+        var first = await Eyes.LookAsync(false, default);
+        var (missing, stops, ended, note) = await PageThrough(1200, false, "Box", s => Named(s, "Box"));
+        // Back at the top the list begins at the beginning.
+        await Hands.DoAsync(new Step.Scroll(-1, true), await Eyes.LookAsync(false, default), null, default);
+        var top = await Eyes.SettleAsync(false, TimeSpan.FromSeconds(2), default);
+        var again = Named(top, "Box").Order().FirstOrDefault();
+        return (first is { Partial: true, MoreBelow: true } && missing.Count == 0 && ended && stops < 25 && note.Contains("the rest of this screen", StringComparison.Ordinal) && again == 1,
+            $"the first list {(first.Partial ? "ended early" : "HAD ROOM FOR ALL")}; {note}; at the top again it begins with {again}");
+    }, CrowdedPage);
+
+    /// <summary>Six hundred lines in Notepad.</summary>
+    [Limit(180)]
+    public static Task<(bool Ok, string Note)> PagesOfALongText(string outDir) => WithNotepad(outDir, string.Join("\r\n", Enumerable.Range(1, 600).Select(i => $"Line {i} of a text that is much longer than the window.")), async (_, _) =>
+    {
+        var (missing, _, ended, note) = await PageThrough(600, true, "Line", s => Written(s, "Line"));
+        return (missing.Count == 0 && ended, note);
+    });
+
+    /// <summary>
+    /// A real sheet, where Excel is installed: sixty people in seven columns with a frozen heading. Every row is on some list, the end is
+    /// noticed, and neither the cells nor the chosen cell changed. Excel is started for this alone and nothing is saved.
+    /// </summary>
+    [Limit(180)]
+    public static async Task<(bool Ok, string Note)> PagesOfASheet(string outDir)
+    {
+        if (Type.GetTypeFromProgID("Excel.Application") is not { } type) return (true, "Excel is not installed here: NOT CHECKED");
+        Sink(outDir);
+        dynamic excel = Activator.CreateInstance(type)!;
+        try
+        {
+            excel.DisplayAlerts = false;
+            dynamic book = excel.Workbooks.Add();
+            dynamic sheet = book.ActiveSheet;
+            for (var r = 1; r <= 61; r++) sheet.Range[$"A{r}:G{r}"].Value2 = Enumerable.Range(0, 7).Select(c => (object)(r == 1 ? $"Column {c}" : c == 0 ? $"Person {r - 1}" : $"x{r}{c}")).ToArray();
+            excel.Visible = true;
+            var hwnd = (nint)(int)excel.Hwnd;
+            var notes = new List<string>();
+            var ok = true;
+            foreach (var frozen in new[] { false, true })
+            {
+                excel.ActiveWindow.ScrollRow = 1;
+                excel.ActiveWindow.SplitRow = frozen ? 1 : 0;
+                excel.ActiveWindow.FreezePanes = frozen;
+                if (!await Front(hwnd)) return (false, "Excel did not come to the front");
+                await Eyes.SettleAsync(false, TimeSpan.FromSeconds(3), default);
+                // Its rows are called "A2", and what they hold is their value.
+                var (missing, _, ended, note) = await PageThrough(60, false, "Person", s => Numbers(s.Controls.Where(c => c.Role == "row").Select(c => c.Value ?? ""), "Person"));
+                ok &= missing.Count == 0 && ended;
+                notes.Add($"{(frozen ? "frozen heading" : "plain")}: {note}");
+            }
+            string cell = excel.ActiveCell.Address, held = Convert.ToString(sheet.Range["A61"].Value2);
+            double filled = excel.WorksheetFunction.CountA(sheet.Cells);
+            return (ok && cell == "$A$1" && held == "Person 60" && filled == 427, $"{string.Join("; ", notes)}; chosen {cell}, {filled} cells hold something");
+        }
+        catch (Exception e) when (e is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException or InvalidCastException) { return (false, $"{e.GetType().Name}: {e.Message}"); }
+        finally
+        {
+            try { foreach (dynamic open in excel.Workbooks) open.Close(false); excel.Quit(); } catch (Exception e) when (e is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
+            Marshal.FinalReleaseComObject((object)excel);
+        }
+    }
+
+    /// <summary>A table wider than the window says that it goes on to the right, a narrow one does not, and neither changes what is said about below.</summary>
+    public static Task<(bool Ok, string Note)> WideTableGoesOn(string outDir) => WithEdge(outDir, async (hwnd, _) =>
+    {
+        var wide = await LookAwake(hwnd);
+        var text = await Eyes.LookAsync(true, default);
+        var button = wide.Controls.FirstOrDefault(c => c.Label == "Press me");
+        if (button is not null) await Hands.DoAsync(new Step.Click(button.N, "Press me"), wide, null, default);
+        var narrow = await Eyes.SettleAsync(false, TimeSpan.FromSeconds(2), default);
+        string To(ScreenState s) => $"right {s.MoreRight?.ToString() ?? "?"}, left {s.MoreLeft?.ToString() ?? "?"}, {Edge(s)}";
+        return (wide is { MoreRight: true, MoreLeft: false, MoreBelow: true } && text.MoreRight == true && narrow is { MoreRight: not true, MoreBelow: true }, $"wide: {To(wide)}; with text: {To(text)}; narrow: {To(narrow)}");
+    }, """
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cue test page</title><style>body{font:18px "Segoe UI",sans-serif} td{min-width:260px;white-space:nowrap} .narrow td{min-width:0} .narrow td:nth-child(n+4){display:none}</style></head>
+        <body><p><button onclick="document.getElementById('t').className='narrow'">Press me</button></p><table id="t" role="grid"></table>
+        <script>for(let r=1;r<=80;r++){const row=document.getElementById('t').insertRow();for(let c=1;c<=9;c++)row.insertCell().textContent='Cell '+r+'-'+c}</script></body></html>
+        """);
+
+    /// <summary>What it costs on a page as big as a mailbox: the questions alone, twenty times. A read gets no longer than that by them.</summary>
+    public static Task<(bool Ok, string Note)> GoesOnIsCheap(string outDir) => WithEdge(outDir, async (hwnd, _) =>
+    {
+        var state = await LookAwake(hwnd);
+        var (found, times) = await Worker.Run("extent", () =>
+        {
+            var uia = new Uia();
+            var frame = ScreenNative.Bounds(hwnd);
+            var nodes = uia.Ask(uia.Root(hwnd)!, false, true) ?? [];
+            for (int i = 0; i < nodes.Count; i++) nodes[i].Order = i;
+            var page = nodes.Where(n => n.Page).MaxBy(n => Choose.Overlap(n.Box, frame));
+            var times = new List<double>();
+            Edges? edges = null;
+            for (int i = 0; i < 20; i++)
+            {
+                var clock = Stopwatch.StartNew();
+                edges = Extent.Read(uia, nodes, page, frame, 1, () => false);
+                times.Add(clock.Elapsed.TotalMilliseconds);
+            }
+            return (edges, times);
+        });
+        times.Sort();
+        return (state.MoreBelow == true && found is { Below: true } && times[10] < 20, $"{Edge(state)}, read in {state.ReadMs:0} ms; the questions alone {times[0]:0.0} to {times[^1]:0.0} ms, median {times[10]:0.0}");
+    }, MailPage, "Compose");
+
+    private const string ShortPage = """
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cue test page</title><style>body{font:18px "Segoe UI",sans-serif;margin:16px} #box{width:220px;height:90px;overflow:auto;border:1px solid #888}</style></head>
+        <body><h1>Short</h1><p><button>Press me</button></p><div id="box" tabindex="0">one<br>two<br>three<br>four<br>five<br>six<br>seven<br>eight<br>nine<br>ten</div><p>That is all.</p></body></html>
+        """;
+
+    private const string CrowdedPage = """
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cue test page</title><style>body{margin:8px;font:11px "Segoe UI",sans-serif} #all{display:grid;grid-template-columns:repeat(12,1fr);gap:2px} #all button{font-size:10px;height:18px;padding:0}</style></head>
+        <body><p><button>Press me</button></p><div id="all"></div>
+        <script>for(let i=1;i<=1200;i++){const b=document.createElement('button');b.textContent='Box '+i;document.getElementById('all').append(b)}</script></body></html>
+        """;
+
+    private const string ListPage = """
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cue test page</title><style>html,body{height:100%;margin:0;overflow:hidden;font:18px "Segoe UI",sans-serif} header{height:60px} #list{position:absolute;top:60px;left:160px;right:0;bottom:0;overflow:auto} #list button{display:block;margin:6px}</style></head>
+        <body><header><button>Press me</button></header><div id="list"></div>
+        <script>for(let i=1;i<=80;i++){const b=document.createElement('button');b.textContent='Person '+i;document.getElementById('list').append(b)}</script></body></html>
+        """;
 
     // ---- Cue's own overlay, and an app that hangs --------------------------------------------------------------------
 
@@ -506,7 +936,7 @@ public static class ScreenInputChecks
                 ms = clock.ElapsedMilliseconds;
                 for (int i = 0; i < nodes.Count; i++) nodes[i].Order = i;
                 uia.NameTheNameless(nodes, () => false);
-                return [.. Choose.Pick(nodes, frame, [], 1, 2000).Controls.Select(c => $"{c.Role} {c.Label} {c.Value} {c.On} {c.Box.X:0} {c.Box.Y:0}")];
+                return [.. Choose.Pick(nodes, frame, 1, 2000).Controls.Select(c => $"{c.Role} {c.Label} {c.Value} {c.On} {c.Box.X:0} {c.Box.Y:0}")];
             }
             Names(true, out _);
             var one = Names(false, out var ms1);
@@ -524,18 +954,23 @@ public static class ScreenInputChecks
     public static Task<(bool Ok, string Note)> ManyReads(string outDir) => WithEdge(outDir, async (hwnd, _) =>
     {
         var reads = 0;
-        async Task<(double Mb, int Handles, int Reads)> After(int more, int seconds)
+        async Task<(double Mb, int Handles, int Waiting, int Reads)> After(int more, int seconds)
         {
             for (var clock = Stopwatch.StartNew(); more > 0 && clock.Elapsed.TotalSeconds < seconds; more--) await Eyes.LookAsync(reads++ % 3 == 0, default);
             await Task.Delay(700);
+            int Now() { using var me = Process.GetCurrentProcess(); return me.HandleCount; }
+            // A thread that has ended keeps its handle until the collector comes by. Only what is left after that is a leak.
+            var before = Now();
+            for (var i = 0; i < 2; i++) { GC.Collect(); GC.WaitForPendingFinalizers(); }
+            var left = Now();
             using var me = Process.GetCurrentProcess();
-            return (me.PrivateMemorySize64 / 1048576.0, me.HandleCount, reads);
+            return (me.PrivateMemorySize64 / 1048576.0, left, before - left, reads);
         }
         var start = await After(30, 15);
         var middle = await After(80, 30);
         var clock = Stopwatch.StartNew();
         var end = await After(80, 30);
-        return (end.Mb - middle.Mb < 60 && end.Handles - middle.Handles < 100, $"after {start.Reads}, {middle.Reads} and {end.Reads} reads: {start.Mb:0}, {middle.Mb:0}, {end.Mb:0} MB and {start.Handles}, {middle.Handles}, {end.Handles} handles; {clock.ElapsedMilliseconds / Math.Max(1, end.Reads - middle.Reads)} ms a read");
+        return (end.Mb - middle.Mb < 60 && end.Handles - middle.Handles < 100, $"after {start.Reads}, {middle.Reads} and {end.Reads} reads: {start.Mb:0}, {middle.Mb:0}, {end.Mb:0} MB and {start.Handles}, {middle.Handles}, {end.Handles} handles, besides {start.Waiting}, {middle.Waiting}, {end.Waiting} that waited for the collector; {clock.ElapsedMilliseconds / Math.Max(1, end.Reads - middle.Reads)} ms a read");
     }, MailPage, "Compose");
 
     /// <summary>The editor of a mail or chat page, where Enter sends: words, emoji, several lines, and a new version of the selection. Nothing is sent, the clipboard comes back.</summary>
@@ -580,6 +1015,282 @@ public static class ScreenInputChecks
         return (ok, string.Join("; ", notes) + $"; selection \"{Line(before.Selection ?? "none")}\"; clipboard \"{Line(clip)}\"");
     }, EditorPage, "Message body");
 
+    // ---- forms -----------------------------------------------------------------------------------------------------
+
+    /// <summary>Carries out one step after the other in a window that writes into its title what it was told, and says what went wrong.</summary>
+    private sealed class Trial(nint hwnd)
+    {
+        public bool Ok { get; private set; } = true;
+        private readonly List<string> notes = [];
+        public string Notes => string.Join("; ", notes);
+
+        /// <param name="want">What the title says afterwards. Null: the step has to change nothing.</param>
+        public async Task<StepResult> Do(string? want, Func<ScreenState, Step> plan, bool works = true, Func<StepResult, bool>? also = null)
+        {
+            var state = await LookAwake(hwnd);
+            var before = TitleOf(hwnd);
+            var lists = Eyes.Front()?.Popups().Count ?? 0;
+            // A list that a page draws itself is no window: its entries stand among the controls.
+            static int Entries(ScreenState s) => s.Controls.Count(c => c.Role is "listitem" or "menuitem");
+            var clock = Stopwatch.StartNew();
+            // What the parts say about themselves, for a step that went wrong or took long.
+            var (result, log) = await Logged(() => Hands.DoAsync(plan(state), state, null, default));
+            var ms = clock.ElapsedMilliseconds;
+            var told = $", log: {log}";
+            // A step that works has a few hundred milliseconds, a wrong name may cost as long as a page can take to bring its list.
+            var quick = ms < (works ? 2500 : 3200);
+            if (want is null) await Task.Delay(300);
+            var title = want is null ? TitleOf(hwnd) : await TitleUntil(hwnd, want);
+            // The list of a browser needs a moment to fade.
+            var closed = await Rig.UntilAsync(() => (Eyes.Front()?.Popups().Count ?? 0) <= lists, 3);
+            for (var n = 0; n < 5; n++) if (Entries(await LookAwake(hwnd)) <= Entries(state)) break; else if (n == 4) closed = false; else await Task.Delay(200);
+            Say(result.Ok == works && closed && quick && (want is null ? title == before : title.Contains(want, StringComparison.Ordinal)) && also?.Invoke(result) != false,
+                $"{result.Fact} ({ms} ms){(closed ? "" : ", A LIST IS STILL OPEN")}{(quick ? "" : ", TOO SLOW")}{(ms > 900 ? told : "")}", $"title \"{title}\", wanted {(want is null ? "no change" : $"\"{want}\"")}{(result.Data is { } data ? $", names \"{Line(data)}\"" : "")}{(ms > 900 ? "" : told)}");
+            return result;
+        }
+
+        /// <summary>What is on the screen, and that one control shows this.</summary>
+        public async Task Shows(string label, string value, string role = "popup")
+        {
+            var (state, log) = await Logged(() => LookAwake(hwnd));
+            var control = state.Controls.FirstOrDefault(c => c.Label == label);
+            Say(control?.Role == role && control.Value == value, $"{label} shows {value}", $"{(control is null ? "not there" : $"{control.Role} = {control.Value ?? "nothing"}")}; all: {string.Join(", ", state.Controls.Select(c => $"{c.Role} \"{c.Label}\" = {c.Value}"))}; log: {log}");
+        }
+
+        private static async Task<(T Result, string Log)> Logged<T>(Func<Task<T>> work)
+        {
+            var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            var sink = Log.Sink;
+            Log.Sink = line => { sink?.Invoke(line); lines.Enqueue(line.Length > 13 ? line[13..] : line); };
+            try { return (await work(), string.Join(" / ", lines.Take(14))); }
+            finally { Log.Sink = sink; }
+        }
+
+        public void Say(bool good, string what, string wrong)
+        {
+            Ok &= good;
+            notes.Add(good ? what : $"WRONG {what} [{wrong}]");
+        }
+    }
+
+    private static int Nr(ScreenState s, string label) => s.Controls.FirstOrDefault(c => c.Label == label)?.N ?? 999;
+    private static Func<ScreenState, Step> Pick(string label, string option) => s => new Step.Pick(Nr(s, label), option);
+    private static Func<ScreenState, Step> Tick(string label, bool on = true) => s => new Step.Check(Nr(s, label), label, on);
+    private static Func<ScreenState, Step> Into(string label, string text) => s => new Step.Type(Nr(s, label), text);
+
+    /// <summary>The browser's own drop-downs: a short one, one of 250 in groups, one that is filled only after another was chosen, names that are not there.</summary>
+    public static Task<(bool Ok, string Note)> PickInSelects(string outDir) => WithEdge(outDir, async (hwnd, _) =>
+    {
+        var t = new Trial(hwnd);
+        await t.Do("country=Canada.", Pick("Country", "Canada"), also: r => r.Fact == "chose \"Canada\" in \"Country\"");
+        // It gets its entries half a second after the country was chosen.
+        await t.Do("state=Quebec.", Pick("State", "quebec"));
+        await t.Do(null, Pick("Country", "canada"), also: r => r.Fact == "\"Country\" is already \"Canada\"");
+        await t.Do(null, Pick("Country", "USA"), works: false, also: r => r.Data == "Choose...\nCanada\nChile\nCôte d’Ivoire\nUnited Kingdom\nUnited States");
+        await t.Do(null, Pick("Country", "United"), works: false, also: r => r.Fact.Contains("is not in", StringComparison.Ordinal) && r.Data?.Contains("United States", StringComparison.Ordinal) == true);
+        await t.Do(null, Pick("Country", "Atlantis"), works: false, also: r => r.Fact.Contains("greyed out", StringComparison.Ordinal));
+        await t.Do("country=United States.", Pick("Country", "United States"));
+        await t.Do("country=Côte d’Ivoire.", Pick("Country", "Cote d'Ivoire"));
+        // A page that puts its old choice back: something changed, and it is not what was asked for.
+        await t.Do(null, Pick("Plan", "Premium"), works: false);
+        await t.Do("town=Town 203.", Pick("Town", "Town 203"));
+        await t.Do("town=Town 4.", Pick("Town", "Town 4"));
+        await t.Do(null, Pick("Town", "Paris"), works: false, also: r => r.Data?.Contains("more)", StringComparison.Ordinal) == true);
+        var now = await Eyes.LookAsync(false, default);
+        t.Say(now.Controls.FirstOrDefault(c => c.Label == "Town") is { Role: "popup", Value: "Town 4" }, "the list shows Town 4", Some(now));
+        await Picture(outDir, "selects.jpg", false);
+        return (t.Ok, t.Notes);
+    }, PickPage, "Country");
+
+    /// <summary>
+    /// Drop-downs that a page draws itself: entries that listen to the press, only to the letting go, or to the click; a list that arrives
+    /// late; a button that opens one; and a field with suggestions.
+    /// </summary>
+    public static Task<(bool Ok, string Note)> PickInDrawnLists(string outDir) => WithEdge(outDir, async (hwnd, _) =>
+    {
+        var t = new Trial(hwnd);
+        var first = await Eyes.LookAsync(false, default);
+        t.Say(first.Controls.FirstOrDefault(c => c.Label == "Department") is { Role: "popup", Value: "Select..." }, "Department shows Select...", Some(first));
+        await t.Do("department=Finance.", Pick("Department", "Finance"));
+        // Its name ends with what it shows, so it has another name now.
+        await t.Do("department=Legal.", Pick("Department", "Legal"));
+        await t.Do("office=Berlin.", Pick("Office", "Berlin"));
+        await t.Do(null, Pick("Team", "Blue"), works: false, also: r => r.Data == "Blue team\nRed team");
+        await t.Do("team=Blue team.", Pick("Team", "Blue team"));
+        // A button does not show what was chosen at it, and then the hands do not claim it.
+        await t.Do("floor=Third.", Pick("Floor", "Third"), also: r => r.Fact.StartsWith("pressed", StringComparison.Ordinal) && r.Moved);
+        await Task.Delay(300);
+        t.Say(TitleOf(hwnd).Contains("floor=Third. press 1 ", StringComparison.Ordinal), "one press", TitleOf(hwnd));
+        // The entry of a menu does something, and the menu takes its time to go: one press, not two.
+        await t.Do("copies=1.", Pick("Project", "Duplicate"), also: r => r.Moved);
+        await Task.Delay(900);
+        t.Say(TitleOf(hwnd).Contains("copies=1.", StringComparison.Ordinal), "one copy", TitleOf(hwnd));
+        await t.Do(null, Pick("Department", "Magic"), works: false, also: r => r.Data == "Engineering\nFinance\nLegal");
+        await t.Do("city=Ber.", Pick("City", "Ber"), works: false, also: r => r.Data == "Berlin\nBergen\nBern");
+        // The page answers twice, for "Berl" and for "Berlin", and the second answer draws the list again after the choice.
+        await t.Do("city=Berlin.", Pick("City", "Berlin"), also: r => r.Fact.StartsWith("chose", StringComparison.Ordinal));
+        await t.Do("city=Zzz.", Pick("City", "Zzz"), also: r => r.Fact.Contains("no suggestions", StringComparison.Ordinal));
+        await t.Do(null, Pick("Do nothing", "Finance"), works: false);
+        // Last, because the question stays.
+        await t.Do("asks.", Pick("Project", "Archive"), also: r => r.Moved);
+        await Picture(outDir, "drawn-lists.jpg", false);
+        return (t.Ok, t.Notes);
+    }, PickPage, "Country");
+
+    /// <summary>Boxes, some ticked already, a switch, radio buttons and a list where several can be chosen get the state that was asked for, once and again.</summary>
+    public static Task<(bool Ok, string Note)> TickBoxes(string outDir) => WithEdge(outDir, async (hwnd, _) =>
+    {
+        var t = new Trial(hwnd);
+        await t.Do("boxes=Laptop+Phone+Lunch.", Tick("Phone"));
+        await t.Do(null, Tick("Laptop"), also: r => r.Fact.Contains("already on", StringComparison.Ordinal));
+        await t.Do(null, Tick("Monitor", false), also: r => r.Fact.Contains("already off", StringComparison.Ordinal));
+        await t.Do("boxes=Laptop+Phone.", Tick("Lunch", false));
+        await t.Do("alerts=true.", Tick("Alerts"));
+        await t.Do("alerts=false.", Tick("Alerts", false));
+        await t.Do("contract=Part-time.", Tick("Part-time"));
+        await t.Do(null, Tick("Part-time", false), works: false);
+        await t.Do("languages=French.", Tick("French"));
+        await t.Do("languages=French+Spanish.", Tick("Spanish"));
+        await t.Do("languages=Spanish.", Tick("French", false));
+        await t.Do(null, Tick("Done here"), works: false);
+        // A switch that waits for its server: pressed once, and not reported as done before it is.
+        await t.Do("sync=true 1.", Tick("Sync"), works: false, also: r => r.Fact.Contains("not changed yet", StringComparison.Ordinal));
+        await Task.Delay(600);
+        await t.Do(null, Tick("Sync"), also: r => r.Fact.Contains("already on", StringComparison.Ordinal));
+        // The list Claude saw is old: somebody ticked it since. It must not be undone.
+        var old = await Eyes.LookAsync(false, default);
+        await Hands.DoAsync(new Step.Click(Nr(old, "Monitor"), "Monitor"), old, null, default);
+        await TitleUntil(hwnd, "Monitor");
+        var stale = await Hands.DoAsync(new Step.Check(Nr(old, "Monitor"), "Monitor"), old, null, default);
+        await Task.Delay(200);
+        t.Say(stale.Ok && TitleOf(hwnd).Contains("boxes=Laptop+Phone+Monitor.", StringComparison.Ordinal), stale.Fact, TitleOf(hwnd));
+        // Last, because the question stays.
+        await t.Do("asks.", Tick("Everything"), also: r => r.Moved);
+        return (t.Ok, t.Notes);
+    }, BoxPage, "Laptop");
+
+    /// <summary>Date and time fields take a date however it is written, show it as one field, and say so when they did not understand.</summary>
+    public static Task<(bool Ok, string Note)> FillDates(string outDir) => WithEdge(outDir, async (hwnd, _) =>
+    {
+        var t = new Trial(hwnd);
+        var empty = await Eyes.LookAsync(false, default);
+        t.Say(empty.Controls.Count(c => c.Label.Contains("Start date", StringComparison.Ordinal)) == 1 && empty.Controls.FirstOrDefault(c => c.Label == "Start date") is { Role: "field", Value: null }, "one empty field", string.Join(", ", empty.Controls.Select(c => $"{c.Role} \"{c.Label}\"")));
+        await t.Do("start=2027-03-09.", Into("Start date", "2027-03-09"));
+        await t.Do("start=2026-12-24.", Into("Start date", "Dec 24, 2026"));
+        // The field shows the month first here, as on the owner's PC.
+        await t.Do("start=2027-03-04.", Into("Start date", "03/04/2027"));
+        await t.Do(null, Into("Start date", "03/04/27"), works: false, also: r => r.Fact.Contains("2026-12-24", StringComparison.Ordinal));
+        await t.Do("start=2026-12-24.", Into("Start date", "12/24/2026"));
+        await t.Do("time=14:45.", Into("Start time", "14:45"));
+        await t.Do("time=00:05.", Into("Start time", "12:05 am"));
+        await t.Do("exact=14:30:45.", Into("Exact time", "14:30:45"));
+        await t.Do(null, Into("Start time", "14:30:45"), works: false, also: r => r.Fact.Contains("no seconds", StringComparison.Ordinal));
+        await t.Do("when=2027-03-09T14:45.", Into("Meeting", "2027-03-09 14:45"));
+        var full = await Eyes.LookAsync(false, default);
+        string Of(string label) => full.Controls.FirstOrDefault(c => c.Label == label)?.Value ?? "nothing";
+        t.Say(Of("Start date") == "2026-12-24" && Of("Start time") == "00:05" && Of("Meeting") == "2027-03-09 14:45", $"shown as {Of("Start date")}, {Of("Start time")}, {Of("Meeting")}", "not what was typed");
+        await t.Do("start=.", Into("Start date", ""));
+        await t.Do("seats=12.", Into("Seats", "12"));
+        await t.Do("seats=.", Into("Seats", "many"), works: false);
+        await t.Do("name=Ann.", Into("Name", "Ann"));
+        await Picture(outDir, "dates.jpg", false);
+        return (t.Ok, t.Notes);
+    }, BoxPage, "Laptop");
+
+    /// <summary>Drop-downs, a box and a list of a WPF program, whose long lists only hold the entries that show.</summary>
+    public static Task<(bool Ok, string Note)> PickInWpf(string outDir) => WithScript(outDir, "Cue wpf window", """
+        Add-Type -AssemblyName PresentationFramework
+        $w = [Windows.Markup.XamlReader]::Parse('<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Title="Cue wpf window" Width="520" Height="520"><StackPanel Margin="20">
+          <ComboBox Name="fruit" AutomationProperties.Name="Fruit" Margin="6" MaxDropDownHeight="220"><ComboBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate></ComboBox.ItemsPanel></ComboBox>
+          <ComboBox Name="colour" AutomationProperties.Name="Colour" IsEditable="True" Margin="6"><ComboBoxItem>Red</ComboBoxItem><ComboBoxItem>Green</ComboBoxItem></ComboBox>
+          <CheckBox Name="later" IsThreeState="True" Margin="6">Later</CheckBox>
+          <ListBox Name="days" SelectionMode="Multiple" Margin="6"><ListBoxItem>Monday</ListBoxItem><ListBoxItem>Tuesday</ListBoxItem><ListBoxItem>Friday</ListBoxItem></ListBox></StackPanel></Window>')
+        $fruit = $w.FindName('fruit'); $colour = $w.FindName('colour'); $later = $w.FindName('later'); $days = $w.FindName('days')
+        1..200 | ForEach-Object { [void]$fruit.Items.Add("Item $_") }
+        $fruit.SelectedIndex = 0
+        $fruit.Add_SelectionChanged({ $w.Title = "Cue wpf window: fruit=$($fruit.SelectedItem)." })
+        $says = { $w.Title = "Cue wpf window: colour=$($colour.SelectedItem.Content). text=$($colour.Text)." }
+        $colour.Add_SelectionChanged($says)
+        $colour.AddHandler([System.Windows.Controls.Primitives.TextBoxBase]::TextChangedEvent, [System.Windows.Controls.TextChangedEventHandler]$says)
+        $tell = { $w.Title = "Cue wpf window: later=$($later.IsChecked)." }
+        $later.Add_Checked($tell); $later.Add_Unchecked($tell); $later.Add_Indeterminate($tell)
+        $days.Add_SelectionChanged({ $w.Title = "Cue wpf window: days=$(@($days.SelectedItems | ForEach-Object { $_.Content }) -join '+')." })
+        [void]$w.ShowDialog()
+        """, async hwnd =>
+    {
+        var t = new Trial(hwnd);
+        await t.Shows("Fruit", "Item 1");
+        await t.Do("fruit=Item 3.", Pick("Fruit", "Item 3"));
+        await t.Do("fruit=Item 150.", Pick("Fruit", "Item 150"));
+        await t.Do("fruit=Item 77.", Pick("Fruit", "item 77"));
+        await t.Do(null, Pick("Fruit", "Pear"), works: false, also: r => r.Data?.Contains("Item 12", StringComparison.Ordinal) == true);
+        await t.Do("colour=Green.", Pick("Colour", "Green"));
+        // It takes any text, so it is a field, and what is typed there is no choice from its list.
+        await t.Shows("Colour", "Green", "field");
+        await t.Do("text=Purple.", Into("Colour", "Purple"));
+        await t.Do("later=True.", Tick("Later"));
+        // On, then neither, then off.
+        await t.Do("later=False.", Tick("Later", false));
+        await t.Do("days=Monday.", Tick("Monday"));
+        await t.Do("days=Monday+Friday.", Tick("Friday"));
+        await t.Do("days=Friday.", Tick("Monday", false));
+        await t.Shows("Fruit", "Item 77");
+        return (t.Ok, t.Notes);
+    });
+
+    /// <summary>The same with the old controls of Windows, whose list is a window of its own.</summary>
+    public static Task<(bool Ok, string Note)> PickInWinForms(string outDir) => WithScript(outDir, "Cue forms window", """
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        $f = New-Object System.Windows.Forms.Form; $f.Text = 'Cue forms window'; $f.Width = 520; $f.Height = 420
+        $fruit = New-Object System.Windows.Forms.ComboBox; $fruit.DropDownStyle = 'DropDownList'; $fruit.AccessibleName = 'Fruit'; $fruit.Left = 30; $fruit.Top = 30; $fruit.Width = 220
+        1..60 | ForEach-Object { [void]$fruit.Items.Add("Item $_") }
+        $fruit.SelectedIndex = 0
+        $colour = New-Object System.Windows.Forms.ComboBox; $colour.AccessibleName = 'Colour'; $colour.Left = 30; $colour.Top = 90; $colour.Width = 220; [void]$colour.Items.AddRange(@('Red', 'Green', 'Blue'))
+        $news = New-Object System.Windows.Forms.CheckBox; $news.Text = 'News'; $news.Left = 30; $news.Top = 150; $news.Checked = $true
+        $fruit.Add_SelectedIndexChanged({ $f.Text = "Cue forms window: fruit=$($fruit.SelectedItem)." })
+        $says = { $f.Text = "Cue forms window: colour=$($colour.SelectedItem). text=$($colour.Text)." }
+        $colour.Add_SelectedIndexChanged($says); $colour.Add_TextChanged($says)
+        $news.Add_CheckedChanged({ $f.Text = "Cue forms window: news=$($news.Checked)." })
+        $note = New-Object System.Windows.Forms.TextBox; $note.AccessibleName = 'Note'; $note.Text = 'old words'; $note.Left = 30; $note.Top = 210; $note.Width = 220
+        $note.Add_TextChanged({ $f.Text = "Cue forms window: note=$($note.Text)." })
+        $f.Controls.AddRange(@($fruit, $colour, $news, $note)); [System.Windows.Forms.Application]::Run($f)
+        """, async hwnd =>
+    {
+        var t = new Trial(hwnd);
+        await t.Shows("Fruit", "Item 1");
+        await t.Do("fruit=Item 3.", Pick("Fruit", "Item 3"));
+        await t.Do("fruit=Item 55.", Pick("Fruit", "Item 55"));
+        await t.Do(null, Pick("Fruit", "Pear"), works: false, also: r => r.Data?.Contains("Item 12", StringComparison.Ordinal) == true);
+        await t.Shows("Fruit", "Item 55");
+        await t.Do("colour=Green.", Pick("Colour", "green"), also: r => r.Took == "Green");
+        await t.Shows("Colour", "Green", "field");
+        await t.Do("text=Purple.", Into("Colour", "Purple"));
+        await t.Shows("Colour", "Purple", "field");
+        await t.Do("colour=Red.", Pick("Colour", "Red"));
+        await t.Do("text=.", Into("Colour", ""));
+        await t.Do("note=new ones.", Into("Note", "new ones"));
+        await t.Do(null, Pick("Fruit", "item 55"), also: r => r.Fact.Contains("already", StringComparison.Ordinal));
+        await t.Do(null, Tick("News"));
+        await t.Do("news=False.", Tick("News", false));
+        return (t.Ok, t.Notes);
+    });
+
+    /// <summary>A window made by PowerShell, in a process of its own: Cue does not touch windows of its own process.</summary>
+    internal static async Task<(bool Ok, string Note)> WithScript(string outDir, string title, string script, Func<nint, Task<(bool Ok, string Note)>> check)
+    {
+        Sink(outDir);
+        using var process = Process.Start(new ProcessStartInfo("powershell.exe") { ArgumentList = { "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script.ReplaceLineEndings("\r\n"))) }, UseShellExecute = false })!;
+        try
+        {
+            var hwnd = await Until(() => Windows().FirstOrDefault(w => w.Title.StartsWith(title, StringComparison.Ordinal)).Hwnd, 40_000);
+            if (hwnd == 0 || !await Front(hwnd)) return (false, "the test window did not open");
+            await Eyes.SettleAsync(false, TimeSpan.FromSeconds(3), default);
+            return await check(hwnd);
+        }
+        catch (Exception e) when (e is not OperationCanceledException) { return (false, $"{e.GetType().Name}: {e.Message} {e.StackTrace?.Split('\n').FirstOrDefault(l => l.Contains("ScreenInputChecks"))?.Trim()}"); }
+        finally { Kill(process.Id); }
+    }
+
     /// <summary>A page that draws itself, like Google Docs: without a selection Cue says so, with one it reads the words, and the clipboard comes back.</summary>
     public static Task<(bool Ok, string Note)> DrawnPage(string outDir) => WithEdge(outDir, async (hwnd, _) =>
     {
@@ -596,6 +1307,56 @@ public static class ScreenInputChecks
         var ok = none.Selection is null && none.Text?.StartsWith("[This page is drawn", StringComparison.Ordinal) == true && all.Selection == "Words that only the picture shows.\nAnd a second line." && clip == "what the owner copied";
         return (ok, $"nothing selected: \"{Line(none.Selection ?? "none")}\", text \"{Line(none.Text ?? "none")}\" in {none.ReadMs:0} ms; selected: \"{Line(all.Selection ?? "none")}\" in {all.ReadMs:0} ms; clipboard \"{Line(clip)}\"");
     }, DrawnPageHtml, "Document content", "docs.google.com/document");
+
+    /// <summary>
+    /// A page that is nothing but a picture: its words are recognised on this PC, a click lands on the line, a line that has moved on is not
+    /// clicked, and what a password field shows in the clear is not among the words. The times are in the note.
+    /// </summary>
+    public static Task<(bool Ok, string Note)> WordsInAPicture(string outDir) => WithEdge(outDir, (hwnd, _) => Recognised(outDir, hwnd, "words.jpg"), CanvasPageHtml, "Password");
+    /// <summary>The same at 150 percent.</summary>
+    public static Task<(bool Ok, string Note)> WordsInALargerPicture(string outDir) => WithEdge(outDir, (hwnd, _) => Recognised(outDir, hwnd, "words-150.jpg"), CanvasPageHtml, "Password", options: "--force-device-scale-factor=1.5");
+
+    private static async Task<(bool Ok, string Note)> Recognised(string outDir, nint hwnd, string picture)
+    {
+        await Picture(outDir, picture, false);
+        if (!Recogniser.There) return (true, "NOT CHECKED: Windows has no text recognition for the languages of this machine");
+        var t = new List<string>();
+        var ok = true;
+        void Say(bool good, string what) { ok &= good; t.Add((good ? "" : "WRONG ") + what); }
+        string All(ScreenState s) => string.Join(" | ", s.Drawn.Select(c => $"{c.N} {c.Label}"));
+
+        // The very first one loads the recognition, and may come too late for its read. The next has it.
+        var first = await Eyes.LookAsync(false, default);
+        await Task.Delay(1500);
+        var state = await Eyes.LookAsync(false, default);
+        Say(state.Drawn.Any(c => c.Label == "Quarterly plan") && state.Drawn.Any(c => c.Label == "Insert"), $"first read {first.ReadMs:0} ms with {first.Drawn.Count} lines, second {state.ReadMs:0} ms: {All(state)}");
+        Say(state.Drawn.Count > 0 && state.Drawn[0].N == state.Controls.Count + 1 && state.Drawn.All(c => state.Find(c.N) == c), "numbered on from the controls");
+        Say(!All(state).Contains("hunter", StringComparison.OrdinalIgnoreCase), "nothing of the password");
+        // Another picture each time, so none of these is remembered.
+        var times = new List<double>();
+        for (int i = 0; i < 4; i++) { await Hands.DoAsync(new Step.Key(["f8"]), state, null, default); await Task.Delay(300); state = await Eyes.LookAsync(false, default); times.Add(state.ReadMs); Say(state.Drawn.Count > 0, $"read {i + 1}: {state.Drawn.Count} lines"); }
+        Say(times.Max() < 800, "reads with new pictures: " + string.Join(", ", times.Select(m => $"{m:0} ms")));
+
+        if (state.Drawn.FirstOrDefault(c => c.Label == "Insert") is not { } insert) return (false, string.Join("; ", t));
+        var clock = Stopwatch.StartNew();
+        var clicked = await Hands.DoAsync(new Step.Click(insert.N, "Insert"), state, null, default);
+        var ms = clock.ElapsedMilliseconds;
+        var title = await TitleUntil(hwnd, "hit=insert");
+        Say(clicked.Ok && title.Contains("hit=insert", StringComparison.Ordinal), $"{clicked.Fact} in {ms} ms, title \"{title}\"");
+        // F9 moves everything down by 90, as a page that has scrolled.
+        await Hands.DoAsync(new Step.Key(["f9"]), state, null, default);
+        await Task.Delay(300);
+        var gone = await Hands.DoAsync(new Step.Click(insert.N, "Insert"), state, null, default);
+        Say(!gone.Ok, $"after scrolling: {gone.Fact}");
+        return (ok, string.Join("; ", t));
+    }
+
+    /// <summary>A page that describes itself, and Notepad with nothing in it: no picture is recognised for them.</summary>
+    public static Task<(bool Ok, string Note)> NoWordsWhereNoneAreNeeded(string outDir) => WithEdge(outDir, async (_, _) =>
+    {
+        var state = await Eyes.LookAsync(true, default);
+        return (state.Drawn.Count == 0, $"{state.Drawn.Count} lines, {state.ReadMs:0} ms: {string.Join(" | ", state.Drawn.Select(c => c.Label))}");
+    });
 
     /// <summary>At 150 percent, as on the owner's laptop: what is read, clicked, typed and pointed at is still in the right place.</summary>
     public static Task<(bool Ok, string Note)> LargerPage(string outDir) => WithEdge(outDir, async (hwnd, _) =>
@@ -763,6 +1524,71 @@ public static class ScreenInputChecks
         body.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();log('SENT TOO EARLY');body.textContent=''}});
         city.addEventListener('input',()=>{log('city='+city.value+'.');setTimeout(()=>{list.innerHTML=city.value==='Ber'?'<div role="listbox">'+['Berlin','Bergen','Bern'].map(n=>`<div role="option" aria-selected="false">${n}</div>`).join('')+'</div>':'';
         for(const o of list.querySelectorAll('[role=option]'))o.onmousedown=e=>{e.preventDefault();city.value=o.textContent;log('city='+city.value+'.');list.innerHTML=''}},120)});</script></body></html>
+        """;
+
+    /// <summary>
+    /// Every kind of list a form can have. The title says what the page was told last, with a number, so that a second time shows as well.
+    /// Department opens and chooses at the press of the button, Office chooses only when it is let go, Team gets its list late.
+    /// </summary>
+    private const string PickPage = """
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cue test page</title><style>body{font:16px "Segoe UI",sans-serif;margin:12px} p{margin:10px 0} label{margin-right:18px} .d{display:inline-block;border:1px solid #888;padding:4px 10px;min-width:120px;cursor:pointer}
+        [role=listbox]{position:absolute;background:#fff;border:1px solid #888;width:200px;z-index:9} [role=option]{padding:4px}</style></head><body>
+        <p><label>Country <select id="country"><option>Choose...</option><option>Canada</option><option>Chile</option><option disabled>Atlantis</option><option>Côte d’Ivoire</option><option>United Kingdom</option><option>United States</option><option>Canada</option></select></label>
+        <label>State <select id="state"><option>Choose...</option></select></label></p>
+        <p><label>Town <select id="town"></select></label> <label>Plan <select id="plan"><option>Loading</option><option>Basic</option><option>Premium</option></select></label> <button>Do nothing</button>
+        <button id="project" aria-haspopup="menu" aria-expanded="false">Project</button></p>
+        <p id="drops"></p>
+        <p><label>City <input id="city" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="cities" autocomplete="off"></label></p><div id="cities"></div>
+        <script>let n=0;const log=s=>document.title='Cue: '+s+' #'+(++n);
+        for(let g=0;g<5;g++){const o=document.createElement('optgroup');o.label='Group '+(g+1);for(let i=1;i<=50;i++){const e=document.createElement('option');e.textContent='Town '+(g*50+i);if(g*50+i===77)e.disabled=true;o.append(e)}town.append(o)}
+        plan.onchange=()=>{plan.selectedIndex=1};let copies=0;
+        project.onclick=()=>{if(project.menu)return;const m=project.menu=document.createElement('div');m.setAttribute('role','menu');m.style.cssText='position:absolute;background:#fff;border:1px solid #888;z-index:9';const r=project.getBoundingClientRect();m.style.left=r.left+'px';m.style.top=r.bottom+'px';
+          const close=()=>{m.remove();project.menu=null;project.setAttribute('aria-expanded','false')};
+          for(const [t,f] of [['Duplicate',()=>{log('copies='+(++copies)+'.');setTimeout(close,700)}],['Archive',()=>{close();ask()}]]){const o=document.createElement('div');o.setAttribute('role','menuitem');o.tabIndex=-1;o.textContent=t;o.style.padding='4px';o.onclick=f;m.append(o)}
+          document.body.append(m);project.setAttribute('aria-expanded','true')};
+        project.onkeydown=e=>{if(e.key==='Escape'&&project.menu){project.menu.remove();project.menu=null;project.setAttribute('aria-expanded','false')}};
+        function ask(){const d=document.createElement('div');d.setAttribute('role','dialog');d.setAttribute('aria-modal','true');d.setAttribute('aria-label','Delete everything?');d.style.cssText='position:fixed;left:200px;top:200px;padding:30px;background:#fff;border:1px solid #888;z-index:20';d.innerHTML='<p>This cannot be undone.</p><button>Delete everything</button> <button>Cancel</button>';document.body.append(d);d.querySelector('button').focus();log('asks.')}
+        for(const s of [state,town])s.onchange=()=>log(s.id+'='+s.value+'.');
+        country.onchange=()=>{log('country='+country.value+'.');state.innerHTML='<option>Choose...</option>';if(country.value==='Canada')setTimeout(()=>{for(const p of ['Alberta','Ontario','Quebec'])state.append(new Option(p))},500)};
+        function drop(name,options,opens,takes,late,button){
+          const p=document.createElement('span'),id=name.toLowerCase();p.style.marginRight='14px';
+          p.innerHTML=button?`<button id="${id}" aria-haspopup="listbox" aria-expanded="false">${name}</button>`:`<span id="${id}l">${name}</span> <div class="d" id="${id}" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="${id}l ${id}v"><span id="${id}v">Select...</span></div>`;
+          drops.append(p);const box=p.querySelector('#'+id);let list=null,presses=0;
+          const close=()=>{list?.remove();list=null;box.setAttribute('aria-expanded','false')};
+          const fill=()=>{if(!list)return;list.innerHTML='';for(const t of options){const o=document.createElement('div');o.setAttribute('role','option');o.setAttribute('aria-selected','false');o.tabIndex=-1;o.textContent=t;o.addEventListener(takes,e=>{e.preventDefault();e.stopPropagation();if(!button)document.getElementById(id+'v').textContent=t;close();log(id+'='+t+'. press '+(++presses))});list.append(o)}};
+          box.addEventListener(opens,e=>{if(list){close();return}list=document.createElement('div');list.setAttribute('role','listbox');const r=box.getBoundingClientRect();list.style.left=r.left+'px';list.style.top=(r.bottom+scrollY+2)+'px';document.body.append(list);box.setAttribute('aria-expanded','true');late?setTimeout(fill,late):fill()});
+          box.addEventListener('keydown',e=>{if(e.key==='Escape')close()})}
+        drop('Department',['Engineering','Finance','Legal'],'mousedown','mousedown');drop('Office',['Austin','Berlin','Boston'],'click','pointerup');drop('Team',['Blue team','Red team'],'click','click',600);drop('Floor',['First','Second','Third'],'click','click',0,true);
+        city.addEventListener('keydown',e=>{if(e.key==='Escape')cities.innerHTML=''});
+        city.addEventListener('input',()=>{log('city='+city.value+'.');setTimeout(()=>{cities.innerHTML=city.value.startsWith('Ber')?'<div role="listbox">'+['Berlin','Bergen','Bern'].filter(c=>c.startsWith(city.value)).map(c=>`<div role="option" aria-selected="false">${c}</div>`).join('')+'</div>':'';
+        for(const o of cities.querySelectorAll('[role=option]'))o.onmousedown=e=>{e.preventDefault();city.value=o.textContent;log('city='+city.value+'.');cities.innerHTML=''}},200)});</script></body></html>
+        """;
+
+    private const string BoxPage = """
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cue test page</title><style>body{font:16px "Segoe UI",sans-serif;margin:12px} p{margin:10px 0} label{margin-right:18px}</style></head><body>
+        <p id="boxes"><label><input type="checkbox" checked> Laptop</label><label><input type="checkbox"> Phone</label><label><input type="checkbox"> Monitor</label><label><input type="checkbox" checked> Lunch</label></p>
+        <p><button id="alerts" role="switch" aria-checked="false">Alerts</button> <button id="sync" role="switch" aria-checked="false">Sync</button> <label id="all"><input type="checkbox"> Everything</label> <button>Done here</button></p>
+        <p id="contract"><label><input type="radio" name="c" value="Full-time" checked> Full-time</label><label><input type="radio" name="c" value="Part-time"> Part-time</label></p>
+        <p><select id="languages" multiple size="4" aria-label="Languages"><option>Dutch</option><option>French</option><option>German</option><option>Spanish</option></select></p>
+        <p><label>Start date <input id="start" type="date"></label><label>Start time <input id="time" type="time"></label><label>Exact time <input id="exact" type="time" step="1"></label></p><p><label>Meeting <input id="when" type="datetime-local"></label></p>
+        <p><label>Seats <input id="seats" type="number"></label><label>Name <input id="name" oninput="log('name='+this.value+'.')"></label></p>
+        <script>let n=0;const log=s=>document.title='Cue: '+s+' #'+(++n);const $=i=>document.getElementById(i);
+        $('boxes').onchange=()=>log('boxes='+[...$('boxes').querySelectorAll('label')].filter(l=>l.firstChild.checked).map(l=>l.textContent.trim()).join('+')+'.');
+        $('contract').onchange=e=>log('contract='+e.target.value+'.');
+        $('alerts').onclick=()=>{const on=$('alerts').getAttribute('aria-checked')!=='true';$('alerts').setAttribute('aria-checked',on);log('alerts='+on+'.')};
+        let presses=0;$('sync').onclick=()=>{const on=$('sync').getAttribute('aria-checked')!=='true',mine=++presses;setTimeout(()=>{$('sync').setAttribute('aria-checked',on);log('sync='+on+' '+mine+'.')},1400)};
+        $('all').onchange=()=>{const d=document.createElement('div');d.setAttribute('role','dialog');d.setAttribute('aria-label','Delete everything?');d.style.cssText='position:fixed;left:200px;top:200px;padding:30px;background:#fff;border:1px solid #888';d.innerHTML='<button>Delete everything</button> <button>Cancel</button>';document.body.append(d);d.querySelector('button').focus();log('asks.')};
+        $('languages').onchange=()=>log('languages='+[...$('languages').selectedOptions].map(o=>o.value).join('+')+'.');
+        for(const i of ['start','time','exact','when','seats'])$(i).oninput=()=>log(i+'='+$(i).value+'.');</script></body></html>
+        """;
+
+    private const string CanvasPageHtml = """
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cue test page</title><style>body{margin:0}</style></head><body>
+        <input aria-label="Password" value="hunter2" style="position:absolute;left:600px;top:20px;font-size:22px;width:200px"><canvas id="c" width="1060" height="640"></canvas>
+        <script>const g=c.getContext('2d');let down=0,n=0;const spots=[['title','Quarterly plan',40,60],['text','The launch moves to Thursday in the harbour hall.',40,120],['insert','Insert',40,240],['delete','Delete',300,240],['last','Slide 2 of 9',40,420]];
+        const draw=()=>{g.fillStyle='#fff';g.fillRect(0,0,1060,640);g.fillStyle='#222';g.font='20px Segoe UI';for(const [,t,x,y] of spots)g.fillText(t,x,y+down);g.fillStyle='#08c';g.fillRect(900,500,4+n*9,8)};draw();
+        c.onclick=e=>{const s=spots.find(([,t,x,y])=>e.offsetX>=x&&e.offsetX<=x+g.measureText(t).width&&Math.abs(e.offsetY-(y+down-7))<14);document.title='Cue: hit='+(s?s[0]:'nothing')};
+        addEventListener('keydown',e=>{if(e.key==='F8'){n++;draw();e.preventDefault()}if(e.key==='F9'){down+=90;draw();e.preventDefault()}});</script></body></html>
         """;
 
     private const string DrawnPageHtml = """
@@ -946,6 +1772,7 @@ public static class ScreenInputChecks
         EnumWindows((h, _) => { if (IsWindowVisible(h) && TitleOf(h) is { Length: > 0 } t) list.Add((h, t)); return true; }, 0);
         return list;
     }
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
 
     internal static string TitleOf(nint hwnd) { var sb = new StringBuilder(512); _ = GetWindowTextW(hwnd, sb, sb.Capacity); return sb.ToString(); }
     private static int PidOf(nint hwnd) { GetWindowThreadProcessId(hwnd, out var pid); return pid; }

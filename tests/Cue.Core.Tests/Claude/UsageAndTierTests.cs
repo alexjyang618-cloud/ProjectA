@@ -104,10 +104,23 @@ public sealed class UsageAndTierTests : IDisposable
         Assert.Null(policy.Escalate(Tier.Smart));
         ledger.NotePlan([new("five_hour", 0.95, later)]);
         Assert.Equal(Tier.Quick, policy.Start(hard, ScreenState.None));
+        // A list that goes into a form keeps the stronger model all the same: a wrong box saved in silence costs more than the plan.
+        const string list = "put everyone on this list into the new hire form";
+        Assert.Equal(Tier.Smart, policy.Start(list, ScreenState.None));
+        // And so does such a job that is already running, when its conversation starts over.
+        Assert.Equal((Tier.Smart, Tier.Quick), (policy.GoOn(Tier.Smart), policy.GoOn(Tier.Quick)));
+        // Saver is the owner's own word, and it holds for lists too.
+        settings = settings with { Power = "saver" };
+        Assert.Equal((Tier.Quick, Tier.Quick), (policy.Start(list, ScreenState.None), policy.GoOn(Tier.Smart)));
+        settings = settings with { Power = "best" };
+        Assert.Equal((Tier.Smart, Tier.Smart), (policy.GoOn(Tier.Smart), policy.GoOn(Tier.Deep)));
+        settings = settings with { Power = "auto" };
         clock.Now = clock.Now.AddHours(3);
         Assert.Empty(ledger.Plan);
+        Assert.Equal((Tier.Quick, Tier.Smart, Tier.Deep), (policy.GoOn(Tier.Quick), policy.GoOn(Tier.Smart), policy.GoOn(Tier.Deep)));
         Assert.Equal(Tier.Deep, policy.Start(most, ScreenState.None));
         ledger.NotePlan([], paysExtra: true);
+        Assert.Equal(Tier.Quick, policy.GoOn(Tier.Deep));
         Assert.Equal(Tier.Quick, policy.Start(most, ScreenState.None));
         Assert.Null(policy.Escalate(Tier.Quick));
     }
@@ -134,6 +147,22 @@ public sealed class UsageAndTierTests : IDisposable
     [InlineData("why is my computer so slow")]
     [InlineData("write an email to anna at example dot com that the report will be late, but don't send it yet")]
     [InlineData("move this to the archive every day")]
+    [InlineData("add milk to my shopping list")]
+    [InlineData("add milk from the list")]
+    [InlineData("copy the link from the table")]
+    [InlineData("put the volume up all the way")]
+    [InlineData("copy all of this")]
+    [InlineData("put all my windows on the left")]
+    [InlineData("put this in all caps")]
+    [InlineData("log me out of all accounts")]
+    [InlineData("put on some music for everyone")]
+    [InlineData("add all the best at the end of this mail")]
+    [InlineData("log my hours in the tracker every day")]
+    [InlineData("put this on the list")]
+    [InlineData("add this song to my playlist")]
+    [InlineData("put chrome on the left and word on the right")]
+    [InlineData("type hello everyone")]
+    [InlineData("put the total under the costs")]
     [InlineData("save this scene")]
     [InlineData("open my thesis scene")]
     [InlineData("snap this to the left")]
@@ -151,12 +180,90 @@ public sealed class UsageAndTierTests : IDisposable
     [InlineData("organize my downloads folder")]
     [InlineData("archive all the newsletters")]
     [InlineData("delete every email from the gym")]
+    [InlineData("put everyone on this list into the new hire form")]
+    [InlineData("add only the engineers from this list to the new hire form")]
+    [InlineData("put the first five people on this list into the new hire form")]
+    [InlineData("take the list from the spreadsheet and enter every name in the form")]
+    [InlineData("copy each row into the CRM")]
+    [InlineData("create a contact for each row in the sheet")]
+    [InlineData("go through the spreadsheet and make an invoice for every client")]
+    [InlineData("sign everyone up from this sheet")]
+    [InlineData("make a calendar event for each date here")]
+    [InlineData("enter all of these into the form")]
     [InlineData("why is my printer not printing")]
     [InlineData("set up my desk for writing the thesis")]
     [InlineData("build me a workspace for laptop shopping")]
     [InlineData("open the invoice, copy the total, find the budget sheet, paste it there and email it to Sam")]
     [InlineData("write an email to my landlord that says the heating has been out since Monday and that I want a date for the repair in writing")]
+    [InlineData("where do I change the margins")]
+    [InlineData("show me how to add a layer mask")]
+    [InlineData("which button do I press to buy this")]
     public void Requests_that_need_thought_start_smart(string request) => Assert.Equal(Tier.Smart, TierPolicy.Judge(request, ScreenState.None));
+
+    [Theory]
+    [InlineData("next")]
+    [InlineData("done")]
+    [InlineData("I did it")]
+    public void What_goes_on_with_a_walk_starts_as_the_walk_did(string request) => Assert.Equal((Tier.Smart, Tier.Quick), (TierPolicy.Judge(request, ScreenState.None, way: true), TierPolicy.Judge(request, ScreenState.None)));
+
+    /// <summary>A miss costs wrong data saved in silence (the quick model on a form of boxes), a false hit a few cents.</summary>
+    [Theory]
+    [InlineData("put everyone on this list into the new hire form")]
+    [InlineData("can you put everyone on this list into the form")]
+    [InlineData("enter these people into the form")]
+    [InlineData("put them all into the form")]
+    [InlineData("fill out the form for these five people")]
+    [InlineData("enter the 30 rows into the form")]
+    [InlineData("register the people on this list")]
+    [InlineData("do the hiring form for everyone here")]
+    [InlineData("transfer the names from excel into the website")]
+    [InlineData("add the vendors from my notes to vendor desk")]
+    [InlineData("enter all of them")]
+    [InlineData("enter those people")]
+    [InlineData("take the people on this list and put them into the form")]
+    [InlineData("put what is on this sheet into the form")]
+    [InlineData("put everything on this list into the crm")]
+    [InlineData("add all 12 employees to the roster")]
+    [InlineData("put the first five people on this list into the new hire form")]
+    [InlineData("sign everyone up from this sheet")]
+    [InlineData("make a calendar event for each date here")]
+    [InlineData("create a contact for each row in the sheet")]
+    [InlineData("enter this list into the form")]
+    [InlineData("copy the list into the form")]
+    [InlineData("copy the table into the form")]
+    [InlineData("fill the form with the list")]
+    [InlineData("go through the list and enter them")]
+    [InlineData("enter my contacts into the crm")]
+    [InlineData("put these into the form")]
+    [InlineData("fill in one form per person")]
+    public void A_list_that_goes_somewhere_is_a_list_job(string request) => Assert.True(TierPolicy.ListJob(TierPolicy.Folded(request)), request);
+
+    [Theory]
+    [InlineData("make the page full screen on every monitor")]
+    [InlineData("copy all the text on this page")]
+    [InlineData("add the song in this list to my favorites")]
+    [InlineData("put milk on the shopping list and send it to mia")]
+    [InlineData("sign in to every site")]
+    [InlineData("create a table with all the months")]
+    [InlineData("add milk to my shopping list")]
+    [InlineData("add milk from the list")]
+    [InlineData("copy the link from the table")]
+    [InlineData("copy all the files from downloads to documents")]
+    [InlineData("put all my windows on the left")]
+    [InlineData("put the names in alphabetical order")]
+    [InlineData("press enter on every form")]
+    [InlineData("type hello and press enter for everyone")]
+    [InlineData("log my hours in the tracker every day")]
+    [InlineData("make a backup for every day")]
+    [InlineData("read me the names on this list")]
+    [InlineData("put on some music for everyone")]
+    [InlineData("enter full screen on every monitor")]
+    [InlineData("add everything to the shopping list")]
+    [InlineData("put my contacts on the left")]
+    [InlineData("put this on the list")]
+    [InlineData("copy the table into the email")]
+    [InlineData("book one room per night")]
+    public void Everyday_orders_are_no_list_job(string request) => Assert.False(TierPolicy.ListJob(TierPolicy.Folded(request)), request);
 
     [Theory]
     [InlineData("deal with this for me")]

@@ -4,7 +4,7 @@ namespace Cue.Core.Tests.Voice;
 
 public class ModelFilesTests
 {
-    public static TheoryData<ModelKind> Kinds => [ModelKind.Hearing, ModelKind.Voice];
+    public static TheoryData<ModelKind> Kinds => [ModelKind.Hearing, ModelKind.Voice, ModelKind.Speaker];
 
     [Theory]
     [MemberData(nameof(Kinds))]
@@ -19,7 +19,9 @@ public class ModelFilesTests
             // A branch name such as "main" could change under us; the hash would then refuse every download.
             Assert.All(f.Urls, u => Assert.DoesNotContain("/resolve/main/", u));
         });
-        Assert.Matches("^[0-9a-f]{64}$", m.Archive!.Sha256);
+        Assert.Equal(kind, m.Kind);
+        // One small file needs no second source in an archive; it has two addresses.
+        if (m.Archive is { } a) Assert.Matches("^[0-9a-f]{64}$", a.Sha256); else Assert.All(m.Files, f => Assert.True(f.Urls.Length > 1));
         Assert.Equal(m.Files.Count, m.Files.Select(f => f.Name).Distinct().Count());
     }
 

@@ -12,7 +12,7 @@ namespace Cue.App.Staging;
 /// The hands behind scenes on real Windows: sees what is open, opens things or finds them again, and glides them into
 /// place. Every call works on worker threads and has its own limits, so a hung app or a slow disk costs one window, never the scene.
 /// </summary>
-public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
+public sealed partial class SceneHost : ISceneHost, ISceneHostExtras, IMoodHost, IDisposable
 {
     /// <summary>How long the scene waits for one window. A check makes it short.</summary>
     internal TimeSpan WindowLimit { get; init; } = TimeSpan.FromSeconds(8);
@@ -83,11 +83,11 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
         IReadOnlyList<SceneItem> items = [.. windows.Zip(shown, (w, s) =>
         {
             var at = Desk.ScreenOf(w.Handle, screens);
-            return new SceneItem
+            return SetApart(w.Handle, new SceneItem
             {
-                Kind = s.Kind, What = s.What, Exe = s.Exe, Title = s.Title, Tabs = s.Tabs, MoreTabs = s.MoreTabs, Profile = s.Profile, Monitor = at, Minimized = w.Minimized,
+                Kind = s.Kind, What = s.What, Exe = s.Exe, Title = s.Title, Tabs = s.Tabs, MoreTabs = s.MoreTabs, Profile = s.Profile, Monitor = at, Minimized = w.Minimized, Window = w.Handle,
                 Place = Desk.FrameOf(w, screens[at]) is not { } frame ? SlotMath.Of(Slot.Full) : frame.Empty || !frame.Hits(screens[at].Bounds) ? null : SlotMath.ToFraction(frame, screens[at].Work),
-            };
+            });
         })];
         Log.Info("scenes capture", $"{items.Count} windows in {clock.ElapsedMilliseconds} ms");
         return items;
@@ -106,6 +106,8 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
             claims.Clear(); broughtBack.Clear(); wanted = keep;
             var stays = keep.Select(SceneItems.Key).Select(k => earlier.GetValueOrDefault(k)?.Handle).ToHashSet();
             there.RemoveAll(w => stays.Contains(w.Handle));
+            // Pages for a browser that keeps one window will join the topmost one. It stays where it is until they do.
+            if (!close && there.FirstOrDefault(w => keep.Any(k => OneWindow.Joins(k, w.Exe))) is { } host) there.Remove(host);
         }
         return Task.Run(() => Task.WhenAll(there.Where(w => close || !w.Minimized).Select(w => ClearOneAsync(w, keep, close, ct))), ct);
     }
@@ -120,7 +122,7 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
         }
         if (Claimed(w.Handle)) return;
         // Closing a console would kill what runs in it, and closing asks, never forces: unsaved work gets its question.
-        if (close && !SceneItems.IsConsole(w.Exe)) PostMessageW(w.Handle, WM_CLOSE, 0, 0);
+        if (close && !SceneItems.IsConsole(w.Exe) && !HasOthersTabs(w.Handle)) PostMessageW(w.Handle, WM_CLOSE, 0, 0);
         else ShowWindowAsync(w.Handle, SW_SHOWMINNOACTIVE);
     }
 
@@ -156,17 +158,18 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
         {
             var clock = Stopwatch.StartNew();
             var key = SceneItems.Key(item);
+            string? note = null;
             var (window, reused) = (await FindOpenAsync(item, key, ct), true);
             if (window is null)
             {
                 reused = false;
-                (window, var problem) = await StartAsync(item, key, name, ct);
-                if (window is null) return problem.Length > 0 ? StepResult.Miss(problem) : StepResult.Did($"opened {name} as one more tab");
+                (window, var problem, note) = await StartAsync(item, key, name, ct);
+                if (window is null) return problem.Length > 0 ? StepResult.Miss(problem) : StepResult.Did($"opened {name} as one more tab", note);
             }
             if (item.Minimized)
             {
                 ShowWindowAsync(window.Handle, SW_SHOWMINNOACTIVE);
-                return StepResult.Did($"opened {name}, minimised");
+                return StepResult.Did($"opened {name}, minimised", note);
             }
             var moved = await MoveAsync(window, item, ct);
             if (moved == Moved.Yes) lock (claimLock) if (claims.GetValueOrDefault(key) is { } c && c.Handle == window.Handle) claims[key] = c with { PutBack = t => IsIconic(window.Handle) ? Task.CompletedTask : MoveAsync(window, item, t, again: true) };
@@ -176,7 +179,7 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
                 Moved.NotAllowed => StepResult.Miss($"{name} runs as administrator, so Windows does not let Cue move it"),
                 Moved.NotResponding => StepResult.Miss($"{name} is not responding"),
                 Moved.Gone => StepResult.Miss($"{name} closed again right away"),
-                _ => StepResult.Did($"opened {name}"),
+                _ => StepResult.Did($"opened {name}", note),
             };
         }
         catch (Exception e) when (e is not OperationCanceledException) { Log.Error("scenes place", e); return StepResult.Miss($"{name} could not be opened"); }
@@ -191,6 +194,8 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
         // Placed a moment ago, now it only moves over.
         if (mine is not null && windows.FirstOrDefault(w => w.Handle == mine.Handle && w.Pid == mine.Pid) is { } again) return again;
         windows.RemoveAll(w => w.Title.Length == 0 || Claimed(w.Handle));
+        // Some of its tabs may be missing, so this is for JoinAsync to look at.
+        if (OneWindow.Joins(item, item.Exe)) return null;
 
         if (item.Kind == PutKind.App)
         {
@@ -235,13 +240,15 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
         public string Verb { get; init; } = "";
         /// <summary>How to start the browser as such, without the page.</summary>
         public IReadOnlyList<string> Bare { get; init; } = [];
+        /// <summary>Something the owner has to know although it opened: it is a file from another folder.</summary>
+        public string Note { get; init; } = "";
         public static Plan No(string why) => new("", [], new(), why);
     }
 
-    private async Task<(Win? Window, string Problem)> StartAsync(SceneItem item, string key, string name, CancellationToken ct)
+    private async Task<(Win? Window, string Problem, string? Note)> StartAsync(SceneItem item, string key, string name, CancellationToken ct)
     {
         var plan = await PlanAsync(item, name, ct);
-        if (plan.Problem is { } why) return (null, why);
+        if (plan.Problem is { } why) return (null, why, null);
         var turn = starting.GetOrAdd(plan.Window.Exe.Length > 0 ? plan.Window.Exe : plan.Window.Aumid.Length > 0 ? plan.Window.Aumid : plan.File, _ => new SemaphoreSlim(1, 1));
         await turn.WaitAsync(ct);
         try
@@ -250,17 +257,18 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
             {
                 await BringBackAsync(plan, item.Profile, ct);
                 // Another part of the scene started the browser meanwhile, and this page came back with it.
-                if (await FindOpenAsync(item, key, ct) is { } back) return (back, "");
+                if (await FindOpenAsync(item, key, ct) is { } back) return (back, "", plan.Note);
             }
+            if (item.Kind != PutKind.App && OneWindow.Is(plan.Window.Exe) && await JoinAsync(item, key, plan, name, ct) is { } joined) return (joined.Window, joined.Problem, plan.Note);
             var before = Desk.Windows(untitled: true).Select(w => w.Handle).ToHashSet();
             var failed = await Limited.Sta<string?>("start", TimeSpan.FromSeconds(6), null, () => Start(plan, name), ct);
-            if (failed is not null) return (null, failed);
+            if (failed is not null) return (null, failed, null);
             var (window, tab) = await WaitAsync(item, key, plan.Window, before, WindowLimit, ct);
-            if (window is not null || tab) return (window, "");
+            if (window is not null || tab) return (window, "", plan.Note);
             CancellationToken later;
             lock (claimLock) later = slow.Token;
             _ = LateAsync(item, key, plan.Window, before, later);
-            return (null, $"{name} {SceneItems.Starting}");
+            return (null, $"{name} {SceneItems.Starting}", null);
         }
         finally { turn.Release(); }
     }
@@ -272,7 +280,8 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
     private async Task BringBackAsync(Plan plan, string profile, CancellationToken ct)
     {
         List<Win> Open() => [.. Desk.Windows(untitled: true).Where(w => w.Exe == plan.Window.Exe)];
-        if (Open().Count > 0 || !await Limited.Run("browser settings", TimeSpan.FromSeconds(1), false, () => BrowserFiles.BringsBack(plan.Window.Exe, profile), ct)) return;
+        // One that keeps one window brings its tabs back too; what is there already must not come twice.
+        if (Open().Count > 0 || !OneWindow.Is(plan.Window.Exe) && !await Limited.Run("browser settings", TimeSpan.FromSeconds(1), false, () => BrowserFiles.BringsBack(plan.Window.Exe, profile), ct)) return;
         if (await Limited.Sta<string?>("start", TimeSpan.FromSeconds(6), null, () => Start(plan with { Args = plan.Bare }, ""), ct) is not null) return;
         var clock = Stopwatch.StartNew();
         var (count, since) = (0, clock.ElapsedMilliseconds);
@@ -333,9 +342,9 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
             var root = Path.GetPathRoot(path);
             if (!string.IsNullOrEmpty(root) && !Directory.Exists(root)) return Plan.No($"{name} is on {root.TrimEnd('\\')}, which is not connected");
             // Moved, but opened since: then Windows remembers the new place.
-            if (Documents.Recent(Titles.Leaf(path)) is not { } moved) return Plan.No($"{name} is not where it was any more");
-            path = moved;
-            folder = Directory.Exists(path);
+            var moved = Namesakes.Choose(path, Documents.Lately(Titles.Leaf(path)));
+            if (moved.Path is not { } there) return Plan.No(moved.Said);
+            return PlanFile(item with { What = there }, name, list) with { Note = moved.Said };
         }
         var known = item.Exe is { Length: > 0 } && item.Exe != "explorer.exe" && !SceneItems.IsConsole(item.Exe) ? item.Exe : "";
         // The folder itself, not explorer.exe with a path: that one trips over commas.
@@ -520,6 +529,10 @@ public sealed class SceneHost : ISceneHost, ISceneHostExtras, IDisposable
         catch (Exception e) { Log.Error("scenes stay", e); }
     }
 
+    public IReadOnlyCollection<long> Placed { get { lock (claimLock) return [.. claims.Values.Select(c => (long)c.Handle)]; } }
+
+    public Task<MoodNow> ReadMoodAsync(string? output, CancellationToken ct) => MoodSetter.ReadAsync(output, ct);
+    public Task PutMoodAsync(MoodNow values, CancellationToken ct) => MoodSetter.PutAsync(values, ct);
     public Task SetMoodAsync(SceneMood mood, CancellationToken ct) => MoodSetter.SetAsync(mood, Behind, ct);
 
     public void Dispose() { lock (claimLock) { stay.Cancel(); slow.Cancel(); } glider.Dispose(); looker.Dispose(); }

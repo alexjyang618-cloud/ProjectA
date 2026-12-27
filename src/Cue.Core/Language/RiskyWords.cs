@@ -27,6 +27,7 @@ internal static class RiskyWords
             pay, pay now, buy, buy now, purchase, place order, place your order, place the order, submit order, submit your order, complete order, complete your order, complete purchase, complete your purchase,
             complete payment, confirm order, confirm purchase, confirm payment, confirm and pay, order now, order and pay, buy it now, 1 click, donate, donate now, transfer, transfer money, send money, withdraw,
             place bid, bid now, subscribe, subscribe now, start trial, start free trial, start my free trial, start membership, book now, confirm booking, complete booking, reserve now, confirm reservation, complete reservation, request to book, place offer, make offer, upgrade now, top up, add funds,
+            sell, sell now, sell all, trade now, swap now, exchange now, place trade, submit trade, confirm trade, confirm swap, confirm sale, confirm sell, confirm exchange, confirm conversion, verkaufen, jetzt verkaufen, vendre, vendre maintenant, vender, vender ahora, vender agora, vendi, vendi ora, verkopen, nu verkopen, salj, sprzedaj,
             kaufen, jetzt kaufen, bestellen, jetzt bestellen, zahlungspflichtig bestellen, kostenpflichtig bestellen, bezahlen, jetzt bezahlen, zahlen, jetzt zahlen, kauf abschliessen, kauf bestatigen, zahlung bestatigen, zahlung ausfuhren, bestellung abschicken, spenden, uberweisen, abonnieren, buchen, jetzt buchen,
             acheter, acheter maintenant, payer, payer maintenant, commander, passer la commande, passer commande, valider la commande, valider et payer, confirmer la commande, confirmer le paiement, valider le paiement, valider mon paiement, proceder au paiement, effectuer le paiement, regler, confirmer et payer, finaliser la commande, faire un don, s abonner, reserver,
             comprar, comprar ahora, comprar ya, pagar, pagar ahora, realizar pedido, hacer pedido, confirmar pedido, confirmar pago, confirmar el pago, realizar el pago, confirmar compra, finalizar compra, tramitar pedido, donar, suscribirse, transferir, reservar,
@@ -99,8 +100,40 @@ internal static class RiskyWords
         return all;
     }
 
+    /// <summary>Words that decide nothing alone, but beside "your card will be charged".</summary>
+    private static readonly string[] Vague = ["continue", "proceed", "yes", "ok", "okay", "next", "done", "finish", "apply", "leave", "disable", "deactivate", "turn", "off"];
+    private static readonly Lazy<(Dictionary<string, string> Meant, HashSet<string> Known)> Misread = new(() =>
+    {
+        var all = new Dictionary<string, string>(StringComparer.Ordinal);
+        // A word that is a phrase by itself comes before one that is only a part of some.
+        List<string> words = [.. Phrases.Keys.OrderBy(p => p.Count(c => c == ' ')).SelectMany(p => p.Split(' ')).Concat(Vague).Where(w => w.Length > 1)];
+        foreach (var w in words) all.TryAdd(Loose(w), w);
+        return (all, [.. words]);
+    });
+
+    /// <summary>
+    /// The name that a line from a picture may be, each word for itself: "De1ete account", "lnstall", "5end". Null: it is read as it stands.
+    /// Only for a second judgement beside the first, so a wrong guess costs a question.
+    /// </summary>
+    public static string? MeantBy(string label)
+    {
+        var words = Fold(label).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        // An i can be the l of "PubIish" by the time it is folded, and an l the i of "lnstall".
+        var meant = words.Select(w => w.Any(char.IsAsciiLetter) && !Misread.Value.Known.Contains(w) && Misread.Value.Meant.TryGetValue(Loose(w), out var word) ? word : w).ToArray();
+        return meant.SequenceEqual(words) ? null : string.Join(' ', meant);
+    }
+
+    private static string Loose(string word) => string.Concat(word.Select(c => c switch { '0' => 'o', '1' or 'l' => 'i', '5' => 's', '8' => 'b', 'c' => 'e', _ => c })).Replace("rn", "m", StringComparison.Ordinal);
+
     /// <summary>Allowed without a question when the owner's words name it.</summary>
     public static bool Soft(Risk risk) => risk is Risk.Grant or Risk.Share or Risk.Call;
+
+    /// <summary>What a setting of this name is for: true when it protects this PC, false when it lets others in, null when neither.</summary>
+    public static bool? Guards(string label)
+    {
+        var all = $" {Fold(label)} ";
+        return Protection.Any(p => all.Contains($" {p} ", StringComparison.Ordinal)) ? true : Doors.Any(p => all.Contains($" {p} ", StringComparison.Ordinal)) ? false : null;
+    }
 
     /// <summary>What a click on a control of this role and name would do. The phrase is what matched.</summary>
     /// <param name="on">What a switch shows now.</param>
@@ -148,6 +181,16 @@ internal static class RiskyWords
         return default;
     }
 
+    /// <summary>One of these phrases stands anywhere in a folded text.</summary>
+    public static bool Names(string fold, Risk[] risks)
+    {
+        var words = fold.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 0; i < words.Length; i++)
+            for (var n = Math.Min(Longest, words.Length - i); n > 0; n--)
+                if (Phrases.TryGetValue(string.Join(' ', words, i, n), out var risk) && risks.Contains(risk)) return true;
+        return false;
+    }
+
     private static (Risk Risk, string Phrase) Match(string[] words, int at)
     {
         for (var n = Math.Min(Longest, words.Length - at); n > 0; n--)
@@ -166,6 +209,8 @@ internal static class RiskyWords
         if (last is "key" or "tool" or "guide" or "transition" or "policy" or "help" or "instructions" or "tutorial") return true;
         if (m.Risk is not (Risk.Delete or Risk.Discard) && last is "history" or "settings" or "options" or "methods" or "details" or "list" or "light" or "preview" or "terms" or "faq" or "log") return true;
         return m.Risk == Risk.Grant && (all.Contains("cookie", StringComparison.Ordinal) || all is "accept all" or "alle akzeptieren" or "tout accepter" or "aceptar todo" or "accetta tutto" or "aceitar tudo" or "alles accepteren")
+            // The link that leads to a site's page for sellers. The button that sells something is not one of these.
+            || m.Phrase == "sell" && (role == "link" && words.Length == 1 || words.Length > 1 && (words[1] is "on" or "with" or "similar" or "like" || last is "item" or "items" or "car" or "home" or "house"))
             || m.Phrase == "format" && !words.Any(w => w is "drive" or "disk" or "usb" or "partition" or "volume" or "sd")
             || m.Phrase == "merge" && words.Length > 1 && words[1] is "center" or "cells" or "and" or "shapes" or "across"
             || m.Phrase == "post" && words.Length > 1 && words[1] is "it" or "its" or "office" or "code"

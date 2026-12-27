@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using Cue.Core;
+using Cue.Core.Voice;
 
 namespace Cue.App.Ui;
 
@@ -124,6 +125,23 @@ public sealed class SettingsWindow : Window
         var keys = new WrapPanel { Margin = new(0, 13, 0, -8) };       // each key has 8 below it, for a second line
         var hint = Parts.Note("");
         var type = new WrapPanel();
+        var dictate = new WrapPanel { Margin = new(0, 13, 0, -8) };
+        var dictateHint = Parts.Note("");
+        dictateHint.Visibility = Visibility.Collapsed;
+        void FillDictate()
+        {
+            dictate.Children.Clear();
+            dictateHint.Visibility = Visibility.Collapsed;
+            foreach (var k in Now.DictateKeys)
+            {
+                var chip = Parts.Chip(KeyWords.Say(k), Off(k, () => Change(s => s with { DictateKeys = [.. s.DictateKeys.Where(d => d != k)] }), dictate, FillDictate));
+                chip.Margin = new(0, 0, 8, 8);
+                dictate.Children.Add(chip);
+            }
+            var add = Parts.Button("Add a key", () => Record(true, dictate, dictateHint, FillDictate, KeyRole.Dictate));
+            add.Margin = new(0, 0, 0, 8);
+            dictate.Children.Add(add);
+        }
         void Fill()
         {
             keys.Children.Clear();
@@ -149,7 +167,8 @@ public sealed class SettingsWindow : Window
             hint.Foreground = Theme.Now.Trouble;
             hint.Visibility = hint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
-        Button Remove(string key)
+        Button Remove(string key) => Off(key, () => Change(s => s with { TalkKeys = [.. s.TalkKeys.Where(k => k != key)] }), keys, Fill);
+        static Button Off(string key, Action remove, Panel row, Action fill)
         {
             var x = new Button { Style = Theme.Style("Cue.Quiet"), Content = Signs.Draw(Signs.Close, 13, Theme.Now.Soft), Padding = new(0), MinHeight = 0, Width = 22, Height = 22, ToolTip = "Remove", VerticalAlignment = VerticalAlignment.Center };
             x.Resources["Cue.Radius"] = new CornerRadius(6);
@@ -157,9 +176,9 @@ public sealed class SettingsWindow : Window
             x.Click += (_, _) => Parts.Safely(() =>
             {
                 var hand = x.IsKeyboardFocused;
-                Change(s => s with { TalkKeys = [.. s.TalkKeys.Where(k => k != key)] });
-                Fill();
-                if (hand) keys.Children[^1].Focus();           // whoever works with the keyboard goes on from there
+                remove();
+                fill();
+                if (hand) row.Children[^1].Focus();           // whoever works with the keyboard goes on from there
             });
             return x;
         }
@@ -187,21 +206,114 @@ public sealed class SettingsWindow : Window
             meter.Start();
         });
         meter = new(model, () => Now.Microphone, Calm, mic) { Margin = new(-Orb.Collar, 8, 0, -4) };
+        var micMode = Parts.Pick("Sound of the microphone", new("default", "As for every app"), Now.MicMode,
+            () => Task.FromResult<IReadOnlyList<Choice>>([new("speech", "Windows setting for speech"), new("raw", "Without effects")]),
+            c => { Change(s => s with { MicMode = c.Id }); meter.Start(); });
         Fill();
-        refresh = () => { if (recorder is null) Problem(); };
+        FillDictate();
+        var (takes, count) = Takes();
+        var names = new MisheardBox(model);
+        var (mine, know) = OnlyMine();
+        refresh = () => { if (recorder is null) Problem(); count(); names.Fill(); know(); };
         return Page("Talking", "Hold a talk key while you speak. Or tap it, speak, and stop.",
             Parts.Tall("Talk keys", Parts.Note("Each of these works. A key you add here stops doing its usual job."), keys, hint, test),
-            Parts.Row("Key for typing instead", Parts.Note("Opens a box for a request in writing."), type),
+            Parts.Tall("Dictation keys", Parts.Note("Hold one and speak: Cue types your words where the cursor is. It uses nothing of your Claude plan. Say \"new line\" or \"new paragraph\" for a break."), dictate, dictateHint),
+            Parts.Row("Key for typing instead", Parts.Note("Opens a box for a request in writing. Right after you spoke, it holds what Cue heard, so you can fix a word. The up arrow goes through your last requests."), type),
             Parts.Tall("Microphone", null, meter),
+            Parts.Tall("Sound of the microphone", Parts.Note("If Cue often mishears you, try another one. Which is best differs per laptop."), micMode),
+            Parts.Row("Find the best sound", Parts.Note("Read a few sentences aloud, and Cue tells you which of the three it understands best."), Parts.Button("Try them", FindSound)),
+            takes,
             Parts.Tall("After a tap, send when it is quiet for", Parts.Note("Longer if Cue cuts you off, shorter if it waits too long."),
-                Parts.Slider("Quiet before sending", 0.4, 3, 0.1, Now.SilenceMs / 1000.0, v => v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " seconds", v => Change(s => s with { SilenceMs = (int)Math.Round(v * 1000) }))));
+                Parts.Slider("Quiet before sending", 0.4, 3, 0.1, Now.SilenceMs / 1000.0, v => v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " seconds", v => Change(s => s with { SilenceMs = (int)Math.Round(v * 1000) }))),
+            Parts.Row("Keep listening after an answer", Parts.Note("For about six seconds a follow-up needs no key. Windows shows its microphone sign meanwhile, and Cue may take words from the room for a request."),
+                Switch(Now.OpenMic, on => { Change(s => s with { OpenMic = on }); know(); })),
+            mine,
+            Parts.Row("Finish my word when I let go early", Parts.Note("Cue listens up to half a second longer when the key comes up in the middle of a word. A television in the room can then add a word."),
+                Switch(Now.RunOn, on => Change(s => s with { RunOn = on }))),
+            OwnWordsBox.Make(() => Now, Change),
+            names.Row);
+    }
+
+    private SoundCheckWindow? soundCheck;
+
+    private void FindSound()
+    {
+        if (soundCheck is null)
+        {
+            // Built anew, the page shows the sound that was chosen there.
+            soundCheck = new(model, OnTheme) { Owner = this };
+            soundCheck.Closed += (_, _) => soundCheck = null;
+        }
+        Parts.Bring(soundCheck);
+    }
+
+    /// <summary>The switch that keeps the last requests with their sound, what is there now, and the way to be rid of it.</summary>
+    private (Border Row, Action Count) Takes()
+    {
+        var kept = Parts.Note("");
+        var trouble = Parts.Note("");
+        trouble.Foreground = Theme.Now.Trouble;
+        trouble.Visibility = Visibility.Collapsed;
+        StackPanel buttons = null!, below = null!;
+        var open = Parts.Button("Open folder", model.OpenTakes);
+        var delete = Parts.Sure("Delete now", "Delete them?", () => Parts.Run(async () =>
+        {
+            var problem = await model.DeleteTakesAsync();
+            trouble.Text = problem ?? "";
+            trouble.Visibility = problem is null ? Visibility.Collapsed : Visibility.Visible;
+            if (problem is not null) Parts.Announce(trouble);
+            Count();
+        }));
+        delete.Margin = new(6, 0, 0, 0);
+        buttons = new() { Orientation = Orientation.Horizontal, Margin = new(0, 10, 0, 0), Children = { open, delete } };
+        below = new StackPanel { Margin = new(0, 10, 0, 0), Children = { kept, trouble, buttons } };
+        void Count()
+        {
+            var n = model.KeptTakes;
+            kept.Text = n switch { 0 => "None is kept right now.", 1 => "1 is kept right now.", _ => $"{n} are kept right now." };
+            buttons.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+            // Also with the switch off when some are left, because another program had them open.
+            below.Visibility = Now.KeepTakes || n > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        var row = Parts.Row("Keep the last 20 requests", Parts.Note("To find out why Cue mishears. The sound of each request and the words Cue heard are then on this PC's disk, and nowhere else, and the microphone stays on a second longer each time. Switching it off deletes them."),
+            Switch(Now.KeepTakes, on => { Change(s => s with { KeepTakes = on }); Count(); }));
+        var beside = row.Child;
+        row.Child = null;
+        row.Child = new StackPanel { Children = { beside, below } };
+        Count();
+        return (row, Count);
+    }
+
+    /// <summary>The switch under "Keep listening after an answer", there while that is on, and how far Cue is with it.</summary>
+    private (Border Row, Action Know) OnlyMine()
+    {
+        var state = Parts.Note("");
+        AutomationProperties.SetLiveSetting(state, AutomationLiveSetting.Polite);
+        state.Margin = new(0, 10, 0, 0);
+        Border row = null!;
+        void Know()
+        {
+            row.Visibility = Now.OpenMic ? Visibility.Visible : Visibility.Collapsed;
+            var words = Now.OnlyMyVoice ? model.OwnVoice : "";
+            state.Visibility = words.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (state.Text == words) return;
+            state.Text = words;
+            if (words.Length > 0) Parts.Announce(state);
+        }
+        row = Parts.Row("Only my voice", Parts.Note($"After an answer, a voice also has to sound like yours. For that Cue downloads a small model ({Core.Voice.ModelFiles.Speaker.SizeText}) and learns from the requests you hold the talk key for. It keeps numbers that describe your voice, no sound and no words, on this PC and nowhere else. Switching this off, or the switch above, deletes them."),
+            Switch(Now.OnlyMyVoice, on => { Change(s => s with { OnlyMyVoice = on }); Know(); }));
+        var beside = row.Child;
+        row.Child = null;
+        row.Child = new StackPanel { Children = { beside, state } };
+        Know();
+        return (row, Know);
     }
 
     private CheckBox Switch(bool on, Action<bool> changed) => Parts.Switch(on, () => !Calm, changed);
     private bool Calm => Now.ReducedMotion || !SystemParameters.ClientAreaAnimation;
 
     /// <summary>Turns the row of keys into "press the new key now" until a key came or the owner gave up.</summary>
-    private void Record(bool talk, Panel row, TextBlock hint, Action done)
+    private void Record(bool talk, Panel row, TextBlock hint, Action done, KeyRole? kind = null)
     {
         StopRecording();
         model.KeysPaused = true;
@@ -221,13 +333,14 @@ public sealed class SettingsWindow : Window
         void Trouble(string text) { hint.Text = text; hint.Foreground = Theme.Now.Trouble; hint.Visibility = Visibility.Visible; Parts.Announce(hint); }
         recorder = new(talk, key => Later(() =>
         {
-            if (talk && key == Now.TypeKey || !talk && Now.TalkKeys.Contains(key))
+            var role = kind ?? (talk ? KeyRole.Talk : KeyRole.Type);
+            if (KeyRoles.Other(Now, key, role) is not null)
             {
                 StopRecording();
                 Trouble(KeyWords.Say(key) + " is in use on this page already.");
                 return;
             }
-            Change(s => talk ? s with { TalkKeys = [.. s.TalkKeys.Where(k => k != key), key] } : s with { TypeKey = key });
+            Change(s => KeyRoles.With(s, key, role));
             StopRecording();
         }), text => Later(() => Trouble(text)), () => Later(StopRecording));
         if (!recorder.Works) { StopRecording(); Trouble("Cue could not listen for keys. Close and open Cue, then try again."); }
@@ -350,18 +463,34 @@ public sealed class SettingsWindow : Window
         });
         Border One(SceneRow scene)
         {
-            var words = new StackPanel { Children = { Parts.Label(scene.Name), Parts.Note(scene.About) }, VerticalAlignment = VerticalAlignment.Center };
+            var words = new StackPanel { Children = { Parts.Label(scene.Name), Parts.Note(scene.Open ? "Open now, " + scene.About : scene.About) }, VerticalAlignment = VerticalAlignment.Center };
+            if (scene.Mood.Length > 0) words.Children.Add(Parts.Note(scene.Mood));
             var dot = new Ellipse { Width = 9, Height = 9, Fill = Parts.Tone(scene.Accent), Margin = new(3, 0, 15, 0), VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(words, 1);
             var about = new Grid { ColumnDefinitions = { new() { Width = GridLength.Auto }, new() }, Children = { dot, words } };
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = OverTheEdge };
             var open = Parts.Button("Open", () => model.OpenScene(scene.Name));
             AutomationProperties.SetName(open, "Open " + scene.Name);
+            if (scene.Open)
+            {
+                var wrap = Parts.Button("Wrap up", model.WrapScene);
+                wrap.Margin = new(0, 0, 6, 0);
+                AutomationProperties.SetName(wrap, "Wrap up " + scene.Name);
+                buttons.Children.Add(wrap);
+            }
             var other = Parts.Button("Rename", () => Rename(scene.Name, scene.Name.Length, true), "Cue.Quiet");
             other.Margin = new(6, 0, 0, 0);
             AutomationProperties.SetName(other, "Rename " + scene.Name);
             var remove = Parts.Sure("Delete", "Delete it?", () => Parts.Run(async () => { Tell(await model.DeleteSceneAsync(scene.Name)); Load(); }));
             buttons.Children.Add(open); buttons.Children.Add(other); buttons.Children.Add(remove);
+            if (scene.Mood.Length > 0)
+            {
+                var mood = Parts.Button(scene.MoodOn ? "Switch this off" : "Switch this on", () => Parts.Run(async () => { Tell(await model.SceneMoodAsync(scene.Name, !scene.MoodOn)); Load(); }), "Cue.Quiet");
+                mood.Margin = OverTheEdge with { Left = -10, Top = 4, Right = 0 };
+                mood.HorizontalAlignment = HorizontalAlignment.Left;
+                AutomationProperties.SetName(mood, $"{(scene.MoodOn ? "Switch off" : "Switch on")} what {scene.Name} does to sound and dark mode");
+                words.Children.Add(mood);
+            }
             // It was being renamed when the window was built anew: go on where the owner was.
             if (rename is { Going: false } r && r.Scene == scene.Name) Rename(r.Text, r.Cursor, false);
             return Parts.Ruled(new Beside(about, buttons), 14, 15);
@@ -443,12 +572,17 @@ public sealed class SettingsWindow : Window
             }
         });
         Load();
-        refresh = Load;
+        var notes = NotesBox.Make(() => Now, Change, model.VaultsAsync);
+        var (routines, again) = RoutinesList.Make(model);
+        refresh = () => { Load(); notes.Update(); again(); };
         var head = Parts.Label("Things you told Cue");
         return Page("Memory", "Kept on this PC in a file of its own. Claude sees it with your requests.",
             Parts.Row("Your name", null, Parts.Field("Your name", Now.OwnerName, "Used when Cue writes for you.", v => Change(s => s with { OwnerName = v }))),
             Parts.Row("Home place", Parts.Note("For the weather and for \u201Cnear me\u201D."), Parts.Field("Home place", Now.HomePlace, "A city, such as Boston.", v => Change(s => s with { HomePlace = v }))),
-            Parts.Ruled(head, 18, 12), list);
+            notes.Row,
+            Parts.Ruled(head, 18, 12), list,
+            routines,
+            Parts.Ruled(Parts.Note("Cue also keeps your last three jobs for an hour, in memory only, so you can add to them. Say \u201Cforget what you did\u201D to clear them.")));
     }
 
     // ---- This PC ----
@@ -459,15 +593,16 @@ public sealed class SettingsWindow : Window
         var trouble = Parts.Note("");
         trouble.Foreground = Theme.Now.Trouble;
         trouble.Visibility = Visibility.Collapsed;
-        void Fill() => claude.Child = Parts.Marked(ClaudeWords(model.Claude), model.Claude.State switch { BrainState.Ready => true, BrainState.Starting => null, _ => false });
+        void Fill() => claude.Child = Parts.Marked(ClaudeWords(model.Claude), model.Claude.State switch { BrainState.Ready => model.Claude.Message.Length == 0, BrainState.Starting => null, _ => false });
         Fill();
         refresh = Fill;
         var check = Parts.Button("Check again", () => Parts.Run(model.CheckClaudeAsync));
         CheckBox start = null!;
-        var undo = false;
+        bool undo = false, touched = false;
         start = Switch(Now.StartWithWindows, on =>
         {
             if (undo) return;
+            touched = true;
             Parts.Run(async () =>
             {
                 var problem = await model.StartWithWindowsAsync(on);
@@ -477,10 +612,17 @@ public sealed class SettingsWindow : Window
                 undo = true; start.IsChecked = !on; undo = false;
             });
         });
+        // It may have been switched off in Task Manager, or be gone with an uninstall.
+        Parts.Run(async () =>
+        {
+            if (await model.StartsWithWindowsAsync() is not { } on || touched) return;
+            undo = true; start.IsChecked = on; undo = false;
+        });
         return Page("This PC", "How Cue behaves on this computer.",
             Parts.Tall("Claude Code", null, claude, check),
             Parts.Row("Start with Windows", trouble, start),
             Parts.Row("Reduced motion", Parts.Note("Nothing glides or fades. Cue also does this when Windows has animations switched off."), Switch(Now.ReducedMotion, on => Change(s => s with { ReducedMotion = on }))),
+            Parts.Row("Show Cue's pointer", Parts.Note("A small blue pointer beside yours shows where Cue clicks, and points at what you asked for."), Switch(Now.CuePointer, on => Change(s => s with { CuePointer = on }))),
             Parts.Row("Logs", Parts.Note("What happened and how long it took. Never your words or what is on your screen."), Parts.Button("Open the folder", model.OpenLogs)));
     }
 
@@ -490,7 +632,7 @@ public sealed class SettingsWindow : Window
         BrainState.Starting => "Looking for Claude Code.",
         BrainState.NotInstalled => "Claude Code is not installed on this PC yet.",
         BrainState.SignedOut => "Claude Code is installed but not signed in.",
-        BrainState.LimitReached => "Your plan's limit is reached" + (h.LimitResets is { } t ? $". It resets at {t.ToLocalTime():HH:mm}." : " for now."),
+        BrainState.LimitReached => "Your plan's limit is reached" + (h.LimitResets is { } t ? $". It resets at {t.ToLocalTime():t}." : " for now."),
         BrainState.Offline => "This PC is offline. Cue needs the internet to reach Claude.",
         _ => "Claude Code does not answer. Run claude in a terminal to see why.",
     };

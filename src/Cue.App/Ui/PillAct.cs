@@ -127,9 +127,11 @@ internal sealed class PillAct : Act
         if (next.Mode is Mode.Listening && (!move || was.Mode is not Mode.Listening)) Announce(words);
 
         // Cue asked something in its answer and listens for the reply: the question stays in sight.
-        more.Text = next.Mode is Mode.Listening ? next.Heard.Length == 0 && next.Line.Length > 0 ? next.Line : Hint : next.Mode is Mode.Thinking && next.Line.Length == 0 && next.Trail.Count == 0
+        // The microphone has closed again and the answer stays: so does the room of the small line, or the pill would twitch.
+        var room = was.Mode is Mode.Answer && next is { Mode: Mode.Answer, Open: false } && was.Line == next.Line && more.Visibility != Visibility.Collapsed;
+        if (!room) more.Text = next is { Mode: Mode.Answer, Open: true } ? StillOpen : next.Mode is Mode.Listening ? next.Heard.Length == 0 && next.Line.Length > 0 ? next.Line : Hint : next.Mode is Mode.Thinking && next.Line.Length == 0 && next.Trail.Count == 0
             ? next.Tier switch { Tier.Smart => "The stronger model is on it. This takes a little longer.", Tier.Deep => "The strongest model is on it. This takes longer.", _ => "" } : "";
-        more.Visibility = more.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        more.Visibility = room ? Visibility.Hidden : more.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         stop.Visibility = working ? Visibility.Visible : Visibility.Collapsed;
         if (was.Mode != next.Mode && next.Mode is not (Mode.Thinking or Mode.Acting)) near = false;
         Unfold();
@@ -174,7 +176,7 @@ internal sealed class PillAct : Act
         words.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
         var wide = Math.Ceiling(words.DesiredSize.Width) + 1;          // sizes come back rounded
         if (wide > most || words.Text.Contains('\n')) { wide = most; (words.TextWrapping, words.Width) = (TextWrapping.Wrap, most); }
-        if (more.Visibility == Visibility.Visible)
+        if (more.Visibility != Visibility.Collapsed)
         {
             more.Width = double.NaN;
             more.Measure(new(most, double.PositiveInfinity));

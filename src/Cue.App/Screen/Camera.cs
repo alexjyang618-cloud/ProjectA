@@ -79,6 +79,73 @@ internal static class Camera
         var area = Whole(Choose.Meet(wanted, VirtualDesktop));
         if (area.W < 8 || area.H < 8) return null;
         using var canvas = new Canvas((int)area.W, (int)area.H);
+        if (!Grab(canvas, area, hwnd, hidden, whole)) return null;
+
+        var scale = Math.Min(1, Longest / Math.Max(area.W, area.H));
+        int w = Math.Max(1, (int)Math.Round(area.W * scale)), h = Math.Max(1, (int)Math.Round(area.H * scale));
+        if (w == canvas.W && h == canvas.H) return new Picture(Jpeg(canvas), w, h, area, whole);
+        using var smaller = new Canvas(w, h);
+        return Stretch(canvas, smaller) ? new Picture(Jpeg(smaller), w, h, area, whole) : null;
+    }
+
+    /// <summary>The plain pixels, only for text recognition on this PC. Print: equal for equal pictures.</summary>
+    public sealed record Pixels(byte[] Bgra, int W, int H, Box Area, ulong Print);
+
+    /// <summary>Small letters are read better when they are larger, but a big window would take too long.</summary>
+    private const double Larger = 1.5, MostPixels = 4_000_000;
+
+    /// <summary>A picture for text recognition. It is never encoded, kept or sent.</summary>
+    public static Pixels? Raw(Box wanted, nint hwnd, IReadOnlyList<Box> hidden)
+    {
+        var area = Whole(Choose.Meet(wanted, VirtualDesktop));
+        if (area.W < 8 || area.H < 8) return null;
+        using var canvas = new Canvas((int)area.W, (int)area.H);
+        if (!Grab(canvas, area, hwnd, hidden, false)) return null;
+        var print = 14695981039346656037UL;
+        foreach (var p in canvas.Pixels) print = (print ^ (p & 0xFFFFFF)) * 1099511628211UL;
+        var scale = Math.Clamp(Math.Sqrt(MostPixels / (area.W * area.H)), 1, ScaleOf(hwnd) >= Larger ? 1 : Larger);
+        if (scale < 1.05) return new(Opaque(canvas), canvas.W, canvas.H, area, print);
+        using var larger = new Canvas((int)Math.Round(area.W * scale), (int)Math.Round(area.H * scale));
+        return Stretch(canvas, larger) ? new(Opaque(larger), larger.W, larger.H, area, print) : null;
+    }
+
+    /// <summary>
+    /// The pixels of a small place as they are on the screen, to find the shape of a control in them: 0x00RRGGBB, row by row. Null when Windows
+    /// refuses, or when a window of Cue lies over it that cannot be left out. It is never encoded, kept or sent.
+    /// </summary>
+    public static (uint[] Pixels, int W, int H, Box Area)? Crop(Box wanted)
+    {
+        var area = Whole(Choose.Meet(wanted, VirtualDesktop));
+        if (area.W < 8 || area.H < 8 || area.W * area.H > MostPixels) return null;
+        using var canvas = new Canvas((int)area.W, (int)area.H);
+        using var gone = new WithoutUs();
+        if (gone.Stayed.Any(b => b.Hits(area)) || !Copy(canvas, area)) return null;
+        var pixels = new uint[canvas.W * canvas.H];
+        var from = canvas.Pixels;
+        for (var i = 0; i < pixels.Length; i++) pixels[i] = from[i] & 0xFFFFFF;
+        return (pixels, canvas.W, canvas.H, area);
+    }
+
+    /// <summary>GDI leaves the fourth byte empty, which others read as "nothing to see here".</summary>
+    private static byte[] Opaque(Canvas c)
+    {
+        var bytes = new byte[c.W * c.H * 4];
+        var to = MemoryMarshal.Cast<byte, uint>(bytes.AsSpan());
+        var from = c.Pixels;
+        for (int i = 0; i < from.Length; i++) to[i] = from[i] | 0xFF000000;
+        return bytes;
+    }
+
+    private static bool Stretch(Canvas from, Canvas to)
+    {
+        SetStretchBltMode(to.Dc, HALFTONE);
+        SetBrushOrgEx(to.Dc, 0, 0, 0);
+        return StretchBlt(to.Dc, 0, 0, to.W, to.H, from.Dc, 0, 0, from.W, from.H, SRCCOPY) && GdiFlush();
+    }
+
+    /// <summary>What the owner sees there, without Cue and with the hidden places painted over.</summary>
+    private static bool Grab(Canvas canvas, Box area, nint hwnd, IReadOnlyList<Box> hidden, bool whole)
+    {
         var painted = hidden.ToList();
         bool copied, covered;
         using (var gone = new WithoutUs())
@@ -98,18 +165,9 @@ internal static class Camera
             if (PrintWindow(hwnd, own.Dc, PW_RENDERFULLCONTENT) && GdiFlush() && !OneColour(own))
                 copied = BitBlt(canvas.Dc, 0, 0, canvas.W, canvas.H, own.Dc, (int)(area.X - full.X), (int)(area.Y - full.Y), SRCCOPY) && GdiFlush();
         }
-        if (!copied) return null;
+        if (!copied) return false;
         foreach (var box in painted) Paint(canvas, area, box);
-
-        var scale = Math.Min(1, Longest / Math.Max(area.W, area.H));
-        int w = Math.Max(1, (int)Math.Round(area.W * scale)), h = Math.Max(1, (int)Math.Round(area.H * scale));
-        if (w == canvas.W && h == canvas.H) return new Picture(Jpeg(canvas), w, h, area, whole);
-        using var smaller = new Canvas(w, h);
-        SetStretchBltMode(smaller.Dc, HALFTONE);
-        SetBrushOrgEx(smaller.Dc, 0, 0, 0);
-        if (!StretchBlt(smaller.Dc, 0, 0, w, h, canvas.Dc, 0, 0, canvas.W, canvas.H, SRCCOPY)) return null;
-        GdiFlush();
-        return new Picture(Jpeg(smaller), w, h, area, whole);
+        return true;
     }
 
     private static void Paint(Canvas canvas, Box area, Box box)

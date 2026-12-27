@@ -68,6 +68,42 @@ internal static class AppMatch
         return own.Count == 1 || any ? own.MinBy(w => w.N) : null;
     }
 
+    /// <summary>What an app is called without its maker and version, in one piece: "chrome" for "Google Chrome".</summary>
+    internal static string Core(string? name)
+    {
+        var words = Folded(name ?? "");
+        var own = string.Concat(words.Where(w => !Vendor.Contains(w) && w != "browser" && !w.All(char.IsAsciiDigit)));
+        return own.Length > 0 ? own : string.Concat(words);
+    }
+
+    /// <summary>
+    /// The words are the name of one of these apps, or a good part of the name of one or several. Then they were heard right, and
+    /// which app is meant is another question.
+    /// </summary>
+    internal static bool IsName(string spoken, IReadOnlyList<string> apps)
+    {
+        var words = Folded(spoken);
+        return words.Length > 0 && (Find(spoken, apps) is not null || apps.Any(a => Core(a) == string.Concat(words) || Covers(words, Folded(a))));
+    }
+
+    /// <summary>The one app of these whose name sounds or is written nearly like the word that was heard. Null when none does, or more than one.</summary>
+    internal static string? Near(string spoken, IReadOnlyList<string> apps)
+    {
+        var heard = string.Concat(Folded(spoken));
+        var hits = apps.Where(a => Called(a).Any(n => Voice.NearSound.Near(heard, n))).DistinctBy(Core).Take(2).ToList();
+        return hits.Count == 1 ? hits[0] : null;
+    }
+
+    /// <summary>"Zoom Workplace" is called Zoom as well.</summary>
+    private static IEnumerable<string> Called(string app)
+    {
+        yield return Core(app);
+        if (Folded(app).Where(w => !Vendor.Contains(w) && w != "browser").ToArray() is { Length: > 1 } own && own[0].Length >= 4 && !General.Contains(own[0])) yield return own[0];
+    }
+
+    /// <summary>A word such as "file", "page" or "music", which no app is taken for.</summary>
+    internal static bool IsGeneral(string word) => General.Contains(word);
+
     private static string[] Folded(string s)
     {
         var flat = new StringBuilder();

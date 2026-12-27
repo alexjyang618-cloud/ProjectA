@@ -24,7 +24,8 @@ internal sealed record Failure(BrainState State, string Message, bool Again = fa
     /// <summary>Lines may already have run, so the request must not start over.</summary>
     public static readonly Failure BrokeOff = new(BrainState.Broken, "Claude's answer broke off halfway. Check what is done, then ask again.");
     public static readonly Failure Stopped = new(BrainState.Broken, "Claude Code stopped unexpectedly. Try again.", Again: true);
-    public static readonly Failure TooOld = new(BrainState.Broken, "Your Claude Code is too old for Cue. Open a terminal, run \"claude update\", and try again.");
+    /// <summary>It does not know one of Cue's switches: nearly always too old, but a new one may have dropped it.</summary>
+    public static readonly Failure TooOld = new(BrainState.Broken, "Your Claude Code does not fit this Cue. Open a terminal, run \"claude update\", and try again. If that does not help, install the newest Cue.");
     public static readonly Failure NoStart = new(BrainState.Broken, "Claude Code would not start. Open a terminal, run \"claude\", and see what it says.", Again: true);
 
     /// <summary>From the error Claude Code reports for a turn. Its own field names come first; its words are only a fallback.</summary>

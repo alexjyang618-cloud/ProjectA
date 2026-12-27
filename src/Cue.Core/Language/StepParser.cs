@@ -12,7 +12,7 @@ public static partial class StepParser
 {
     private static readonly HashSet<string> Verbs = new(StringComparer.Ordinal)
     {
-        "click", "double", "right", "type", "key", "scroll", "drag", "point", "look", "read", "see", "wait", "open", "focus", "close", "snap",
+        "click", "ctrl+click", "shift+click", "double", "right", "type", "pick", "check", "uncheck", "key", "scroll", "drag", "point", "hover", "show", "look", "read", "see", "wait", "open", "focus", "close", "snap",
         "minimize", "maximize", "web", "go", "volume", "media", "brightness", "system", "find", "search", "calc", "run", "timer", "remind", "cancel", "copy", "clipboard",
         "weather", "scene", "stage", "put", "curtain", "say", "card", "write", "ask", "note", "remember", "forget", "hard", "done",
     };
@@ -20,8 +20,9 @@ public static partial class StepParser
     private static readonly Dictionary<string, string> VerbAliases = new(StringComparer.Ordinal)
     {
         ["press"] = "key", ["keys"] = "key", ["hotkey"] = "key", ["doubleclick"] = "double", ["double-click"] = "double", ["dblclick"] = "double",
+        ["mouseover"] = "hover", ["ctrl-click"] = "ctrl+click", ["control+click"] = "ctrl+click", ["shift-click"] = "shift+click",
         ["rightclick"] = "right", ["right-click"] = "right", ["launch"] = "open", ["goto"] = "go", ["minimise"] = "minimize", ["maximise"] = "maximize",
-        ["reminder"] = "remind", ["place"] = "put", ["calculate"] = "calc", ["websearch"] = "search",
+        ["choose"] = "pick", ["select"] = "pick", ["reminder"] = "remind", ["place"] = "put", ["calculate"] = "calc", ["websearch"] = "search",
     };
 
     /// <summary>Sites the browser can search directly. Another first word after "web" is part of the search words.</summary>
@@ -113,10 +114,16 @@ public static partial class StepParser
         switch (verb)
         {
             case "click": return Click(rest, ClickKind.Single);
+            case "ctrl+click" or "shift+click": return Click($"{rest} {verb[..verb.IndexOf('+')]}", ClickKind.Single) is Step.Click { Held: not HeldKey.None } several ? several : null;
             case "double": return Click(rest, ClickKind.Double);
             case "right": return Click(rest, ClickKind.Right);
-            case "point": return Point(rest);
+            case "point": return WithKey().IsMatch(rest) ? Click(rest, ClickKind.Single) as Step.Point : Point(rest);
+            case "hover": return Click(rest, ClickKind.Single) is Step.Click { Held: HeldKey.None } over ? new Step.Hover(over.N, over.Label) : null;
+            case "show": return Show(rest);
             case "type": return Type(rest);
+            case "pick": return Pick(rest);
+            case "check": return Check(rest, true);
+            case "uncheck": return Check(rest, false);
             case "key":
             {
                 var combo = rest.Trim('"', '“', '”');
@@ -144,7 +151,7 @@ public static partial class StepParser
             case "volume": return Volume(Word(rest));
             case "media": return Media(Word(rest)) is { } key ? new Step.Media(key) : null;
             case "brightness": return Brightness(Word(rest));
-            case "system": return System(Word(rest)) is { } what ? new Step.System(what) : OwnVerb().IsMatch(rest) ? One(rest) : null; // system volume up
+            case "system": return System(Word(rest)) is { } what ? new Step.System(what) : Pc.SystemWord.Parse(rest) is { } more ? new Step.System(more.ToString()) : OwnVerb().IsMatch(rest) ? One(rest) : null; // system volume up
             case "find": return Words(rest) is { } query ? new Step.Find(query) : null;
             case "search": return Search(rest);
             case "calc": return Quoted.Last(rest)?.Trim() is { Length: > 0 } sum ? new Step.Calc(sum) : null;
@@ -176,7 +183,20 @@ public static partial class StepParser
         }
     }
 
+    /// <summary>click 9 "Last row" shift. A double or a right click with a key held is nothing that Claude was taught, so it is no step.</summary>
     private static Step? Click(string rest, ClickKind kind)
+    {
+        if (WithKey().Match(rest) is not { Success: true } k) return Plain(rest, kind);
+        var held = k.Groups[2].Value.StartsWith("s", StringComparison.OrdinalIgnoreCase) ? HeldKey.Shift : HeldKey.Ctrl;
+        return Plain(k.Groups[1].Value, kind) switch
+        {
+            Step.Click { Kind: ClickKind.Single } c => c with { Held = held },
+            Step.Point { Kind: ClickKind.Single } p => p with { Held = held },
+            _ => null,
+        };
+    }
+
+    private static Step? Plain(string rest, ClickKind kind)
     {
         if (Numbered().Match(rest) is not { Success: true } m || Int(m.Groups[1].Value) is not { } n) return null;
         var tail = m.Groups[2].Value.Trim();
@@ -199,6 +219,15 @@ public static partial class StepParser
         return Quoted.Last(tail)?.Trim() is { Length: > 0 } name ? new Step.Point(x, y, name, kind) : null;
     }
 
+    /// <summary>show 12 "Click Layer" | show 640 210 "Click here". Without words nobody knows what to do there.</summary>
+    private static Step? Show(string rest)
+    {
+        if (Numbered().Match(rest) is not { Success: true } m || Int(m.Groups[1].Value) is not { } n) return null;
+        var tail = m.Groups[2].Value.Trim();
+        if (tail.Length > 0 && !Quoted.IsDouble(tail[0])) return Point(rest) is Step.Point { Kind: ClickKind.Single } p ? new Step.Show(null, OneLine(p.Name), p.X, p.Y) : null;
+        return Quoted.Last(tail) is { } words && OneLine(words) is { Length: > 0 } caption ? new Step.Show(n, caption) : null;
+    }
+
     private static Step? Type(string rest)
     {
         if (rest.Length == 0) return null;
@@ -207,9 +236,51 @@ public static partial class StepParser
         return Quoted.Last(rest) is { Length: > 0 } text ? new Step.Type(null, text) : null;
     }
 
+    /// <summary>
+    /// pick 7 "Canada", or with the control's name: pick 7 "Country" "Canada", pick 7 "Canada" in "Country". The name stands in quotes:
+    /// "pick 2 or 3 songs you like" is a sentence, and a field would get its words.
+    /// </summary>
+    private static Step? Pick(string rest)
+    {
+        if (Numbered().Match(rest) is not { Success: true } m || Int(m.Groups[1].Value) is not { } n) return null;
+        var tail = m.Groups[2].Value.Trim();
+        string? label = null;
+        if (tail.Length > 0 && Quoted.IsDouble(tail[0]) && Quoted.First(tail, QuoteMode.Text, out var more) is { } first && more.Length > 0)
+        {
+            if (Quoted.IsDouble(more[0])) (label, tail) = (first, more);
+            else if (InList().Match(more) is { Success: true } at) return Of(first, at.Groups[1].Value);
+            // Two pairs of quotes and words between them: which part is the name is a guess. An odd one is an inch mark: "15" wide".
+            else if (tail.Count(Quoted.IsDouble) % 2 == 0 && !Quoted.Ends(tail)) return null;
+        }
+        return Quoted.Last(tail, QuoteMode.Text, out var quoted) is { } option && quoted ? Of(option, label) : null;
+
+        Step? Of(string option, string? of) => OneLine(option) is { Length: > 0 } name ? new Step.Pick(n, name, OneLine(of ?? "") is { Length: > 0 } control ? control : null) : null;
+    }
+
+    /// <summary>check 9 | check 9 "Events" | check 9 "Events" off. Without a number it is a sentence: "check the page".</summary>
+    private static Step? Check(string rest, bool on)
+    {
+        if (Numbered().Match(rest) is not { Success: true } m || Int(m.Groups[1].Value) is not { } n) return null;
+        var tail = m.Groups[2].Value.Trim();
+        if (OnOff().Match(tail) is { Success: true } state)
+        {
+            var to = state.Groups[2].Value.Equals("on", StringComparison.OrdinalIgnoreCase);
+            if (to && !on) return null; // uncheck 9 on: who knows
+            (tail, on) = (state.Groups[1].Value.Trim(), to);
+        }
+        if (tail.Length == 0) return new Step.Check(n, null, on);
+        if (Quoted.Last(tail, QuoteMode.Text, out var quoted) is not { } label || !quoted) return null;
+        return new Step.Check(n, OneLine(label) is { Length: > 0 } name ? name : null, on);
+    }
+
+    private static string OneLine(string s) => string.Join(' ', s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
     private static Step? Scroll(string rest)
     {
-        var words = Word(rest).Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => w is not ("to" or "the" or "of" or "page")).ToArray();
+        var words = Word(rest).Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => w is not ("to" or "the" or "of")).ToArray();
+        // "scroll down page", also "scroll down one page" and "scroll page down". Several at once would pass over what is on them.
+        if (words.Any(w => w is "page" or "pages") && words.Except(["page", "pages", "a", "one", "next", "previous"]).Where(w => Int(w) is null).ToArray() is [("down" or "up") and var to]) return new Step.Scroll(to == "down" ? 1 : -1, Page: true);
+        words = [.. words.Where(w => w != "page")];
         switch (words)
         {
             case ["top"] or ["up", "top" or "end"]: return new Step.Scroll(-1, true);
@@ -228,6 +299,8 @@ public static partial class StepParser
         if (!quoted && SceneFirst().Match(what) is { Success: true } scene) return new Step.Scene(SceneAct.Open, Quoted.Last(scene.Groups[1].Value)?.Trim() ?? "");
         if (!quoted) what = what.TrimEnd('.').TrimEnd();
         if (what.Length == 0) return null;
+        // Taught as "system cuesettings", and written as something to open now and then. No app has that name.
+        if (Pc.Words.Squash(what) is "cuesettings" or "cuessettings" or "settingscuesettings") return new Step.System("cuesettings");
         return WebLink().IsMatch(what) ? new Step.Go(what) : new Step.Open(what);
     }
 
@@ -455,6 +528,10 @@ public static partial class StepParser
     [GeneratedRegex(@"^(?:[-*•>:]\s+|\d{1,2}[.)]\s+)")] private static partial Regex Marker();
     [GeneratedRegex(@"^(volume|media|brightness)\s", RegexOptions.IgnoreCase)] private static partial Regex OwnVerb();
     [GeneratedRegex(@"^#?(\d+)(?![\d.]*\.\d)[,:.]?(?:\s+|(?=[""“])|$)(.*)$")] private static partial Regex Numbered();
+    /// <summary>Only behind the closing quote, or behind the number alone: a name may end that way.</summary>
+    [GeneratedRegex(@"^(.*[""”]|#?\d+),?\s+(?:\+ ?|with )?(ctrl|control|shift)\.?$", RegexOptions.IgnoreCase)] private static partial Regex WithKey();
+    [GeneratedRegex(@"^(?:in|from|for|on|under)\s+[""“]([^""“”]+)[""”]\.?$", RegexOptions.IgnoreCase)] private static partial Regex InList();
+    [GeneratedRegex(@"^((?:[""“'].*[""”'])?)\s*\b(on|off)\.?$", RegexOptions.IgnoreCase)] private static partial Regex OnOff();
     [GeneratedRegex(@"^(?:(single|double|right)\s+)?(\d{1,5})\s*[,x ]\s*(\d{1,5})(?:\s+|(?=[""“]))(.+)$", RegexOptions.IgnoreCase)] private static partial Regex PointArgs();
     [GeneratedRegex(@"^([""“].*[""”])\s+(double|right)$", RegexOptions.IgnoreCase)] private static partial Regex PointKind();
     [GeneratedRegex(@"^#?(\d+)(?:\s+[""“][^""”]*[""”])?\s+(?:(?:to|onto|->)\s+)?#?(\d+)(?:\s+[""“][^""”]*[""”])?\.?$", RegexOptions.IgnoreCase)] private static partial Regex DragArgs();

@@ -10,11 +10,14 @@ namespace Cue.App.Pc;
 /// <summary>The clipboard. Other programs hold it for moments at a time, so everything is tried several times.</summary>
 internal static class Clip
 {
-    private const int MaxText = 8000;
+    /// <summary>All of a long list. What Claude is shown of it, and that it was cut, is decided in Prompt.</summary>
+    private const int MaxText = 120_000;
 
     public static async Task<StepResult> CopyAsync(string text, CancellationToken ct)
     {
         if (text.Length == 0) return StepResult.Miss("there was no text to copy");
+        // A paste of Cue may still be on its way to a busy app. When that takes too long the owner's wish goes first.
+        using var turn = await Input.Paster.FreeAsync(2000, ct);
         try
         {
             // 'true' leaves the text there after this thread ends.
@@ -26,6 +29,8 @@ internal static class Clip
 
     public static async Task<StepResult> ReadAsync(CancellationToken ct)
     {
+        using var turn = await Input.Paster.FreeAsync(3000, ct);
+        if (turn is null) return StepResult.Miss("the app has not taken the last text I pasted yet, and until then the clipboard is not the owner's. Wait a moment, then read it again");
         try { return await Sta.Run("clipboard", Read).WaitAsync(TimeSpan.FromSeconds(2.5), ct); }
         catch (Exception e) when (e is ExternalException or TimeoutException) { Log.Error("clipboard", e); return StepResult.Miss("another app is holding the clipboard, so it could not be read"); }
     }

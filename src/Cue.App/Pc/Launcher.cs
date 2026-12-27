@@ -187,6 +187,9 @@ internal static class Launcher
     private static bool IsSettings(nint w) => Desk.AppIdOf(w).StartsWith("windows.immersivecontrolpanel", StringComparison.OrdinalIgnoreCase)
         || Desk.ExeOf(w) == "systemsettings.exe" || (ClassName(w) == "ApplicationFrameWindow" && Title(w) == "Settings");
 
+    /// <summary>The window of Windows Settings, or 0 when there is none.</summary>
+    public static nint SettingsWindow() => Desk.All().FirstOrDefault(IsSettings);
+
     /// <summary>Opens one of the shell's own folders, such as shell:RecycleBinFolder.</summary>
     /// <param name="title">What its window is called.</param>
     public static async Task<StepResult> ShellAsync(string address, string name, string title, bool fresh, CancellationToken ct)

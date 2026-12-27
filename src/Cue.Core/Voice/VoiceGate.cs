@@ -9,6 +9,8 @@ public interface IVoiceGate
     bool Hear(ReadOnlySpan<float> frame);
     /// <summary>Forgets the last take.</summary>
     void Reset();
+    /// <summary>The key was tapped, not held: what is heard may be anybody.</summary>
+    void Tapped() { }
 }
 
 public static class VoiceGate
@@ -56,19 +58,32 @@ public sealed class EnergyGate(bool eager = false) : IVoiceGate
 /// Two opinions: the small voice model knows a voice from typing and music but goes on for up to half a second in a noisy
 /// room, loudness is exact in steady noise but takes every sound for a voice. Speaking is what both hear, and what is not
 /// far below the loudness of the one who speaks: that is somebody else, or a television.
+/// How loud the owner was the last time only decides who begins. After that the take's own loudness counts, so an owner
+/// who speaks softer today keeps the soft beginnings and ends of words.
 /// </summary>
 /// <param name="expected">How loud the owner was the last time (<see cref="Owner"/>), so that a television is left out from the first moment; 0 when not known.</param>
-public sealed class DoubleGate(IVoiceGate model, float expected = 0) : IVoiceGate
+/// <param name="background">A voice below this share of the owner's is not the owner: 18 dB. More is stricter.</param>
+public sealed class DoubleGate(IVoiceGate model, float expected = 0, float background = DoubleGate.Background) : IVoiceGate
 {
-    /// <summary>18 dB below the owner's own voice.</summary>
-    private const float Background = 0.12f;
+    public const float Background = 0.12f;
+    /// <summary>To begin, a voice needs more than to go on: a television reaches the lower line now and then. And with this much it is the owner whatever else is heard.</summary>
+    private const float Begin = 1.6f, Sure = 0.35f;
+    /// <summary>
+    /// In frames. Who taps a key is not heard by the model before frame 11, also when the first word comes 0.25 s after the
+    /// key; a voice that runs already is, mostly from frame 4 to 10 (measured). And a tap is known as one by then.
+    /// </summary>
+    private const int Early = 10;
     private readonly EnergyGate energy = new(eager: true);
     private readonly float[] louder = new float[VoiceGate.Frame];
     private readonly float before = expected * 0.7f;        // who speaks a little softer today still counts
-    private float peak, owner = expected * 0.7f, a, b;
+    private float peak, owner, a, b;
+    private int frames;
+    private bool tapped, others;            // others: somebody faint was speaking before the owner can have begun
 
-    /// <summary>How loud the owner speaks: the loudest three frames in a row, slowly forgotten.</summary>
+    /// <summary>How loud the owner speaks: the loudest three frames in a row, slowly forgotten. 0 when nobody was heard.</summary>
     public float Owner => owner;
+
+    public void Tapped() => tapped = true;
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public bool Hear(ReadOnlySpan<float> frame)
@@ -78,14 +93,26 @@ public sealed class DoubleGate(IVoiceGate model, float expected = 0) : IVoiceGat
         var gain = Math.Clamp(0.06f / Math.Max(peak, 1e-6f), 1f, 10f);
         for (var i = 0; i < frame.Length; i++) louder[i] = frame[i] * gain;
         var level = Sound.Rms(frame);
-        var voice = model.Hear(louder.AsSpan(0, frame.Length)) & energy.Hear(frame);
+        var speech = model.Hear(louder.AsSpan(0, frame.Length));
+        var voice = energy.Hear(frame) && speech;
+        var faint = level < before * Sure;
+        if (++frames <= Early && speech && faint) others = true;
         owner *= 0.998f;
         if (!voice) { (a, b) = (0, 0); return false; }
         // The quietest of three frames in a row: a knock on the table is loud too, but short.
-        owner = Math.Max(owner, Math.Min(level, Math.Min(a, b)));
+        var steady = Math.Min(level, Math.Min(a, b));
         (a, b) = (b, level);
-        return level >= owner * Background;
+        if (owner == 0)
+        {
+            // Too faint to be sure: first it has to be known whether this is a tap. Listener gives the sound before the first voice along.
+            if (faint && frames <= Early) return false;
+            var line = before * (tapped && others ? Math.Max(Sure, background) : background * Begin);
+            if (steady >= line) owner = steady;
+            return level >= line;
+        }
+        owner = Math.Max(owner, steady);
+        return level >= owner * background;
     }
 
-    public void Reset() { energy.Reset(); model.Reset(); (peak, owner, a, b) = (0, before, 0, 0); }
+    public void Reset() { energy.Reset(); model.Reset(); (peak, owner, a, b, frames, tapped, others) = (0, 0, 0, 0, 0, false, false); }
 }

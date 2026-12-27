@@ -15,6 +15,24 @@ internal static partial class AddressRules
     public static HashSet<string> Words(string request) =>
         [.. RiskyWords.Fold(request.Replace(" dot ", ".", StringComparison.OrdinalIgnoreCase)).Split(' ', StringSplitOptions.RemoveEmptyEntries)];
 
+    /// <summary>Every word of it is one the owner said.</summary>
+    public static bool Own(string text, HashSet<string> words) => RiskyWords.Fold(text).Split(' ', StringSplitOptions.RemoveEmptyEntries).All(words.Contains);
+
+    /// <summary>What looks like a key, a card number or a password becomes "(filled in)", and the rest of the text stays.</summary>
+    public static string Masked(string text)
+    {
+        const string mask = "(filled in)";
+        text = Secret().Replace(text, m => m.Value.IndexOfAny([':', '=']) is > 0 and var at ? $"{m.Value[..(at + 1)]} {mask}" : mask);
+        text = Spelt().Replace(text, m => m.Groups[1].Value + mask);
+        return Card().Replace(text, m => Luhn(m.Value) ? mask : m.Value);
+    }
+
+    /// <summary>Every address in a text.</summary>
+    public static IEnumerable<string> Links(string text) => Link().Matches(text).Select(m => m.Value.TrimEnd('.', ',', ';', ':', '!', '?', '\'', '*'));
+    public static string WithoutLinks(string text) => Link().Replace(text, " ");
+    /// <summary>One address however it is written: with or without its beginning and a slash at the end.</summary>
+    public static string Plain(string url) => Bare().Replace(url.Trim(), "").TrimEnd('/').ToLowerInvariant();
+
     public static Verdict Check(string url, Given given, string request, bool inner = false)
     {
         var text = url.Trim();
@@ -46,7 +64,7 @@ internal static partial class AddressRules
         if (said)
         {
             // The owner chose the site, not what is hung onto its address.
-            var extra = values.Concat(path.Split('/')).Select(v => given.Taken(v, words, host)).FirstOrDefault(v => v is not null);
+            var extra = values.Concat(path.Split('/')).Select(v => given.Taken(v, words, host) ?? given.Taken(v, words, host, line: true) ?? given.Taken(v, words, host, strict: true)).FirstOrDefault(v => v is not null);
             return extra is null || Known(host) ? Verdict.Allow : new(Ruling.Ask, $"Open {Clean.Cut(host, 60)}? The address hands it “{Clean.Line(extra, 60)}”.", Clean.Shown(url, 500));
         }
 
@@ -68,6 +86,10 @@ internal static partial class AddressRules
         // An unknown one gets nothing that Claude read somewhere.
         if (values.Any(v => Opaque(v) && v.Length >= 24 || Mail().IsMatch(v)) || carried.Length > 160 || path.Split('/').Any(p => Opaque(p) && p.Length >= 24)
             || path.Split('/').Concat(values).Any(p => given.Taken(p, words, host) is not null) || given.Taken(host, words, host, whole: false) is not null) return new(Ruling.Refuse, Leak, Clean.Shown(url, 300));
+        // The owner's words of an earlier request, or the line about it: "now to Rome" needs them. But it was another request.
+        // Also when a page holds those words in another order: then they may have come from there.
+        if (path.Split('/').Concat(values).Any(p => given.Taken(p, words, host, line: true) is not null || given.Taken(p, words, host, strict: true) is not null)
+            || given.Taken(host, words, host, whole: false, line: true) is not null || given.Taken(host, words, host, whole: false, strict: true) is not null) return Ask(url, host);
         // Digits that nobody said and no page shows may be a code that was turned around.
         if (LongNumber().IsMatch(host + path)) return Ask(url, host);
         if (values.Any(v => !v.All(char.IsAsciiDigit) && RiskyWords.Fold(v).Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(w => !words.Contains(w)))) return Ask(url, host);
@@ -189,4 +211,7 @@ internal static partial class AddressRules
     [GeneratedRegex(@"^/?$|/(?:search|results|find|maps|s|sch|w|wiki|input|lookup|web)(?:[/.]|$)", RegexOptions.IgnoreCase)] private static partial Regex SearchWord();
     [GeneratedRegex(@"-----BEGIN [A-Z ]*PRIVATE KEY|\bsk-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_\w{20,}|\bxox[abprs]-[\w-]{10,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[\w-]{30,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.|\bglpat-[\w-]{16,}|\b(?:password|passwort|passwd|pwd|contraseña|senha)\s*[:=]\s*\S{4,}", RegexOptions.IgnoreCase)] private static partial Regex Secret();
     [GeneratedRegex(@"(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)")] private static partial Regex Card();
+    [GeneratedRegex(@"(?:https?://|\bwww\.)[^\s<>()\[\]""“”|]+|(?<![@\w./-])(?:[\w-]+\.)+[a-z]{2,}/[^\s<>()\[\]""“”|]*", RegexOptions.IgnoreCase)] private static partial Regex Link();
+    /// <summary>"My password is swordfish", as people say it.</summary>
+    [GeneratedRegex(@"(\b(?:password|passcode|passphrase|pin(?: code| number)?) (?:is|was) )\S+", RegexOptions.IgnoreCase)] private static partial Regex Spelt();
 }

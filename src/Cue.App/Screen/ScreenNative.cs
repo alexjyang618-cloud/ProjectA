@@ -25,6 +25,8 @@ internal static class ScreenNative
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(nint hwnd, StringBuilder text, int max);
     [DllImport("user32.dll")] public static extern nint WindowFromPoint(POINT p);
     [DllImport("user32.dll")] public static extern nint GetAncestor(nint hwnd, uint flags);
+    /// <summary>With flags 0: null for a place that is on no monitor.</summary>
+    [DllImport("user32.dll")] public static extern nint MonitorFromPoint(POINT p, uint flags);
     public const uint GA_ROOT = 2;
     [DllImport("user32.dll")] public static extern nint GetWindow(nint hwnd, uint cmd);
     public const uint GW_OWNER = 4;

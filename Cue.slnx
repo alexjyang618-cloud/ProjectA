@@ -4,4 +4,5 @@
   <Project Path="tests/Cue.Core.Tests/Cue.Core.Tests.csproj" />
   <Project Path="tests/Cue.WindowsCheck/Cue.WindowsCheck.csproj" />
   <Project Path="tests/Cue.Evals/Cue.Evals.csproj" />
+  <Project Path="tests/Cue.Replay/Cue.Replay.csproj" />
 </Solution>

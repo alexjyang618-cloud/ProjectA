@@ -1,5 +1,6 @@
 // Adapted from OsmoDive (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace Cue.App.Input;
 
@@ -43,6 +44,17 @@ internal static class InputNative
     public const int GWL_EXSTYLE = -20;
     public const long WS_EX_TRANSPARENT = 0x20, WS_EX_LAYERED = 0x80000;
 
+    // ---- drop-downs of Windows' own kind ---------------------------------------------------------------------------
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern nint SendMessageTimeoutW(nint hwnd, uint msg, nint wParam, StringBuilder lParam, uint flags, uint timeoutMs, out nint result);
+    [DllImport("user32.dll")] public static extern int GetDlgCtrlID(nint hwnd);
+    [DllImport("user32.dll")] public static extern nint GetParent(nint hwnd);
+    public const int GWL_STYLE = -16;
+    public const uint EM_SETSEL = 0xB1, CB_SETEDITSEL = 0x142, CB_GETCOUNT = 0x146, CB_GETCURSEL = 0x147, CB_GETLBTEXT = 0x148, CB_GETLBTEXTLEN = 0x149, CB_SETCURSEL = 0x14E, CB_SHOWDROPDOWN = 0x14F, CB_GETDROPPEDSTATE = 0x157, WM_COMMAND = 0x111;
+    public const int CBN_SELCHANGE = 1, CBN_SELENDOK = 9;
+    /// <summary>The program draws its entries itself, and unless the second one is set too it keeps their names to itself.</summary>
+    public const long CBS_OWNERDRAW = 0x30, CBS_HASSTRINGS = 0x200;
+
     // ---- clipboard -------------------------------------------------------------------------------------------------
 
     [DllImport("user32.dll", SetLastError = true)] public static extern bool OpenClipboard(nint owner);
@@ -63,6 +75,14 @@ internal static class InputNative
     [DllImport("kernel32.dll")] public static extern nuint GlobalSize(nint mem);
     [DllImport("kernel32.dll")] public static extern nint GlobalFree(nint mem);
     public const uint GMEM_MOVEABLE = 2;
+
+    /// <summary>A drawing as plain bytes, and back. With no buffer: how many bytes.</summary>
+    [DllImport("gdi32.dll")] public static extern uint GetEnhMetaFileBits(nint drawing, uint size, byte[]? into);
+    [DllImport("gdi32.dll")] public static extern nint SetEnhMetaFileBits(uint size, byte[] data);
+    [DllImport("gdi32.dll")] public static extern bool DeleteEnhMetaFile(nint drawing);
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] public struct GUITHREADINFO { public int cbSize, flags; public nint hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret; public RECT rcCaret; }
+    [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
 
     public delegate nint WndProc(nint hwnd, uint msg, nint wParam, nint lParam);
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

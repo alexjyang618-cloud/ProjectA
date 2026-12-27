@@ -27,10 +27,19 @@ public interface IMicrophoneModel
 public sealed record DayUse(DateOnly Day, int Requests, double Dollars);
 
 /// <summary>A scene as the list shows it. About is one short line, such as "5 things, opened 12 times, last on Friday".</summary>
-public sealed record SceneRow(string Name, string About, string Accent = "");
+/// <param name="Mood">What it does to sound and dark mode, in a line, or empty when it does nothing.</param>
+/// <param name="MoodOn">That is not switched off.</param>
+/// <param name="Open">It is the scene that is open now.</param>
+public sealed record SceneRow(string Name, string About, string Accent = "", string Mood = "", bool MoodOn = true, bool Open = false);
 
 /// <summary>What Cue remembers about the owner. Id is any text that finds it again.</summary>
 public sealed record FactRow(string Id, string Text);
+
+/// <summary>A name that Cue puts right by itself after the owner's yes. Sure: it no longer asks. Id finds it again.</summary>
+public sealed record NameRow(string Id, string Heard, string Meant, bool Sure);
+
+/// <summary>A routine: its name, and its steps with their numbers, one on each line.</summary>
+public sealed record RoutineRow(string Name, string Steps);
 
 public interface ISettingsModel : IMicrophoneModel
 {
@@ -48,6 +57,18 @@ public interface ISettingsModel : IMicrophoneModel
     /// <summary>While true the window records a new key: the talk key and the typed-box key must do nothing.</summary>
     bool KeysPaused { set; }
 
+    /// <summary>How many requests are kept on the disk with their sound. Quick: the window asks for it at every change.</summary>
+    int KeptTakes { get; }
+    void OpenTakes();
+    /// <summary>Null when all are gone, else why not.</summary>
+    Task<string?> DeleteTakesAsync();
+
+    /// <summary>A new check of which sound of the microphone is understood best, or why there cannot be one now.</summary>
+    Task<(Cue.Core.Voice.SoundCheck? Check, string? Problem)> SoundCheckAsync();
+
+    /// <summary>How far Cue is with "Only my voice", as a sentence. Empty while that is off.</summary>
+    string OwnVoice => "";
+
     /// <summary>Voices of this PC, best first. Id is what goes into Settings.Voice.</summary>
     Task<IReadOnlyList<Choice>> VoicesAsync();
     /// <summary>Speaks the text with a voice that is not saved yet. Interrupts itself.</summary>
@@ -60,12 +81,28 @@ public interface ISettingsModel : IMicrophoneModel
     void OpenScene(string name);
     Task<string?> RenameSceneAsync(string from, string to);
     Task<string?> DeleteSceneAsync(string name);
+    /// <summary>Puts the open scene away, as "that's a wrap" does.</summary>
+    void WrapScene() { }
+    /// <summary>Whether the scene may change the volume, dark mode and music.</summary>
+    Task<string?> SceneMoodAsync(string name, bool on) => Task.FromResult<string?>(null);
 
     Task<IReadOnlyList<FactRow>> FactsAsync();
     Task<string?> ForgetAsync(string id);
 
+    /// <summary>Misheard app names that the owner has put right, the newest first. Quick.</summary>
+    IReadOnlyList<NameRow> Names { get; }
+    Task ForgetNameAsync(string id);
+
+    /// <summary>The Obsidian vaults on this PC, for quick notes.</summary>
+    Task<IReadOnlyList<Cue.Core.Notes.Vault>> VaultsAsync();
+
+    Task<IReadOnlyList<RoutineRow>> RoutinesAsync();
+    Task<string?> DeleteRoutineAsync(string name);
+
     /// <summary>Turns starting with Windows on or off in Windows itself, and in the settings. Null when it worked, else why not.</summary>
     Task<string?> StartWithWindowsAsync(bool on);
+    /// <summary>Whether Windows starts Cue now, as Windows itself says it. Null: not known.</summary>
+    Task<bool?> StartsWithWindowsAsync() => Task.FromResult<bool?>(null);
 
     BrainHealth Claude { get; }
     /// <summary>Looks at Claude Code again; <see cref="Changed"/> follows.</summary>
@@ -102,6 +139,8 @@ public interface IWelcomeModel : IMicrophoneModel
 
     /// <summary>The talk key as a person says it, such as "right Ctrl".</summary>
     string TalkKeyName { get; }
+    /// <summary>The key that opens the typing box, such as "Ctrl+Alt+Space".</summary>
+    string TypeKeyName { get; }
     /// <summary>The other talk keys, such as "The Copilot key and Ctrl+Windows work too.", or empty.</summary>
     string MoreTalkKeys { get; }
     /// <summary>The first page of the last step is shown: from now on the real talk key works, with the real stage.</summary>
@@ -113,5 +152,5 @@ public interface IWelcomeModel : IMicrophoneModel
     void Finish(bool completed);
 }
 
-/// <summary>What the tray menu shows. Problem is a sentence such as "Claude Code is signed out", or null. Waiting: the keys do nothing before the last page of the welcome window.</summary>
-public sealed record TrayState(IReadOnlyList<string> Scenes, string UsageToday, bool Paused = false, string? Problem = null, string TalkKey = "right Ctrl", string TypeKey = "Ctrl+Alt+Space", bool Waiting = false);
+/// <summary>What the tray menu shows. OpenNow is the name of the scene that is open. Problem is a sentence such as "Claude Code is signed out", or null. Waiting: the keys do nothing before the last page of the welcome window.</summary>
+public sealed record TrayState(IReadOnlyList<string> Scenes, string UsageToday, bool Paused = false, string? Problem = null, string TalkKey = "right Ctrl", string TypeKey = "Ctrl+Alt+Space", bool Waiting = false, string? OpenNow = null);

@@ -19,6 +19,7 @@ internal sealed class OtherSound : IDisposable
     private readonly string file;
     private readonly Func<bool> wanted;
     private readonly Lowered lowered;
+    private readonly WayBack back;
     private readonly AutoResetEvent wake = new(false);
     private readonly Thread thread;
     private volatile bool listening, speaking, closed;
@@ -29,6 +30,7 @@ internal sealed class OtherSound : IDisposable
         this.wanted = wanted;
         file = Path.Combine(folder, "turned-down.txt");
         lowered = Lowered.Read(Saved());
+        back = new WayBack(lowered);
         thread = new Thread(Loop) { IsBackground = true, Name = "Cue other sound" };
         thread.Start();
     }
@@ -43,47 +45,46 @@ internal sealed class OtherSound : IDisposable
         const float full = 1;
         var now = full;
         // The last Cue may have ended in the middle.
-        if (lowered.Any) Pass(full);
+        Raise();
         while (!closed)
         {
-            wake.WaitOne();
+            // A program that is still too quiet was not there or did not answer. While others are turned down, its turn comes afterwards.
+            if (!wake.WaitOne(now == full && back.Wait is { } ms ? ms : Timeout.Infinite)) { Raise(); continue; }
             while (!closed && (listening ? Lowered.WhileListening : speaking ? Lowered.WhileSpeaking : full) is var want && want != now)
             {
                 if (now == full && listening && wake.WaitOne(DelayMs)) continue;
-                if (now != full) Pass(full);
-                if (want != full) Pass(want);
+                back.Afresh();
+                if (now != full) Raise();
+                if (want != full) Lower(want);
                 now = want;
             }
         }
-        if (now != full) Pass(full);
+        if (now != full) { back.Afresh(); Raise(); }
+        // Whatever is owed then is on disk, for the next start.
+        for (var more = 0; more < 3 && back.Trouble; more++) { Thread.Sleep(100); Raise(); }
     }
 
-    private void Pass(float share)
+    private void Raise() => Pass("back up", () => back.Raise(() => new AllSpeakers(), Save, Failed));
+
+    private void Lower(float share) => Pass("down", () =>
     {
-        var down = share < 1;
+        using var devices = new MMDeviceEnumerator();
+        if (!devices.TryGetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia, out var speakers) || speakers is null) return 0;
+        using (speakers) return Lower(speakers, share);
+    });
+
+    private static void Pass(string way, Func<int> work)
+    {
         try
         {
             var clock = Stopwatch.StartNew();
-            using var devices = new MMDeviceEnumerator();
-            var count = 0;
-            if (down)
-            {
-                if (!devices.TryGetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia, out var speakers) || speakers is null) return;
-                using (speakers) count = Lower(speakers, share);
-            }
-            else
-            {
-                // All of them: headphones may have been plugged in meanwhile.
-                var seen = new HashSet<string>();
-                using var all = devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
-                foreach (var device in all) using (device) count += Raise(device, seen);
-                lowered.Settled(seen);
-                Save();
-            }
-            if (count > 0) Log.Info("sound", $"{count} program{(count == 1 ? "" : "s")} turned {(down ? "down" : "back up")} in {clock.ElapsedMilliseconds} ms");
+            var count = work();
+            if (count > 0) Log.Info("sound", $"{count} program{(count == 1 ? "" : "s")} turned {way} in {clock.ElapsedMilliseconds} ms");
         }
-        catch (Exception e) { Log.Error("sound", e); }
+        catch (Exception e) { Failed(e); }
     }
+
+    private static void Failed(Exception e) => Log.Error("sound", e);
 
     private int Lower(MMDevice device, float share)
     {
@@ -93,31 +94,71 @@ internal sealed class OtherSound : IDisposable
         {
             for (var i = 0; i < sessions.Count; i++)
             {
-                var s = sessions[i];
-                if (s.State == AudioSessionState.AudioSessionStateActive && !s.IsSystemSoundsSession && s.GetProcessID != Environment.ProcessId
-                    && !s.SimpleAudioVolume.Mute && lowered.Lower(s.GetSessionIdentifier, s.SimpleAudioVolume.Volume, share) is { } volume) todo.Add((s, volume));
-                else s.Dispose();
+                AudioSessionControl? s = null;
+                try
+                {
+                    s = sessions[i];
+                    if (s.State != AudioSessionState.AudioSessionStateActive || s.IsSystemSoundsSession || s.GetProcessID == Environment.ProcessId
+                        || s.SimpleAudioVolume.Mute || lowered.Lower(s.GetSessionIdentifier, s.SimpleAudioVolume.Volume, share) is not { } volume) continue;
+                    todo.Add((s, volume));
+                    s = null;
+                }
+                // It went away just now. The others still get quieter.
+                catch (Exception e) { Failed(e); }
+                finally { s?.Dispose(); }
             }
             // On disk first. Without that a crash would leave the music quiet for good, so then it stays as it is.
             if (todo.Count == 0 || !Save()) return 0;
-            foreach (var (s, volume) in todo) s.SimpleAudioVolume.Volume = volume;
-            return todo.Count;
+            var count = 0;
+            foreach (var (s, volume) in todo)
+            {
+                try { s.SimpleAudioVolume.Volume = volume; count++; }
+                catch (Exception e) { Failed(e); }
+            }
+            return count;
         }
         finally { foreach (var (s, _) in todo) s.Dispose(); }
     }
 
-    private int Raise(MMDevice device, HashSet<string> seen)
+    /// <summary>All of them, not only those in use: headphones may have been plugged in meanwhile.</summary>
+    private sealed class AllSpeakers : IRow<IRow<IProgramSound>>
     {
-        var count = 0;
-        var sessions = device.AudioSessionManager.Sessions;
-        for (var i = 0; i < sessions.Count; i++)
+        private readonly MMDeviceEnumerator devices = new();
+        private readonly MMDeviceCollection all;
+
+        public AllSpeakers()
         {
-            using var s = sessions[i];
-            var id = s.GetSessionIdentifier;
-            if (lowered.Raise(id, s.SimpleAudioVolume.Volume) is { } volume) { s.SimpleAudioVolume.Volume = volume; count++; }
-            seen.Add(id);
+            try { all = devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active); }
+            catch { devices.Dispose(); throw; }
         }
-        return count;
+
+        public int Count => all.Count;
+        public IRow<IProgramSound> Open(int i) => new Programs(all[i]);
+        public void Dispose() { all.Dispose(); devices.Dispose(); }
+    }
+
+    private sealed class Programs : IRow<IProgramSound>
+    {
+        private readonly MMDevice device;
+        private readonly SessionCollection sessions;
+
+        public Programs(MMDevice device)
+        {
+            this.device = device;
+            try { sessions = device.AudioSessionManager.Sessions; }
+            catch { device.Dispose(); throw; }
+        }
+
+        public int Count => sessions.Count;
+        public IProgramSound Open(int i) => new Program(sessions[i]);
+        public void Dispose() => device.Dispose();
+    }
+
+    private sealed class Program(AudioSessionControl session) : IProgramSound
+    {
+        public string Id => session.GetSessionIdentifier;
+        public float Volume { get => session.SimpleAudioVolume.Volume; set => session.SimpleAudioVolume.Volume = value; }
+        public void Dispose() => session.Dispose();
     }
 
     private string Saved()
@@ -130,7 +171,7 @@ internal sealed class OtherSound : IDisposable
     {
         try
         {
-            if (lowered.Any) { Directory.CreateDirectory(Path.GetDirectoryName(file)!); File.WriteAllText(file, lowered.Text); }
+            if (lowered.Any) { Directory.CreateDirectory(Path.GetDirectoryName(file)!); File.WriteAllText(file + ".tmp", lowered.Text); File.Move(file + ".tmp", file, true); }
             else if (File.Exists(file)) File.Delete(file);
             return true;
         }

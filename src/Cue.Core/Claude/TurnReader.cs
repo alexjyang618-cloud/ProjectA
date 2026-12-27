@@ -32,6 +32,10 @@ internal sealed class TurnReader(Action<string> line, Action<BrainActivity> acti
     public bool Over { get; private set; }
     public bool UsingTool { get; private set; }
     public bool Started { get; private set; }
+    /// <summary>Text came while Claude was writing it, not all at once at the end.</summary>
+    public bool Streamed { get; private set; }
+    /// <summary>Claude had a tool in reach, or used one.</summary>
+    public bool AnyTool { get; private set; }
     /// <summary>A try failed because nothing could be reached at all.</summary>
     public bool Unreachable { get; private set; }
     public Failure? Failure { get; private set; }
@@ -60,7 +64,7 @@ internal sealed class TurnReader(Action<string> line, Action<BrainActivity> acti
                 if (info.Str("status") == "rejected") rejected = (info.Time("resetsAt"), info.Str("rateLimitType") ?? "");
                 break;
             case "system":
-                if (e.Str("subtype") == "init") Model = e.Str("model") ?? Model;
+                if (e.Str("subtype") == "init") { Model = e.Str("model") ?? Model; AnyTool |= e.List("tools").Any(); }
                 else if (e.Str("subtype") == "api_retry")
                 {
                     Unreachable = e.Num("error_status") is null && !AnyText;
@@ -93,12 +97,12 @@ internal sealed class TurnReader(Action<string> line, Action<BrainActivity> acti
                 if (block.Str("type") is "thinking" or "redacted_thinking") activity(BrainActivity.Thinking);
                 else if (block.Str("type") is "tool_use" or "server_tool_use")
                 {
-                    UsingTool = true;
+                    UsingTool = AnyTool = true;
                     activity((block.Str("name") ?? "").Contains("fetch", StringComparison.OrdinalIgnoreCase) ? BrainActivity.ReadingPage : BrainActivity.Searching);
                 }
                 break;
             case "content_block_delta":
-                if (e.Obj("delta").Str("type") == "text_delta") Write(e.Obj("delta").Str("text") ?? "");
+                if (e.Obj("delta").Str("type") == "text_delta") { Streamed = true; Write(e.Obj("delta").Str("text") ?? ""); }
                 break;
             case "message_delta":
                 Note(e.Obj("usage"));

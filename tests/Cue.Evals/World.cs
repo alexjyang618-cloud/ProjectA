@@ -1,20 +1,23 @@
 using System.Diagnostics;
 using Cue.Core;
 using Cue.Core.Session;
+using Cue.Core.Voice;
 
 namespace Cue.Evals;
 
 /// <summary>Everything one scenario can look at when it is over: the PC, what was shown, asked, remembered and put on the stage.</summary>
-internal sealed class World : IStage, IAsker, IVoiceOut, IClock
+internal sealed class World : IStage, IAsker, IVoiceOut, IReadsAloud, IClock
 {
     private readonly Stopwatch clock = new();
     private readonly DateTime start = new(2026, 12, 23, 14, 0, 0);
     private readonly object gate = new();
 
-    public World() { Pc = new FakeDesktop(start); Stagehand = new FakeScenes(Pc); }
+    public World() { Pc = new FakeDesktop(start); Stagehand = new FakeScenes(Pc); Owner = new Owner(this); }
 
     public FakeDesktop Pc { get; }
     public FakeScenes Stagehand { get; }
+    /// <summary>What the owner does with their own hands when they are shown where.</summary>
+    public Owner Owner { get; }
     public Conductor Conductor { get; set; } = null!;
 
     /// <summary>What the pretend owner does with questions.</summary>
@@ -59,6 +62,7 @@ internal sealed class World : IStage, IAsker, IVoiceOut, IClock
     void IStage.Toast(string title, string text) { }
     void IVoiceOut.Say(string text) { lock (gate) Said.Add(text); }
     void IVoiceOut.Stop() { }
+    void IReadsAloud.Read(IReadOnlyList<ReadPiece> pieces, int from, double speed, Action<int> began, Action<ReadEnd> ended) { lock (gate) Said.Add(string.Join(' ', pieces.Skip(from).Select(p => p.Text))); _ = Task.Run(() => ended(ReadEnd.Done)); }
     Task<bool> IAsker.ConfirmAsync(string what, string? detail, CancellationToken ct) { lock (gate) Confirmed.Add(what + (detail is null ? "" : "\n" + detail)); return Task.FromResult(Yes(what)); }
     Task<string?> IAsker.AskAsync(string question, CancellationToken ct) { lock (gate) Asked.Add(question); return Task.FromResult(Reply(question)); }
 }
@@ -89,18 +93,6 @@ internal sealed class FakeScenes(FakeDesktop pc) : ISceneRunner
     public void Put(Step.Put put) => Puts.Add(put);
     public Task<StepResult> CurtainAsync(string text, CancellationToken ct) { Shown = true; Current = Staged; return Task.FromResult(StepResult.Did("the scene is up")); }
     public void Abandon() { Staged = null; Puts.Clear(); }
-}
-
-internal sealed class NoKeys : IKeys
-{
-    public event Action? TalkDown { add { } remove { } }
-    public event Action? TalkUp { add { } remove { } }
-    public event Action? TalkTapped { add { } remove { } }
-    public event Action? TalkAborted { add { } remove { } }
-    public event Action? TypeBox { add { } remove { } }
-    public event Action? Escape { add { } remove { } }
-    public event Action? TookOver { add { } remove { } }
-    public bool Acting { get; set; }
 }
 
 internal sealed class NoEars : IEars
