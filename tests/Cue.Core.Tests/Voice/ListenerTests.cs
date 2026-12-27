@@ -236,7 +236,9 @@ public class ListenerTests
         using var l = new Listener(Decode, new EnergyGate(), 900, handsFree);
         Play(l, sounds);
         var done = l.FinishAsync();
-        for (var i = 0; i < 40 && !done.IsCompleted; i++) { l.Hear(more(i)); await Task.Delay(1); }
+        // Not with Task.Delay: among thousands of tests it was seen to come back half a second late. To the listener that is a microphone that
+        // stopped, and it rightly ends the take there.
+        for (var i = 0; i < 40 && !done.IsCompleted; i++) { l.Hear(more(i)); Thread.Sleep(1); }
         return await done.WaitAsync(Speed.Enough);
     }
 
