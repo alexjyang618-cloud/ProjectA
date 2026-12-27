@@ -3,7 +3,7 @@ namespace Cue.Core.Voice;
 /// <summary>
 /// Decides whether the microphone stays prepared between takes: opened, but not recording. The same laptop opens it in
 /// 40 ms at one time and in 300 ms at another (seen on the owner's), so one measurement at start says little. Every real
-/// take counts: one slow opening, and the device stays prepared from then on.
+/// take counts: one slow opening, and the device stays prepared from then on. Only a microphone that is built into the PC.
 /// </summary>
 public sealed class MicPace
 {
@@ -11,17 +11,17 @@ public sealed class MicPace
     public const int SlowMs = 60;
 
     private string? device;
-    private bool headset, slow, listed;
+    private bool builtIn, slow, listed;
 
     /// <summary>True when the device should stay open after a take.</summary>
-    public bool Keep => slow && !headset && !listed;
+    public bool Keep => slow && builtIn && !listed;
 
     /// <summary>The device that is about to be used. What is known stays with it; another one starts anew.</summary>
-    /// <param name="bluetooth">A headset would lose its good sound for music while its microphone is open.</param>
-    public void Device(string id, bool bluetooth)
+    /// <param name="builtIn">Surely a part of the PC. A headset would lose its good sound for music while its microphone is open.</param>
+    public void Device(string id, bool builtIn)
     {
         if (id != device) (device, slow, listed) = (id, false, false);
-        headset = bluetooth;
+        this.builtIn = builtIn;
     }
 
     /// <summary>How long an opening took. True when the device stays prepared because of it.</summary>
