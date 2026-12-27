@@ -54,6 +54,8 @@ internal sealed class Follow(Eyes eyes, Mark mark)
         node = live ?? (gone ? null : node);
         if (live is null) return null;
         answered = now;
+        // A program that hides a control still answers for it, with the place where it was. Its window says that it cannot be seen.
+        if (Uia.Window(live) is not 0 and var own && !IsWindowVisible(own)) return null;
         return Uia.Hidden(live) ? null : Seen(live.Box, live.Popup);
     }
 

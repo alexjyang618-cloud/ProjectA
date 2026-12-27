@@ -1054,7 +1054,15 @@ public static partial class ScreenInputChecks
         {
             var (state, log) = await Logged(() => LookAwake(hwnd));
             var control = state.Controls.FirstOrDefault(c => c.Label == label);
-            Say(control?.Role == role && control.Value == value, $"{label} shows {value}", $"{(control is null ? "not there" : $"{control.Role} = {control.Value ?? "nothing"}")}; all: {string.Join(", ", state.Controls.Select(c => $"{c.Role} \"{c.Label}\" = {c.Value}"))}; log: {log}");
+            // A window that has only just come up can be so slow on the test machines that a look runs out of time before it asks what is chosen.
+            var looks = 1;
+            for (; looks < 4 && control is not null && string.IsNullOrEmpty(control.Value); looks++)
+            {
+                await Task.Delay(500);
+                (state, log) = await Logged(() => LookAwake(hwnd));
+                control = state.Controls.FirstOrDefault(c => c.Label == label);
+            }
+            Say(control?.Role == role && control.Value == value, $"{label} shows {value}{(looks > 1 ? $" at look {looks}" : "")}", $"{(control is null ? "not there" : $"{control.Role} = {control.Value ?? "nothing"}")}; all: {string.Join(", ", state.Controls.Select(c => $"{c.Role} \"{c.Label}\" = {c.Value}"))}; log: {log}");
         }
 
         private static async Task<(T Result, string Log)> Logged<T>(Func<Task<T>> work)

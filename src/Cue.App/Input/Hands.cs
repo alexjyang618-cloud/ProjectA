@@ -575,7 +575,10 @@ public sealed partial class Hands(Eyes eyes) : IHands
                 {
                     if (f.Password) throw new MissedException("that is a password field. Only the owner types passwords");
                     var takes = Takes(f, front);
-                    if (takes == true) return f;
+                    // Right after a click a page can still name something else that takes text, while the field itself has the keyboard already.
+                    // That one tells no value, and then nobody would know what is written over.
+                    if (takes == true && !f.Values && node.Values && eyes.Uia.Again(node) is { Values: true, Password: false, Focused: true } itself) return itself;
+                    if (takes == true && (f.Values || !node.Values || clock.ElapsedMilliseconds > ms / 2)) return f;
                     // An app that says little about its parts: the control itself has the keyboard.
                     if (takes is null && clock.ElapsedMilliseconds > ms / 2 && (eyes.Uia.Within(f, node, 6) || eyes.Uia.Within(node, f, 6))) return f;
                 }

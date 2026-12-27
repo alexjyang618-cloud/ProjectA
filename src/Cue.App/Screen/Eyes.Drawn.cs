@@ -67,8 +67,13 @@ public sealed partial class Eyes
         var around = Choose.Meet(new Box(was.X - side, was.Y - up, was.W + 2 * side, was.H + 2 * up), Bounds(front.Hwnd));
         var clock = Stopwatch.StartNew();
         List<Box> hidden = [.. SecretWindows(), .. newest is { } r && r.Front?.Hwnd == front.Hwnd ? r.Vaults : []];
-        var found = Camera.Raw(around, front.Hwnd, hidden) is { } picture && Recogniser.Read(picture, 1000) is { } lines ? Recognised.Still(text, was, lines) : null;
-        Log.Info("recognise", $"looked for a line again: {(found is null ? "not there" : "there")}, {clock.ElapsedMilliseconds} ms");
+        var found = In(around);
+        // In a small picture with little in it one word alone is sometimes not seen at all. In the whole window it was read before.
+        var whole = found is null;
+        if (whole) found = In(Choose.Meet(Bounds(front.Hwnd), VirtualDesktop));
+        Log.Info("recognise", $"looked for a line again: {(found is null ? "not there" : "there")}{(whole ? ", in the whole window" : "")}, {clock.ElapsedMilliseconds} ms");
         return found;
+
+        Box? In(Box part) => Camera.Raw(part, front.Hwnd, hidden) is { } picture && Recogniser.Read(picture, 1000) is { } lines ? Recognised.Still(text, was, lines) : null;
     }
 }

@@ -106,7 +106,12 @@ public static class PcChecks
             // The five seconds are on purpose: an installer writes several shortcuts, and one look after the last of them is enough.
             return (r.Ok && named && Desk.InFront(w), $"noticed after {seen} ms, of which 5000 wait for the installer to finish; {r.Fact}; window {(w != 0 ? PcNative.Title(w) : "not there")}");
         }
-        finally { File.Delete(link); await Close(w); }
+        finally
+        {
+            // Windows looks at a new shortcut itself, and for that moment nobody can take it away.
+            await Desk.UntilAsync(() => { try { File.Delete(link); return true; } catch (IOException) { return false; } }, 5000, None);
+            await Close(w);
+        }
     }
 
     public static async Task<(bool Ok, string Note)> OpensFocusesAndSnapsNotepad(string outDir)

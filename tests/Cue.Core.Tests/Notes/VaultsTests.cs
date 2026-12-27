@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Cue.Core.Notes;
 
 namespace Cue.Core.Tests.Notes;
@@ -17,7 +18,8 @@ internal sealed class NoteDesk : IDisposable
         var path = Path.Combine([Root, .. name.Split('/')]);
         if (there) Directory.CreateDirectory(Path.Combine(path, ".obsidian"));
         if (daily is not null) File.WriteAllText(Path.Combine(path, ".obsidian", "daily-notes.json"), daily);
-        listed.Add($"\"{listed.Count}\":{{\"path\":\"{path}\",\"ts\":{listed.Count}}}");
+        // As Obsidian writes it: a path of Windows has backslashes, and in JSON each of them is written twice.
+        listed.Add($"\"{listed.Count}\":{{\"path\":{JsonSerializer.Serialize(path)},\"ts\":{listed.Count}}}");
         File.WriteAllText(Places.ObsidianList, "{\"vaults\":{" + string.Join(',', listed) + "}}");
         return path;
     }

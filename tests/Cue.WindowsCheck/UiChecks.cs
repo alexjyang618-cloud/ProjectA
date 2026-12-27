@@ -829,6 +829,8 @@ public static class UiChecks
     public static async Task<(bool Ok, string Note)> TheRing(string outDir)
     {
         Directory.CreateDirectory(outDir);
+        // As the owner has it. The checks before this one leave it off for their pictures.
+        Stage.HideFromCapture = true;
         var wrong = new List<string>();
         const string script = """
             Add-Type -AssemblyName System.Windows.Forms
@@ -856,7 +858,8 @@ public static class UiChecks
         try
         {
             ScreenState state = ScreenState.None;
-            for (var i = 0; i < 40 && !state.Controls.Any(c => c.Label == "Archive"); i++) { await Task.Delay(250); state = await eyes.LookAsync(false, CancellationToken.None); }
+            // A look that begins just before the window comes up is one of the desktop, although the button has the keyboard already.
+            for (var i = 0; i < 40 && !(state.Title == "Ring check" && state.Controls.Any(c => c.Label == "Archive")); i++) { await Task.Delay(250); state = await eyes.LookAsync(false, CancellationToken.None); }
             if (state.Controls.FirstOrDefault(c => c.Label == "Archive") is not { } button) return (false, "the window of the check never came up");
             var front = UiNative.GetForegroundWindow();
             ring.Show(new("Click Archive", button.Box, state, button));
@@ -887,11 +890,11 @@ public static class UiChecks
             // A click in the middle of it lands on the button, and with the button the ring goes.
             var at = ring.Now ?? before;
             Press(at.MidX, at.MidY);
-            if (!await Until(() => { app.Refresh(); return app.HasExited || ring.Now is null; }, 3000)) wrong.Add("it stays although its button is gone, or the click did not come through");
+            if (!await Until(() => { app.Refresh(); return app.HasExited || ring.Now is null; }, 3000)) wrong.Add($"it stays although its button is gone, or the click did not come through (the title is \"{app.MainWindowTitle}\")");
             if (!await Until(() => ring.View.Dark, 1000)) wrong.Add("it can still be seen");
             lock (seen) if (!seen.SequenceEqual([true, false])) wrong.Add("it said: " + string.Join(", ", seen));
         }
-        finally { ring.Hide(); try { app.Kill(true); } catch (InvalidOperationException) { } }
+        finally { Stage.HideFromCapture = false; ring.Hide(); try { app.Kill(true); } catch (InvalidOperationException) { } }
         return (wrong.Count == 0, wrong.Count == 0 ? "it stands around the button, goes with it, lets the click through and leaves with it" : string.Join("; ", wrong));
     }
 
@@ -928,6 +931,14 @@ public static class UiChecks
     /// real pointer alone, draws no frame while it rests, and is gone at the end. Nothing is clicked.
     /// </summary>
     public static async Task<(bool Ok, string Note)> TheCuePointer(string outDir)
+    {
+        // As the owner has it. The checks before this one leave it off for their pictures.
+        Stage.HideFromCapture = true;
+        try { return await ItComesPointsAndGoes(); }
+        finally { Stage.HideFromCapture = false; }
+    }
+
+    private static async Task<(bool Ok, string Note)> ItComesPointsAndGoes()
     {
         var wrong = new List<string>();
         using var pointer = new CuePointer(Dispatcher.CurrentDispatcher, () => new Settings(), () => null);
