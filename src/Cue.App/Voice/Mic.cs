@@ -33,8 +33,9 @@ internal interface IMic : IDisposable
 /// <remarks>
 /// Opening a device takes 10 to 40 ms on most PCs, but 100 to 300 ms where the maker's sound effects load each time, or
 /// after a while without use. So every opening is measured, and a device that was slow once stays prepared between takes:
-/// opened, but not recording (<see cref="MicPace"/>). Never a Bluetooth headset, which would lose its good sound for music,
-/// and never when Windows lists the prepared device as in use, which would keep the microphone sign lit.
+/// opened, but not recording (<see cref="MicPace"/>). Only one that is built into the PC, and never when Windows lists the
+/// prepared device as in use, which would keep the microphone sign lit. A Bluetooth headset loses its good sound for music
+/// while its microphone is open, so Cue opens that one only to record.
 /// </remarks>
 internal sealed class Mic : IMic
 {
@@ -152,12 +153,16 @@ internal sealed class Mic : IMic
         try { notices?.Dispose(); devices?.Dispose(); } catch (Exception e) { Log.Error("mic", e); }
     }
 
-    /// <summary>Opens the device without recording: finds problems before the owner does, and measures how long it takes.</summary>
+    /// <summary>
+    /// Opens the device without recording: finds problems before the owner does, and measures how long it takes. Not a Bluetooth
+    /// headset: its music would sound like a phone call for that moment, and its microphone is slow every time.
+    /// </summary>
     private void Prepare()
     {
         looked = true;
         if (Problem == BlockedText && BlockedByWindows()) return;       // still blocked: no need to knock
         Close();
+        if (OnlyHeadset()) { Report(BlockedByWindows() ? BlockedText : null); return; }
         var clock = Stopwatch.StartNew();
         if (Open() is { } why) { Report(why); return; }
         // The first opening of all also loads the sound system; what counts is how long the next one takes.
@@ -169,7 +174,7 @@ internal sealed class Mic : IMic
         }
         warm = true;
         pace.Opened(clock.ElapsedMilliseconds);
-        Log.Info("mic", $"opens in {clock.ElapsedMilliseconds} ms{(bluetooth ? ", Bluetooth" : "")}{(pace.Keep ? ", stays prepared" : "")}");
+        Log.Info("mic", $"opens in {clock.ElapsedMilliseconds} ms{(pace.Keep ? ", stays prepared" : "")}");
         Report(null);
         if (pace.Keep)
         {
@@ -182,6 +187,19 @@ internal sealed class Mic : IMic
             pace.ListedInUse();
         }
         Close();
+    }
+
+    /// <summary>The microphone of the next take is a Bluetooth headset's. Looks, and opens nothing.</summary>
+    private bool OnlyHeadset()
+    {
+        try
+        {
+            using var device = Find();
+            if (device is null) return false;       // Open says what is wrong
+            Meet(device);
+            return bluetooth;
+        }
+        catch (Exception e) { Log.Error("mic", e); return false; }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -312,10 +330,7 @@ internal sealed class Mic : IMic
             device = Find();
             if (device is null) return "No microphone was found. Plug one in, or turn it on in Windows Settings, System, Sound.";
             openId = device.ID;
-            bluetooth = IsBluetooth(device);
-            // The name is only looked up for another device: this is in the way of the first word.
-            if (openId != namedId) { Facts = new(NameOf(device), bluetooth); namedId = openId; }
-            pace.Device(device.ID, bluetooth);
+            Meet(device);
             var wish = mode() is "speech" or "raw" ? mode() : "default";
             var use = wish == refused ? "default" : wish;
             WaveFormat format;
@@ -346,6 +361,19 @@ internal sealed class Mic : IMic
             return Sentence(e);
         }
         finally { try { device?.Dispose(); } catch (Exception e) { Log.Error("mic", e); } }
+    }
+
+    /// <summary>What there is to know about the device that is used now. Only looked up for another one: this is in the way of the first word.</summary>
+    private void Meet(MMDevice device)
+    {
+        var id = device.ID;
+        if (id == namedId) return;
+        var labels = Labels(device);
+        bluetooth = labels.Bluetooth;
+        Facts = new(NameOf(device), bluetooth);
+        pace.Device(id, labels.BuiltIn);
+        Log.Info("mic", $"is {Facts.Name}: {labels.Place}");
+        namedId = id;
     }
 
     /// <summary>A client that listens in this mode. A client that refused something cannot be used again, so each try has its own.</summary>
@@ -411,10 +439,10 @@ internal sealed class Mic : IMic
                 d.Dispose();
             }
             catch (Exception e) when (e is System.Runtime.InteropServices.COMException or ArgumentException) { Log.Error("mic", e); }
-            // The chosen one is unplugged: any microphone is better than none.
+            // The chosen one is unplugged. Then it goes as if none was chosen: any microphone is better than none.
         }
         if (!devices.TryGetDefaultAudioEndpoint(DataFlow.Capture, Role.Console, out var found) || found is null) return null;
-        if (chosen() is { Length: > 0 } || !IsBluetooth(found)) return found;
+        if (!IsBluetooth(found)) return found;
         // Listening through a Bluetooth headset takes a second or two to begin, which swallows the first words, and turns
         // the music in it into a phone call. The laptop's own microphone does neither. Who wants the headset can choose it.
         if (OwnMicrophone(devices) is not { } own) return found;
@@ -429,7 +457,7 @@ internal sealed class Mic : IMic
         foreach (var d in all)
         {
             // Of several, the one that is built in: a webcam may point elsewhere.
-            if (IsMicrophone(d) && !IsBluetooth(d) && (best is null || Bus(best) == "USB" && Bus(d) != "USB")) { best?.Dispose(); best = d; }
+            if (IsMicrophone(d) && Labels(d) is { Bluetooth: false } l && (best is null || l.BuiltIn && !Labels(best).BuiltIn)) { best?.Dispose(); best = d; }
             else d.Dispose();
         }
         return best;
@@ -445,7 +473,12 @@ internal sealed class Mic : IMic
         catch (Exception e) { Log.Error("mic", e); return false; }
     }
 
-    private static readonly PropertyKey Enumerator = new(new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), 24);
+    /// <summary>
+    /// The bus, the name of the driver's device, and the container. The second is not the documented name of the adapter
+    /// (PKEY_DeviceInterface_FriendlyName): for a headset that one can be the owner's name for it, which says nothing of Bluetooth.
+    /// </summary>
+    private static readonly PropertyKey Enumerator = new(new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), 24),
+        Adapter = new(new Guid("b3f8fa53-0004-438e-9003-51a46e139bfc"), 6), Container = new(new Guid("8c7ed206-3f8a-4827-b3ab-ae9e1faefc6c"), 2);
 
     private static string NameOf(MMDevice device)
     {
@@ -453,13 +486,15 @@ internal sealed class Mic : IMic
         catch (Exception e) { Log.Error("mic", e); return ""; }
     }
 
-    /// <summary>Bluetooth devices sit on a bus whose name starts with BTH.</summary>
-    internal static bool IsBluetooth(MMDevice device) => Bus(device).StartsWith("BTH", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsBluetooth(MMDevice device) => Labels(device).Bluetooth;
 
-    private static string Bus(MMDevice device)
+    private static MicLabels Labels(MMDevice device) =>
+        new(Label<string>(device, Enumerator) ?? "", Label<string>(device, Adapter) ?? "", Label<object>(device, Container) as Guid?);
+
+    private static T? Label<T>(MMDevice device, PropertyKey key) where T : class
     {
-        try { return device.Properties.TryGetValue<string>(Enumerator, out var bus) ? bus ?? "" : ""; }
-        catch (Exception e) { Log.Error("mic", e); return ""; }
+        try { return device.Properties.TryGetValue<object>(key, out var value) ? value as T : null; }
+        catch (Exception e) { Log.Error("mic", e); return null; }
     }
 
     private static readonly Guid FloatFormat = new("00000003-0000-0010-8000-00aa00389b71"), PcmFormat = new("00000001-0000-0010-8000-00aa00389b71");
