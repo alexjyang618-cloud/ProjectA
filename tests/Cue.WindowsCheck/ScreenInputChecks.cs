@@ -239,7 +239,7 @@ public static partial class ScreenInputChecks
             Is($"pixel {x} of {width}", (long)Sender.Absolute(x, 0, left, 0, width, 100).X * width / 65536 == x - left);
 
         // Motion: a cursor blinks, a page loads, a video plays.
-        static Glance Look(params int[] cells) { var all = new uint[Camera.Columns * Camera.Rows]; for (int i = 0; i < cells.Length; i += 2) all[cells[i]] = (uint)cells[i + 1]; return new Glance(1, "t", 0, all); }
+        static Glance Look(params int[] cells) { var all = new uint[Camera.Columns * Camera.Rows]; Array.Fill(all, 17u); for (int i = 0; i < cells.Length; i += 2) all[cells[i]] = (uint)cells[i + 1]; return new Glance(1, "t", 0, all); }
         var blink = new Motion(130);
         Is("blink", !blink.Still(Look(5, 1), 0) && !blink.Still(Look(5, 2), 60) && blink.Still(Look(5, 1), 140));
         var load = new Motion(130);
