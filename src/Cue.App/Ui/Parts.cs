@@ -424,7 +424,7 @@ internal static class Parts
         int dark = Now.Dark && !Now.HighContrast ? 1 : 0;
         if (UiNative.DwmSetWindowAttribute(hwnd, darkNow, ref dark, sizeof(int)) != 0) UiNative.DwmSetWindowAttribute(hwnd, darkBefore, ref dark, sizeof(int));
 
-        var glass = Theme.Transparency && !Now.HighContrast && !NoGlass && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621);
+        var glass = Theme.Acrylic && !Now.HighContrast && !NoGlass && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621);
         var all = new UiNative.MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
         var kind = acrylic;
         glass = glass && UiNative.DwmExtendFrameIntoClientArea(hwnd, ref all) == 0 && UiNative.DwmSetWindowAttribute(hwnd, behind, ref kind, sizeof(int)) == 0;

@@ -802,7 +802,9 @@ public static class UiChecks
                 if (Math.Abs(first - second) > 3) wrong.Add($"the glass drifts although nothing changes ({first:0} to {second:0}): it sees itself");
                 red.Width = other.ActualWidth;
                 await Task.Delay(700);
+                // While the orb turns Cue looks only every one and a half seconds.
                 var third = Redness(stage.Behind.Picture);
+                for (var i = 0; i < 40 && third - second < 40; i++) { await Task.Delay(50); third = Redness(stage.Behind.Picture); }
                 if (third - second < 40) wrong.Add($"the glass does not follow what is behind it ({second:0} to {third:0})");
                 // Away for a moment only, and nothing behind it changed: it is glass again all the same. Also over black.
                 stage.Render(new());
@@ -816,7 +818,7 @@ public static class UiChecks
                 stage.Render(new() { Mode = Mode.Listening });
                 await Task.Delay(500);
                 if (stage.Behind.Picture is null) wrong.Add("the glass is plain over a black screen");
-                follows = $"the glass follows the screen ({second:0} to {third:0}) and Cue is in no screenshot";
+                follows = $"Cue blurs the glass itself ({GlassWay.Against(Lens.Facts) ?? "Windows cannot at all"}), it follows the screen ({second:0} to {third:0}), and Cue is in no screenshot";
             }
             else if (stage.Behind.Picture is null) wrong.Add("there is no picture for the glass");
             known:
@@ -893,6 +895,68 @@ public static class UiChecks
         return (wrong.Count == 0, string.Join("; ", wrong.Concat(said)));
     });
 
+    /// <summary>What Windows says about its blur on this PC, and what follows from it. Shows nothing: a window is made to ask for, and stays hidden.</summary>
+    public static async Task<(bool Ok, string Note)> WindowsSaysWhetherItBlurs(string outDir)
+    {
+        var clock = Stopwatch.StartNew();
+        using var lens = await Task.Run(Lens.Open);
+        var opened = clock.Elapsed.TotalMilliseconds;
+        if (lens is null) return (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000), "Windows cannot do it here at all, so Cue blurs the glass itself");
+        clock.Restart();
+        var facts = Lens.Facts;
+        var asked = clock.Elapsed.TotalMilliseconds;
+        var (against, used) = (GlassWay.Against(facts), Lens.Trusted(lens) is not null);
+        // Every Windows has its stand-in for a graphics card, somewhere in the list. Where there is a card and Windows 11 gives no answer, something is wrong
+        // with the question, and the owner would be without Windows' glass for nothing.
+        var known = (facts.NoCard || facts is { Effects: not null, Fast: not null }) && Lens.Cards.Any(c => GlassWay.StandIn(c.Maker, c.Flags));
+        return (known && used == against is null, $"{(against is null ? "Windows blurs it" : $"Cue blurs it itself: {against}")}; {facts}; cards {string.Join(", ", Lens.Cards.Select(c => $"{c.Maker:X4}{(c.Flags == 0 ? "" : $" ({c.Flags})")}"))}; ready after {opened:0} ms, asked in {asked:0.00} ms");
+    }
+
+    /// <summary>
+    /// While Cue runs, somebody connects from afar and leaves again, and Windows begins to save energy. What is up stays as it is, and the next time the glass is
+    /// blended by the other one: it drops in as always, and never hangs there without a picture of what is behind it.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> TheGlassChangesOver(string outDir)
+    {
+        using (var one = await Task.Run(Lens.Open)) if (one is null) return (true, "Windows cannot blend the glass here at all, so nothing changes over");
+        var wrong = new List<string>();
+        var fine = new GlassFacts(true, true, false, false, false);
+        Stage.HideFromCapture = true;
+        Lens.Pretended = fine;
+        try
+        {
+            using var stage = new Stage(Dispatcher.CurrentDispatcher, () => new Settings { Sounds = false });
+            await Task.Delay(1500);
+            foreach (var facts in new[] { fine, fine with { Remote = true }, fine, fine with { Saving = true }, fine with { NoCard = true }, fine with { Fast = false }, fine })
+            {
+                Lens.Pretended = facts;
+                var expected = GlassWay.Against(facts) is null;
+                var highest = double.PositiveInfinity;
+                void Look(object? s, EventArgs e) => highest = Math.Min(highest, stage.View.Panel.Top);
+                CompositionTarget.Rendering += Look;
+                stage.Render(new() { Mode = Mode.Listening });
+                await Task.Delay(1000);
+                CompositionTarget.Rendering -= Look;
+                if (highest > 0) wrong.Add($"with {facts} it was there at once instead of dropping in");
+                if (stage.Lens is not null != expected) wrong.Add($"with {facts} the glass is blended by {(expected ? "Cue" : "Windows")}");
+                if (!expected && stage.Behind is { Follows: true, Picture: null }) wrong.Add($"with {facts} there is no picture for the glass");
+                if (expected && stage.Behind.Picture is not null) wrong.Add("the screen is looked at although Windows blends the glass");
+                if (stage.View.OrbTop != 6 || stage.View.Panel.Top != 82) wrong.Add($"with {facts} they hang at {stage.View.OrbTop:0.0} and {stage.View.Panel.Top:0.0}");
+                // Not in the middle of something.
+                Lens.Pretended = expected ? fine with { Remote = true } : fine;
+                var before = stage.Lens;
+                stage.Render(new() { Mode = Mode.Acting, Line = "Opening Spotify", Doing = Doing.Working });
+                await Task.Delay(200);
+                if (stage.Lens != before) wrong.Add("it changed over while something was up");
+                stage.Render(new());
+                for (var i = 0; i < 60 && !stage.Asleep; i++) await Task.Delay(30);
+                if (!stage.Asleep) wrong.Add($"with {facts} it does not come to rest: {stage.Restless}");
+            }
+        }
+        finally { Lens.Pretended = null; Stage.HideFromCapture = false; }
+        return (wrong.Count == 0, wrong.Count == 0 ? "back and forth, each time only when something new comes up" : string.Join("; ", wrong));
+    }
+
     /// <summary>
     /// The orb turns for some seconds over a page that scrolls. Where Windows blends the glass, WPF draws nothing meanwhile, nobody reads the
     /// screen, and there is a picture for each refresh. Where it does not, the screen is hardly read. How many came late is up to the machine too.
@@ -916,9 +980,9 @@ public static class UiChecks
                 Lens.Forbidden = !windows;
                 using var stage = new Stage(Dispatcher.CurrentDispatcher, () => new Settings { Sounds = false });
                 await Task.Delay(1700);
-                if (windows && stage.Lens is null) { said.Add("Windows cannot blend the glass here"); continue; }
                 stage.Render(new() { Mode = Mode.Acting, Line = "Opening Spotify", Doing = Doing.Working });
                 await Task.Delay(1500);
+                if (windows && stage.Lens is null) { said.Add($"Windows does not blend the glass here ({GlassWay.Against(Lens.Facts) ?? "it cannot at all"})"); continue; }
                 using var me = Process.GetCurrentProcess();
                 var (reads, drawn, busy, pictures, clock) = (Frost.Reads, Glass.Drawn, me.TotalProcessorTime, stage.View.Pictures, Stopwatch.StartNew());
                 await Task.Delay(5000);

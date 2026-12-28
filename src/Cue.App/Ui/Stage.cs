@@ -90,6 +90,8 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
     private bool frames;
     private TimeSpan lastFrame;
     private long lastTick;
+    private Lens? lens;                     // in which Windows can blend the glass, whether it is used now or not
+    private bool known;                     // whether there is one
 
     public Stage(Dispatcher ui, Func<Settings> settings)
     {
@@ -139,25 +141,35 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
         _ = Theme.WarmAsync().ContinueWith(_ => ui.BeginInvoke(DispatcherPriority.Background, () => Try("rehearsal", Rehearse)), TaskScheduler.Default);
     }
 
-    /// <summary>From now on Windows blends the glass. Not in the middle of something that is up.</summary>
-    private void Adopt(Lens? lens)
+    /// <summary>Windows could make its glass, or not (null). Whether it is used is asked anew each time something comes up.</summary>
+    private void Adopt(Lens? made)
     {
-        if (lens is null) return;
-        if (gone) { lens.Dispose(); return; }
-        if (window.IsVisible) { _ = Task.Delay(400).ContinueWith(_ => ui.BeginInvoke(() => Try("glass", () => Adopt(lens))), TaskScheduler.Default); return; }
-        lens.Voice = Loud;
-        lens.Lost += () => ui.BeginInvoke(() => Try("glass", () =>
+        if (gone) { made?.Dispose(); return; }
+        (lens, known) = (made, true);
+        Choose();
+        if (made is null) return;
+        made.Voice = Loud;
+        made.Lost += () => ui.BeginInvoke(() => Try("glass", () =>
         {
             Log.Info("stage", "Windows does not blend the glass any more; Cue draws it");
-            window.Lens = null;
+            (lens, window.Lens) = (null, null);
             if (window.IsVisible) { Watch(); Wake(); }
         }));
-        window.View.See = Glassy;
-        window.Lens = lens;
-        lens.Warm(Area.OfFront().Scale);
+        made.Dress(Theme.Now, Glassy);
+        made.Warm(Area.OfFront().Scale);
     }
 
-    /// <summary>For the checks: Windows blends the glass, and does the orb.</summary>
+    /// <summary>Who blends the glass from now on: Windows, or WPF. Not in the middle of something that is up.</summary>
+    private void Choose()
+    {
+        if (!known || window.IsVisible) return;
+        var now = Lens.Trusted(lens);
+        if (now == window.Lens) return;
+        window.View.See = Glassy;
+        window.Lens = now;
+    }
+
+    /// <summary>For the checks: Windows blends the glass, and does the orb. Null: WPF does.</summary>
     internal Lens? Lens => window.Lens;
 
     // ---- the public side ----
@@ -270,7 +282,7 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
             frost.Dispose();
             glow.Dispose();
             title.Dispose();
-            window.Lens?.Dispose();
+            lens?.Dispose();
             window.Close();
         }
         try { if (ui.CheckAccess()) Close(); else if (!ui.HasShutdownStarted) ui.Invoke(Close, DispatcherPriority.Send, CancellationToken.None, TimeSpan.FromSeconds(2)); }
@@ -310,7 +322,7 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
         changedAt = Stopwatch.GetTimestamp();
         kept = false;
         if (show.Mode is Mode.Hidden) { Clear(); return; }
-        Rehearsed();
+        Ready();
         if (show.Mode is Mode.Listening && was is not Mode.Listening && !show.Open) listens++;
         var view = window.View;
         view.Calm = Calm;
@@ -571,13 +583,13 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
         {
             noteLeft = 0;
             if (ringing is not { } rings) { window.View.Unsay(); Wake(); return; }
-            Rehearsed();
+            Ready();
             ShowRinging(rings);
             onMessage.Rest();
             Reveal(false);
             return;
         }
-        Rehearsed();
+        Ready();
         note = t;
         noteLeft = toasts.Count > 0 ? 3.5 : Math.Clamp(4 + (t.Title.Length + t.Text.Length) / 14.0, 6, 15);
         window.View.Calm = Calm;
@@ -629,7 +641,7 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
     {
         if (q.Answer.IsCompleted) return;
         if (typing is not null) CloseBox(true, "a question came");
-        Rehearsed();
+        Ready();
         question = q;
         kept = false;
         onText.Rest();
@@ -701,7 +713,7 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
 
     private void StartTyping(Func<string, TypeAct> make, string text, bool focus = true)
     {
-        Rehearsed();
+        Ready();
         var began = Stopwatch.GetTimestamp();
         var fresh = !window.View.Up;
         before = Below();
@@ -885,9 +897,12 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
         Wake();
         // Two frames later it is over, or as soon as something real comes.
         var over = new DispatcherTimer(DispatcherPriority.Input, ui) { Interval = TimeSpan.FromMilliseconds(80) };
-        over.Tick += (_, _) => Try("rehearsal", () => { over.Stop(); Rehearsed(); });
+        over.Tick += (_, _) => Try("rehearsal", () => { over.Stop(); Ready(); });
         over.Start();
     }
+
+    /// <summary>For what comes next: the rehearsal ends, if it is still on, and it is settled who blends the glass.</summary>
+    private void Ready() { Rehearsed(); Choose(); }
 
     /// <summary>Clears the rehearsal away, if it is still on.</summary>
     private void Rehearsed()
