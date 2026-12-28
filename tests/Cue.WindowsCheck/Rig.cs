@@ -138,9 +138,14 @@ internal sealed class Rig : IAsyncDisposable
     /// <summary>Keys go down in this order and come up in reverse, as if they were pressed on the keyboard.</summary>
     public static async Task PressAsync(int holdMs, params ushort[] keys)
     {
-        foreach (var k in keys) { Win32.Key(k, false, 0); await Task.Delay(15); }
-        await Task.Delay(holdMs);
-        foreach (var k in keys.Reverse()) { Win32.Key(k, true, 0); await Task.Delay(15); }
+        var down = new Stack<ushort>();
+        try
+        {
+            foreach (var k in keys) { Fence.Keys(); Win32.Key(k, false, 0); down.Push(k); await Task.Delay(15); }
+            await Task.Delay(holdMs);
+        }
+        // Also when the fence has stopped it: no key may stay down.
+        finally { while (down.TryPop(out var k)) { Win32.Key(k, true, 0); await Task.Delay(15); } }
     }
 
     /// <summary>Small letters and spaces, key by key.</summary>
@@ -156,6 +161,7 @@ internal sealed class Rig : IAsyncDisposable
         static Win32.INPUT Mouse(uint flags, int dx = 0, int dy = 0) => new() { U = new Win32.INPUTUNION { Mouse = new Win32.MOUSEINPUT { Dx = dx, Dy = dy, Flags = flags } } };
         const uint move = 1, down = 2, up = 4, absolute = 0x8000;
         Win32.INPUT[] all = [Mouse(move | absolute, (int)((x + 0.5) * 65536 / screen.Width), (int)((y + 0.5) * 65536 / screen.Height)), Mouse(down), Mouse(up)];
+        Fence.At(x, y);
         _ = Win32.SendInput((uint)all.Length, all, Marshal.SizeOf<Win32.INPUT>());
     }
 
@@ -184,6 +190,7 @@ internal sealed class Rig : IAsyncDisposable
     {
         var speech = await SpeechAsync(words);
         long down = Stopwatch.GetTimestamp(), up;
+        Fence.Keys();
         Win32.Key(RightCtrl, false, 0);
         try
         {

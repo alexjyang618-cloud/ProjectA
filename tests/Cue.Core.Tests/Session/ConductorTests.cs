@@ -540,8 +540,24 @@ public class ConductorTests
         rig.Brain.Then(Save);
         rig.Speak("save it under a better name");
         await rig.Until(() => rig.Pc.Started.Count == 1);
-        rig.Keys.Down(); rig.Keys.Abort();
+        // The keys say both, in this order, when it was pressed in the window that Cue works in.
+        rig.Keys.Down(); rig.Keys.Touch(); rig.Keys.Abort();
         Assert.Equal(Conductor.TookOverLine, rig.Stage.Now.Line);
+    }
+
+    [Fact]
+    public async Task A_shortcut_in_another_window_stops_nothing()
+    {
+        using var rig = new Rig();
+        rig.Pc.Hold = new();
+        rig.Brain.Then(Save, new Step.Done());
+        rig.Speak("save it under a better name");
+        await rig.Until(() => rig.Pc.Started.Count == 1);
+        rig.Keys.Down(); rig.Keys.Abort();
+        Assert.True(rig.Conductor.Busy);
+        rig.Pc.Hold.SetResult();
+        await rig.Until(() => !rig.Conductor.Busy);
+        Assert.Single(rig.Pc.Did);
     }
 
     [Fact]

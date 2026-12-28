@@ -224,7 +224,7 @@ public interface IKeys
     event Action? TalkAborted;
     event Action? TypeBox;
     event Action? Escape;
-    /// <summary>The owner pressed a key or clicked in another app while Cue was acting.</summary>
+    /// <summary>The owner pressed a key or clicked in the very window that Cue is working in. In any other window they can do what they like.</summary>
     event Action? TookOver;
     /// <summary>True while Cue itself sends input, so its own keys never count as the owner's.</summary>
     bool Acting { get; set; }

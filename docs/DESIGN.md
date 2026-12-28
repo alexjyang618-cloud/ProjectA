@@ -70,24 +70,29 @@ Cue's own pointer stands beside it. Nothing else is drawn: no veil over the rest
 
 ## Cue's pointer
 
-Cue has a pointer of its own: a small triangle with round corners in the strong blue, 20 long and 17 wide, with a white edge of 1.25 and a soft light of the
-same blue. At a ring it takes the ring's blue: the light one on dark ground, the dark one on light ground, by what lies under the control. In high contrast it is
-Ink and Paper, as the ring is, and there is no light. It is there only while Cue acts or shows something, and does not sit beside the mouse otherwise.
+Cue has a cursor of its own, and the owner's stays with the owner. It is an arrow with round corners in the strong blue, 24 long and 20 wide, its back cut in by 6,
+with a white edge of 1.25 and a soft light of the same blue: the shape says that it is a pointer, the colour whose. At a ring it takes the ring's blue: the light one
+on dark ground, the dark one on light ground, by what lies under the control. In high contrast it is Ink and Paper, as the ring is, and there is no light. It is there
+only while Cue acts or shows something.
 
-- **It shows where Cue acts.** The pointer of Windows still does the work. Cue's stands beside it, 22 to the right and 20 below, its tip towards the click; on
-  another side where the screen ends. It is there within 0.14 s, before the press. A ripple of 17 goes out from the click in 0.32 s. It stays at the field while
-  Cue types, goes along with a drag, and rests until the next step. It does not show scrolling.
+- **It is what Cue clicks with.** Its tip is on the very point of the click, and it lies below that to the right, as every cursor does; on another side where the
+  screen ends. It glides there in 0.08 to 0.24 s, by the way it has to go, and the press waits until it has arrived. With the press it gets smaller by a sixth and
+  back, its tip on the point, and a ripple of 17 goes out in 0.32 s. It stays at the field while Cue types, goes along with a drag, goes to what is scrolled, and
+  rests until the next step.
+- **Two hands, one screen.** The owner can move, scroll, click and type in any other window meanwhile. Only a click or a key in the very window that Cue works in
+  means "let me", and Esc, the stop button and "stop" end it from anywhere. Now and then a step needs the front: then that window comes forward for about half a
+  second once the owner's hands rest, and goes back. Nothing else of it is shown and nothing is asked, because it would be over before it was read.
 - **It points at what is shown.** It comes from under the orb in a gentle arc, 0.35 to 0.6 s, leans into its way by up to 28 degrees, goes 2.5 too far and
   settles. It sets off with the ring. It stands by the shape that was traced, not by the control's box, never on the words, and holds still. When a better shape is found while it flies, it
   turns there; once it rests, it moves only if the new line would run through it. From there it flies to the next ring, and at the end back to the orb.
 - After the last click it stands 0.4 s and fades. On Esc, when the owner takes over and at the lock screen it goes at once.
-- It never follows, moves or hides the owner's pointer. It takes no click and no focus, and is left out of screenshots. Where Windows cannot leave it out, it
+- It never follows, moves or hides the owner's pointer. (Two things Windows does only with the one real pointer: dragging, and resting on a control for a menu that
+  opens like that. For these Cue borrows it and gives it back, at once when they press a button.) It takes no click and no focus, and is left out of screenshots. Where Windows cannot leave it out, it
   does not come. It has no label: the ring's words do that.
 - With reduced motion it is there or not, without flight or ripple. Frames are drawn only while it moves or is about to fade. It can be switched off in the
   settings, under This PC.
 
-`PointerSpot` works out the places, `Flight` the way, `PointerMotion` when it comes and goes; `CuePointerView` draws, `CuePointer` is the window. Not seen on a
-Windows PC yet.
+`PointerSpot` works out the places, `Flight` the way, `PointerMotion` when it comes and goes; `CuePointerView` draws, `CuePointer` is the window.
 
 ## Colour
 

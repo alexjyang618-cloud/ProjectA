@@ -417,3 +417,81 @@ The new scenarios were right 49 times of 60 at first and 95 of 96 after fixes. E
 | The ring: 5 new scenarios for "outline", "highlight", "find" and the like, 10 runs each | 50 of 50 |
 
 The last row is about Claude showing instead of clicking. How well the line follows a real button was not measured.
+
+## Cue's own cursor: what each way of clicking does to the owner's (2026-12-28)
+
+Windows 11 26H2, two monitors at 60 Hz, one of them at negative places. Small windows of my own in processes of their own: Windows Forms, WPF, an Edge page (159) with a profile of its own, and the calculator (WinUI). The pointer
+was read some thousand times a second. "Behind" means that another window was in front and stayed there. The probe is not in the repository; what matters is checked by `SideBySideChecks` in `tests/Cue.WindowsCheck`.
+
+| Way | Forms | WPF | Edge, page and toolbar | Calculator | The owner's pointer | The front |
+|---|---|---|---|---|---|---|
+| A message to the window (`PostMessage`) | click, double, right; no Ctrl | nothing; in front the press arrives and the button ignores it | click, double, right, Ctrl, all trusted | nothing | does not move | stays |
+| UI Automation, as it comes | works | works | works | | does not move | **the window comes forward** |
+| UI Automation with `AutoSetFocus` off | works | works | works; a new value fires input and change | works | does not move | stays |
+| Real input, one packet: there, press, release, back | works | works | works | | away 3 to 6 ms in a quiet moment, 14 to 26 ms at worst | comes forward |
+| Pen (`InjectSyntheticPointerInput`) | | works | | | **jumps to the tap and is hidden there** | comes forward |
+| Touch, the same way | | works | | | **jumps to the tap and is hidden there** | comes forward |
+| Before: the pointer glides there | works | works | works | works | drags along for 120 ms and stays there | comes forward |
+
+So pen and touch are out: they are the owner's pointer again, only hidden. A click is a message where that works, UI Automation behind another window, and one packet of real input for the rest.
+
+- Each event of real input passes through the low-level hooks of every program that has one, 1 to 5 ms for each. That is all of the time in a packet.
+- A packet with the wheel in it did nothing in WPF: it turns what it last saw the pointer over. 2 ms of rest there were enough, so Cue rests 3.
+- Injected pen and touch input counts its places from the corner of all monitors together, not from the main one. My first taps went to a wrong place because of that.
+- A posted Enter is the key alone: Chromium makes the character itself, and with the character sent as well the form went off twice.
+- Hovering cannot be posted: the page's menu opened and closed again at once, because Windows tells the window that the pointer is not there.
+- A key like Shift that the owner holds in another window counts for a page behind it: the posted click was a Shift+click. Cue waits until it is up.
+
+### A window that is covered altogether
+
+| | Forms, WPF | Edge |
+|---|---|---|
+| Read, pressed and filled in through UI Automation | as ever | the page does it, but what it says of itself stays old for good |
+| Messages | arrive | arrive, except the wheel, which goes by what lies on top |
+| `PrintWindow` | the window | the page as it was drawn last |
+
+A browser stops drawing a page that nobody can see. It is woken by neither of these: an activation message, a press as a message, lifting the window to the top without the keyboard. It goes on for as long as a window of the class
+`TaskListThumbnailWnd` is shown, which is how it knows the taskbar's little pictures: awake after 29 to 34 ms, three times of three, and asleep again 0.4 to 0.7 s after that window went. So Cue shows one of its own, of one clear pixel.
+A first test had said that the activation message does it; with the owner's window really in use it did not.
+
+### Both at once
+
+The hands do a job in an Edge page: click, type into a field, tick, choose, double click, Ctrl+click, type and Enter, write into a text area, drag, scroll. First with nobody there, then while a pretended owner works in a window beside it:
+the mouse goes round all the time (a new place every 7 ms), clicks, turns of the wheel and words, with pauses of 0.25 and 1.5 s. Every place the pointer was at is compared with where the owner had put it, and both windows count what they got. Five runs:
+
+| | |
+|---|---|
+| Steps done | 10 of 10 in each run; the drag at the second try whenever the owner had clicked in the middle of it |
+| Letters the owner typed, and found in their window | 58 and 58, in order |
+| Letters of theirs in Cue's page | 0 |
+| Clicks they made, and found in their window | 5 or 6 of 5 or 6; one more was made during a drag in four of the runs, called that off, and did nothing |
+| Clicks and turns of the wheel that the page got | 10 and 5, the same as with nobody there |
+| Counted as taking over | 0 |
+| The pointer was anywhere the owner had not put it | for the drag, 0.76 to 0.79 s, and 0.26 to 0.67 s more for a try that was called off; for the other nine steps together 1 to 2 ms |
+
+Before the front was watched after a loan, 5 letters and a space went into the page: it had come forward by itself 3 ms after a click it got as a message.
+
+What a step needs of the owner, with them in another window:
+
+| | Pointer | Front |
+|---|---|---|
+| Click, choice, tick, scrolling, a field of a page with or without Enter, in Chrome and Edge | 0 | 0 |
+| The same with all of the page covered | 0 | 0 |
+| Pressing a button of a WPF or WinUI program | 0 | 0 |
+| Writing at the cursor, keys | 0 | 0.32 to 0.37 s |
+| Typing into a field of WPF and pressing Save after it | 36 to 40 ms | 0.45 to 0.63 s for both |
+| Drag | about 0.77 s | about 1 s |
+| Resting on a control that says no tip, or for a menu | up to 1.2 s; with a menu until it was read, at most 2.5 s more | the same |
+| With the window in front: a click in a program that takes no messages | 4 to 13 ms | |
+| A real turn of the wheel | 6 ms | |
+
+### Settling and typing
+
+| | |
+|---|---|
+| A row typed in Notepad, settled and read, without a job and with one | 288 and 295 ms |
+| The same while every look had the window draw itself, because something small lay over its corner | 0.7 to 0.8 s |
+| "a word" in Windows 11's Notepad, ten characters in a packet, as before | "a dd" |
+| One character in a packet, every 8 ms | "a ord" |
+| One character every 20 ms | "a word", and umlauts, Japanese and an emoji as well |
+

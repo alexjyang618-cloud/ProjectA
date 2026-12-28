@@ -128,6 +128,12 @@ internal sealed class Uia
         return r;
     }
 
+    /// <summary>
+    /// Whether using a control may also give it the keyboard, as UI Automation does by itself. That brings its window to the front, so not while the
+    /// owner is in another one: then a button can be pressed behind it and nobody notices.
+    /// </summary>
+    public bool MayFocus { set { try { uia.AutoSetFocus = value ? 1 : 0; } catch (Exception e) when (Known(e)) { Log.Error("uia focus", e); } } }
+
     // ---- failures --------------------------------------------------------------------------------------------------
 
     /// <summary>What the other app can do to a call: be gone, be busy, refuse, or not know the question.</summary>

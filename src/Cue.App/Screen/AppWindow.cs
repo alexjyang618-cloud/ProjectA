@@ -63,7 +63,7 @@ internal sealed record AppWindow(nint Hwnd, int Pid, int AppPid, string Exe, str
     }
 
     /// <summary>A menu or drop-down that took the keyboard belongs to the window that opened it. A dialog has a title bar and stands for itself.</summary>
-    private static nint Home(nint hwnd)
+    internal static nint Home(nint hwnd)
     {
         for (int n = 0; n < 6; n++)
         {
@@ -101,7 +101,7 @@ internal sealed record AppWindow(nint Hwnd, int Pid, int AppPid, string Exe, str
     // ---- the list of open windows ----------------------------------------------------------------------------------
 
     /// <summary>What Alt+Tab would show.</summary>
-    private static bool Listed(nint h)
+    internal static bool Listed(nint h)
     {
         if (!IsWindowVisible(h) || Own(h)) return false;
         var ex = ExStyle(h);
@@ -182,6 +182,9 @@ internal sealed record AppWindow(nint Hwnd, int Pid, int AppPid, string Exe, str
         return found;
     }
 
+    /// <summary>An open menu or drop-down.</summary>
+    public static bool IsMenu(nint h) => MenuClasses.Contains(ClassName(h));
+
     private bool OwnedBy(nint h)
     {
         var owner = GetWindow(h, GW_OWNER);
@@ -194,6 +197,29 @@ internal sealed record AppWindow(nint Hwnd, int Pid, int AppPid, string Exe, str
     }
 
     // ---- what lies on top ------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Another window lies over a part of this one, so a copy of the screen would show that one too, also when it is a second window of the same
+    /// program. Its own menus and dialogs do not count, nor do Cue's windows, which are left out of copies, nor those that let clicks through and lie
+    /// over everything, such as the overlay of a graphics card.
+    /// </summary>
+    public static bool Overlaid(nint hwnd, Box part) => Over(hwnd, part, 1).Count > 0;
+
+    /// <summary>The parts that such windows cover.</summary>
+    public static List<Box> Over(nint hwnd, Box part, int most = 12)
+    {
+        var pid = ScreenNative.Pid(hwnd);
+        var over = new List<Box>();
+        EnumWindows((h, _) =>
+        {
+            // From the top of the pile down: everything before this window is above it.
+            if (h == hwnd) return false;
+            if (!IsWindowVisible(h) || IsIconic(h) || Own(h) || ScreenNative.Pid(h) == pid && !Listed(h) || (ExStyle(h) & WS_EX_TRANSPARENT) != 0 || Cloaked(h)) return true;
+            if (Choose.Meet(Bounds(h), part) is { W: > 1, H: > 1 } covered) over.Add(covered);
+            return over.Count < most;
+        }, 0);
+        return over;
+    }
 
     /// <summary>In this part of the screen the window can be seen: Windows finds it at one of 25 places. It looks through see-through windows there, as it does for a click.</summary>
     public static bool Shows(nint hwnd, Box part)

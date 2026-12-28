@@ -207,7 +207,10 @@ internal static class Effects
 
     private static bool Harmless(IReadOnlyList<string> keys) => string.Join('+', keys) is "ctrl+a" or "ctrl+c" or "home" or "end" or "shift+home" or "shift+end" or "ctrl+home" or "ctrl+end" or "backspace" or "delete" or "left" or "right";
 
-    /// <summary>Steps that take over the owner's desktop, so touching the mouse or keyboard means "let me".</summary>
+    /// <summary>Steps that bring up a window, now or after a while.</summary>
+    public static bool Opens(Step step) => step is Step.Open or Step.Focus or Step.Web or Step.Go or Step.Snap or Step.Run or Step.System or Step.Curtain or Step.Scene;
+
+    /// <summary>Steps that use the owner's desktop, so a click or a key of theirs in the window it is about means "let me".</summary>
     public static bool Hands(Step step) => step is Step.Click or Step.Type or Step.Pick or Step.Check or Step.Key or Step.Scroll or Step.Drag or Step.Point or Step.Write or Step.Hover or Step.PutBack
         or Step.Open or Step.Focus or Step.Close or Step.Snap or Step.Minimize or Step.Web or Step.Go or Step.Curtain
         or Step.Scene { Act: SceneAct.Open or SceneAct.Wrap } or Step.System { What: "showdesktop" };

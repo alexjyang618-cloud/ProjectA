@@ -356,7 +356,7 @@ public static class UiChecks
         finally { CompositionTarget.Rendering -= Frame; other.Close(); }
         return (wrong.Count == 0, wrong.Count == 0 ? "covers the monitor, takes no focus, leaves by itself and at Esc" : string.Join("; ", wrong));
 
-        static void Esc(uint flags) => UiNative.SendInput(1, [new() { type = 1, u = new() { ki = new() { wVk = 0x1B, dwFlags = flags } } }], System.Runtime.InteropServices.Marshal.SizeOf<UiNative.INPUT>());
+        static void Esc(uint flags) { if (flags == 0) Fence.Keys(); UiNative.SendInput(1, [new() { type = 1, u = new() { ki = new() { wVk = 0x1B, dwFlags = flags } } }], System.Runtime.InteropServices.Marshal.SizeOf<UiNative.INPUT>()); }
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern nint FindWindowW(string type, string? title);
@@ -853,6 +853,7 @@ public static class UiChecks
         static void Press(double x, double y)
         {
             System.Windows.Forms.Cursor.Position = new((int)x, (int)y);
+            Fence.Pointer();
             mouse_event(2, 0, 0, 0, 0); mouse_event(4, 0, 0, 0, 0);
         }
         try
@@ -898,7 +899,7 @@ public static class UiChecks
         return (wrong.Count == 0, wrong.Count == 0 ? "it stands around the button, goes with it, lets the click through and leaves with it" : string.Join("; ", wrong));
     }
 
-    /// <summary>Cue's own pointer beside the point of a click and at a ripple, over a light and a dark app, in all colours, at the scales Windows has.</summary>
+    /// <summary>Cue's own pointer on the point of a click and at a ripple, over a light and a dark app, in all colours, at the scales Windows has.</summary>
     public static Task<(bool Ok, string Note)> CuePointerPictures(string outDir)
     {
         Directory.CreateDirectory(outDir);
@@ -915,7 +916,7 @@ public static class UiChecks
                             var view = new CuePointerView { Width = 104, Height = 104 };
                             return (view, () =>
                             {
-                                var spot = PointerSpot.Beside(500, 500, new(0, 0, 1920, 1080), scale);
+                                var spot = PointerSpot.On(500, 500, new(0, 0, 1920, 1080), scale);
                                 view.Put(new(spot.X, spot.Y, spot.Heading, 1, 1, scale, 500, 500, ripple), (spot.X, spot.Y), 52, scale);
                             });
                         });

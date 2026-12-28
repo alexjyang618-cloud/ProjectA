@@ -8,6 +8,7 @@ public readonly record struct KeyStroke(uint Vk, uint Scan, bool Down, bool Exte
 /// The owner's keys between the type key and the moment the typing box has the keyboard. That takes a tenth of a second, and
 /// longer the first time after a start. Whoever types at once would have the first letters in the app below. So they wait here and
 /// go on, in order, when the box is there. What is typed while they are on their way waits for them, so nothing overtakes.
+/// The same goes for the owner's keys while Cue has borrowed the front: they wait here, and then go to the window the owner is in.
 /// No Windows calls: the hook feeds it, tests feed it too. One thread at a time.
 /// </summary>
 public sealed class KeyWait
@@ -18,13 +19,23 @@ public sealed class KeyWait
     private readonly List<KeyStroke> waiting = [];
     private readonly HashSet<uint> downs = [];      // keys whose down waited here: their up waits too
     private long since;
-    private bool passing;
+    private int most = MostMs;
+    private bool passing, again;
+    private long sent;
+    /// <summary>The sign behind the last key comes within milliseconds, or somebody else took it.</summary>
+    private const int LostMs = 600;
 
     /// <summary>Keys wait, or are on their way.</summary>
     public bool On { get; private set; }
 
-    /// <summary>The type key was pressed.</summary>
-    public void Begin(long now) => (On, since) = (true, now);
+    /// <summary>The type key was pressed, or Cue has the front for a moment while the owner works in another window.</summary>
+    /// <param name="most">So long they wait at the most.</param>
+    public void Begin(long now, int most = MostMs)
+    {
+        // The last ones are still on their way: what comes from here on belongs to the next time, and does not follow them.
+        again = passing;
+        (On, since, this.most) = (true, now, most);
+    }
 
     /// <summary>A key of the owner. True: it waits, and no program gets it for now.</summary>
     public bool Key(KeyStroke key)
@@ -44,9 +55,10 @@ public sealed class KeyWait
     /// </summary>
     public IReadOnlyList<KeyStroke> Pass()
     {
+        if (passing) again = false;
         if (!On || passing) return [];
         if (waiting.Count == 0) { End(); return []; }
-        passing = true;
+        (passing, sent) = (true, 0);
         return Take();
     }
 
@@ -55,13 +67,23 @@ public sealed class KeyWait
     {
         if (!On) return false;
         passing = false;
+        if (again) return again = false;
         if (waiting.Count > 0) return true;
         End();
         return false;
     }
 
     /// <summary>Call now and then while <see cref="On"/>. Gives what is left when the time is up; then it is over, whatever else happened.</summary>
-    public IReadOnlyList<KeyStroke> Tick(long now) => On && now - since > MostMs ? GiveUp() : [];
+    public IReadOnlyList<KeyStroke> Tick(long now)
+    {
+        if (!On) return [];
+        if (now - since > most) return GiveUp();
+        if (!passing) return [];
+        if (sent == 0) sent = now;
+        // Nothing of the owner's may hang on a sign that never comes.
+        if (now - sent <= LostMs) return [];
+        return Arrived() ? GiveUp() : [];
+    }
 
     /// <summary>It is over now: the screen was locked, the keys changed. Gives what is left.</summary>
     public IReadOnlyList<KeyStroke> GiveUp()
@@ -80,7 +102,7 @@ public sealed class KeyWait
 
     private void End()
     {
-        (On, passing) = (false, false);
+        (On, passing, again) = (false, false, false);
         waiting.Clear();
         downs.Clear();
     }
