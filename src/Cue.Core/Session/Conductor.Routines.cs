@@ -25,6 +25,8 @@ public sealed partial class Conductor
         public bool Spoken { get; } = spoken;
         /// <summary>How many steps have begun.</summary>
         public int Begun;
+        /// <summary>The owner has said yes to the whole routine, where they want to be asked before anything is done.</summary>
+        public bool GoAhead;
         /// <summary>The step that runs, or null between two.</summary>
         public Active? Now;
         /// <summary>The first one, which a typing box may wait for.</summary>
@@ -52,7 +54,7 @@ public sealed partial class Conductor
         g.Patience?.Dispose();
         g.Patience = null;
         var step = g.Routine.Steps[g.Begun++];
-        var a = Begin(step, g.HandsFree, glance, routine: g.At);
+        var a = Begin(step, g.HandsFree, glance, routine: g.At, goAhead: g.GoAhead);
         a.Spoken = g.Spoken;
         return g.Now = a;
     }
@@ -61,6 +63,7 @@ public sealed partial class Conductor
     private void StepOver(Going g, Active a, RunEnd end)
     {
         g.Now = null;
+        g.GoAhead |= a.Run.GoAhead;
         if (Trouble(a.Run, end) is { } trouble) { Halt(g, a, end, trouble); return; }
         if (a.Run.Said.Length > 0 || a.Run.Card.Length > 0 || end.Line.Contains(", but ", StringComparison.Ordinal)) g.Answers.Add((g.Routine.Steps[g.Begun - 1], end.Line, a.Run.Card));
         if (g.Begun >= g.Routine.Steps.Count) { Finish(g, a, end); return; }

@@ -170,7 +170,7 @@ public class LongJobTests
         {
             var rig = new Rig();
             var form = new FormPc(rig, 30);
-            rig.Safety.Rule = (s, _, _) => s is Step.Type t && refused.Any(r => t.Text == FormPc.Name(r)) ? new(Ruling.Refuse, "I do not type that.") : Verdict.Allow;
+            rig.Safety.Rule = (s, _, _) => s is Step.Type t && refused.Any(r => t.Text == FormPc.Name(r)) ? Verdict.Refuse("I do not type that.") : Verdict.Allow;
             var i = 0;
             rig.Brain.Always = _ => i == 30 ? [new Step.Done()] : form.Enter(i++);
             await rig.Ask(FormPc.Ask);

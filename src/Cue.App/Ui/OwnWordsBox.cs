@@ -63,6 +63,6 @@ internal static class OwnWordsBox
         add.Margin = new(8, 0, 0, 0);
         Fill();
         return Parts.Tall("Your words", Parts.Note("Names and words Cue gets wrong, spelled the way you write them. Cue puts them right when it hears something that sounds the same."),
-            new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 2, 0, 0), Children = { box, add } }, trouble, chips);
+            new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 12, 0, 0), Children = { box, add } }, trouble, chips);
     }
 }

@@ -245,7 +245,7 @@ public class DailyFlowTests
     public async Task A_plain_command_or_a_nod_leaves_the_question_open(string words)
     {
         using var rig = new Rig();
-        rig.Safety.Rule = (s, _, _) => s is Step.Click ? new Verdict(Ruling.Ask, "Send this message to Sam?") : Verdict.Allow;
+        rig.Safety.Rule = (s, _, _) => s is Step.Click ? Verdict.Ask(Kinds.Send, "Send this message to Sam?") : Verdict.Allow;
         rig.Brain.Then(Send, new Step.Say("Sent."));
         rig.Speak("send it to sam already");
         await rig.Until(() => rig.Stage.Questions.Count == 1);

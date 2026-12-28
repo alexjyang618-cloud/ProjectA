@@ -40,7 +40,9 @@ internal static class RoutinesList
             return Parts.Ruled(new Beside(words, delete), 11, 12);
         }
         Load();
-        var head = new StackPanel { Children = { Parts.Label("Routines"), Parts.Note("One name for several requests. Cue does them one after another, and asks before anything risky as always.") } };
-        return (new StackPanel { Children = { Parts.Ruled(head, 18, 12), trouble, list } }, Load);
+        trouble.Margin = new(Parts.Inset, 0, Parts.Inset, 12);
+        var rows = Parts.Rows();
+        foreach (var e in new UIElement[] { Parts.Ruled(Parts.Note("One name for several requests. Cue does them one after another, and asks before anything risky as always."), 13, 14), trouble, list }) rows.Children.Add(e);
+        return (rows, Load);
     }
 }

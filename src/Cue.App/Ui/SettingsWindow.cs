@@ -68,7 +68,12 @@ public sealed class SettingsWindow : Window
         for (var i = 0; i < pages.Length; i++)
         {
             var at = i;
-            var item = new RadioButton { Content = pages[i].Name, GroupName = "pages" + GetHashCode(), Style = Theme.Style("Cue.Nav"), FontFamily = Theme.Text, Margin = new(0, 0, 0, 3) };
+            var sign = Signs.Draw(Signs.Of(pages[i].Name), 17, Theme.Now.Accent, 1.35);
+            sign.Margin = new(0, 0, 10, 0);
+            // In high contrast the chosen page has the colour that its sign would have.
+            if (Theme.Now.HighContrast && sign is Viewbox { Child: Shape line }) line.SetBinding(Shape.StrokeProperty, new System.Windows.Data.Binding(nameof(Foreground)) { RelativeSource = new(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(RadioButton), 1) });
+            var name = new StackPanel { Orientation = Orientation.Horizontal, Children = { sign, new TextBlock { Text = pages[i].Name, VerticalAlignment = VerticalAlignment.Center } } };
+            var item = new RadioButton { Content = name, GroupName = "pages" + GetHashCode(), Style = Theme.Style("Cue.Nav"), FontFamily = Theme.Text, Margin = new(0, 0, 0, 2) };
             AutomationProperties.SetName(item, pages[i].Name);
             item.Checked += (_, _) => Show(at);
             nav.Children.Add(item);
@@ -114,7 +119,7 @@ public sealed class SettingsWindow : Window
         var s = new StackPanel();
         s.Children.Add(Parts.Title(title));
         s.Children.Add(Parts.Lead(lead));
-        foreach (var r in rows) if (r is not null) s.Children.Add(r);
+        foreach (var e in Parts.Grouped(rows)) s.Children.Add(e);
         return s;
     }
 
@@ -216,13 +221,16 @@ public sealed class SettingsWindow : Window
         var (mine, know) = OnlyMine();
         refresh = () => { if (recorder is null) Problem(); count(); names.Fill(); know(); };
         return Page("Talking", "Hold a talk key while you speak. Or tap it, speak, and stop.",
+            Parts.Heading("Keys"),
             Parts.Tall("Talk keys", Parts.Note("Each of these works. A key you add here stops doing its usual job."), keys, hint, test),
             Parts.Tall("Dictation keys", Parts.Note("Hold one and speak: Cue types your words where the cursor is. It uses nothing of your Claude plan. Say \"new line\" or \"new paragraph\" for a break."), dictate, dictateHint),
             Parts.Row("Key for typing instead", Parts.Note("Opens a box for a request in writing. Right after you spoke, it holds what Cue heard, so you can fix a word. The up arrow goes through your last requests."), type),
+            Parts.Heading("Sound"),
             Parts.Tall("Microphone", null, meter),
             Parts.Tall("Sound of the microphone", Parts.Note("If Cue often mishears you, try another one. Which is best differs per laptop."), micMode),
             Parts.Row("Find the best sound", Parts.Note("Read a few sentences aloud, and Cue tells you which of the three it understands best."), Parts.Button("Try them", FindSound)),
             takes,
+            Parts.Heading("Listening"),
             Parts.Tall("After a tap, send when it is quiet for", Parts.Note("Longer if Cue cuts you off, shorter if it waits too long."),
                 Parts.Slider("Quiet before sending", 0.4, 3, 0.1, Now.SilenceMs / 1000.0, v => v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " seconds", v => Change(s => s with { SilenceMs = (int)Math.Round(v * 1000) }))),
             Parts.Row("Keep listening after an answer", Parts.Note("For about six seconds a follow-up needs no key. Windows shows its microphone sign meanwhile, and Cue may take words from the room for a request."),
@@ -230,6 +238,7 @@ public sealed class SettingsWindow : Window
             mine,
             Parts.Row("Finish my word when I let go early", Parts.Note("Cue listens up to half a second longer when the key comes up in the middle of a word. A television in the room can then add a word."),
                 Switch(Now.RunOn, on => Change(s => s with { RunOn = on }))),
+            Parts.Heading("Words"),
             OwnWordsBox.Make(() => Now, Change),
             names.Row);
     }
@@ -380,17 +389,90 @@ public sealed class SettingsWindow : Window
 
     // ---- Permission ----
 
+    /// <summary>
+    /// The levels are names for sets of the switches below them. So a level sets the switches, and a switch moves the choice to the level that fits,
+    /// or to "Custom", which is only there while none does.
+    /// </summary>
     private StackPanel Permission()
     {
-        var ask = Parts.Note("");
-        CheckBox first = null!;
-        first = Switch(Now.AskFirst, on => { Change(s => s with { AskFirst = on }); Ask(); AutomationProperties.SetHelpText(first, ask.Text); });
-        void Ask() => ask.Text = Now.AskFirst
-            ? "Before it sends, pays, deletes, installs or runs a command that changes something, Cue shows exactly what it is about to do and waits for your yes."
-            : "Cue goes ahead without asking, also when it sends, pays or deletes. Password fields stay off limits.";
-        Ask();
-        return Page("Permission", "What Cue may do without you.",
-            Parts.Row("Ask first", ask, first),
+        var picks = new StackPanel { Margin = new(0, 0, 0, 12) };
+        Parts.ArrowsInside(picks);
+        List<(Level Level, RadioButton Card, TextBlock Words)> cards = [];
+        List<(Kinds Kind, CheckBox Switch)> switches = [];
+        var showing = false;
+        foreach (var (level, name, words) in new[]
+        {
+            (Level.Full, "Full access", "Cue never asks first. If a web page or a mail tricks it, no question stops it either."),
+            (Level.PayAndSend, "Payments and sending", "Cue asks before it pays or sends. It deletes, installs and changes settings without asking."),
+            (Level.Careful, "Careful", "Cue asks before it pays, sends, deletes, installs, or touches security and accounts."),
+            (Level.EveryTime, "Ask every time", "Like Careful, and Cue also asks once per request, before it does anything at all."),
+            (Level.Custom, "Custom", "Your own choice of the switches below."),
+        })
+        {
+            var note = Parts.Note(words);
+            AutomationProperties.SetName(note, $"{name}. {words}");
+            var card = new RadioButton { Style = Theme.Style("Cue.Pick"), GroupName = "permission" + GetHashCode(), Margin = new(0, 0, 0, 8), Content = new StackPanel { Children = { Parts.Label(name), note } } };
+            card.Checked += (_, _) => Parts.Safely(() => Set(level.Asks() ?? Now.Asks, false));
+            AutomationProperties.SetName(card, name);
+            AutomationProperties.SetHelpText(card, words);
+            cards.Add((level, card, note));
+            picks.Children.Add(card);
+        }
+        Border Kind(Kinds kind, string name, string words)
+        {
+            var on = Switch(false, on => Set(on ? Now.Asks | kind : Now.Asks & ~kind, true));
+            AutomationProperties.SetName(on, "Ask before: " + name);
+            switches.Add((kind, on));
+            var row = Parts.Row(name, Parts.Note(words), on);
+            // Six of one sort: nearer to each other than settings that have nothing to do with each other.
+            row.Padding = new(0, 11, Parts.Inset, 13);
+            return row;
+        }
+        var ask = Parts.Rows();
+        foreach (var row in new[]
+        {
+            Kind(Kinds.Pay, "Payments", "Buying, ordering, subscribing, moving money."),
+            Kind(Kinds.Send, "Sending", "Mail, messages, posts, calls, forms, sharing, and your text or files on a web page."),
+            Kind(Kinds.Delete, "Deleting", "Files, mail, scenes, and work that is not saved. Also before the PC restarts or shuts down."),
+            Kind(Kinds.Run, "Installing and running", "Programs, and commands that change something."),
+            Kind(Kinds.Secure, "Security and accounts", "Protection, permissions, sign-outs, Wi-Fi, passwords, and reading what you copied."),
+            Kind(Kinds.Rest, "Everything else", "Opening, clicking, typing. One question per request, not one per click. What you say outright, such as “volume 40”, needs none."),
+        }) ask.Children.Add(row);
+        void Set(Kinds asks, bool bySwitch)
+        {
+            if (showing) return;
+            var before = Levels.Of(Now.Asks);
+            Change(s => s with { Asks = asks });
+            var above = picks.ActualHeight;
+            Show();
+            if (!bySwitch || Levels.Of(asks) is var level && level == before) return;
+            // "Custom" comes and goes above the switches. They stay under the hand that is on one of them.
+            scroll.UpdateLayout();
+            scroll.ScrollToVerticalOffset(scroll.VerticalOffset + picks.ActualHeight - above);
+            // Whoever does not see the page hears that another level is chosen now.
+            Parts.Announce(cards.Single(c => c.Level == level).Words);
+        }
+        void Show()
+        {
+            var (asks, level) = (Now.Asks, Levels.Of(Now.Asks));
+            showing = true;
+            foreach (var (kind, on) in switches) on.IsChecked = asks.HasFlag(kind);
+            foreach (var (of, card, _) in cards)
+            {
+                card.IsChecked = of == level;
+                if (of == Level.Custom) card.Visibility = level == of ? Visibility.Visible : Visibility.Collapsed;
+            }
+            showing = false;
+        }
+        Show();
+        refresh = Show;
+        var never = Parts.Note("Whatever you choose, Cue never types into password fields, never looks into a password manager, and refuses commands that wipe a disk or switch off protection.");
+        never.Margin = new(Parts.Inset, -6, Parts.Inset, 20);
+        return Page("Permission", "What Cue may do without asking you.",
+            picks,
+            Parts.Heading("Ask me before"),
+            ask,
+            never,
             Parts.Row("Pictures of the screen", Parts.Note("Cue reads names and text. When that is not enough, such as in a photo or a map, it may send Claude one picture of the window. A picture uses more of your plan."), Switch(Now.Pictures, on => Change(s => s with { Pictures = on }))),
             Parts.Row("Search the web", Parts.Note("For questions about today. A search takes about 6 seconds. Weather works without it."), Switch(Now.WebSearch, on => Change(s => s with { WebSearch = on }))));
     }
@@ -435,7 +517,8 @@ public sealed class SettingsWindow : Window
         refresh = Load;
         return Page("Power", "Cue runs on your Claude plan. A stronger model thinks better and uses the plan faster.",
             picks,
-            Parts.Tall("Use", null, today, price, chart),
+            Parts.Heading("Use"),
+            Parts.Tall("This week", null, today, price, chart),
             Parts.Tall("Daily limit", Parts.Note("When a day passes this, Cue stays on the quick model until midnight. $3 is about 280 requests on the stronger model."),
                 Parts.Slider("Daily limit", 0, 20, 0.5, Now.DailySoftLimit, v => v <= 0 ? "No limit" : v.ToString("$0.00", System.Globalization.CultureInfo.InvariantCulture) + " a day", v => Change(s => s with { DailySoftLimit = v }))));
     }
@@ -444,7 +527,7 @@ public sealed class SettingsWindow : Window
 
     private StackPanel Scenes()
     {
-        var list = new StackPanel();
+        var list = Parts.Rows();
         var trouble = Parts.Note("");
         trouble.Foreground = Theme.Now.Trouble;
         trouble.Visibility = Visibility.Collapsed;
@@ -553,7 +636,7 @@ public sealed class SettingsWindow : Window
 
     private StackPanel Memory()
     {
-        var list = new StackPanel();
+        var list = Parts.Rows();
         IReadOnlyList<FactRow>? listed = null;
         void Load() => Parts.Run(async () =>
         {
@@ -575,13 +658,13 @@ public sealed class SettingsWindow : Window
         var notes = NotesBox.Make(() => Now, Change, model.VaultsAsync);
         var (routines, again) = RoutinesList.Make(model);
         refresh = () => { Load(); notes.Update(); again(); };
-        var head = Parts.Label("Things you told Cue");
         return Page("Memory", "Kept on this PC in a file of its own. Claude sees it with your requests.",
             Parts.Row("Your name", null, Parts.Field("Your name", Now.OwnerName, "Used when Cue writes for you.", v => Change(s => s with { OwnerName = v }))),
             Parts.Row("Home place", Parts.Note("For the weather and for \u201Cnear me\u201D."), Parts.Field("Home place", Now.HomePlace, "A city, such as Boston.", v => Change(s => s with { HomePlace = v }))),
             notes.Row,
-            Parts.Ruled(head, 18, 12), list,
-            routines,
+            Parts.Heading("Things you told Cue"), list,
+            Parts.Heading("Routines"), routines,
+            Parts.Heading("Lately"),
             Parts.Ruled(Parts.Note("Cue also keeps your last three jobs for an hour, in memory only, so you can add to them. Say \u201Cforget what you did\u201D to clear them.")));
     }
 
@@ -620,9 +703,10 @@ public sealed class SettingsWindow : Window
         });
         return Page("This PC", "How Cue behaves on this computer.",
             Parts.Tall("Claude Code", null, claude, check),
+            Parts.Heading("Windows"),
             Parts.Row("Start with Windows", trouble, start),
             Parts.Row("Reduced motion", Parts.Note("Nothing glides or fades. Cue also does this when Windows has animations switched off."), Switch(Now.ReducedMotion, on => Change(s => s with { ReducedMotion = on }))),
-            Parts.Row("Show Cue's pointer", Parts.Note("A small blue pointer beside yours shows where Cue clicks, and points at what you asked for."), Switch(Now.CuePointer, on => Change(s => s with { CuePointer = on }))),
+            Parts.Row("Show Cue's pointer", Parts.Note("Cue works with a blue pointer of its own, and yours stays with you. Switched off, it clicks without showing where."), Switch(Now.CuePointer, on => Change(s => s with { CuePointer = on }))),
             Parts.Row("Logs", Parts.Note("What happened and how long it took. Never your words or what is on your screen."), Parts.Button("Open the folder", model.OpenLogs)));
     }
 

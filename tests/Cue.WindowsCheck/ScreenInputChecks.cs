@@ -301,12 +301,12 @@ public static partial class ScreenInputChecks
         StepResult typed, home;
         try
         {
-            keybd_event(0xA3, 0x1D, 1, 0);
+            Fence.Keys(); keybd_event(0xA3, 0x1D, 1, 0);
             typed = await Hands.DoAsync(new Step.Type(null, "a word"), state, null, default);
             // With Shift still down, Home would select the line, and the X would replace it.
-            keybd_event(0xA0, 0x2A, 0, 0);
+            Fence.Keys(); keybd_event(0xA0, 0x2A, 0, 0);
             home = await Hands.DoAsync(new Step.Key(["home"]), state, null, default);
-            keybd_event(0xA3, 0x1D, 1, 0);
+            Fence.Keys(); keybd_event(0xA3, 0x1D, 1, 0);
             await Hands.DoAsync(new Step.Type(null, "X"), state, null, default);
         }
         finally { keybd_event(0xA3, 0x1D, 3, 0); keybd_event(0xA0, 0x2A, 2, 0); }
@@ -1290,7 +1290,7 @@ public static partial class ScreenInputChecks
         using var process = Process.Start(new ProcessStartInfo("powershell.exe") { ArgumentList = { "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script.ReplaceLineEndings("\r\n"))) }, UseShellExecute = false })!;
         try
         {
-            var hwnd = await Until(() => Windows().FirstOrDefault(w => w.Title.StartsWith(title, StringComparison.Ordinal)).Hwnd, 40_000);
+            var hwnd = await Until(() => Windows().FirstOrDefault(w => w.Title.StartsWith(title, StringComparison.Ordinal) && (!Fence.On || Fence.Started(PidOf(w.Hwnd)))).Hwnd, 40_000);
             if (hwnd == 0 || !await Front(hwnd)) return (false, "the test window did not open");
             await Eyes.SettleAsync(false, TimeSpan.FromSeconds(3), default);
             return await check(hwnd);
@@ -1389,7 +1389,7 @@ public static partial class ScreenInputChecks
     public static Task<(bool Ok, string Note)> PageAfterAPause(string outDir) => WithEdge(outDir, async (hwnd, _) =>
     {
         await Task.Delay(33_000);
-        for (int i = 0; i < 6; i++) { keybd_event(0x27, 0, 1, 0); keybd_event(0x27, 0, 3, 0); await Task.Delay(120); }
+        for (int i = 0; i < 6; i++) { Fence.Keys(); keybd_event(0x27, 0, 1, 0); keybd_event(0x27, 0, 3, 0); await Task.Delay(120); }
         await Task.Delay(1500);
         var first = await Eyes.LookAsync(false, default);
         var second = await Eyes.LookAsync(false, default);
@@ -1462,6 +1462,8 @@ public static partial class ScreenInputChecks
         Sink(outDir);
         var name = $"cue-check-{Guid.NewGuid().ToString("N")[..8]}";
         var file = Path.Combine(Path.GetTempPath(), name + ".txt");
+        // Notepad has one process for all its windows. One that somebody writes in would get the check's keys, and end with it.
+        if (Fence.On && Process.GetProcessesByName("Notepad").Length > 0) return (false, "NOT CHECKED: Notepad is open here already, and it is left alone");
         await File.WriteAllTextAsync(file, text, new UTF8Encoding(true));
         using var process = Process.Start(new ProcessStartInfo("notepad.exe") { ArgumentList = { file }, UseShellExecute = false })!;
         nint hwnd = 0;
@@ -1469,6 +1471,7 @@ public static partial class ScreenInputChecks
         {
             hwnd = await Until(() => Windows().FirstOrDefault(w => w.Title.Contains(name, StringComparison.OrdinalIgnoreCase)).Hwnd, 20_000);
             if (hwnd == 0) return (false, "Notepad did not open");
+            Fence.Opened(hwnd);
             if (!await Front(hwnd)) return (false, "Notepad did not come to the front");
             await Eyes.SettleAsync(false, TimeSpan.FromSeconds(3), default);
             var clock = Stopwatch.StartNew();
@@ -1636,7 +1639,7 @@ public static partial class ScreenInputChecks
         nint hwnd = 0;
         try
         {
-            hwnd = await Until(() => Windows().FirstOrDefault(w => w.Title.Contains("Cue test page", StringComparison.Ordinal)).Hwnd, 40_000);
+            hwnd = await Until(() => Windows().FirstOrDefault(w => w.Title.Contains("Cue test page", StringComparison.Ordinal) && (!Fence.On || Fence.Started(PidOf(w.Hwnd)))).Hwnd, 40_000);
             if (hwnd == 0) return (false, "Edge did not open the page");
             await Until(() => TitleOf(hwnd).Contains("all of it", StringComparison.Ordinal) ? 1 : 0, 20_000);
             if (!await Front(hwnd)) return (false, "Edge did not come to the front");
@@ -1787,7 +1790,8 @@ public static partial class ScreenInputChecks
 
     private static void Kill(int pid)
     {
-        if (pid == 0) return;
+        // Never a process that no check has started, whatever window it was thought to belong to.
+        if (pid == 0 || Fence.On && !Fence.Started(pid)) return;
         try { using var p = Process.GetProcessById(pid); p.Kill(entireProcessTree: true); p.WaitForExit(3000); }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException) { }
     }

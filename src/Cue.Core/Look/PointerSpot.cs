@@ -1,17 +1,17 @@
 namespace Cue.Core.Look;
 
 /// <summary>
-/// Where Cue's own pointer stands and which way it points, in screen pixels: beside the system's pointer where Cue presses something, and
-/// at a corner of the ring where the owner is shown something. docs/DESIGN.md has the sizes.
+/// Where Cue's own pointer stands and which way it points, in screen pixels: with its tip on the very point that Cue presses, and at a corner
+/// of the ring where the owner is shown something. docs/DESIGN.md has the sizes.
 /// </summary>
 /// <param name="X">Its tip.</param>
 /// <param name="Heading">Degrees, clockwise: 0 points to the right, 90 down.</param>
 public readonly record struct PointerSpot(double X, double Y, double Heading)
 {
-    /// <summary>The triangle, in units: from its tip to its back, and half of its back.</summary>
-    public const double Long = 20, Half = 8.5;
-    /// <summary>From the point of a click to the tip. Below and to the right lies the arrow of Windows, so there it stands further off.</summary>
-    public const double Right = 22, Below = 20, Else = 12;
+    /// <summary>The arrow, in units: from its tip to the ends of its wings, half of its width, and how deep its back is cut in.</summary>
+    public const double Long = 24, Half = 10, Notch = 6;
+    /// <summary>Where it presses it points up and to the left, as every cursor does: so many degrees from the right.</summary>
+    private const double Up = -122;
     /// <summary>Of the light around it: so much is not cut off by the edge of the screen.</summary>
     private const double Light = 3;
     /// <summary>From its tip to each side of its window, in units: room for all of it whichever way it points, its light, and the ripple at the click.</summary>
@@ -22,18 +22,15 @@ public readonly record struct PointerSpot(double X, double Y, double Heading)
 
     private static double Px(double units, double scale) => Math.Round(units * scale, MidpointRounding.AwayFromZero);
 
-    /// <summary>Beside the point of a click, so that both pointers can be seen: below it to the right, elsewhere where the screen ends.</summary>
+    /// <summary>On the point of a click, lying below it to the right as every cursor does. Where the screen ends there it turns to a side that has room.</summary>
     /// <param name="screen">The whole monitor of that point, in pixels.</param>
-    public static PointerSpot Beside(double x, double y, Box screen, double scale)
+    public static PointerSpot On(double x, double y, Box screen, double scale)
     {
-        PointerSpot At(int right, int below)
-        {
-            double dx = right > 0 ? Right : -Else, dy = below > 0 ? Below : -Else;
-            return new(Math.Round(x) + Px(dx, scale), Math.Round(y) + Px(dy, scale), Math.Atan2(-dy, -dx) * 180 / Math.PI);
-        }
-        foreach (var (right, below) in new[] { (1, 1), (-1, 1), (1, -1), (-1, -1) })
-            if (At(right, below) is var spot && Inside(spot.Body(scale), screen)) return spot;
-        return At(1, 1);
+        // At the very edge no way has room for all of its light, so the one that shows most of it is taken, the usual one first.
+        return new[] { Up, -180 - Up, -Up, 180 + Up }.Select(way => new PointerSpot(Math.Round(x), Math.Round(y), way)).MaxBy(s => Shows(s.Body(scale), screen));
+
+        static double Shows(Box a, Box b) =>
+            Math.Round(Math.Max(0, Math.Min(a.Right, b.Right) - Math.Max(a.X, b.X)) * Math.Max(0, Math.Min(a.Bottom, b.Bottom) - Math.Max(a.Y, b.Y)));
     }
 
     /// <summary>
@@ -48,7 +45,7 @@ public readonly record struct PointerSpot(double X, double Y, double Heading)
         var off = Px(Off, scale);
         double left = Math.Floor(control.X) - off, right = Math.Ceiling(control.Right) + off, top = Math.Floor(control.Y) - off, bottom = Math.Ceiling(control.Bottom) + off, midY = Math.Round(control.MidY);
         // What is small and in the corner of the screen has its middle too near to the edge.
-        double room = Math.Ceiling((Half + Light) * scale), beside = Math.Max(screen.Y + room, Math.Min(midY, screen.Bottom - room));
+        double room = Math.Floor((Half + Light) * scale) + 1, beside = Math.Max(screen.Y + room, Math.Min(midY, screen.Bottom - room));
         PointerSpot topLeft = new(left, top, 45), topRight = new(right, top, 135), footLeft = new(left, bottom, -45), footRight = new(right, bottom, -135), onLeft = new(left, beside, 0), onRight = new(right, beside, 180);
         var near = fromX <= control.MidX;
         PointerSpot[] places = near ? [topLeft, topRight, footLeft, footRight, onLeft, onRight] : [topRight, topLeft, footRight, footLeft, onRight, onLeft];
@@ -108,21 +105,24 @@ public readonly record struct PointerSpot(double X, double Y, double Heading)
     /// <summary>One corner of the outline: a line to <see cref="From"/>, then a curve to <see cref="To"/> that bends towards <see cref="Bend"/>.</summary>
     public readonly record struct Corner((double X, double Y) From, (double X, double Y) Bend, (double X, double Y) To);
 
-    /// <summary>The triangle with its round corners, in units, pointing to the right with its tip at 0, 0. The first corner is the tip.</summary>
+    /// <summary>
+    /// The arrow with its round corners, in units, pointing to the right with its tip at 0, 0: two wings and a back that is cut in, so that nobody
+    /// takes it for a mark of the page. The first corner is the tip.
+    /// </summary>
     public static IReadOnlyList<Corner> Shape { get; } = Round();
 
     private static Corner[] Round()
     {
         // The tip is the sharpest, so that it is seen which way it points.
-        double[] cuts = [3.4, 4.2, 4.2];
+        double[] cuts = [2.6, 3.6, 3, 3.6];
         // A round corner ends before the sharp one would, by this much at the tip.
         var early = cuts[0] * Long / Math.Sqrt(Long * Long + Half * Half) / 2;
-        (double X, double Y)[] points = [(early, 0), (early - Long, Half), (early - Long, -Half)];
+        (double X, double Y)[] points = [(early, 0), (early - Long, Half), (early - Long + Notch, 0), (early - Long, -Half)];
         static (double, double) Towards((double X, double Y) a, (double X, double Y) b, double cut)
         {
             var part = cut / Math.Sqrt((b.X - a.X) * (b.X - a.X) + (b.Y - a.Y) * (b.Y - a.Y));
             return (a.X + (b.X - a.X) * part, a.Y + (b.Y - a.Y) * part);
         }
-        return [.. points.Select((p, i) => new Corner(Towards(p, points[(i + 2) % 3], cuts[i]), p, Towards(p, points[(i + 1) % 3], cuts[i])))];
+        return [.. points.Select((p, i) => new Corner(Towards(p, points[(i + 3) % 4], cuts[i]), p, Towards(p, points[(i + 1) % 4], cuts[i])))];
     }
 }

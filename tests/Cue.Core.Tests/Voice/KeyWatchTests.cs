@@ -15,6 +15,10 @@ public class KeyWatchTests
         public readonly KeyWatch Watch;
         public long Now = 1000;
         public bool Acting;
+        /// <summary>The owner is in another window than the one Cue works in.</summary>
+        public bool Away;
+        /// <summary>The last key was kept from other programs.</summary>
+        public bool Kept;
 
         public Board(string[]? talk = null, string type = "ctrl+alt+space", string[]? dictate = null)
         {
@@ -25,14 +29,14 @@ public class KeyWatchTests
         public Board Down(uint vk, int after = 10, uint scan = 0)
         {
             Now += after;
-            if (!Watch.Key(vk, scan, true, Now, Acting, Signals)) { Windows.Add(vk); Passed.Add(vk); }
+            if (!(Kept = Watch.Key(vk, scan, true, Now, Acting, Signals, Away))) { Windows.Add(vk); Passed.Add(vk); }
             return this;
         }
 
         public Board Up(uint vk, int after = 10, uint scan = 0)
         {
             Now += after;
-            if (!Watch.Key(vk, scan, false, Now, Acting, Signals)) { Windows.Remove(vk); Passed.Add(vk); }
+            if (!(Kept = Watch.Key(vk, scan, false, Now, Acting, Signals, Away))) { Windows.Remove(vk); Passed.Add(vk); }
             return this;
         }
 
@@ -276,6 +280,33 @@ public class KeyWatchTests
         b.Watch.Mouse(false, b.Now, true, b.Signals);
         b.Watch.Mouse(true, b.Now, true, b.Signals);
         Assert.Equal("TookOver", b.Got);
+    }
+
+    [Fact]
+    public void In_another_window_than_cues_the_owner_can_type_and_only_escape_stops_it()
+    {
+        var b = new Board { Acting = true, Away = true };
+        Assert.Equal("", b.Down(C).Up(C).Down(0x0D).Up(0x0D).Got);
+        // Ctrl+C with the talk key over there is a shortcut of theirs. It ends the talk and takes nothing over.
+        Assert.Equal("TalkDown TalkAborted", b.Down(RCtrl).Down(C, 100).Up(C).Up(RCtrl).Got);
+        Assert.Equal("Escape", b.Down(Esc).Up(Esc).Got);
+        Assert.True(b.Kept);
+        b.Away = false;
+        Assert.Equal("TookOver", b.Down(C).Up(C).Got);
+    }
+
+    [Fact]
+    public void A_shortcut_in_cues_window_says_that_the_owner_took_over_before_the_talk_ends()
+    {
+        var b = new Board { Acting = true };
+        Assert.Equal("TalkDown TookOver TalkAborted", b.Down(RCtrl).Down(C, 100).Up(C).Up(RCtrl).Got);
+        b.Down(RCtrl);
+        b.Watch.Mouse(false, b.Now + 200, true, b.Signals);
+        Assert.Equal("TalkDown TookOver TalkAborted", b.Up(RCtrl, 700).Got);
+        // The wheel makes the page larger, and that is all.
+        b.Down(RCtrl);
+        b.Watch.Mouse(true, b.Now + 200, true, b.Signals);
+        Assert.Equal("TalkDown TalkAborted", b.Up(RCtrl, 700).Got);
     }
 
     [Fact]

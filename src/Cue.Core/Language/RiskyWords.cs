@@ -128,6 +128,37 @@ internal static class RiskyWords
     /// <summary>Allowed without a question when the owner's words name it.</summary>
     public static bool Soft(Risk risk) => risk is Risk.Grant or Risk.Share or Risk.Call;
 
+    /// <summary>
+    /// What the owner is asked about before this is pressed. One name can be several things: a cancelled flight is gone, and it costs money. The
+    /// names that only agree say nothing of what is agreed to, so they are what weighs most, until the page around them says more.
+    /// </summary>
+    public static Kinds KindsOf((Risk Risk, string Phrase) by)
+    {
+        var words = $" {by.Phrase} ";
+        bool Any(string[] of) => of.Any(w => words.Contains($" {w} ", StringComparison.Ordinal));
+        return by.Risk switch
+        {
+            Risk.Buy => Kinds.Pay,
+            Risk.Send or Risk.Post or Risk.Call => Kinds.Send,
+            Risk.Share => Kinds.Send | (Any(LetsIn) ? Kinds.Secure : 0),
+            Risk.Submit => Kinds.Send | (Any(["password"]) ? Kinds.Secure : 0) | (Any(["offer"]) ? Kinds.Pay : 0),
+            Risk.Delete => Kinds.Delete | (Any(Contracts) ? Kinds.Pay : 0) | (Any(["account", "konto"]) ? Kinds.Secure : 0) | (Any(["meeting", "appointment"]) ? Kinds.Send : 0),
+            // Everything that is open closes, and with it what was not saved.
+            Risk.Discard or Risk.Power => Kinds.Delete,
+            Risk.Uninstall => Kinds.Run,
+            Risk.Install => Kinds.Run | (Any(LowersGuard) ? Kinds.Secure : 0) | (Any(["restart", "shut down"]) ? Kinds.Delete : 0),
+            Risk.SignOut or Risk.Security => Kinds.Secure,
+            Risk.Grant => Any(Lets) ? Kinds.Secure : Kinds.Pay | Kinds.Send | Kinds.Secure,
+            _ => Levels.Careful,
+        };
+    }
+
+    private static readonly string[] Contracts = ["subscription", "order", "membership", "booking", "reservation", "plan", "trip", "flight", "ride", "appointment", "renewal", "auto renew", "cancellation", "kundigen", "resilier", "darse de baja", "opzeggen"];
+    private static readonly string[] LetsIn = ["admit", "create link", "public link", "publish to web", "anyone with the link"];
+    private static readonly string[] LowersGuard = ["anyway", "keep dangerous file", "macros", "content", "exclusion", "allow on device", "developer mode", "trotzdem", "quand meme", "contenu", "contenido", "todas formas", "conteudo", "mesmo", "comunque", "contenuto", "toch", "inhoud", "inhalt", "makros", "mimo to"];
+    /// <summary>They let somebody or something in, and agree to nothing else.</summary>
+    private static readonly string[] Lets = ["allow", "authorize", "authorise", "grant", "unlock", "erlauben", "zulassen", "autoriser", "permitir", "autorizar", "consenti", "autorizza", "toestaan", "tillat", "tillad", "zezwol", "povolit", "разрешить"];
+
     /// <summary>What a setting of this name is for: true when it protects this PC, false when it lets others in, null when neither.</summary>
     public static bool? Guards(string label)
     {

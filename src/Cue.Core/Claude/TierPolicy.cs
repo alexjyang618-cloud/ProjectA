@@ -18,7 +18,8 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
         if (Saving(s)) return Tier.Quick;
         // What is left of the plan is saved, but not on a list that goes into a form: there the quick model saved a wrong box in one
         // job of three (measured), and wrong data that is saved in silence costs the owner more than the plan does. Their decision.
-        if (s.Power != "best" && ledger.PlanNearlyUsed(PlanNearlyUsed) && !ListJob(Folded(request))) return Tier.Quick;
+        // What is deleted is the same: see Deletes.
+        if (s.Power != "best" && ledger.PlanNearlyUsed(PlanNearlyUsed) && Folded(request) is var said && !ListJob(said) && !Deletes(said)) return Tier.Quick;
         var want = Judge(request, screen, way);
         if (s.Power == "best" && want == Tier.Quick) want = Tier.Smart;
         while (want != Tier.Quick && ledger.Limited(want)) want--;
@@ -57,6 +58,8 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
         // Where something is in an app has to be known, not read off the screen. The quick model sends the owner to Review for the
         // margins in most tries, and they click where the ring is (measured). "Next" after that is one more part of the way.
         if (way || Language.ShowMe.Asked(request)) return Tier.Smart;
+        // Before the short ones: "delete this" is short.
+        if (Deletes(text)) return Tier.Smart;
         var words = text.Count(c => c == ' ') + 1;
         // "Compare", "fix this": with so few words the screen says it all, and quick hands over when it does not.
         if (words <= 2) return Tier.Quick;
@@ -70,6 +73,16 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
         var vague = (screen.Controls.Count >= BigScreen || screen.Partial) && (Vague().IsMatch(text) || Picky().IsMatch(text));
         return judgement || writing || steps || scene || vague ? Tier.Smart : Tier.Quick;
     }
+
+    /// <summary>
+    /// Something is to go. With the pointer on a row and "delete this one", the quick model pressed the Delete of another row in most tries, and it
+    /// closed a window in place of deleting what was in it; the stronger one did neither (measured). The owner is asked first on most levels of
+    /// permission, but a yes is said quickly. A sentence cut from a text starts there as well: that costs a part of a cent.
+    /// </summary>
+    internal static bool Deletes(string text) => !Dictation().IsMatch(text) && Deleting().IsMatch(text);
+
+    [GeneratedRegex(@"\b(delet(e|ing)|remov(e|ing)|eras(e|ing)|trash|wipe|uninstall|discard|get rid of|throw (?:[\w'-]+ ){0,8}?away|empty (the |my )?(recycle )?(bin|trash|folder|inbox))\b|\bcancel (?:[\w'-]+ ){0,5}?(appointment|meeting|event|orders?|booking|reservation|subscription|membership|flight|trip|ticket|plan)\b")]
+    private static partial Regex Deleting();
 
     [GeneratedRegex(@"\s+")] private static partial Regex Spaces();
 

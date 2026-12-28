@@ -434,7 +434,8 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
         var s = settings();
         var (model, effort) = lane.Tier switch
         {
-            Tier.Quick => (s.QuickModel, "low"),
+            // On "low" it acts on the first control that fits the word: 7 wrong rows of 10, against 2 of 10. It costs about a tenth of a second (measured).
+            Tier.Quick => (s.QuickModel, "medium"),
             Tier.Smart => (s.SmartModel, "low"),
             _ => (s.DeepModel, "medium"),
         };

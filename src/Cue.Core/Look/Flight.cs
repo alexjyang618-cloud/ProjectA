@@ -34,8 +34,8 @@ public sealed class Flight
     /// <summary>How long it takes to show something, by the way in units.</summary>
     public static double Showing(double far) => 0.35 + 0.25 * Math.Clamp((far - 200) / 1000, 0, 1);
 
-    /// <summary>To the point of a click. The real pointer takes 0.12 s, or 0.05 s when it is near, and a few checks follow before the press.</summary>
-    public static double Pressing(double far) => far < 60 ? 0.08 : 0.14;
+    /// <summary>To the point of a click, by the way in units. The press waits until it is there, so it is quick, and still long enough to be seen.</summary>
+    public static double Pressing(double far) => far < 60 ? 0.08 : 0.13 + 0.11 * Math.Clamp((far - 60) / 1000, 0, 1);
 
     /// <summary>In an arc. Going down it leaves downwards, so from under the orb it never goes behind the edge; else it bows upwards.</summary>
     /// <param name="screen">The monitor of the target. The arc turns to the other side when it would leave that.</param>
@@ -56,7 +56,7 @@ public sealed class Flight
     /// <summary>Straight, slow at both ends: to a click, and after a control that moves.</summary>
     public static Flight Straight(double fromX, double fromY, double toX, double toY, double time, double pushX = 0, double pushY = 0) => new(fromX, fromY, toX, toY, time, pushX, pushY);
 
-    /// <summary>Beside the real pointer while that drags something: the same curve as Hands gives it.</summary>
+    /// <summary>While something is dragged: the same curve as Hands gives the real pointer, which has to do that.</summary>
     public static Flight Dragged(double fromX, double fromY, double toX, double toY, double time) => new(fromX, fromY, toX, toY, time, dragged: true);
 
     /// <summary>Where it is after so many seconds.</summary>

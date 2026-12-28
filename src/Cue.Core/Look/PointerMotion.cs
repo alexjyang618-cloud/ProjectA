@@ -7,8 +7,8 @@ namespace Cue.Core.Look;
 public readonly record struct PointerPose(double X, double Y, double Heading, double Share, double Size, double Scale, double ClickX, double ClickY, double? Ripple);
 
 /// <summary>
-/// What Cue's own pointer does: where it flies, when it rests, when it goes. It knows nothing of windows and keeps no clock:
-/// whoever owns it calls <see cref="Step"/> while that says that something moves.
+/// What Cue's own pointer does: where it flies, when it presses and rests, when it goes. It is the cursor Cue works with, so its tip is where
+/// the click is. It knows nothing of windows and keeps no clock: whoever owns it calls <see cref="Step"/> while that says that something moves.
 /// </summary>
 /// <param name="monitor">The whole monitor at a place, or the nearest, in pixels, and its scale.</param>
 public sealed class PointerMotion(Func<double, double, (Box Screen, double Scale)> monitor)
@@ -17,8 +17,8 @@ public sealed class PointerMotion(Func<double, double, (Box Screen, double Scale
     private const double Appears = 0.12, Goes = 0.16, Ripples = 0.32, Stays = 0.4;
     /// <summary>It leans into its way, by so many degrees at the most.</summary>
     private const double Lean = 28;
-    /// <summary>With the press it goes towards the click and back, in units and seconds.</summary>
-    private const double Dip = 3, Dips = 0.16;
+    /// <summary>With the press it gets smaller by this part and back, in seconds. Its tip stays on the point.</summary>
+    private const double Dip = 0.16, Dips = 0.18;
 
     private enum Going { No, Soon, Now, Home }
 
@@ -45,9 +45,8 @@ public sealed class PointerMotion(Func<double, double, (Box Screen, double Scale
         get
         {
             var scale = monitor(x, y).Scale;
-            double dip = ripple is { } r && r * Ripples < Dips ? Dip * scale * Math.Sin(Math.PI * r * Ripples / Dips) : 0;
-            var (sin, cos) = Math.SinCos(heading * Math.PI / 180);
-            return new(x + cos * dip, y + sin * dip, heading, share, 0.5 + 0.5 * share, scale, clickX, clickY, ripple);
+            double dip = ripple is { } r && r * Ripples < Dips ? Dip * Math.Sin(Math.PI * r * Ripples / Dips) : 0;
+            return new(x, y, heading, share, (0.5 + 0.5 * share) * (1 - dip), scale, clickX, clickY, ripple);
         }
     }
 
@@ -62,17 +61,17 @@ public sealed class PointerMotion(Func<double, double, (Box Screen, double Scale
         if (!open) return;
         var (screen, scale) = monitor(toX, toY);
         Press(toX, toY);
-        Start(PointerSpot.Beside(toX, toY, screen, scale), orb, (far, to) => Flight.Straight(x, y, to.X, to.Y, Flight.Pressing(far / scale), Push.X, Push.Y));
+        Start(PointerSpot.On(toX, toY, screen, scale), orb, (far, to) => Flight.Straight(x, y, to.X, to.Y, Flight.Pressing(far / scale), Push.X, Push.Y));
         (shows, pointing) = (false, false);
     }
 
-    /// <summary>The real pointer drags something there now.</summary>
+    /// <summary>Cue drags something there now.</summary>
     public void Follow(double toX, double toY, double seconds, (double X, double Y) orb)
     {
         if (!open) return;
         var (screen, scale) = monitor(toX, toY);
         Press(toX, toY);
-        Start(PointerSpot.Beside(toX, toY, screen, scale), orb, (_, to) => Flight.Dragged(x, y, to.X, to.Y, Math.Clamp(seconds, 0.02, 2)));
+        Start(PointerSpot.On(toX, toY, screen, scale), orb, (_, to) => Flight.Dragged(x, y, to.X, to.Y, Math.Clamp(seconds, 0.02, 2)));
         (shows, pointing) = (false, false);
     }
 

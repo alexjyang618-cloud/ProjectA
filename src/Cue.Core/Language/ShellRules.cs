@@ -24,6 +24,20 @@ internal static partial class ShellRules
     /// <summary>Nobody can check more than this in a question on the screen.</summary>
     public const int MostText = 4_000;
 
+    /// <summary>
+    /// What a command that is asked about would do. It is a command whatever it does. Some delete or end programs as well, some send or call another
+    /// computer, and some touch accounts and protection, or show Claude a file that may be private.
+    /// </summary>
+    public static Kinds KindsOf(string command)
+    {
+        var plain = Plain(command);
+        return Kinds.Run | (Ends().IsMatch(plain) ? Kinds.Delete : 0) | (Sends().IsMatch(plain) ? Kinds.Send : 0) | (Guards().IsMatch(plain) || Private().IsMatch(plain) ? Kinds.Secure : 0);
+    }
+
+    [GeneratedRegex(@"(?:^|[\n;|&({\s])(?:remove-\w+|ri|rm|del|erase|rd|rmdir|clear-\w+|clc|stop-process|spps|kill|taskkill|restart-computer|stop-computer|shutdown(?:\.exe)?|logoff(?:\.exe)?|format\w*)(?=\s|$)|\bgit\s+(?:\S+\s+)*(?:reset|clean|rm|checkout|restore|branch\s+-d|stash\s+drop)\b|\.delete\(")] private static partial Regex Ends();
+    [GeneratedRegex(@"https?:|\bgit\s+(?:\S+\s+)*push\b|\b(?:npm|yarn|pnpm|dotnet\s+nuget|cargo|docker)\s+(?:publish|push)\b|(?:^|[\n;|&({\s])(?:ssh|scp|sftp|ftp|telnet|curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|send-\w+|gh|start-bitstransfer|ping|nslookup|tracert|pathping|resolve-dnsname|test-\w*connection)(?:\.exe)?(?=\s|$)|pingstatus|\s-(?:co|comp\w*|cn|cims\w*|sess\w*|se|serv\w*)\s|\\\\[\w.-]+\\")] private static partial Regex Sends();
+    [GeneratedRegex(@"(?:^|[\n;|&({\s])(?:get-content|gc|cat|type|select-string|sls|net1?|netsh|reg|sc|cmdkey|certutil|icacls|logoff|gpupdate|set-service|stop-service|\w+-(?:net\w+|localuser|localgroup\w*|acl|itemproperty|service|credential\w*))(?:\.exe)?(?=\s|$)|\bhk(?:cu|lm|cr|u):|get-clipboard")] private static partial Regex Guards();
+
     public static (ShellRisk Risk, string Why) Judge(string command, string request = "")
     {
         // The allow-list goes first: it reads every token, so what passes it is harmless even when it names a guarded place,

@@ -128,7 +128,7 @@ internal sealed class PillAct : Act
 
         // Cue asked something in its answer and listens for the reply: the question stays in sight.
         // The microphone has closed again and the answer stays: so does the room of the small line, or the pill would twitch.
-        var room = was.Mode is Mode.Answer && next is { Mode: Mode.Answer, Open: false } && was.Line == next.Line && more.Visibility != Visibility.Collapsed;
+        var room = move && was.Mode is Mode.Answer && next is { Mode: Mode.Answer, Open: false } && was.Line == next.Line && more.Visibility != Visibility.Collapsed;
         if (!room) more.Text = next is { Mode: Mode.Answer, Open: true } ? StillOpen : next.Mode is Mode.Listening ? next.Heard.Length == 0 && next.Line.Length > 0 ? next.Line : Hint : next.Mode is Mode.Thinking && next.Line.Length == 0 && next.Trail.Count == 0
             ? next.Tier switch { Tier.Smart => "The stronger model is on it. This takes a little longer.", Tier.Deep => "The strongest model is on it. This takes longer.", _ => "" } : "";
         more.Visibility = room ? Visibility.Hidden : more.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;

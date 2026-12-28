@@ -5,7 +5,7 @@ namespace Cue.Core.Tests.Language;
 public class ShellRulesTests
 {
     private static Ruling Run(string command, string request = "do it", bool ask = true) =>
-        new Safety().Check(new Step.Run(command), ScreenState.None, null, request, new Settings { AskFirst = ask }).Ruling;
+        new Safety().Check(new Step.Run(command), ScreenState.None, null, request, new Settings { Asks = ask ? Levels.Careful : Kinds.None }).Ruling;
 
     [Theory]
     [InlineData("Get-PSDrive C")] [InlineData("Get-Process | Sort-Object WS -Descending | Select-Object -First 5 Name, WS")] [InlineData("get-process | sort WS -desc | select -first 5 Name,WS")] [InlineData("Get-CimInstance Win32_Battery | Select-Object EstimatedChargeRemaining")]

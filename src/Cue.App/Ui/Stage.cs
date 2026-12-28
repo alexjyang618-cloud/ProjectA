@@ -109,9 +109,9 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
         clock.Tick += (_, _) => Try("clock", Tick);
         window.View.Moved += Wake;
         window.Moved += () => Try("monitors", () => { glow.Forget(); Around(); });
-        window.Coming += () => Try("glass", () => { if (Glassy && !window.Unseen) frost.Once(window.OnScreen(window.View.Frosted), window.Where?.Scale ?? 1); });
+        window.Coming += () => Try("glass", () => { if (Glassy && window.Lens is null && !window.Unseen) frost.Once(window.OnScreen(window.View.Frosted), window.Where?.Scale ?? 1); });
         frost.Changed += Frosted;
-        glow.Began += Wake;
+        glow.Began += () => { if (window.IsVisible) window.Follow(); Wake(); };          // the light belongs behind the glass, too
         window.Activated += (_, _) => hadFocus = typing is not null;
         window.Deactivated += (_, _) => Try("deactivated", () =>
         {
@@ -133,9 +133,32 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
         });
         window.Closing += (_, e) => e.Cancel = !gone;
         Theme.Changed += OnTheme;
+        // Making the first one takes a moment, and until it is there Cue draws its glass itself.
+        _ = Task.Run(Lens.Open).ContinueWith(t => ui.BeginInvoke(() => Try("glass", () => Adopt(t.IsCompletedSuccessfully ? t.Result : null))), TaskScheduler.Default);
         // The first real use must not pay for loading fonts, styles and code, so everything is shown once, unseen.
         _ = Theme.WarmAsync().ContinueWith(_ => ui.BeginInvoke(DispatcherPriority.Background, () => Try("rehearsal", Rehearse)), TaskScheduler.Default);
     }
+
+    /// <summary>From now on Windows blends the glass. Not in the middle of something that is up.</summary>
+    private void Adopt(Lens? lens)
+    {
+        if (lens is null) return;
+        if (gone) { lens.Dispose(); return; }
+        if (window.IsVisible) { _ = Task.Delay(400).ContinueWith(_ => ui.BeginInvoke(() => Try("glass", () => Adopt(lens))), TaskScheduler.Default); return; }
+        lens.Voice = Loud;
+        lens.Lost += () => ui.BeginInvoke(() => Try("glass", () =>
+        {
+            Log.Info("stage", "Windows does not blend the glass any more; Cue draws it");
+            window.Lens = null;
+            if (window.IsVisible) { Watch(); Wake(); }
+        }));
+        window.View.See = Glassy;
+        window.Lens = lens;
+        lens.Warm(Area.OfFront().Scale);
+    }
+
+    /// <summary>For the checks: Windows blends the glass, and does the orb.</summary>
+    internal Lens? Lens => window.Lens;
 
     // ---- the public side ----
 
@@ -158,6 +181,7 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
         // The orb and its text stay above the veil, and the glow right behind them.
         if (window.IsVisible) window.Appear(window.Where ?? Area.OfFront());
         glow.Raise();
+        if (window.IsVisible) window.Follow();
         Wake();
     });
 
@@ -214,7 +238,7 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
     /// <summary>For the checks: where the stop button is on the screen now.</summary>
     internal UiNative.RECT StopNow => stopAt;
     /// <summary>For the checks: whether the glass follows the screen, and what it sees.</summary>
-    internal (bool Follows, System.Windows.Media.Imaging.BitmapSource? Picture) Behind => (window.Unseen, frost.Picture);
+    internal (bool Follows, System.Windows.Media.Imaging.BitmapSource? Picture) Behind => (window.Lens is not null || window.Unseen, frost.Picture);
     /// <summary>For the checks.</summary>
     internal StageView View => window.View;
     internal nint Handle => window.Handle;
@@ -246,6 +270,7 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
             frost.Dispose();
             glow.Dispose();
             title.Dispose();
+            window.Lens?.Dispose();
             window.Close();
         }
         try { if (ui.CheckAccess()) Close(); else if (!ui.HasShutdownStarted) ui.Invoke(Close, DispatcherPriority.Send, CancellationToken.None, TimeSpan.FromSeconds(2)); }
@@ -376,6 +401,7 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
     /// <summary>What lies around the overlay and follows what it shows: the glow on the screen's border, and the place of the stop button.</summary>
     private void Around()
     {
+        window.Cover();
         // Where the owner is shown the way, the PC is theirs.
         if (Busy && !shown.Yours && window.Where is { } screen) glow.Come(screen, Calm, window.Handle); else if (glow.Up) glow.Go(Calm);
         var at = window.OnScreen(StopSign());
@@ -413,14 +439,18 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
     /// <summary>Has the glass look at the piece of screen that is behind it now.</summary>
     private void Watch()
     {
-        if (!Glassy) { frost.Rest(); window.View.Show(null, Rect.Empty); }
+        window.View.See = Glassy;
+        window.Lens?.Rest(Standing);
+        // Windows knows what is behind it. Cue need not look, and no look can cost the orb a frame.
+        if (window.Lens is not null) { if (frost.Picture is not null) { frost.Rest(); window.View.Show(null, Rect.Empty); } }
+        else if (!Glassy) { frost.Rest(); window.View.Show(null, Rect.Empty); }
         // The glass keeps the picture it has.
         else if (Standing) frost.Rest();
-        else if (window.Unseen && window.IsVisible) frost.Watch(window.OnScreen(window.View.Frosted), window.Where?.Scale ?? 1, !window.View.Moving);
+        else if (window.Unseen && window.IsVisible) frost.Watch(window.OnScreen(window.View.Frosted), window.Where?.Scale ?? 1, !window.View.Moving, window.View.Lively);
         else Frosted();
     }
 
-    private void Frosted() => Try("glass", () => { if (Glassy) window.View.Show(frost.Picture, window.OnView(frost.Where)); });
+    private void Frosted() => Try("glass", () => { if (Glassy && window.Lens is null) window.View.Show(frost.Picture, window.OnView(frost.Where)); });
 
     private const string FirstTimes = "Let go when you are done. After a tap, just stop talking.";
 
@@ -531,8 +561,9 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
         if (clock.Interval != pace) clock.Interval = pace;
     }
 
-    /// <summary>A level that stopped coming is silence, not an orb that stays loud.</summary>
-    private void TakeLevel() => window.View.Level = Stopwatch.GetElapsedTime(Volatile.Read(ref levelAt)).TotalSeconds < 0.25 ? Volatile.Read(ref level) : 0;
+    /// <summary>How loud it is now. A level that stopped coming is silence, not an orb that stays loud. For any thread.</summary>
+    private double Loud() => Stopwatch.GetElapsedTime(Volatile.Read(ref levelAt)).TotalSeconds < 0.25 ? Volatile.Read(ref level) : 0;
+    private void TakeLevel() => window.View.Level = Loud();
 
     private void NextToast()
     {
@@ -849,7 +880,7 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
         rehearsing = true;
         view.Opacity = 0;
         view.Enter(StageActs.For(new() { Mode = Mode.Listening }, view, null, FirstTimes), OrbLook.Listening);
-        window.Appear(Area.OfFront());
+        window.Appear(Area.OfFront(), rehearsal: true);
         _ = window.Pointer();
         Wake();
         // Two frames later it is over, or as soon as something real comes.

@@ -174,7 +174,7 @@ public class OpenMicTests
         await Never("failed", r => { r.Brain.Then(new BrainException(BrainState.SignedOut, "Sign in first.")); return r.Ask("what colour is the sky"); });
         await Never("said no", async r =>
         {
-            r.Safety.Rule = (s, _, _) => s is Step.Click ? new Verdict(Ruling.Ask, "Send it?") : Verdict.Allow;
+            r.Safety.Rule = (s, _, _) => s is Step.Click ? Verdict.Ask(Kinds.Send, "Send it?") : Verdict.Allow;
             r.Brain.Then(new Step.Click(5, "Send"));
             r.Speak("send this to everyone now");
             await r.Until(() => r.Stage.Questions.Count == 1);

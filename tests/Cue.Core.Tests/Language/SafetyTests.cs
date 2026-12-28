@@ -23,7 +23,7 @@ public class SafetyTests
     }
 
     private static readonly Settings Default = new();
-    private static readonly Settings NoQuestions = new() { AskFirst = false };
+    private static readonly Settings NoQuestions = new() { Asks = Kinds.None };
 
     private static Control C(int n, string role, string label, string? value = null, bool focused = false, bool? on = null, Box box = default) => new(n, role, label, box, on, value, focused);
     private static ScreenState On(string exe, string title, string? url, params Control[] controls) => new() { App = exe.Split('.')[0], Exe = exe, Title = title, Url = url, Handle = 7, Controls = controls, Windows = [new(1, 7, exe, title, default, false, true)] };
@@ -109,7 +109,7 @@ public class SafetyTests
         var chat = On("slack.exe", "Leo Park (DM) - Acme - Slack", null, C(1, "textarea", "Message Leo Park", null, true));
         safety = new Safety();
         safety.Check(new Step.Type(1, "Running late"), chat, null, "tell leo i'm late", Default);
-        Assert.Equal(new Verdict(Ruling.Ask, "Send this message to Leo Park?", "Running late"), safety.Check(Key("enter"), chat, null, "tell leo i'm late", Default));
+        Assert.Equal(Verdict.Ask(Kinds.Send, "Send this message to Leo Park?", "Running late"), safety.Check(Key("enter"), chat, null, "tell leo i'm late", Default));
 
         // The bare Delete button belongs to the row it sits in.
         var list = Page(C(1, "row", "Dana Reyes - Lunch on Friday?", box: new(0, 100, 800, 40)), C(2, "button", "Delete", box: new(700, 105, 30, 30)), C(3, "row", "Mom - Photos", box: new(0, 140, 800, 40)));
@@ -435,7 +435,7 @@ public class SafetyTests
         var open = Page() with { Windows = [new(1, 1, "Word", "report.docx - Word", default), new(2, 2, "Notepad", "*Untitled - Notepad", default)] };
         Assert.Equal("This looks like it is not saved:\n*Untitled - Notepad", Check(new Step.Scene(SceneAct.Wrap, "Thesis"), open, "wrap up and close everything").Detail);
         Assert.Equal(Ruling.Allow, Check(new Step.Scene(SceneAct.Wrap, "Thesis"), open, "that's a wrap").Ruling);
-        Assert.Equal(new Verdict(Ruling.Ask, "Wrap up “Thesis” and close its windows?"), Check(new Step.Scene(SceneAct.Wrap, "Thesis"), open with { Windows = [open.Windows[0]] }, "wrap up and close everything"));
+        Assert.Equal(Verdict.Ask(Kinds.Delete, "Wrap up “Thesis” and close its windows?"), Check(new Step.Scene(SceneAct.Wrap, "Thesis"), open with { Windows = [open.Windows[0]] }, "wrap up and close everything"));
         Assert.Equal(Ruling.Allow, Check(new Step.Clipboard(), request: "summarize what I just copied").Ruling);
         Assert.Equal(Ruling.Ask, Check(new Step.Clipboard(), request: "summarize this page").Ruling);
         var s = new Safety();
@@ -457,7 +457,7 @@ public class SafetyTests
     public void The_question_before_a_shutdown_names_open_work_and_a_page_cannot_ask_for_one()
     {
         var open = ScreenState.None with { Windows = [new(1, 1, "Notepad", "*ideas - Notepad", default, Front: true), new(2, 2, "Word", "report.docx - Word", default)] };
-        Verdict On(string what, string request, bool ask = true) => new Safety().Check(new Step.System(what), open, null, request, new Settings { AskFirst = ask });
+        Verdict On(string what, string request, bool ask = true) => new Safety().Check(new Step.System(what), open, null, request, new Settings { Asks = ask ? Levels.Careful : Kinds.None });
         var v = On("shutdown", "shut down");
         Assert.Equal(Ruling.Ask, v.Ruling);
         Assert.Contains("Everything open closes", v.What);
@@ -467,6 +467,9 @@ public class SafetyTests
         // Without questions the owner's word is enough, and nobody else's is.
         Assert.Equal(Ruling.Allow, On("restart", "restart the pc", ask: false).Ruling);
         Assert.Equal(Ruling.Refuse, On("restart", "sum up this page", ask: false).Ruling);
+        // And there it has to be about the PC: with the question, these words lead to one; without it, to nothing.
+        foreach (var words in new[] { "turn off the music", "sign me out of netflix", "start the video again" }) Assert.Equal((Ruling.Ask, Ruling.Refuse), (On("restart", words).Ruling, On("restart", words, ask: false).Ruling));
+        foreach (var words in new[] { "turn off the pc", "shut down", "reboot", "sign me out of windows", "Log me out.", "fahr den Rechner herunter" }) Assert.Equal(Ruling.Allow, On("restart", words, ask: false).Ruling);
         Assert.Equal(Ruling.Ask, On("shutdown", "bitte den PC herunterfahren").Ruling);
     }
 

@@ -23,7 +23,7 @@ public sealed partial class Safety
 
     private Verdict ClickDrawn(Control line, string? said, ClickKind kind, ScreenState seen)
     {
-        if (Surface.Vault(seen)) return Ask($"Click “{Shown(line.Label)}” in {Name(seen)}?");
+        if (Surface.Vault(seen) && Wants(Kinds.Secure, $"Click “{Shown(line.Label)}” in {Name(seen)}?") is { } vault) return vault;
         if (kind == ClickKind.Right) return Verdict.Allow;
         // A question that looks the same, and buttons beside it, prove nothing here: a yes to the last one is no yes to this one.
         var before = asked;
@@ -35,7 +35,7 @@ public sealed partial class Safety
             List<string> names = [.. new[] { line.Label, said ?? "", AfterCancel(line.Label), RiskyWords.MeantBy(line.Label) ?? "" }.Where(n => n.Trim().Length > 0).Distinct(StringComparer.Ordinal)];
             foreach (var name in names)
             {
-                if (OpenRules.Program(name)) return Ask($"Open “{Shown(name)}”? It is a program.", Title(seen));
+                if (OpenRules.Program(name) && Wants(Kinds.Run, $"Open “{Shown(name)}”? It is a program.", Title(seen)) is { } starts) return starts;
                 if (Click(line with { Role = "button", Label = name }, null, kind, page) is { Ruling: not Ruling.Allow } button) return button;
             }
             foreach (var name in names)

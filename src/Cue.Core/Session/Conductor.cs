@@ -353,9 +353,10 @@ public sealed partial class Conductor : IRunHost, IDisposable
             l.Again = false;
             return;
         }
-        // The talk key was part of a shortcut. For a request that is clicking and typing, that is the owner taking over.
+        // The talk key was part of a shortcut. In the window that a request is clicking and typing in, that is the owner taking over, and the
+        // keys have said so before this. In any other window it is the owner at their own work.
         DropListening();
-        Back(touched: true);
+        Back(l.Touched);
     });
 
     private void OnTypeBox()
@@ -682,10 +683,10 @@ public sealed partial class Conductor : IRunHost, IDisposable
 
     // ---- requests --------------------------------------------------------------------------------------------------
 
-    private Active Begin(string words, bool handsFree, Glance? glance, Run? unfinished = null, string added = "", Work? left = null, string more = "", string routine = "")
+    private Active Begin(string words, bool handsFree, Glance? glance, Run? unfinished = null, string added = "", Work? left = null, string more = "", string routine = "", bool goAhead = false)
     {
         var speak = settings().Speak;
-        var run = new Run(++count, words, speak == "always" || (speak == "tapped" && handsFree), handsFree) { Era = unfinished?.Era ?? Recent.Era, Routine = routine };
+        var run = new Run(++count, words, speak == "always" || (speak == "tapped" && handsFree), handsFree) { Era = unfinished?.Era ?? Recent.Era, Routine = routine, GoAhead = goAhead };
         run.Way = unfinished is null ? Language.ShowMe.Of(words, Recent.Way) : Language.ShowMe.Of(added, unfinished.Left, goesOn: true);
         if (unfinished is not null) run.Continue(unfinished, added);
         if (left is not null) run.MayGoOn(left, more);
@@ -762,7 +763,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         active = null; reply = false;
         Lines.Ended(a.Run.Id);
-        lock (acting) { a.Over = true; a.Run.Acting = false; keys.Acting = false; }
+        lock (acting) { a.Over = true; a.Run.Acting = false; keys.Acting = false; eyes.Stay(0); }
     }
 
     private void Record(Run run, Ending ending, string why)
@@ -799,6 +800,12 @@ public sealed partial class Conductor : IRunHost, IDisposable
             run.Acting = owns;
             keys.Acting = sending || owns;
         }
+    }
+
+    void IRunHost.Stay(Run run, long window)
+    {
+        // A request that has been stopped may still be letting go. It has no say in where the next one works.
+        lock (acting) if (Volatile.Read(ref active) is { Over: false } a && a.Run == run) eyes.Stay(window);
     }
 
     void IRunHost.Speak(Run run, string text) => Speak(run, text);

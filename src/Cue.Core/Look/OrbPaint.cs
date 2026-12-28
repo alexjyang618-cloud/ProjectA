@@ -23,6 +23,12 @@ public static class OrbPaint
     public static void Dots(ReadOnlySpan<OrbDot> dots, Span<byte> pixels, int width, int height, int stride, double scale, uint argb)
     {
         pixels.Clear();
+        Add(dots, pixels, width, height, stride, scale, argb);
+    }
+
+    /// <summary>The same, over what is in the picture already.</summary>
+    public static void Add(ReadOnlySpan<OrbDot> dots, Span<byte> pixels, int width, int height, int stride, double scale, uint argb)
+    {
         if (width <= 0 || height <= 0 || !(scale > 0) || !double.IsFinite(scale)) return;
         if (stride < width * 4L || pixels.Length < (height - 1) * (long)stride + width * 4L) throw new ArgumentException("The picture does not fit into the pixels.", nameof(pixels));
 

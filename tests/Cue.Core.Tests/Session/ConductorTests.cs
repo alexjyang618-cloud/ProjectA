@@ -339,7 +339,7 @@ public class ConductorTests
     public async Task The_microphone_stays_shut_before_a_risky_step_after_a_held_key_and_after_a_plain_answer()
     {
         using var risky = new Rig();
-        risky.Safety.Rule = (s, _, _) => s is Step.Click ? new Verdict(Ruling.Ask, "Send it?") : Verdict.Allow;
+        risky.Safety.Rule = (s, _, _) => s is Step.Click ? Verdict.Ask(Kinds.Send, "Send it?") : Verdict.Allow;
         risky.Brain.Then(new Step.Click(5, "Send"));
         risky.Keys.Down(); risky.Keys.Tap();
         risky.Ears.Finish("send this to everyone now");
@@ -540,8 +540,24 @@ public class ConductorTests
         rig.Brain.Then(Save);
         rig.Speak("save it under a better name");
         await rig.Until(() => rig.Pc.Started.Count == 1);
-        rig.Keys.Down(); rig.Keys.Abort();
+        // The keys say both, in this order, when it was pressed in the window that Cue works in.
+        rig.Keys.Down(); rig.Keys.Touch(); rig.Keys.Abort();
         Assert.Equal(Conductor.TookOverLine, rig.Stage.Now.Line);
+    }
+
+    [Fact]
+    public async Task A_shortcut_in_another_window_stops_nothing()
+    {
+        using var rig = new Rig();
+        rig.Pc.Hold = new();
+        rig.Brain.Then(Save, new Step.Done());
+        rig.Speak("save it under a better name");
+        await rig.Until(() => rig.Pc.Started.Count == 1);
+        rig.Keys.Down(); rig.Keys.Abort();
+        Assert.True(rig.Conductor.Busy);
+        rig.Pc.Hold.SetResult();
+        await rig.Until(() => !rig.Conductor.Busy);
+        Assert.Single(rig.Pc.Did);
     }
 
     [Fact]
@@ -566,7 +582,7 @@ public class ConductorTests
     private static Rig Asks()
     {
         var rig = new Rig();
-        rig.Safety.Rule = (s, _, _) => s is Step.Click { N: 5 } ? new Verdict(Ruling.Ask, "Send this message to Sam?", "See you at six") : Verdict.Allow;
+        rig.Safety.Rule = (s, _, _) => s is Step.Click { N: 5 } ? Verdict.Ask(Kinds.Send, "Send this message to Sam?", "See you at six") : Verdict.Allow;
         rig.Brain.Then(new Step.Click(5, "Send"), new Step.Say("Sent."));
         return rig;
     }
@@ -1136,7 +1152,7 @@ public class ConductorTests
             var random = new Random(seed);
             using var rig = new Rig(r => r.Settings = new Settings { OpenMic = seed % 2 == 1 });
             rig.Brain.Always = _ => [new Step.Click(1, "Save"), new Step.Type(2, "x"), new Step.Say("Hm."), random.Next(3) switch { 0 => new Step.Look(), 1 => new Step.Ask("Which?"), _ => new Step.Done() }];
-            rig.Safety.Rule = (s, _, _) => s is Step.Type && s.GetHashCode() % 3 == 0 ? new Verdict(Ruling.Ask, "Sure?") : Verdict.Allow;
+            rig.Safety.Rule = (s, _, _) => s is Step.Type && s.GetHashCode() % 3 == 0 ? Verdict.Ask(Levels.Careful, "Sure?") : Verdict.Allow;
             var tasks = Enumerable.Range(0, 3).Select(t => Task.Run(async () =>
             {
                 var r = new Random(seed * 100 + t);

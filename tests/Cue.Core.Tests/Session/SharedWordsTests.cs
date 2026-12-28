@@ -153,7 +153,7 @@ public sealed class SharedWordsTests : IDisposable
     public async Task An_okay_that_began_while_it_rang_is_never_a_yes()
     {
         rig.Brain.Then(new Step.Click(1, "Send"), new Step.Done());
-        rig.Safety.Rule = (step, _, _) => step is Step.Click ? new Verdict(Ruling.Ask, "Send the mail?") : Verdict.Allow;
+        rig.Safety.Rule = (step, _, _) => step is Step.Click ? Verdict.Ask(Kinds.Send, "Send the mail?") : Verdict.Allow;
         rig.Speak("send the mail to all of them");
         await rig.Until(() => rig.Stage.Questions.Count == 1);
         await Rings();

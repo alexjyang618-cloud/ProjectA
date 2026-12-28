@@ -24,7 +24,7 @@ public sealed partial class Prompt : IPrompt
         if (settings.Pictures) sb.Append(PromptText.StepsSee);
         sb.Append(PromptText.StepsRest).Append(PromptText.Rules);
         sb.Append(settings.WebSearch ? PromptText.FreshSearch : PromptText.FreshBrowser);
-        sb.Append(settings.AskFirst ? PromptText.RiskAsks : PromptText.RiskFree);
+        sb.Append(PromptText.Risk(settings.Asks));
         sb.Append(PromptText.RulesEnd);
         if (settings.Pictures) sb.Append(PromptText.RulesPicture);
         sb.Append(PromptText.Examples);

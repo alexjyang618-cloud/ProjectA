@@ -142,8 +142,11 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 }
                 if (instant is not null && await InstantAsync(instant, latest).ConfigureAwait(false) is { } quick) return end = quick;
                 lane = "claude"; instantly = false; run.Claude = true;
-                now = instant is null && !asked ? await glance.TakeAsync(Token).ConfigureAwait(false) : await ReadAsync(() => t.Eyes.LookAsync(false, Token), TimeSpan.FromSeconds(4)).ConfigureAwait(false);
+                // "And open my calendar", while the owner is in another window by now: the job goes on where it was.
+                Stay(run.GoesOnIn);
+                now = instant is null && !asked && !run.Stays ? await glance.TakeAsync(Token).ConfigureAwait(false) : await ReadAsync(() => t.Eyes.LookAsync(false, Token), TimeSpan.FromSeconds(4)).ConfigureAwait(false);
                 planned = run.Screen = now;
+                Stay(now.Handle);
                 changed = false;
                 counted = run.Rounds.Count;
                 Point();
@@ -159,6 +162,17 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 budget.Dispose();
                 Log.Info("run", $"{end?.Kind.ToString() ?? "Stopped"} in {clock.ElapsedMilliseconds} ms; {lane}; {(lane == "claude" ? tier + "; " : "")}{turns} turns; {rounds} rounds; {steps} steps; first after {(int)firstStep} ms; {pictures} pictures");
             }
+        }
+
+        /// <summary>
+        /// From here on the request works in this window, and the owner can go to any other one. Not while they are shown the way: then Cue goes
+        /// where they go.
+        /// </summary>
+        private void Stay(long window)
+        {
+            if (run.Stays || Theirs || run.Walk || window == 0) return;
+            run.Stays = true;
+            host.Stay(run, window);
         }
 
         // ---- without Claude ----------------------------------------------------------------------------------------
@@ -192,6 +206,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             var touches = instant.Steps.Any(s => s is Step.PutBack or Step.Key or Step.Scroll or Step.Focus or Step.Close or Step.Snap or Step.Minimize || s is Step.System { What: var ends } && Pc.SystemWord.Parse(ends) is { Ends: true });
             planned = now = run.Screen = touches && !asked ? await glance.TakeAsync(Token).ConfigureAwait(false) : latest ?? ScreenState.None;
             instantly = true;
+            if (touches) Stay(now.Handle);
             foreach (var step in instant.Steps)
             {
                 // The numbers come from the read the router saw. If a newer one came in between, find the same window there.
@@ -682,8 +697,13 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
 
             var verdict = Judged(aimed, on);
             // The rules do not know the scenes. A name that is taken may be a slip of the tongue, and the old windows would be gone.
-            if (verdict.Ruling == Ruling.Allow && aimed is Step.Scene { Act: SceneAct.Save } save && t.Settings().AskFirst && t.Scenes?.Replaces(save.Name) is { } taken)
-                verdict = new(Ruling.Ask, $"Replace the scene “{Words.Cut(taken, 60)}”?", "It gets the windows that are open now.");
+            if (verdict.Ruling == Ruling.Allow && aimed is Step.Scene { Act: SceneAct.Save } save && t.Scenes?.Replaces(save.Name) is { } taken)
+                verdict = Verdict.Ask(Kinds.Delete, $"Replace the scene “{Words.Cut(taken, 60)}”?", "It gets the windows that are open now.");
+            var settings = t.Settings();
+            if (verdict.Ruling == Ruling.Ask && !settings.AsksFor(verdict.Kinds)) verdict = Verdict.Allow;
+            var changes = Language.Safety.Changes(aimed, run.OwnersWords);
+            var goAhead = verdict.Ruling == Ruling.Allow && changes && NeedsGoAhead(settings);
+            if (goAhead) verdict = GoAhead(aimed, on);
             if (verdict.Ruling == Ruling.Refuse)
             {
                 refusals++; allRefusals++;
@@ -703,6 +723,9 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                     end = new(EndKind.Declined, "Okay, I left it.");
                     return Flow.End;
                 }
+                // Before the screen is read again: the yes was for the whole request, also when this step has to be aimed anew.
+                if (goAhead) run.GoAhead = true;
+                begun |= changes;
                 aim = await AimAfterYesAsync(step, aimed, on).ConfigureAwait(false);
                 if (aim.Step is null) return Stale(aim.Why);
                 (aimed, on) = (aim.Step, aim.On);
@@ -941,7 +964,17 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             return await LimitedAsync(ct => t.Shell.DoAsync(step, on, ct), Longest(step)).ConfigureAwait(false);
         }
 
-        private Task<StepResult> DoAsync(Step step, ScreenState on)
+        /// <summary>A step of Cue's, and whatever window comes up is from it. If the owner was in another one, they are there again when it is over.</summary>
+        private async Task<StepResult> DoAsync(Step step, ScreenState on)
+        {
+            if (!Effects.Hands(step) && !Effects.Opens(step)) return await RouteAsync(step, on).ConfigureAwait(false);
+            Stay(on.Handle);
+            t.Eyes.Acts(Effects.Opens(step));
+            try { return await RouteAsync(step, on).ConfigureAwait(false); }
+            finally { await t.Eyes.ActedAsync().ConfigureAwait(false); }
+        }
+
+        private Task<StepResult> RouteAsync(Step step, ScreenState on)
         {
             switch (step)
             {
@@ -961,10 +994,11 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             }
         }
 
+        /// <summary>The hands may wait some seconds for the owner to stop typing in another window, and then still have their own time.</summary>
         private static TimeSpan Longest(Step step) => TimeSpan.FromSeconds(step switch
         {
-            Step.Type x => 15 + x.Text.Length / 40.0, Step.Write x => 15 + x.Text.Length / 40.0, Step.PutBack x => 17 + x.What.Old.Length / 40.0, Step.Pick => 20,
-            Step.Run => 90, Step.Open => 30, Step.Find or Step.Weather => 20, Step.Search => 40, _ => 15,
+            Step.Type x => 21 + x.Text.Length / 40.0, Step.Write x => 21 + x.Text.Length / 40.0, Step.PutBack x => 23 + x.What.Old.Length / 40.0, Step.Pick => 26,
+            Step.Run => 90, Step.Open => 30, Step.Find or Step.Weather => 20, Step.Search => 40, _ => 21,
         });
 
         /// <summary>A hung app must not hang the request. What is given up is also told to stop.</summary>

@@ -40,6 +40,9 @@ internal sealed partial class Runner
             // It is done as soon as the owner says so, or something new: then this is no job that was stopped halfway.
             run.Settled = true;
             host.Acting(run, false, false);
+            // The owner clicks now, perhaps in another window, and Cue has to see what comes of it.
+            run.Stays = false;
+            host.Stay(run, 0);
             Shown came;
             // The owner may take their time, and it does not count against the request.
             using (budget.Pause())

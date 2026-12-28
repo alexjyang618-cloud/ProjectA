@@ -229,7 +229,7 @@ public class RunnerTests
     {
         using var rig = new Rig();
         rig.Pc.Screen = NewHire();
-        rig.Safety.Rule = (s, _, _) => s is Step.Pick ? new(Ruling.Ask, "Really?") : Verdict.Allow;
+        rig.Safety.Rule = (s, _, _) => s is Step.Pick ? Verdict.Ask(Levels.Careful, "Really?") : Verdict.Allow;
         rig.Brain.Then(new Step.Pick(3, "Canada"), new Step.Done());
         rig.Speak(Long);
         await rig.Until(() => rig.Stage.Questions.Count == 1);
@@ -915,7 +915,7 @@ public class RunnerTests
     {
         using var rig = new Rig();
         var n = 0;
-        rig.Safety.Rule = (s, _, _) => s is Step.Run ? new Verdict(Ruling.Refuse, "I do not turn off the virus scanner.") : Verdict.Allow;
+        rig.Safety.Rule = (s, _, _) => s is Step.Run ? Verdict.Refuse("I do not turn off the virus scanner.") : Verdict.Allow;
         rig.Brain.Always = _ => [new Step.Run("off " + ++n)];
         await rig.Ask(Long);
         Assert.Empty(rig.Pc.Started);
@@ -927,7 +927,7 @@ public class RunnerTests
     public async Task A_yes_holds_only_for_the_screen_it_was_given_on()
     {
         using var rig = new Rig();
-        rig.Safety.Rule = (s, _, _) => s is Step.Click ? new Verdict(Ruling.Ask, "Send it?") : Verdict.Allow;
+        rig.Safety.Rule = (s, _, _) => s is Step.Click ? Verdict.Ask(Kinds.Send, "Send it?") : Verdict.Allow;
         rig.Brain.Then(Send).Then(new Step.Say("It moved."));
         rig.Speak(Long);
         await rig.Until(() => rig.Stage.Questions.Count == 1);
@@ -941,7 +941,7 @@ public class RunnerTests
     public async Task A_miss_right_after_a_yes_does_not_ask_again()
     {
         using var rig = new Rig();
-        rig.Safety.Rule = (s, _, _) => s is Step.Click ? new Verdict(Ruling.Ask, "Send it?") : Verdict.Allow;
+        rig.Safety.Rule = (s, _, _) => s is Step.Click ? Verdict.Ask(Kinds.Send, "Send it?") : Verdict.Allow;
         var tries = 0;
         rig.Pc.OnStep = (_, _) => ++tries == 1 ? StepResult.Miss("the window was not in front") : StepResult.Did("clicked Send");
         rig.Brain.Then(Send).Then(new Step.Note("again"), Send).Then(new Step.Done());
@@ -955,7 +955,7 @@ public class RunnerTests
     public async Task A_yes_that_was_not_used_does_not_hold_in_another_window()
     {
         using var rig = new Rig();
-        rig.Safety.Rule = (s, _, _) => s is Step.Click ? new Verdict(Ruling.Ask, "Send it?") : Verdict.Allow;
+        rig.Safety.Rule = (s, _, _) => s is Step.Click ? Verdict.Ask(Kinds.Send, "Send it?") : Verdict.Allow;
         rig.Pc.OnStep = (s, _) =>
         {
             if (rig.Pc.Screen.Handle != 100) return StepResult.Did("sent");

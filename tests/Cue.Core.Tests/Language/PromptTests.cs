@@ -86,9 +86,42 @@ public class PromptTests
     {
         var all = Prompt.System(new Settings { HomePlace = "Boston", OwnerName = "Alex" }, []);
         Assert.Contains("\nsearch \"", all); Assert.Contains("\nsee (", all); Assert.Contains("\npoint ", all); Assert.Contains("Boston", all); Assert.Contains("Alex", all); Assert.Contains("never ask for permission", all);
-        var bare = Prompt.System(new Settings { WebSearch = false, Pictures = false, AskFirst = false }, []);
+        var bare = Prompt.System(new Settings { WebSearch = false, Pictures = false, Asks = Kinds.None }, []);
         Assert.DoesNotContain("\nsearch ", bare); Assert.DoesNotContain("WebSearch", all); Assert.DoesNotContain("\nsee ", bare); Assert.DoesNotContain("\npoint ", bare); Assert.DoesNotContain("picture", bare); Assert.DoesNotContain("asks yes or no", bare); Assert.DoesNotContain("Installed apps", bare); Assert.DoesNotContain("home place", bare);
         Assert.DoesNotContain("\n\n\n", all); Assert.DoesNotContain("\n\n\n", bare);
+    }
+
+    /// <summary>Claude presses where Cue asks, and holds back where it does not. What was tried out with real Claude stays as it was, to the letter.</summary>
+    [Fact]
+    public void WhatClaudeIsToldFitsWhatIsAskedAbout()
+    {
+        static string Risk(Kinds asks) => Prompt.System(new Settings { Asks = asks }, []).Split('\n').Single(l => l.Contains("stop before th"));
+        const string careful = "- Asked to buy, pay, delete, post or install something: press that button too. Cue itself then asks the owner yes or no, so never ask for permission and never hold back. Not asked for exactly that: stop before the button. Writing to someone, replying and forwarding end with a click on Send (in a chat: key enter), unless the owner said draft or prepare. Passwords are typed by the owner: say so.";
+        const string free = "- Send, pay, buy, delete, post or install only when the owner asked for exactly that; otherwise stop before that button.";
+        Assert.Equal((careful, careful), (Risk(Levels.Careful), Risk(Levels.All)));
+        Assert.Equal((free, free), (Risk(Kinds.None), Risk(Kinds.Rest)));
+
+        var some = Risk(Kinds.Pay | Kinds.Send);
+        Assert.StartsWith("- Asked to buy, pay, send or post: press that button too. Cue itself then asks", some);
+        Assert.Contains("Cue does not ask before you delete, install, run commands or change security or accounts: do that only when the owner asked for exactly that.", some);
+        Assert.Contains("end with a click on Send", some);
+        // Where nobody asks before a mail goes out, it is not told to press Send as a matter of course.
+        var unsent = Risk(Levels.Careful & ~Kinds.Send);
+        Assert.Contains("Cue does not ask before you send or post:", unsent);
+        Assert.DoesNotContain("end with a click on Send", unsent);
+
+        var usual = Prompt.System(new Settings(), []);
+        foreach (var asks in Enumerable.Range(0, 64).Select(i => (Kinds)i))
+        {
+            var text = Prompt.System(new Settings { Asks = asks }, []);
+            Assert.InRange(text.Length, 4_000, usual.Length + 260);
+            Assert.DoesNotContain("\n\n\n", text);
+            // One line is all that differs.
+            Assert.Equal(usual.Split('\n').Length, text.Split('\n').Length);
+            // Every kind is on one side or the other, once.
+            if ((asks & Levels.Careful) is var on && on != Kinds.None && on != Levels.Careful)
+                foreach (var word in new[] { "pay", "post", "delete", "install", "security" }) Assert.Single(System.Text.RegularExpressions.Regex.Matches(Risk(asks), $@"\b{word}\b"));
+        }
     }
 
     [Fact]

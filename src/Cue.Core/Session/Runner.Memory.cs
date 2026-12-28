@@ -32,6 +32,8 @@ internal sealed partial class Runner
                 if (await WithOwnerAsync($"Go on with “{Words.Cut(left.Request, 80)}”?", null, true).ConfigureAwait(false) != "yes") return Nobody() ?? new(EndKind.Declined, "Okay, I left it.");
             }
             run.GoOn(t.Recent.Of(left.After));
+            // Asked just now whether the job may go on: that is the same question.
+            run.GoAhead |= asked;
             t.Safety.GoesOn(() => run.SinceThen);
             host.Changed(run);
             return null;
@@ -195,7 +197,7 @@ internal sealed partial class Runner
             // Where it was is not what a page shows now. Such an address is judged like one that nobody named, and asked about at the most.
             var places = w.Places.Select(p => p.Url).Where(u => u.Length > 0).Distinct().ToList();
             Judge(places);
-            foreach (var key in places.Select(AddressRules.Plain)) if (links.TryGetValue(key, out var was) && was.Ruling == Ruling.Refuse) links[key] = new(Ruling.Ask, "Open the page of the job before?", key);
+            foreach (var key in places.Select(AddressRules.Plain)) if (links.TryGetValue(key, out var was) && was.Ruling == Ruling.Refuse) links[key] = Verdict.Ask(Kinds.Send, "Open the page of the job before?", key);
             // "Now open that one": an address is judged by what else was known, and not by the words around it, which are often its own.
             Judge(owners);
             Tell(owners, line: true, owners: true);

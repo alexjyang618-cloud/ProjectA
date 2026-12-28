@@ -19,10 +19,13 @@ public sealed partial class Hands
 
     /// <summary>What stands around the control: a choice that brings another page or a question makes the next step one for a new screen.</summary>
     private sealed record Around(nint Front, string Title, List<nint> Popups, object? Dialog);
-    private Around Look(AppWindow front) => new(GetForegroundWindow(), Title(front.Hwnd), front.Popups(), eyes.Uia.DialogAround());
+    private Around Look(AppWindow front) => new(Front(front), Title(front.Hwnd), front.Popups(), eyes.Uia.DialogAround());
+    /// <summary>Where the owner is meanwhile says nothing about this window.</summary>
+    private static nint Front(AppWindow front) => Behind(front) ? 0 : GetForegroundWindow();
     private bool Moved(Around was, AppWindow front)
     {
-        if (GetForegroundWindow() != was.Front || Title(front.Hwnd) != was.Title || front.Popups().Except(was.Popups).Any()) return true;
+        if (Front(front) != was.Front || Title(front.Hwnd) != was.Title || front.Popups().Except(was.Popups).Any()) return true;
+        if (was.Front == 0) return false;
         return eyes.Uia.DialogAround() is { } dialog && !eyes.Uia.Same(dialog, was.Dialog);
     }
 
@@ -34,18 +37,33 @@ public sealed partial class Hands
         var node = Live(seen, control, front, ct, patient: true);
         if (node.Password) throw new MissedException("that is a password field. Only the owner types passwords");
         ShowWork(node, front);
-        var was = Look(front);
-        try
+        // A field with suggestions is typed into. A list opens and closes without the keyboard.
+        using var loan = control.IsField && !(node.Type == Kind.ComboBox && !node.Web) ? Borrow(front, ct) : null;
+        try { return Tried(); }
+        // Behind the owner's window some lists do not come up. With the front they get a second chance, but not when the name is not in there.
+        catch (MissedException e) when (e is { There: null, Moved: false } && Behind(front))
         {
-            var result = Pick(step.Option, node, control, front, ct);
-            return result with { Moved = result.Moved || Moved(was, front) };
+            Log.Info("hands", "a list did not work behind another window");
+            using var once = Borrow(front, ct);
+            node = eyes.Uia.Again(node) ?? node;
+            return Tried();
         }
-        catch (MissedException e) { e.Moved = Moved(was, front); throw; }
+
+        StepResult Tried()
+        {
+            var was = Look(front);
+            try
+            {
+                var result = Pick(step.Option, node, control, front, ct);
+                return result with { Moved = result.Moved || Moved(was, front) };
+            }
+            catch (MissedException e) { e.Moved = Moved(was, front); throw; }
+        }
     }
 
     private StepResult Pick(string wanted, Node node, Control control, AppWindow front, CancellationToken ct)
     {
-        if (eyes.Uia.Classic(node) is not 0 and var combo && new ComboWindow(combo) is { Names: { } names } classic) return Classic(classic, names, wanted, control, node, ct);
+        if (eyes.Uia.Classic(node) is not 0 and var combo && new ComboWindow(combo) is { Names: { } names } classic) return Classic(classic, names, wanted, control, node, Behind(front), ct);
         if (control.Role == "textarea") throw new MissedException($"{Quote(control)} takes text and has no list. Use type");
         // The field of a page asks for text and then offers something. One of a Windows program has its list behind an arrow.
         if (control.IsField && !(node.Type == Kind.ComboBox && !node.Web)) return Suggested(wanted, node, control, front, ct);
@@ -104,14 +122,14 @@ public sealed partial class Hands
         }
         if (ClickEntry(entry, name, front, ct) && Took() is { } clicked) return clicked;
         // A closed list of the browser itself goes to the entry whose name is typed. "Ch" was seen to choose "Choose...", so what it shows has to be the name.
-        if (node is { Web: true, Type: Kind.ComboBox } && list.Own && !acts)
+        if (node is { Web: true, Type: Kind.ComboBox } && list.Own && !acts && !Behind(front))
         {
             list.Close();
             try { ((IUIAutomationElement)node.Element!).SetFocus(); } catch (Exception e) when (Uia.Known(e)) { }
             Pause(60, ct);
             if (StillThere(front) && eyes.Uia.Focus() is { } focus && eyes.Uia.Same(focus.Element, node.Element))
             {
-                Sender.Characters(name);
+                Characters(front, name);
                 for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < TakenMs; Pause(30, ct)) if (eyes.Uia.Again(node) is { } now && OptionNames.Same(Shows(now), name)) return Chose();
             }
         }
@@ -223,7 +241,7 @@ public sealed partial class Hands
     /// Old programs and Windows Forms: the control knows its entries without being opened, and takes a choice as a message. Through UI
     /// Automation its list only marked the entry, stayed open, and the program heard nothing.
     /// </summary>
-    private StepResult Classic(ComboWindow combo, List<string> names, string wanted, Control control, Node node, CancellationToken ct)
+    private StepResult Classic(ComboWindow combo, List<string> names, string wanted, Control control, Node node, bool behind, CancellationToken ct)
     {
         var fit = OptionNames.Find(names, wanted);
         Log.Info("hands", $"a drop-down of Windows with {names.Count} entries, {(fit.At >= 0 ? "found" : fit.Several ? "several" : "none")}");
@@ -232,8 +250,8 @@ public sealed partial class Hands
         if (combo.Current == fit.At) return StepResult.Did($"{Quote(control)} is already {Quote(name)}") with { Took = name };
         ct.ThrowIfCancellationRequested();
         eyes.BeforeActing();
-        // Programs check a control when the keyboard leaves it.
-        try { ((IUIAutomationElement)node.Element!).SetFocus(); } catch (Exception e) when (Uia.Known(e)) { }
+        // Programs check a control when the keyboard leaves it. Behind the owner's window it would bring this one forward.
+        if (!behind) try { ((IUIAutomationElement)node.Element!).SetFocus(); } catch (Exception e) when (Uia.Known(e)) { }
         try { combo.Choose(fit.At); } finally { combo.Close(); }
         for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < TakenMs; Pause(20, ct)) if (combo.Current == fit.At) return StepResult.Did($"chose {Quote(name)} in {Quote(control)}") with { Took = name };
         throw new MissedException($"{Quote(control)} did not take {Quote(name)}{(combo.Current is >= 0 and var at && at < names.Count ? $" and shows {Quote(names[at])}" : "")}");
@@ -345,7 +363,7 @@ public sealed partial class Hands
             }
             // Once: a second Escape would go to whatever is around the control.
             opened = false;
-            try { Sender.Chord(KeyCodes.Escape); } catch (InputRefusedException) { }
+            try { Chord(front, KeyCodes.Escape); } catch (Exception e) when (e is InputRefusedException or MissedException) { }
             Log.Info("hands", "a list was sent away with Escape");
         }
 

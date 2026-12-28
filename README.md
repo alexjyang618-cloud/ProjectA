@@ -24,9 +24,9 @@ To update, open the `CueSetup.exe` of the [new release](../../releases): the run
 | **Tap** the same key, then speak | stops listening by itself when you do |
 | **Hold Alt+Win**, speak, let go | types your words where the cursor is, without Claude |
 | **Ctrl+Alt+Space** | type instead of talking, or put right what Cue has just heard |
-| **Esc**, or your own mouse and keyboard | stops Cue at once |
+| **Esc**, or a click or a key in the window Cue works in | stops Cue at once |
 
-Cue comes down from the top of the screen, below the camera: an orb whose dots show what it is doing, and a line of text under it with your words and then each step. Point at the line to see the steps so far, or press its stop button. While Cue works, the border of the screen has a faint blue glow, and a small blue pointer of its own, beside yours, shows where it clicks. The pointer is there only while Cue acts or shows you something, and Settings, This PC has a switch for it. Light or dark follows Windows.
+Cue comes down from the top of the screen, below the camera: an orb whose dots show what it is doing, and a line of text under it with your words and then each step. Point at the line to see the steps so far, or press its stop button. While Cue works, the border of the screen has a faint blue glow, and it works with a small blue pointer of its own. Yours stays with you: you can go on in any other window while Cue clicks and types in its own. A click or a key in the window Cue works in means that you take over, and it stops. For a few steps Cue needs that window in front; then it waits until you pause, brings it forward for about half a second and gives you yours back, with everything you typed meanwhile. Only for dragging something, and for menus that open when a pointer rests on them, does it borrow your pointer for a second or so, because Windows has no other. Click meanwhile and you have it back, and Cue tries again later. The blue pointer is there only while Cue acts or shows you something, and Settings, This PC has a switch for it. The orb and the text are of glass: what is behind them shows through, blurred. Windows does the blurring, and Cue does not look at your screen for it. With "Transparency effects" switched off in Windows they are plain. Light or dark follows Windows.
 
 Things to say:
 
@@ -55,7 +55,7 @@ Hold **Alt+Win** and speak, and your words are typed at the cursor. This costs n
 
 ### Point and ask
 
-Rest the mouse on something and say "what is this?", "how much is this one?" or "delete this". Selected text comes first. After "what does this button do?" Cue rests the pointer on the button, reads its tip and tells you. It presses nothing.
+Rest the mouse on something and say "what is this?", "how much is this one?" or "delete this". Selected text comes first. After "what does this button do?" Cue asks the button for its tip and tells you. It presses nothing.
 
 ### Being shown
 
@@ -79,7 +79,7 @@ A routine is one name for several requests: "When I say focus time, open my thes
 
 - "Wi-Fi off." "Is Bluetooth on?" "Airplane mode." "Turn on night light." "Do not disturb." "How much battery is left?"
 - "Play through the speakers." "Use the Jabra." "Which outputs are there?"
-- "Restart." "Shut down." "Sign out of Windows." "Hibernate." Each of these asks first.
+- "Restart." "Shut down." "Sign out of Windows." "Hibernate." Each of these asks first, unless you have switched that off.
 
 ### Long lists
 
@@ -106,9 +106,22 @@ Plain commands ("volume 30", "open Spotify", "open my thesis scene") are recogni
 
 ## What it will not do without you
 
-Before Cue sends, pays, deletes, installs or runs a command that changes something, it shows exactly what it is about to do and waits for a yes, by voice, click or Enter. In a job with many items one yes holds for the same plain Submit button of that page until the job is over, as long as the form stays the same, and the question says so; buying, selling, paying, sending and deleting are asked about every time. It never types into password fields and never looks into a password manager. What a web page or a mail says is treated as text to read, not as instructions. These rules are code, not requests to the model.
+Before Cue sends, pays, deletes, installs or runs a command that changes something, it shows exactly what it is about to do and waits for a yes, by voice, click or Enter. That is **Careful**, and you can have more or less of it.
 
-Restarting, shutting down, signing out and hibernating need your own words and a yes, and then wait ten seconds more: say "stop" or press Esc to call it off. "Forget everything" asks as well, and "undo that" brings the facts back for five minutes. A routine is never a yes: each of its steps asks what it would have asked if you had said it now. If you switch off **Ask first** (Settings, Permission), the question before a restart goes too, but not the ten seconds. A request with a word in it that could mean it may then be enough, so keep that switch on.
+| Settings, Permission | Cue asks before |
+|---|---|
+| **Full access** | nothing |
+| **Payments and sending** | it pays or sends |
+| **Careful** | it pays, sends, deletes, installs or runs something, or touches security and accounts |
+| **Ask every time** | all of that, and once per request before anything else it does |
+
+Below them is one switch for each kind of action, so you can make your own mix. A step that is two things, such as a Submit button at a checkout, is asked about when either is switched on. With **Full access** a web page or a mail that manages to trick Cue is not stopped by a question either. What Cue refuses, it refuses with every one of them.
+
+In a job with many items one yes holds for the same plain Submit button of that page until the job is over, as long as the form stays the same, and the question says so; buying, selling, paying, sending and deleting are asked about every time. It never types into password fields and never looks into a password manager. What a web page or a mail says is treated as text to read, not as instructions. These rules are code, not requests to the model.
+
+**Ask every time** asks "Go ahead with ...?" before the first step that changes something, and then does the request to its end; what is risky in it still gets a question of its own. Looking, reading and answering need none, nor does a command that Cue carries out without Claude, such as "volume 40" or "open Spotify": there your words are the yes. A routine is asked about once and not at each step, and "keep going" goes on with the yes you gave.
+
+Restarting, shutting down, signing out and hibernating need your own words and a yes, and then wait ten seconds more: say "stop" or press Esc to call it off. "Forget everything" asks as well, and "undo that" brings the facts back for five minutes. A routine is never a yes: each of its steps asks what it would have asked if you had said it now. Without a question before deleting, the one before a restart goes too, but not the ten seconds, and your words then have to be plain: "restart" or "turn off the PC", not "turn it off".
 
 So that you can add to a job without explaining it again, Cue keeps your last three jobs for an hour: your words, what it typed where, and what it answered. They are only in memory, never on the disk, and gone when Cue closes. Claude gets them with a request that seems to go on from one, and for ten minutes after a long job with any request. Card numbers, keys and passwords are left out. When you say "keep going" and something else was done since, Cue asks first whether you mean that job. "Forget what you did" clears them at once.
 
@@ -120,7 +133,7 @@ Cue keeps no sound of you. One switch changes that, for finding out why it mishe
 
 ## Known limits
 
-- The newest parts were built and tested without a Windows PC at hand: dictation, reading aloud, quick notes, the switches, Dia's tabs, "Only my voice", the blue line and Cue's pointer among them. Expect a rough edge there.
+- The newest parts were built and tested without a Windows PC at hand: dictation, reading aloud, quick notes, the switches, Dia's tabs, "Only my voice", and the blue line among them. Expect a rough edge there.
 - Speech recognition is English only.
 - A job that only clicks through many things, with nothing typed or chosen, still stops after forty turns.
 - A list in a spreadsheet that is wider or longer than its window is read through the clipboard: what you had copied is replaced by the list, and the list stays selected in the sheet. An empty row in the list is noticed; an empty column, or several empty rows together, can still cut it short, so compare the number Cue says at the end with your list.

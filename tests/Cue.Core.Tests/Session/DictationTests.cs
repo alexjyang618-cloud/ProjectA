@@ -348,7 +348,7 @@ public class DictationTests
     public async Task While_cue_asks_something_it_does_not_dictate()
     {
         using var rig = new Rig();
-        rig.Safety.Rule = (step, _, _) => step is Step.Click ? new Verdict(Ruling.Ask, "Click Send?") : Verdict.Allow;
+        rig.Safety.Rule = (step, _, _) => step is Step.Click ? Verdict.Ask(Kinds.Send, "Click Send?") : Verdict.Allow;
         rig.Brain.Then(new Step.Click(5, "Send"), new Step.Done());
         rig.Speak("send it");
         await rig.Until(() => rig.Stage.Now.Mode == Mode.Asking);

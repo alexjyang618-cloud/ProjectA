@@ -29,6 +29,7 @@ internal sealed class Ring : IRing, IDisposable
     private readonly RingView view = new();
     private readonly RingWindow window;
     private readonly Frost frost;
+    private Lens? lens;                     // Windows blends the glass, in a window right behind this one
     private readonly AutoResetEvent wake = new(false);
     private readonly Helper tracer = new("Cue ring shape");
     private int turn;                       // grows with every Show and Hide: whoever has an older one is late
@@ -72,8 +73,21 @@ internal sealed class Ring : IRing, IDisposable
         window = new(view);
         frost = new(ui);
         frost.Changed += () => Parts.Safely(Frosted);
+        _ = Task.Run(Lens.Open).ContinueWith(t => ui.BeginInvoke(() => Parts.Safely(() => Adopt(t.IsCompletedSuccessfully ? t.Result : null))), TaskScheduler.Default);
         window.Shifted += () => Parts.Safely(Lay);
         Theme.Changed += OnTheme;
+    }
+
+    /// <summary>From now on Windows blends the glass under the words.</summary>
+    private void Adopt(Lens? made)
+    {
+        if (made is null || gone) { made?.Dispose(); return; }
+        lens = made;
+        lens.Hang(0, d => d.Jump(true));     // the words slide out by themselves
+        lens.Lost += () => ui.BeginInvoke(() => Parts.Safely(() => { (lens, view.Lens) = (null, null); if (view.Up) Watch(); }));
+        view.Lens = lens;
+        window.Lens = lens;
+        if (view.Up) Watch();
     }
 
     // ---- from any thread ----
@@ -216,6 +230,8 @@ internal sealed class Ring : IRing, IDisposable
         var scale = VisualTreeHelper.GetDpi(view).DpiScaleX;
         Rect In(Box b) => new((b.X - left) / scale, (b.Y - top) / scale, b.W / scale, b.H / scale);
         view.Put(In(spot.Ring), spot.Corner / scale, In(spot.Words), spot.Side, scale);
+        // Its glass is a window of its own, and only the words stand on it.
+        if (lens is not null) Camera.WithoutUs.Covers(lens.Handle, StageCover.Of(new(left, top, right - left, bottom - top), scale, null, [new(new((spot.Words.X - left) / scale, (spot.Words.Y - top) / scale, spot.Words.W / scale, spot.Words.H / scale), false)]));
         // A control of which only a part can still be seen has a box around that part.
         var fits = shape.Path is not null && Tracing.Alike(pictured, new(0, 0, w.Target, h.Target));
         view.Trace(fits ? shape.Path : null, 1 / scale, new((control.X - left) / scale, (control.Y - top) / scale),
@@ -236,7 +252,10 @@ internal sealed class Ring : IRing, IDisposable
     /// <summary>Has the glass look at what is behind the words now.</summary>
     private void Watch()
     {
-        if (Theme.Transparency && !Theme.Now.HighContrast && window is { Unseen: true, IsVisible: true })
+        var see = Theme.Transparency && !Theme.Now.HighContrast;
+        view.See = see;
+        if (lens is not null) { lens.Dress(Theme.Now, see); if (frost.Picture is not null) { frost.Rest(); view.Show(null, Rect.Empty); } return; }
+        if (see && window is { Unseen: true, IsVisible: true })
             frost.Watch(window.OnScreen(view.Words), Area.Around(new(x.Value, y.Value, w.Value, h.Value)).Scale, !view.Moving);
         else { frost.Rest(); view.Show(null, Rect.Empty); }
     }
@@ -289,6 +308,7 @@ internal sealed class Ring : IRing, IDisposable
         gone = true;
         if (frames) CompositionTarget.Rendering -= OnFrame;
         Theme.Changed -= OnTheme;
+        lens?.Dispose();
         frost.Dispose();
         tracer.Dispose();
         window.Close();
@@ -301,6 +321,7 @@ internal sealed class Ring : IRing, IDisposable
         private RECT place;
 
         public nint Handle => hwnd;
+        public Lens? Lens { get; set; }
         /// <summary>Windows leaves it out of screenshots, so what is behind it can be read while it is up.</summary>
         public bool Unseen { get; private set; }
         /// <summary>It is on a monitor with another scale now, or the monitors have changed.</summary>
@@ -314,6 +335,7 @@ internal sealed class Ring : IRing, IDisposable
             Width = 10; Height = 10; Left = -32000; Top = -32000; Title = "Cue";
             Content = view;
             hwnd = new WindowInteropHelper(this).EnsureHandle();
+            IsVisibleChanged += (_, _) => { if (!IsVisible) Lens?.Hide(); };
             SetWindowLongPtr(hwnd, GWL_EXSTYLE, (nint)((long)GetWindowLongPtr(hwnd, GWL_EXSTYLE) | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST));
             HwndSource.FromHwnd(hwnd)?.AddHook((nint h, int m, nint w, nint l, ref bool handled) =>
             {
@@ -337,6 +359,7 @@ internal sealed class Ring : IRing, IDisposable
             place = to;
             if (same) SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             else SetWindowPos(hwnd, HWND_TOPMOST, to.Left, to.Top, to.Width, to.Height, SWP_NOACTIVATE);
+            if (IsVisible) Lens?.Come(hwnd, to, VisualTreeHelper.GetDpi(this).DpiScaleX);
         }
 
         /// <summary>A place of the view in screen pixels, and one on the screen in the view's units.</summary>

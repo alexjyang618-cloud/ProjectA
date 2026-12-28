@@ -32,15 +32,15 @@ public class CuePointerTests
     // ---- where it stands ----
 
     [Theory, MemberData(nameof(Scales))]
-    public void Beside_a_click_it_points_at_it_and_leaves_room_for_the_arrow_of_windows(double scale)
+    public void Its_tip_is_on_the_point_of_the_click_and_it_lies_there_as_every_cursor_does(double scale)
     {
         foreach (var (screen, x, y) in new[] { (Screen, 700, 400), (LeftOfIt, -1301, -33) })
         {
-            var spot = PointerSpot.Beside(x, y, screen, scale);
-            Assert.True(Astray(spot, x, y) < 2);
-            Assert.Equal((Math.Round(spot.X), Math.Round(spot.Y)), (spot.X, spot.Y));
-            // The arrow of Windows is 12 wide and 19 high.
-            Assert.False(spot.Body(scale).Hits(new(x, y, 12 * scale, 19 * scale)));
+            var spot = PointerSpot.On(x, y, screen, scale);
+            Assert.Equal((x, y), (spot.X, spot.Y));
+            // All of it but its light is below, and most of it to the right.
+            var body = spot.Body(scale);
+            Assert.True(body.Y >= y - 4 * scale && body.MidX > x && body.MidY > y + 8 * scale, $"{body}");
         }
     }
 
@@ -51,9 +51,12 @@ public class CuePointerTests
             foreach (var x in new[] { screen.X, screen.MidX, screen.Right - 1 })
                 foreach (var y in new[] { screen.Y, screen.MidY, screen.Bottom - 1 })
                 {
-                    var spot = PointerSpot.Beside(x, y, screen, scale);
-                    Assert.True(In(spot.Body(scale), screen), $"{x} {y}: {spot}");
-                    Assert.True(Astray(spot, x, y) < 2);
+                    var spot = PointerSpot.On(x, y, screen, scale);
+                    Assert.Equal((Math.Round(x), Math.Round(y)), (spot.X, spot.Y));
+                    // The middle of the arrow, half of its length behind the tip, can be seen, whichever way it had to turn for that.
+                    var way = spot.Heading * Math.PI / 180;
+                    double midX = x - Math.Cos(way) * 12 * scale, midY = y - Math.Sin(way) * 12 * scale;
+                    Assert.True(midX > screen.X && midX < screen.Right && midY > screen.Y && midY < screen.Bottom, $"{x} {y}: {spot}");
                 }
     }
 
@@ -72,7 +75,7 @@ public class CuePointerTests
                     var body = spot.Body(scale);
                     Assert.True(In(body, screen), $"{control}: {spot}");
                     Assert.False(body.Hits(ring.Words), $"{control}: {spot} on {ring.Words}");
-                    Assert.False(body.Hits(control));
+                    Assert.False(body.Hits(control), $"{control}: {spot} covers {body}, words {ring.Words}");
                     Assert.True(Astray(spot, control.MidX, control.MidY) < 60, $"{control}: {spot}");
                 }
     }
@@ -118,7 +121,7 @@ public class CuePointerTests
     [Theory, MemberData(nameof(Scales))]
     public void Its_window_is_whole_pixels_around_the_tip_and_large_enough_for_all_of_it(double scale)
     {
-        var spot = PointerSpot.Beside(-1301, -33, LeftOfIt, scale);
+        var spot = PointerSpot.On(-1301, -33, LeftOfIt, scale);
         var window = PointerSpot.Window(spot.X, spot.Y, scale);
         foreach (var v in new[] { window.X, window.Y, window.W, window.H }) Assert.Equal(Math.Round(v), v);
         Assert.Equal((spot.X, spot.Y), (window.MidX, window.MidY));
@@ -128,18 +131,20 @@ public class CuePointerTests
     }
 
     [Fact]
-    public void Its_shape_is_a_triangle_of_its_size_with_the_tip_at_nought()
+    public void Its_shape_is_an_arrow_of_its_size_with_the_tip_at_nought()
     {
         var points = PointerSpot.Shape.SelectMany(c => Enumerable.Range(0, 21).Select(i => i / 20.0).Select(t =>
         {
             double a = (1 - t) * (1 - t), b = 2 * t * (1 - t), e = t * t;
             return (X: a * c.From.X + b * c.Bend.X + e * c.To.X, Y: a * c.From.Y + b * c.Bend.Y + e * c.To.Y);
         })).ToList();
-        Assert.Equal(3, PointerSpot.Shape.Count);
+        Assert.Equal(4, PointerSpot.Shape.Count);
         Assert.Equal(0, points.Max(p => p.X), 6);
         Assert.Equal(0, points.MaxBy(p => p.X).Y, 6);
-        Assert.InRange(points.Max(p => p.X) - points.Min(p => p.X), 17, 20);
-        Assert.InRange(points.Max(p => p.Y) - points.Min(p => p.Y), 14, 17);
+        Assert.InRange(points.Max(p => p.X) - points.Min(p => p.X), 21, 24);
+        Assert.InRange(points.Max(p => p.Y) - points.Min(p => p.Y), 16, 20);
+        // The back is cut in, between its two wings.
+        Assert.InRange(PointerSpot.Shape[2].Bend.X, -18, -15);
         Assert.Equal(points.Max(p => p.Y), -points.Min(p => p.Y), 6);
     }
 
@@ -207,7 +212,7 @@ public class CuePointerTests
     }
 
     [Fact]
-    public void Beside_a_drag_it_keeps_the_curve_of_the_real_pointer()
+    public void While_it_drags_it_keeps_the_curve_of_the_real_pointer()
     {
         var f = Flight.Dragged(100, 100, 500, 100, 0.32);
         Assert.Equal(100 + 400 * (1 - Math.Pow(0.5, 3)), f.At(0.16).X, 6);
@@ -224,13 +229,13 @@ public class CuePointerTests
         m.FlyTo(400, 600, Orb);
         Assert.Equal((960, 44, 0), (m.Pose.X, m.Pose.Y, m.Pose.Share));
         m.Click();
-        m.Step(0.05);
-        Assert.Null(m.Pose.Ripple);                             // not before it has arrived
         m.Step(0.1);
+        Assert.Null(m.Pose.Ripple);                             // not before it has arrived
+        m.Step(0.12);
         Assert.NotNull(m.Pose.Ripple);
         Assert.Equal((400, 600), (m.Pose.ClickX, m.Pose.ClickY));
         Assert.True(Run(m) < 0.5);
-        Assert.Equal((422, 620, 1, 1), (m.Pose.X, m.Pose.Y, m.Pose.Share, m.Pose.Size));
+        Assert.Equal((400, 600, 1, 1), (m.Pose.X, m.Pose.Y, m.Pose.Share, m.Pose.Size));
         Assert.Null(m.Pose.Ripple);
         Assert.False(m.Dark || m.Moving);                       // no frames while it rests
     }
@@ -239,13 +244,32 @@ public class CuePointerTests
     public void It_is_there_when_the_press_comes()
     {
         var m = Fresh();
-        m.FlyTo(1900, 1000, Orb);
-        m.Step(0.14);
+        m.FlyTo(1880, 1000, Orb);
+        m.Step(Flight.Pressing(5000));
         Assert.Equal(m.Target, new PointerSpot(m.Pose.X, m.Pose.Y, m.Target.Heading));
         Assert.True(m.Pose.Share > 0.9);
-        m.FlyTo(1880, 1010, Orb);
+        m.FlyTo(1860, 1010, Orb);
         m.Step(0.08);
         Assert.Equal(m.Target.X, m.Pose.X, 6);
+        // The hands wait for it, so no way takes longer than this.
+        for (var far = 0; far < 5000; far += 50) Assert.InRange(Flight.Pressing(far), 0.08, 0.24);
+    }
+
+    [Fact]
+    public void It_presses_with_its_tip_on_the_point()
+    {
+        var m = Fresh();
+        m.FlyTo(400, 600, Orb); Run(m);
+        m.Click();
+        double least = 1;
+        while (m.Moving)
+        {
+            m.Step(1 / 60.0);
+            Assert.Equal((400, 600), (m.Pose.X, m.Pose.Y));
+            least = Math.Min(least, m.Pose.Size);
+        }
+        Assert.InRange(least, 0.8, 0.9);
+        Assert.Equal(1, m.Pose.Size);
     }
 
     [Fact]
@@ -258,7 +282,7 @@ public class CuePointerTests
         Assert.Equal(was, m.Target);
         m.Rest(new(300, 700, 200, 24), Orb);
         Run(m);
-        Assert.Equal((494, 732), (m.Pose.X, m.Pose.Y));
+        Assert.Equal((472, 712), (m.Pose.X, m.Pose.Y));
         m.Rest(default, Orb);
         Assert.False(m.Moving);
     }
@@ -272,9 +296,9 @@ public class CuePointerTests
         m.End(Orb);
         for (var t = 0.0; t < 0.4; t += 0.02) m.Step(0.02);
         Assert.Equal(1, m.Pose.Share);
-        Assert.InRange(Run(m), 0.2, 0.7);
+        Assert.InRange(Run(m), 0.2, 0.8);
         Assert.True(m.Dark);
-        Assert.Equal((422, 620), (m.Pose.X, m.Pose.Y));
+        Assert.Equal((400, 600), (m.Pose.X, m.Pose.Y));
     }
 
     [Fact]
@@ -304,20 +328,20 @@ public class CuePointerTests
         m.Begin();
         m.FlyTo(400, 600, Orb);
         Run(m);
-        Assert.Equal((422, 620, 1), (m.Pose.X, m.Pose.Y, m.Pose.Share));
+        Assert.Equal((400, 600, 1), (m.Pose.X, m.Pose.Y, m.Pose.Share));
     }
 
     [Fact]
     public void It_goes_along_with_a_drag()
     {
         var m = Fresh();
-        m.FlyTo(400, 600, Orb); m.Step(0.14); m.Click(); m.Step(0.05);
+        m.FlyTo(400, 600, Orb); m.Step(0.24); m.Click(); m.Step(0.05);
         m.Follow(900, 600, 0.32, Orb);
         m.Step(0.16);
-        Assert.Equal(422 + 500 * 0.875, m.Pose.X, 6);
+        Assert.Equal(400 + 500 * 0.875, m.Pose.X, 6);
         Assert.Null(m.Pose.Ripple);
         Run(m);
-        Assert.Equal((922, 620), (m.Pose.X, m.Pose.Y));
+        Assert.Equal((900, 600), (m.Pose.X, m.Pose.Y));
     }
 
     // ---- showing ----
@@ -450,7 +474,7 @@ public class CuePointerTests
         m.Pointed();
         m.FlyTo(-1000, 500, Orb);
         Run(m);
-        Assert.Equal((-967, 530), (m.Pose.X, m.Pose.Y));
+        Assert.Equal((-1000, 500), (m.Pose.X, m.Pose.Y));
     }
 
     [Fact]
@@ -458,14 +482,14 @@ public class CuePointerTests
     {
         var m = Fresh(calm: true);
         m.FlyTo(400, 600, Orb);
-        Assert.Equal((422, 620, 1), (m.Pose.X, m.Pose.Y, m.Pose.Share));
+        Assert.Equal((400, 600, 1), (m.Pose.X, m.Pose.Y, m.Pose.Share));
         m.Click();
         Assert.False(m.Moving);
         m.Follow(900, 600, 0.3, Orb);
-        Assert.Equal((922, 620), (m.Pose.X, m.Pose.Y));
+        Assert.Equal((900, 600), (m.Pose.X, m.Pose.Y));
         m.End(Orb);
         m.Step(0.2);
-        Assert.Equal((922, 1), (m.Pose.X, m.Pose.Share));       // the owner still has to see where it was
+        Assert.Equal((900, 1), (m.Pose.X, m.Pose.Share));       // the owner still has to see where it was
         Run(m);
         Assert.True(m.Dark);
         m.Begin(); m.Point(new(400, 300, 80, 30), default, Orb);
@@ -504,6 +528,6 @@ public class CuePointerTests
         Assert.True(m.Step(0)); Assert.True(m.Step(double.NaN));
         Assert.Equal(Orb, (m.Pose.X, m.Pose.Y));
         m.Step(10);
-        Assert.Equal((422, 620, 1), (m.Pose.X, m.Pose.Y, m.Pose.Share));
+        Assert.Equal((400, 600, 1), (m.Pose.X, m.Pose.Y, m.Pose.Share));
     }
 }

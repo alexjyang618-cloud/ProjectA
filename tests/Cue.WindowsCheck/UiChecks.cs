@@ -6,9 +6,11 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using Cue.App.Screen;
 using Cue.App.Ui;
 using Cue.Core;
 using Cue.Core.Look;
+using ScreenPrint = Cue.Core.Sight.ScreenPrint;
 
 namespace Cue.WindowsCheck;
 
@@ -130,7 +132,7 @@ public static class UiChecks
     public static Task<(bool Ok, string Note)> DarkPictures(string outDir)
     {
         Directory.CreateDirectory(outDir);
-        string[] names = ["listening", "thinking", "acting-trail", "acting-scene", "answer-short", "answer-long", "answer-card", "answer-table", "asking-command", "asking-message", "error"];
+        string[] names = ["listening", "thinking", "acting-trail", "acting-scene", "answer-short", "answer-ending", "answer-long", "answer-card", "answer-table", "asking-command", "asking-message", "error"];
         try
         {
             Theme.Forced = Palette.Night;
@@ -144,6 +146,80 @@ public static class UiChecks
         }
         finally { Theme.Forced = null; }
         return Task.FromResult((true, $"{names.Length} pictures"));
+    }
+
+    /// <summary>
+    /// Every text on the glass can be read (4.5 to 1), whatever is behind it: over black, white, a document, code, a photo and strong colours, light and
+    /// dark, each act with its real ground under each of its words. And reckoned for every colour there is, as Windows blends it.
+    /// </summary>
+    public static Task<(bool Ok, string Note)> GlassCanBeRead(string outDir)
+    {
+        var wrong = new List<string>();
+        var least = new Dictionary<string, (double Ratio, string Where)>();
+        const double enough = 4.5, width = 640;
+        static IEnumerable<Color> Inks(TextBlock t) =>
+            new[] { t.Foreground }.Concat(t.Inlines.OfType<System.Windows.Documents.Inline>().Select(i => i.Foreground)).OfType<SolidColorBrush>().Select(b => b.Color).Distinct();
+        string[] grounds = ["black", "white", "paper", "code", "photo", "#FF0000", "#00FF00", "#0000FF", "#FFFF00", "#FF00FF", "#7F7F7F"];
+        string[] acts = ["listening-empty", "thinking-deep", "acting-trail", "answer-short", "answer-open", "answer-long-open", "answer-table", "answer-card", "asking-command", "asking-message", "error"];
+        try
+        {
+            foreach (var palette in new[] { Palette.Light, Palette.Night })
+            {
+                Theme.Forced = palette;
+                foreach (var ground in grounds)
+                {
+                    var worst = (Ratio: 99.0, Where: "");
+                    foreach (var s in States.Where(s => acts.Contains(s.Name)))
+                    {
+                        var view = Fresh(width, s.Height);
+                        var cell = new Grid { Width = width, Height = s.Height, ClipToBounds = true, Children = { Desktop(width, s.Height, ground), view } };
+                        Shot(cell, width, s.Height, 1);
+                        Fill(view, s);
+                        view.Show(Frost.Of(Shot(Desktop(width, s.Height, ground), width, s.Height, 1), 1), new(0, 0, width, s.Height));
+                        view.Settle(1.35, s.Level);
+                        Shot(cell, width, s.Height, 1);
+                        var texts = Inside<TextBlock>(view).Where(t => t.IsVisible || t.ActualWidth > 0).Where(t => t.Text.Length + t.Inlines.Count > 0 && t.ActualWidth > 2 && t.Visibility == Visibility.Visible && t.Opacity > 0.9)
+                            .Select(t => (Text: t, Box: t.TransformToAncestor(view).TransformBounds(new(0, 0, t.ActualWidth, t.ActualHeight)))).ToList();
+                        foreach (var (t, _) in texts) t.Opacity = 0;
+                        var bare = Shot(cell, width, s.Height, 1);
+                        var px = new byte[bare.PixelWidth * bare.PixelHeight * 4];
+                        bare.CopyPixels(px, bare.PixelWidth * 4, 0);
+                        foreach (var (t, box) in texts)
+                            foreach (var ink in Inks(t))
+                                for (var y = Math.Max(0, (int)box.Top + 2); y < Math.Min(bare.PixelHeight, (int)box.Bottom - 2); y += 2)
+                                    for (var x = Math.Max(0, (int)box.Left); x < Math.Min(bare.PixelWidth, (int)box.Right); x += 3)
+                                    {
+                                        var at = (y * bare.PixelWidth + x) * 4;
+                                        var ratio = GlassTone.Contrast((ink.R / 255.0, ink.G / 255.0, ink.B / 255.0), (px[at + 2] / 255.0, px[at + 1] / 255.0, px[at] / 255.0));
+                                        if (ratio < worst.Ratio) worst = (ratio, $"\"{(t.Text.Length > 24 ? t.Text[..24] : t.Text)}\" in {s.Name}");
+                                    }
+                    }
+                    least[(palette.Dark ? "dark" : "light") + " over " + ground] = worst;
+                    if (worst.Ratio < enough) wrong.Add($"{worst.Ratio:0.0} to 1 for {worst.Where} over {ground}, {(palette.Dark ? "dark" : "light")}");
+                }
+            }
+        }
+        finally { Theme.Forced = null; }
+
+        // Every colour behind it, in steps of a sixteenth, as Windows' own glass is toned and the tint covers it.
+        var all = new List<string>();
+        foreach (var palette in new[] { Palette.Light.OnGlass, Palette.Night.OnGlass })
+        {
+            static uint Bits(Color c) => (uint)(c.A << 24 | c.R << 16 | c.G << 8 | c.B);
+            var worst = 99.0;
+            for (var n = 0; n < 17 * 17 * 17; n++)
+            {
+                var behind = GlassTone.Of(n % 17 / 16.0, n / 17 % 17 / 16.0, n / 289 / 16.0, palette.Dark);
+                var pane = GlassTone.Over(Bits(palette.Glass), behind);
+                foreach (var under in new[] { pane, GlassTone.Over(Bits(palette.Field.Color), pane) })
+                    foreach (var ink in new[] { palette.Ink, palette.Soft, palette.Link })
+                        worst = Math.Min(worst, GlassTone.Contrast((ink.Color.R / 255.0, ink.Color.G / 255.0, ink.Color.B / 255.0), under));
+            }
+            all.Add($"{(palette.Dark ? "dark" : "light")} {worst:0.0}");
+            if (worst < enough) wrong.Add($"over some colour only {worst:0.00} to 1 ({(palette.Dark ? "dark" : "light")})");
+        }
+        var said = "the least contrast: " + string.Join(", ", least.Select(l => $"{l.Key} {l.Value.Ratio:0.0}")) + "; over any colour at all: " + string.Join(", ", all);
+        return Task.FromResult((wrong.Count == 0, wrong.Count == 0 ? said : string.Join("; ", wrong) + ". " + said));
     }
 
     /// <summary>
@@ -356,7 +432,7 @@ public static class UiChecks
         finally { CompositionTarget.Rendering -= Frame; other.Close(); }
         return (wrong.Count == 0, wrong.Count == 0 ? "covers the monitor, takes no focus, leaves by itself and at Esc" : string.Join("; ", wrong));
 
-        static void Esc(uint flags) => UiNative.SendInput(1, [new() { type = 1, u = new() { ki = new() { wVk = 0x1B, dwFlags = flags } } }], System.Runtime.InteropServices.Marshal.SizeOf<UiNative.INPUT>());
+        static void Esc(uint flags) { if (flags == 0) Fence.Keys(); UiNative.SendInput(1, [new() { type = 1, u = new() { ki = new() { wVk = 0x1B, dwFlags = flags } } }], System.Runtime.InteropServices.Marshal.SizeOf<UiNative.INPUT>()); }
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern nint FindWindowW(string type, string? title);
@@ -643,7 +719,7 @@ public static class UiChecks
             UiNative.GetWindowRect(stage.Handle, out var me);
             var scale = VisualTreeHelper.GetDpi(stage.View).DpiScaleX;
             var pill = stage.View.Panel;
-            if (stage.Behind.Picture is null) wrong.Add("the glass has no picture");
+            if (stage.Lens is null && stage.Behind.Picture is null) wrong.Add("the glass has no picture");
             // Between the text and the lower edge there is only glass.
             double y = me.Top + (pill.Bottom - 5) * scale - b.Top, l = me.Left + (pill.Left + 26) * scale - b.Left, r = me.Left + (pill.Right - 26) * scale - b.Left;
             var (left, right) = (At(listening, l, y, 1), At(listening, r, y, 1));
@@ -685,6 +761,32 @@ public static class UiChecks
                 var differs = 0;
                 for (var y = 0; y < 200; y += 3) for (var x = b.Width / 2 - 200; x < b.Width / 2 + 200; x += 3) if (Math.Abs(now.GetPixel(x, y).G - bare.GetPixel(x, y).G) > 12) differs++;
                 if (differs > 20) wrong.Add($"Cue can be seen in a screenshot ({differs} places)");
+                if (stage.Lens is { } lens)
+                {
+                    // Windows blends it, and Cue never looks. Only for this check the windows are let into a picture.
+                    var before = Frost.Reads;
+                    if (!lens.Unseen) wrong.Add("the window with the glass is in screenshots");
+                    async Task<System.Drawing.Color> Pane()
+                    {
+                        UiNative.Hide(stage.Handle, false); UiNative.Hide(lens.Handle, false);
+                        await Task.Delay(200);
+                        using var shot = Take(b);
+                        UiNative.Hide(stage.Handle, true); UiNative.Hide(lens.Handle, true);
+                        UiNative.GetWindowRect(stage.Handle, out var at);
+                        var (unit, place) = (VisualTreeHelper.GetDpi(stage.View).DpiScaleX, stage.View.Panel);
+                        return At(shot, at.Left + (place.Right - 40) * unit - b.Left, at.Top + (place.Bottom - 5) * unit - b.Top, 1);
+                    }
+                    var white = await Pane();
+                    red.Width = other.ActualWidth;
+                    await Task.Delay(400);
+                    var reddish = await Pane();
+                    if (reddish.R - reddish.B - (white.R - white.B) < 15) wrong.Add($"the glass does not follow what is behind it ({white} to {reddish})");
+                    if (Frost.Reads != before) wrong.Add($"the screen was read {Frost.Reads - before} times although Windows blends the glass");
+                    stage.Render(new());
+                    await Task.Delay(600);
+                    follows = $"Windows blends the glass, it follows the screen ({white.G} to {reddish.G} of green) without a look at it, and Cue is in no screenshot";
+                    goto known;
+                }
                 static double Redness(BitmapSource? p)
                 {
                     if (p is null) return double.NaN;
@@ -717,12 +819,122 @@ public static class UiChecks
                 follows = $"the glass follows the screen ({second:0} to {third:0}) and Cue is in no screenshot";
             }
             else if (stage.Behind.Picture is null) wrong.Add("there is no picture for the glass");
+            known:
             stage.Render(new());
             await Task.Delay(600);
             if (stage.Behind.Picture is not null) wrong.Add("a picture of the screen is kept after the overlay went");
         }
         finally { Stage.HideFromCapture = false; other.Close(); }
         return (wrong.Count == 0, wrong.Count == 0 ? follows + "; the border glows on all sides while Cue works, and only then" : string.Join("; ", wrong));
+    }
+
+    /// <summary>
+    /// Notepad stands small under the overlay, and a new step comes up exactly when Cue looks whether Notepad still changes. What Cue draws there is no
+    /// change, whether screenshots may have it or not. When the orb counted, each settling took over 700 ms, of which 450 were for "a small thing that never stops".
+    /// </summary>
+    public static Task<(bool Ok, string Note)> WhatCueDrawsIsNoChange(string outDir) => ScreenInputChecks.WithNotepad(outDir, "Some words.", async (hwnd, _) =>
+    {
+        var wrong = new List<string>();
+        var said = new List<string>();
+        var b = System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
+        // In a window as large as the screen the orb is no more than the four parts that a blinking cursor may have, and nothing would be proved.
+        UiNative.SetWindowPos(hwnd, 0, b.Left + (b.Width - 900) / 2, b.Top, 900, 620, UiNative.SWP_NOZORDER | UiNative.SWP_NOACTIVATE);
+        await Task.Delay(500);
+        var area = ScreenNative.Bounds(hwnd);
+        Task<(long Ms, int Most)> Settle() => Task.Run(() =>
+        {
+            using var gone = new Camera.WithoutUs();
+            var (motion, clock, most) = (new Motion(130), Stopwatch.StartNew(), 0);
+            Glance? last = null;
+            while (clock.ElapsedMilliseconds < 2000)
+            {
+                var now = new Glance(hwnd, "", 0, Camera.Print(area, gone.Stayed, hwnd) ?? throw new InvalidOperationException("the screen cannot be copied"));
+                most = Math.Max(most, last?.Changed(now).Count ?? 0);
+                last = now;
+                if (motion.Still(now, clock.ElapsedMilliseconds)) break;
+                Thread.Sleep(40);
+            }
+            return (clock.ElapsedMilliseconds, most);
+        });
+        try
+        {
+            var alone = await Settle();
+            said.Add($"without the overlay {alone.Ms} ms");
+            foreach (var hidden in new[] { false, true })
+            {
+                Stage.HideFromCapture = hidden;
+                using var stage = new Stage(Dispatcher.CurrentDispatcher, () => new Settings { Sounds = false });
+                await Task.Delay(1700);
+                var (each, most, under) = (new List<long>(), 0, 0);
+                for (var i = 0; i < 10; i++)
+                {
+                    stage.Render(new() { Mode = Mode.Acting, Line = $"Step {i} of the list", Doing = Doing.Working });
+                    var (ms, parts) = await Settle();
+                    each.Add(ms); most = Math.Max(most, parts);
+                    UiNative.GetWindowRect(stage.Handle, out var me);
+                    var cells = Enumerable.Repeat(1u, ScreenPrint.Columns * ScreenPrint.Rows).ToArray();
+                    ScreenPrint.Blank(cells, area, stage.View.Covers(new(me.Left, me.Top, me.Width, me.Height), VisualTreeHelper.GetDpi(stage.View).DpiScaleX));
+                    under = Math.Max(under, cells.Count(c => c == ScreenPrint.Covered));
+                    // Every second time the overlay goes and comes again, and its windows are shown anew.
+                    if (i % 2 == 0) continue;
+                    stage.Render(new());
+                    for (var k = 0; k < 40 && !stage.Asleep; k++) await Task.Delay(50);
+                }
+                var how = $"{(hidden ? "left out of screenshots" : "as in a recording")}{(stage.Lens is null ? ", drawn by WPF" : "")}";
+                said.Add($"{how}: {string.Join(", ", each)} ms, at most {most} parts changed, and the overlay lies over {under}");
+                if (under <= Motion.Tiny) wrong.Add($"{how}: the overlay lies over {under} parts of Notepad, so nothing is proved");
+                // Notepad alone comes to four, by its cursor. In a recording a fifth was seen once in ten looks, and that one settled in time as well: what
+                // costs the owner time is a change that goes on, and the time below says so. Left out of screenshots, as they have it, it stays strict.
+                if (hidden && most > Motion.Tiny) wrong.Add($"{how}: {most} parts changed although Notepad did nothing");
+                if (each.Max() >= 450) wrong.Add($"{how}: settling took {each.Max()} ms");
+            }
+        }
+        finally { Stage.HideFromCapture = false; }
+        return (wrong.Count == 0, string.Join("; ", wrong.Concat(said)));
+    });
+
+    /// <summary>
+    /// The orb turns for some seconds over a page that scrolls. Where Windows blends the glass, WPF draws nothing meanwhile, nobody reads the
+    /// screen, and there is a picture for each refresh. Where it does not, the screen is hardly read. How many came late is up to the machine too.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> TheOrbTurnsEvenly(string outDir)
+    {
+        var wrong = new List<string>();
+        var said = new List<string>();
+        var page = new TranslateTransform();
+        var words = new TextBlock { Text = string.Concat(Enumerable.Repeat("A page that scrolls behind the glass while the orb turns. ", 400)), FontSize = 15, TextWrapping = TextWrapping.Wrap, RenderTransform = page, Width = 700 };
+        var behind = new Window { WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowActivated = false, ShowInTaskbar = false, Topmost = true, Background = Brushes.White, Width = 700, Height = 400, Title = "A page", Content = new Canvas { Children = { words } } };
+        var middle = Area.Around(new Box(400, 300, 10, 10));
+        behind.Left = middle.Work.Left / middle.Scale + (middle.Work.Width / middle.Scale - 700) / 2; behind.Top = middle.Work.Top / middle.Scale;
+        behind.Show();
+        page.BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(0, -600, TimeSpan.FromSeconds(2)) { AutoReverse = true, RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever });
+        Stage.HideFromCapture = true;
+        try
+        {
+            foreach (var windows in new[] { true, false })
+            {
+                Lens.Forbidden = !windows;
+                using var stage = new Stage(Dispatcher.CurrentDispatcher, () => new Settings { Sounds = false });
+                await Task.Delay(1700);
+                if (windows && stage.Lens is null) { said.Add("Windows cannot blend the glass here"); continue; }
+                stage.Render(new() { Mode = Mode.Acting, Line = "Opening Spotify", Doing = Doing.Working });
+                await Task.Delay(1500);
+                using var me = Process.GetCurrentProcess();
+                var (reads, drawn, busy, pictures, clock) = (Frost.Reads, Glass.Drawn, me.TotalProcessorTime, stage.View.Pictures, Stopwatch.StartNew());
+                await Task.Delay(5000);
+                me.Refresh();
+                var s = clock.Elapsed.TotalSeconds;
+                var (each, looks) = ((stage.View.Pictures - pictures) / s, Frost.Reads - reads);
+                said.Add($"{(windows ? "blended by Windows" : "drawn by WPF")}: {each:0.0} pictures a second of {1 / LensNative.Refresh():0}, {looks} looks at the screen, glass drawn {Glass.Drawn - drawn} times, {(me.TotalProcessorTime - busy).TotalMilliseconds / s / 10:0.0}% of a core with the page");
+                if (windows && (each < 0.9 / LensNative.Refresh() || looks > 0 || Glass.Drawn != drawn)) wrong.Add("something else is drawn while the orb turns, or pictures are missing");
+                if (!windows && looks > 5) wrong.Add($"{looks} looks at the screen while the orb turns");
+                stage.Render(new());
+                for (var i = 0; i < 40 && !stage.Asleep; i++) await Task.Delay(50);
+                if (!stage.Asleep) wrong.Add("it does not come to rest");
+            }
+        }
+        finally { Lens.Forbidden = false; Stage.HideFromCapture = false; behind.Close(); }
+        return (wrong.Count == 0, string.Join("; ", wrong.Concat(said)));
     }
 
     /// <summary>The ring and its words over a light and a dark app, in both sets of colours, at 100 and 150 %, and on its way in.</summary>
@@ -853,6 +1065,7 @@ public static class UiChecks
         static void Press(double x, double y)
         {
             System.Windows.Forms.Cursor.Position = new((int)x, (int)y);
+            Fence.Pointer();
             mouse_event(2, 0, 0, 0, 0); mouse_event(4, 0, 0, 0, 0);
         }
         try
@@ -898,7 +1111,7 @@ public static class UiChecks
         return (wrong.Count == 0, wrong.Count == 0 ? "it stands around the button, goes with it, lets the click through and leaves with it" : string.Join("; ", wrong));
     }
 
-    /// <summary>Cue's own pointer beside the point of a click and at a ripple, over a light and a dark app, in all colours, at the scales Windows has.</summary>
+    /// <summary>Cue's own pointer on the point of a click and at a ripple, over a light and a dark app, in all colours, at the scales Windows has.</summary>
     public static Task<(bool Ok, string Note)> CuePointerPictures(string outDir)
     {
         Directory.CreateDirectory(outDir);
@@ -915,7 +1128,7 @@ public static class UiChecks
                             var view = new CuePointerView { Width = 104, Height = 104 };
                             return (view, () =>
                             {
-                                var spot = PointerSpot.Beside(500, 500, new(0, 0, 1920, 1080), scale);
+                                var spot = PointerSpot.On(500, 500, new(0, 0, 1920, 1080), scale);
                                 view.Put(new(spot.X, spot.Y, spot.Heading, 1, 1, scale, 500, 500, ripple), (spot.X, spot.Y), 52, scale);
                             });
                         });
@@ -1236,6 +1449,22 @@ public static class UiChecks
         Point(x + 10, y);
         await Task.Delay(200);
         if (Through()) wrong.Add("the pointer goes through the card it is on");
+        // Between the words there is only glass. A click there is on the card all the same, and one beside it is on the app below.
+        bool Mine(double left, double top)
+        {
+            UiNative.GetWindowRect(hwnd, out var r);
+            var scale = VisualTreeHelper.GetDpi(stage.View).DpiScaleX;
+            return Cue.App.Screen.ScreenNative.WindowFromPoint(new() { X = (int)(r.Left + left * scale), Y = (int)(r.Top + top * scale) }) == hwnd;
+        }
+        void Edges(string what)
+        {
+            var p = stage.View.Panel;
+            foreach (var (dx, dy) in new[] { (12.0, p.Height / 2), (p.Width - 12, p.Height / 2), (p.Width / 2, 3.0), (p.Width / 2, p.Height - 3) })
+                if (!Mine(p.Left + dx, p.Top + dy)) wrong.Add($"a click on the glass of {what} at {dx:0},{dy:0} goes to the app below");
+            foreach (var (dx, dy) in new[] { (-14.0, p.Height / 2), (p.Width + 14, p.Height / 2), (p.Width / 2, p.Height + 14) })
+                if (Mine(p.Left + dx, p.Top + dy)) wrong.Add($"a click beside {what} at {dx:0},{dy:0} is caught");
+        }
+        Edges("an answer");
         await Task.Delay(5500);
         if (!stage.Visible) wrong.Add("the answer left while the pointer was on it");
         Point(5, 5);
@@ -1250,7 +1479,8 @@ public static class UiChecks
         await Task.Delay(5500);
         if (stage.Visible || left != 2) wrong.Add("the answer did not leave after its request was done");
         stage.OpenTypeBox();
-        await Task.Delay(400);
+        await Task.Delay(700);
+        Edges("the typing box");
         stage.ToggleTypeBox();
         await Task.Delay(400);
         if (stage.Visible) wrong.Add("an old answer came back with the typed box");
@@ -1484,6 +1714,7 @@ public static class UiChecks
     /// <summary>The primary screen as it is now.</summary>
     private static void Screen(string path)
     {
+        if (Program.NoShot) return;
         var b = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
         using var image = new System.Drawing.Bitmap(b.Width, b.Height);
         using (var g = System.Drawing.Graphics.FromImage(image)) g.CopyFromScreen(b.Left, b.Top, 0, 0, b.Size);
@@ -1494,8 +1725,8 @@ public static class UiChecks
 
     /// <summary>
     /// The orb by itself: every look, calm ones too, the ring, trouble, and how the dots go from one look to the next, on a light and a
-    /// dark ground at three sizes, and in high contrast. And what a picture does not show: each dot lies on the pixels it was
-    /// painted for wherever the orb stands, on the real screen too, reduced motion comes to rest, and a frame costs next to nothing.
+    /// dark ground at three sizes, and in high contrast. And what a picture does not show: each pixel is the one that was
+    /// painted wherever the orb stands, on the real screen too, reduced motion comes to rest, and a frame costs next to nothing.
     /// </summary>
     public static async Task<(bool Ok, string Note)> OrbPictures(string outDir)
     {
@@ -1540,76 +1771,70 @@ public static class UiChecks
                     Draw(System.IO.Path.Combine(outDir, $"orb-{name}-{scale * 100:0}.png"), sheet, 76 * looks.Length, 76 * rows.Count, scale);
                 }
 
-            // The pixels of the dots, against the painter, at the scales Windows has and at places between the pixels.
+            // Every pixel of it, against the painter, at the scales Windows has and at places between the pixels.
             Theme.Forced = Palette.Light;
-            // The largest difference of a colour inside the disc, when its box starts at one of the four pixels around this place.
-            static (int Most, int Left, int Top) Miss(byte[] seen, int across, double atX, double atY, OrbField field, double scale)
+            // The largest difference of a colour, when the middle of the picture lies at one of the four corners of pixels around this place.
+            static int Miss(byte[] seen, int across, double middleX, double middleY, byte[] want, int wide, int ground, double within)
             {
-                var wide = (int)Math.Ceiling(60 * scale);
-                var want = new byte[wide * wide * 4];
-                OrbPaint.Dots(field.Dots, want, wide, wide, wide * 4, scale, 0xFFFFFFFF);
                 int From(int left, int top)
                 {
                     var most = 0;
                     for (var y = 0; y < wide; y++)
                         for (var x = 0; x < wide; x++)
-                            if (Math.Pow(x + 0.5 - wide / 2.0, 2) + Math.Pow(y + 0.5 - wide / 2.0, 2) < Math.Pow(28 * scale, 2))
-                                most = Math.Max(most, Math.Abs(seen[((y + top) * across + x + left) * 4 + 1] - (want[(y * wide + x) * 4 + 1] + 0x15 * (255 - want[(y * wide + x) * 4 + 3]) / 255)));
+                        {
+                            if (Math.Pow(x + 0.5 - wide / 2.0, 2) + Math.Pow(y + 0.5 - wide / 2.0, 2) > within * within) continue;
+                            if (x + left < 0 || y + top < 0 || x + left >= across || y + top >= across) return 255;
+                            int a = ((y + top) * across + x + left) * 4, b = (y * wide + x) * 4;
+                            for (var c = 0; c < 3; c++) most = Math.Max(most, Math.Abs(seen[a + c] - (want[b + c] + ground * (255 - want[b + 3]) / 255)));
+                        }
                     return most;
                 }
-                return new[] { Math.Floor(atX), Math.Ceiling(atX) }.SelectMany(x => new[] { Math.Floor(atY), Math.Ceiling(atY) }.Select(y => (From((int)x, (int)y), (int)x, (int)y))).Min();
+                return new[] { Math.Floor(middleX), Math.Ceiling(middleX) }.SelectMany(x => new[] { Math.Floor(middleY), Math.Ceiling(middleY) }.Select(y => From((int)x - wide / 2, (int)y - wide / 2))).Min();
             }
-            var field = new OrbField(OrbLook.Reading);
-            field.Settle(1350);
             foreach (var scale in new[] { 1, 1.25, 1.5, 1.75, 2 })
                 foreach (var off in new[] { 0, 3.3, 14.6 })
                 {
+                    var twin = new Bead { Look = OrbLook.Reading, Level = 0.6 };
+                    twin.Settle(1.35);
+                    var want = twin.Paint(scale, Palette.Light.Bead, Palette.Light.BeadTrouble);
                     var orb = Still(OrbLook.Reading, scale);
-                    (orb.HorizontalAlignment, orb.VerticalAlignment, orb.Margin) = (HorizontalAlignment.Left, VerticalAlignment.Top, new(off, off / 2, 0, 0));
-                    var house = new Grid { Children = { orb } };
-                    house.Measure(new(120, 120)); house.Arrange(new(0, 0, 120, 120)); house.UpdateLayout();
-                    var all = (int)(120 * scale);
-                    var bitmap = new RenderTargetBitmap(all, all, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
-                    bitmap.Render(house);
+                    (orb.HorizontalAlignment, orb.VerticalAlignment, orb.Margin) = (HorizontalAlignment.Left, VerticalAlignment.Top, new(off + 30, off / 2 + 30, 0, 0));
+                    var all = (int)(180 * scale);
                     var seen = new byte[all * all * 4];
-                    bitmap.CopyPixels(seen, all * 4, 0);
-                    var (miss, left, top) = Miss(seen, all, (off + Orb.Collar) * scale, (off / 2 + Orb.Collar) * scale, field, scale);
-                    if (miss > 2) wrong.Add($"at {scale * 100}% and {off} the dots are up to {miss} of 255 off");
-                    // The disc has moved onto the pixels with them: its left edge looks like its right one, as far as WPF draws a circle evenly (23).
-                    int wide = (int)Math.Ceiling(60 * scale), row = (top + wide / 2) * all;
-                    int Edge(int x) => seen[(row + x) * 4 + 3];
-                    var uneven = Enumerable.Range(-2, 4).Max(k => Math.Abs(Edge(left + k) - Edge(left + wide - 1 - k)));
-                    if (uneven > 30) wrong.Add($"at {scale * 100}% and {off} the disc lies beside its dots ({uneven} of 255)");
+                    Shot(new Grid { Children = { orb } }, 180, 180, scale).CopyPixels(seen, all * 4, 0);
+                    var miss = Miss(seen, all, (off + 68) * scale, (off / 2 + 68) * scale, want, twin.Wide, 0, 58 * scale);
+                    if (miss > 1) wrong.Add($"at {scale * 100}% and {off} the orb is up to {miss} of 255 off");
                 }
 
             // On the real screen: frames only change the sheet, and WPF has to show that by itself.
             var shown = new Orb();
-            var window = new Window { WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.White, Topmost = true, ShowActivated = false, ShowInTaskbar = false, Left = 200, Top = 200, Width = 76, Height = 76, Content = shown };
+            var window = new Window { WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.White, Topmost = true, ShowActivated = false, ShowInTaskbar = false, Left = 200, Top = 200, Width = 130, Height = 130, Content = shown };
             window.Show();
             await Task.Delay(300);
-            var same = new OrbField();
+            var same = new Bead();
             foreach (var look in new[] { OrbLook.Searching, OrbLook.Typing })
             {
-                shown.Look = look; same.Set(look);
-                for (var n = 0; n < 50; n++) { shown.Step(0.016); same.Step(0.016 * 1000); if (n % 10 == 0) await Task.Delay(20); }
+                shown.Look = look; same.Look = look;
+                for (var n = 0; n < 50; n++) { shown.Step(0.016); same.Step(0.016); if (n % 10 == 0) await Task.Delay(20); }
             }
             var dpi = VisualTreeHelper.GetDpi(shown).DpiScaleX;
-            var corner = shown.PointToScreen(new(0, 0));
+            var painted = same.Paint(dpi, Palette.Light.Bead, Palette.Light.BeadTrouble);
+            var corner = window.PointToScreen(new(0, 0));
             var onScreen = 255;
             for (var tries = 0; tries < 20 && onScreen > 2; tries++)
             {
                 await Task.Delay(100);
-                var across = (int)Math.Ceiling(76 * dpi) + 2;
+                var across = (int)Math.Ceiling(130 * dpi);
                 using var photo = new System.Drawing.Bitmap(across, across, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
                 using (var g = System.Drawing.Graphics.FromImage(photo)) g.CopyFromScreen((int)corner.X, (int)corner.Y, 0, 0, photo.Size);
                 var bits = photo.LockBits(new(0, 0, across, across), System.Drawing.Imaging.ImageLockMode.ReadOnly, photo.PixelFormat);
                 var seen = new byte[across * across * 4];
                 System.Runtime.InteropServices.Marshal.Copy(bits.Scan0, seen, 0, seen.Length);
                 photo.UnlockBits(bits);
-                (onScreen, _, _) = Miss(seen, across, corner.X % 1 + Orb.Collar * dpi, corner.Y % 1 + Orb.Collar * dpi, same, dpi);
+                onScreen = Miss(seen, across, 65 * dpi, 65 * dpi, painted, same.Wide, 255, 58 * dpi);
             }
             window.Close();
-            if (onScreen > 2) wrong.Add($"on the screen the dots are up to {onScreen} of 255 off");
+            if (onScreen > 2) wrong.Add($"on the screen the orb is up to {onScreen} of 255 off");
 
             // Reduced motion: there at once, then rest.
             var calm = new Orb { Calm = true, Sharpness = 1 };
@@ -1617,9 +1842,9 @@ public static class UiChecks
             calm.Look = OrbLook.Typing; calm.Ring = 0.5;
             if (!calm.Step(0.016) || calm.Step(0.016) || calm.Collared != 1) wrong.Add("reduced motion does not come to rest");
             calm.Look = OrbLook.Listening; calm.Step(0.016);
-            var painted = calm.Pictures;
+            var many = calm.Pictures;
             calm.Level = 0.7;
-            if (calm.Pictures != painted + 1 || !calm.Step(0.016) || calm.Step(0.016)) wrong.Add("reduced motion does not show the voice, or does not stop");
+            if (calm.Pictures != many + 1 || !calm.Step(0.016) || calm.Step(0.016)) wrong.Add("reduced motion does not show the voice, or does not stop");
 
             // The ring comes in 0.22 s, glides to a new share, and goes.
             var live = new Orb { Sharpness = 1.5 };
@@ -1634,16 +1859,16 @@ public static class UiChecks
             if (System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(live) is not null) wrong.Add("a screen reader meets the orb");
 
             OrbField.Warm();
-            painted = live.Pictures;
+            many = live.Pictures;
             var clock = Stopwatch.StartNew();
             for (var i = 0; i < 1200; i++) { if (i % 40 == 0) live.Look = looks[i / 40 % looks.Length]; live.Step(1 / 60.0); }
             var frame = clock.Elapsed.TotalMilliseconds / 1200;
-            if (live.Pictures != painted + 1200) wrong.Add($"{live.Pictures - painted} pictures in 1200 frames");
+            if (live.Pictures != many + 1200) wrong.Add($"{live.Pictures - many} pictures in 1200 frames");
             // Other colours show with the next drawing.
-            painted = live.Pictures;
+            many = live.Pictures;
             Theme.Forced = Palette.Contrast(Colors.Black, Colors.White, Colors.Cyan, Colors.Black, Colors.Yellow);
             live.InvalidateVisual(); live.UpdateLayout();
-            if (live.Pictures != painted + 1) wrong.Add("the dots keep the old colour");
+            if (live.Pictures != many + 1) wrong.Add("the dots keep the old colour");
             return (wrong.Count == 0, (wrong.Count == 0 ? "" : string.Join("; ", wrong) + "; ") + $"7 sheets; a frame of the orb at 150% takes {frame:0.00} ms");
         }
         finally { Theme.Forced = null; }
@@ -1677,6 +1902,15 @@ public static class UiChecks
                     Window(File(name), window, 1);
                     Long(File(name + "-whole"), window, i == 0 ? 1.5 : 1);
                 }
+                foreach (var level in Enum.GetValues<Level>())
+                {
+                    model.Change(c => c with { Asks = level.Asks() ?? Kinds.Pay | Kinds.Delete });
+                    window.Go(0); window.Go(2);
+                    await Task.Delay(150);
+                    Long(File("3-permission-" + level.ToString().ToLowerInvariant()), window, 1);
+                    if (level == Level.Custom) Window(File("3-permission-custom-as-it-opens"), window, 1);
+                }
+                model.Change(c => c with { Asks = Levels.Careful });
                 window.Go(0);
                 await Task.Delay(200);
                 model.Press(true);
@@ -1711,6 +1945,126 @@ public static class UiChecks
         }
         finally { Theme.Forced = null; }
         return (left == 0, $"{n} pictures{(left > 0 ? "; the microphone was not let go" : "")}");
+    }
+
+    /// <summary>The page Permission: a level sets the switches, a switch moves the level, and both always say what the settings hold.</summary>
+    public static async Task<(bool Ok, string Note)> SettingsLevelsAndSwitchesAgree(string outDir)
+    {
+        var wrong = new List<string>();
+        var model = new PretendSettings();
+        var window = new SettingsWindow(model);
+        window.Show();
+        window.Go(2);
+        await Task.Delay(300);
+        static string Name(DependencyObject o) => System.Windows.Automation.AutomationProperties.GetName(o);
+        List<RadioButton> cards = [.. Inside<RadioButton>(window).Where(c => c.GroupName.StartsWith("permission", StringComparison.Ordinal))];
+        List<CheckBox> switches = [.. Inside<CheckBox>(window).Where(c => Name(c).StartsWith("Ask before: ", StringComparison.Ordinal))];
+        Level[] levels = Enum.GetValues<Level>();
+        Kinds[] kinds = [Kinds.Pay, Kinds.Send, Kinds.Delete, Kinds.Run, Kinds.Secure, Kinds.Rest];
+        if (cards.Count != 5 || switches.Count != 6) { window.Close(); return (false, $"{cards.Count} cards and {switches.Count} switches"); }
+        void Fits(string after, Kinds want)
+        {
+            if (model.Settings.Asks != want) wrong.Add($"{after}: the settings hold {model.Settings.Asks}");
+            for (var i = 0; i < 6; i++) if (switches[i].IsChecked != want.HasFlag(kinds[i])) wrong.Add($"{after}: the switch for {kinds[i]} is wrong");
+            var level = Levels.Of(want);
+            for (var i = 0; i < 5; i++) if (cards[i].IsChecked != (levels[i] == level)) wrong.Add($"{after}: the card {levels[i]} is wrong");
+            if (cards[4].IsVisible != (level == Level.Custom)) wrong.Add($"{after}: Custom is {(cards[4].IsVisible ? "" : "not ")}there");
+        }
+        Fits("at first", Levels.Careful);
+        foreach (var i in new[] { 0, 3, 1, 2 }) { cards[i].IsChecked = true; window.UpdateLayout(); Fits("the card " + levels[i], levels[i].Asks()!.Value); }
+        // One switch after the other off and on again, from every level.
+        foreach (var level in levels.SkipLast(1))
+            for (var i = 0; i < 6; i++)
+            {
+                cards[(int)level].IsChecked = true;
+                var asks = level.Asks()!.Value;
+                switches[i].IsChecked = switches[i].IsChecked != true; window.UpdateLayout();
+                Fits($"{level}, {kinds[i]} switched", asks ^ kinds[i]);
+                switches[i].IsChecked = switches[i].IsChecked != true; window.UpdateLayout();
+                Fits($"{level}, {kinds[i]} switched back", asks);
+            }
+        // "Custom" comes in above the switches, and they stay where the hand is.
+        cards[2].IsChecked = true; window.UpdateLayout();
+        double At() { window.UpdateLayout(); return switches[1].TranslatePoint(new(), window).Y; }
+        var from = At();
+        switches[1].IsChecked = false;
+        if (Math.Abs(At() - from) > 1) wrong.Add($"the switches jump by {At() - from:0} when Custom comes");
+        switches[1].IsChecked = true;
+        if (Math.Abs(At() - from) > 1) wrong.Add($"the switches jump by {At() - from:0} when Custom goes");
+        // Changed elsewhere, such as by an older file that is read late.
+        model.Change(s => s with { Asks = Kinds.Pay }); model.Tell();
+        await Task.Delay(100);
+        window.UpdateLayout();
+        Fits("changed elsewhere", Kinds.Pay);
+        // A screen reader says what each is and means; the arrow keys stay among the cards, and Tab goes on to the switches.
+        foreach (var c in cards.Cast<FrameworkElement>().Concat(switches)) if (Name(c).Length == 0 || System.Windows.Automation.AutomationProperties.GetHelpText(c).Length < 10) wrong.Add("no words for a screen reader");
+        window.Activate();
+        cards[4].Focus();
+        if (cards[4].PredictFocus(System.Windows.Input.FocusNavigationDirection.Up) != cards[3]) wrong.Add("the arrow keys do not go through the cards");
+        cards[4].MoveFocus(new(System.Windows.Input.FocusNavigationDirection.Next));
+        if (System.Windows.Input.FocusManager.GetFocusedElement(window) != switches[0]) wrong.Add("Tab does not go from the cards to the switches");
+        window.Close();
+        return (wrong.Count == 0, wrong.Count == 0 ? "4 levels, 6 switches" : string.Join("; ", wrong.Distinct().Take(12)));
+    }
+
+    /// <summary>
+    /// The settings as they are on the screen: Windows' glass behind the title bar and the list of pages, over a landscape. And without it, where
+    /// nothing may be see-through or Windows refuses: then the list has its solid colour.
+    /// </summary>
+    public static async Task<(bool Ok, string Note)> TheWindowsAreGlass(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var wrong = new List<string>();
+        var glassy = false;
+        var read = new List<string>();
+        var b = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+        var behind = new Window { WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, Left = 0, Top = 0, Title = "A landscape" };
+        behind.SourceInitialized += (_, _) => UiNative.SetWindowPos(new System.Windows.Interop.WindowInteropHelper(behind).Handle, 0, b.Left, b.Top, b.Width, b.Height, UiNative.SWP_NOZORDER);
+        behind.Show();
+        behind.Activate();
+        await Task.Delay(400);
+        try
+        {
+            foreach (var (name, palette, clear, refused, ground) in new[]
+                     {
+                         ("light", Palette.Light, true, false, "photo"), ("dark", Palette.Night, true, false, "photo"), ("light-over-black", Palette.Light, true, false, "black"), ("light-over-white", Palette.Light, true, false, "white"),
+                         ("dark-over-black", Palette.Night, true, false, "black"), ("dark-over-white", Palette.Night, true, false, "white"), ("light-solid", Palette.Light, false, false, "photo"), ("dark-refused", Palette.Night, true, true, "photo"),
+                     })
+            {
+                behind.Content = Desktop(behind.ActualWidth, behind.ActualHeight, ground);
+                (Theme.Forced, Theme.Clear, Parts.NoGlass) = (palette, clear, refused);
+                var window = new SettingsWindow(new PretendSettings());
+                window.Bring();
+                window.Go(1);
+                await Task.Delay(900);
+                UiNative.GetWindowRect(new System.Windows.Interop.WindowInteropHelper(window).Handle, out var r);
+                using var shot = new System.Drawing.Bitmap(r.Width - 16, r.Height - 8);
+                using (var g = System.Drawing.Graphics.FromImage(shot)) g.CopyFromScreen(r.Left + 8, r.Top, 0, 0, shot.Size);
+                shot.Save(System.IO.Path.Combine(outDir, $"live-settings-{name}.png"), System.Drawing.Imaging.ImageFormat.Png);
+                var glass = Parts.Glassy(window);
+                glassy |= glass;
+                if (glass && (!clear || refused)) wrong.Add($"glass although there may be none ({name})");
+                // In the list, below its pages.
+                var dpi = VisualTreeHelper.GetDpi(window).DpiScaleX;
+                var here = shot.GetPixel((int)(60 * dpi), (int)(shot.Height - 90 * dpi));
+                var solid = palette.Side.Color;
+                var off = Math.Abs(here.R - solid.R) + Math.Abs(here.G - solid.G) + Math.Abs(here.B - solid.B);
+                if (!glass && off > 6) wrong.Add($"without glass the list is {here}, not {solid} ({name})");
+                // The words of the list on whatever Windows makes of what is behind it: from under its pages down to the version.
+                var worst = 99.0;
+                for (var y = 0.5; y < 0.93; y += 0.02)
+                {
+                    var at = shot.GetPixel((int)(150 * dpi), (int)(shot.Height * y));
+                    worst = Math.Min(worst, GlassTone.Contrast((palette.Soft.Color.R / 255.0, palette.Soft.Color.G / 255.0, palette.Soft.Color.B / 255.0), (at.R / 255.0, at.G / 255.0, at.B / 255.0)));
+                }
+                read.Add($"{name} {worst:0.0}");
+                if (worst < 4.5) wrong.Add($"the list can hardly be read: {worst:0.0} to 1 ({name})");
+                window.Close();
+                await Task.Delay(150);
+            }
+        }
+        finally { (Theme.Forced, Theme.Clear, Parts.NoGlass) = (null, null, false); behind.Close(); }
+        return (wrong.Count == 0, (wrong.Count == 0 ? glassy ? "Windows' glass where it may be, a solid list where not" : "no glass in this Windows: a solid list" : string.Join("; ", wrong)) + ". The quietest words of the list: " + string.Join(", ", read));
     }
 
     /// <summary>
@@ -1854,7 +2208,7 @@ public static class UiChecks
             var asked = changes;
             await Turn(true);
             if (changes != asked + 1) wrong.Add($"the change was told {changes - asked} times");
-            if (!Theme.Now.Dark || settings.Background != Palette.Night.Ground) wrong.Add("the settings stayed light");
+            if (!Theme.Now.Dark || !Is(settings, Palette.Night)) wrong.Add("the settings stayed light");
             if (model.Starts != started + 1 || !model.Metering) wrong.Add($"the microphone was started {model.Starts - started} times and is {(model.Metering ? "on" : "off")} after the change");
 
             // The owner is in Windows' settings when it changes: Cue takes the colours, and leaves the microphone alone.
@@ -1941,7 +2295,7 @@ public static class UiChecks
             started = welcome.Starts;
             Inside<Button>(first).First(b => b.Content as string == "Back").Focus();
             await Turn(false);
-            if (first.Background != Palette.Light.Ground || Inside<TextBlock>(first).All(t => t.Text != "Can Cue hear you?")) wrong.Add("the welcome window did not stay on its step");
+            if (!Is(first, Palette.Light) || Inside<TextBlock>(first).All(t => t.Text != "Can Cue hear you?")) wrong.Add("the welcome window did not stay on its step");
             if (welcome.Starts != started + 1 || !welcome.Metering) wrong.Add($"the welcome window started the microphone {welcome.Starts - started} times and has it {(welcome.Metering ? "on" : "off")}");
             if (System.Windows.Input.Keyboard.FocusedElement is not Button { Content: "Back" }) wrong.Add("the focus in the welcome window was lost");
             welcome.Speech = new(false, true, 0.2, "Downloading");
@@ -2270,6 +2624,9 @@ public static class UiChecks
         public void Finish(bool completed) => Finished = completed;
     }
 
+    /// <summary>Whether a window has these colours now.</summary>
+    private static bool Is(Window w, Palette palette) => w.Foreground == palette.Ink;
+
     /// <summary>What a window shows, drawn at any scale.</summary>
     private static void Window(string path, Window window, double scale)
     {
@@ -2277,6 +2634,10 @@ public static class UiChecks
         window.UpdateLayout();
         var content = (FrameworkElement)window.Content;
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth * scale), (int)Math.Ceiling(content.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        // Where Windows lays its glass behind the window there is nothing in this picture, so the ground of the list stands in for it.
+        var ground = new DrawingVisual();
+        using (var dc = ground.RenderOpen()) dc.DrawRectangle(Theme.Now.Side, null, new(0, 0, content.ActualWidth, content.ActualHeight));
+        bitmap.Render(ground);
         bitmap.Render(content);
         Save(path, bitmap);
     }
@@ -2291,7 +2652,7 @@ public static class UiChecks
         double w = page.ActualWidth + page.Margin.Left + page.Margin.Right, h = page.ActualHeight + page.Margin.Top + page.Margin.Bottom;
         using (var dc = ground.RenderOpen())
         {
-            dc.DrawRectangle(window.Background, null, new(0, 0, w, h));
+            dc.DrawRectangle(Theme.Now.Page, null, new(0, 0, w, h));
             dc.DrawRectangle(new VisualBrush(page) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = new(0, 0, w, h) }, null, new(0, 0, w, h));
         }
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(w * scale), (int)Math.Ceiling(h * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
@@ -2301,21 +2662,35 @@ public static class UiChecks
 
     // ---- drawing ----
 
-    /// <summary>The same thing over a white and a black desktop, next to each other.</summary>
+    /// <summary>The same thing over a document, a code editor and a photo, next to each other. Glass shows them blurred, as on the screen.</summary>
     private static void Pair(string path, double width, double height, double scale, Func<(FrameworkElement What, Action Ready)> make)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal };
         var ready = new List<Action>();
-        foreach (var dark in new[] { false, true })
+        foreach (var ground in new[] { "paper", "code", "photo" })
         {
             var (what, then) = make();
             ready.Add(then);
             var cell = new Grid { Width = width, Height = height, ClipToBounds = true };
-            cell.Children.Add(Desktop(width, height, dark));
+            cell.Children.Add(Desktop(width, height, ground));
             cell.Children.Add(what);
             row.Children.Add(cell);
+            if (!Theme.Now.HighContrast && what is StageView or RingView)
+            {
+                var behind = Frost.Of(Shot(Desktop(width, height, ground), width, height, scale), scale);
+                if (what is StageView stage) stage.Show(behind, new(0, 0, width, height)); else ((RingView)what).Show(behind, new(0, 0, width, height));
+            }
         }
-        Draw(path, row, width * 2, height, scale, () => ready.ForEach(r => r()));
+        Draw(path, row, width * 3, height, scale, () => ready.ForEach(r => r()));
+    }
+
+    private static RenderTargetBitmap Shot(FrameworkElement what, double width, double height, double scale)
+    {
+        what.Measure(new(width, height)); what.Arrange(new(0, 0, width, height)); what.UpdateLayout();
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(width * scale), (int)Math.Ceiling(height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        bitmap.Render(what);
+        bitmap.Freeze();
+        return bitmap;
     }
 
     private static void Draw(string path, FrameworkElement what, double width, double height, double scale, Action? ready = null)
@@ -2337,17 +2712,35 @@ public static class UiChecks
         png.Save(file);
     }
 
-    /// <summary>Something like a document (white) or a code editor (black) to stand behind.</summary>
-    private static Canvas Desktop(double width, double height, bool dark)
+    /// <summary>Something to stand behind: a document, a code editor, a photo, or one colour.</summary>
+    private static FrameworkElement Desktop(double width, double height, string kind)
     {
-        var c = new Canvas { Width = width, Height = height, Background = dark ? Brushes.Black : Brushes.White };
-        var ink = new SolidColorBrush(dark ? Color.FromRgb(0x3A, 0x3A, 0x3A) : Color.FromRgb(0xC9, 0xCC, 0xD1));
-        for (var y = 20; y < height; y += 22)
+        if (kind is "white" or "black") return new Border { Width = width, Height = height, Background = kind == "black" ? Brushes.Black : Brushes.White };
+        if (kind.StartsWith('#')) return new Border { Width = width, Height = height, Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(kind)) };
+        if (kind is "photo") return Landscape(width, height);
+        const string words = "The committee met in the reading room at nine and went through the whole of the second chapter, line by line, until every figure had been checked against the ledger. ";
+        var code = kind is "code";
+        return new Border
         {
-            var bar = new Rectangle { Width = width * (0.35 + 0.5 * Math.Abs(Math.Sin(y * 0.7))), Height = 8, Fill = ink };
-            Canvas.SetLeft(bar, 30); Canvas.SetTop(bar, y);
-            c.Children.Add(bar);
-        }
-        return c;
+            Width = width, Height = height, ClipToBounds = true, Background = code ? new SolidColorBrush(Color.FromRgb(24, 26, 31)) : Brushes.White,
+            Child = new TextBlock { Text = string.Concat(Enumerable.Repeat(words, 60)), FontFamily = new(code ? "Consolas" : "Georgia"), FontSize = 15, LineHeight = 22, TextWrapping = TextWrapping.Wrap, Margin = new(28, 10, 28, 0), Foreground = code ? new SolidColorBrush(Color.FromRgb(210, 215, 225)) : Brushes.Black },
+        };
+    }
+
+    /// <summary>Made up, always the same: a sky, a sun, hills and trees. Strong colours, and light beside dark.</summary>
+    private static Canvas Landscape(double width, double height)
+    {
+        var all = new Canvas { Width = width, Height = height, ClipToBounds = true };
+        var chance = new Random(7);
+        var sky = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(0, 1) };
+        foreach (var (at, colour) in new[] { (0, "#1B5FB8"), (0.3, "#5FA8E8"), (0.5, "#BFE0F5"), (0.7, "#FBE3B8") }) sky.GradientStops.Add(new((Color)ColorConverter.ConvertFromString(colour), at));
+        all.Children.Add(new Rectangle { Width = width, Height = height, Fill = sky });
+        void Oval(double x, double y, double w, double h, Color c) { var e = new Ellipse { Width = w, Height = h, Fill = new SolidColorBrush(c) }; Canvas.SetLeft(e, x - w / 2); Canvas.SetTop(e, y - h / 2); all.Children.Add(e); }
+        for (var i = 0; i < 40; i++) Oval(chance.NextDouble() * width, chance.NextDouble() * 140, 90 + chance.NextDouble() * 120, 26 + chance.NextDouble() * 26, Color.FromArgb(70, 255, 255, 255));
+        Oval(width * 0.66, 60, 90, 90, Color.FromRgb(255, 250, 225));
+        foreach (var (level, colour) in new[] { (0.24, "#7FA7B8"), (0.42, "#4E8463"), (0.62, "#2A5230") })
+            all.Children.Add(new Polygon { Fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(colour)), Points = [new(0, height), .. Enumerable.Range(0, (int)(width / 6) + 2).Select(i => new Point(i * 6, height * level + 26 * Math.Sin(i / (9 + 14 * level) + 9 * level) + 5 * Math.Sin(i / 3.7))), new(width + 12, height)] });
+        for (var i = 0; i < 260; i++) { var y = height * (0.6 + 0.4 * chance.NextDouble()); Oval(chance.NextDouble() * width, y, 8 + 10 * y / height, 16 + 24 * y / height, Color.FromRgb((byte)chance.Next(90), (byte)chance.Next(30, 140), (byte)chance.Next(70))); }
+        return all;
     }
 }

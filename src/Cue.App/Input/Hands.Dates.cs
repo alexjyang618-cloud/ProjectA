@@ -29,7 +29,7 @@ public sealed partial class Hands
         var body = text.TrimEnd('\n').Trim();
         if (body.Length == 0)
         {
-            foreach (var part in parts) { Into(part, control, front, ct); Sender.Chord(0x08); Pause(20, ct); }
+            foreach (var part in parts) { Into(part, control, front, ct); Chord(front, 0x08); Pause(20, ct); }
             return StepResult.Did($"emptied {Quote(control)}");
         }
         var dated = kinds.Contains(WhenText.Part.Year);
@@ -47,14 +47,14 @@ public sealed partial class Hands
                 if (round > 0 && Holds(i)) continue;
                 Into(parts[i], control, front, ct);
                 // What it got the first time would stay in front of the new digits.
-                if (round > 0) { Sender.Chord(0x08); Pause(20, ct); }
-                Sender.Characters(keys[i]);
+                if (round > 0) { Chord(front, 0x08); Pause(20, ct); }
+                Characters(front, keys[i]);
                 Pause(25, ct);
             }
             for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < 800; Pause(30, ct))
             {
                 if (!Enumerable.Range(0, parts.Count).All(Holds)) continue;
-                for (int n = 0, enters = Math.Min(text.Length - text.TrimEnd('\n').Length, 3); n < enters; n++) { Pause(40, ct); Sender.Chord(KeyCodes.Enter); }
+                for (int n = 0, enters = Math.Min(text.Length - text.TrimEnd('\n').Length, 3); n < enters; n++) { Pause(40, ct); Chord(front, KeyCodes.Enter); }
                 var said = string.Join(' ', ((string?[])[dated ? $"{when.Date:yyyy-MM-dd}" : null, timed ? kinds.Contains(WhenText.Part.Second) ? $"{when.Time:HH:mm:ss}" : $"{when.Time:HH:mm}" : null]).OfType<string>());
                 return StepResult.Did($"typed {said} into {Quote(control)}{(text.EndsWith('\n') ? ", then Enter" : "")}");
             }

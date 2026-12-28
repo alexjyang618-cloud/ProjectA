@@ -60,6 +60,7 @@ public sealed partial class Hands
         if (step.What.Place is not Place place) throw new MissedException("I don't have the old text any more");
         var front = InFront(seen, ct);
         if (front.Hwnd != (nint)seen.Handle) throw new MissedException("Another window came up over it. Close that one, then say it again");
+        using var loan = Borrow(front, ct);
         var uia = eyes.Uia;
         // The page may have built its field anew. Another field of that name is no danger: what it holds has to be the same.
         if ((uia.Again(place.Field) ?? uia.Find(front.Hwnd, place.Field)) is not { } node) throw new MissedException("That field is not there any more, so I could not put the old text back");

@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 using Cue.Core;
+using Cue.Core.Sight;
 using static Cue.App.Screen.ScreenNative;
 
 namespace Cue.App.Screen;
@@ -11,7 +13,8 @@ namespace Cue.App.Screen;
 ///
 /// The picture is what the owner sees: the composed desktop, menus and pop-ups included, so a place in it is a place to
 /// click. (Windows.Graphics.Capture would draw a yellow frame around the window, leave out its menus and take longer to
-/// start.) When Windows refuses that copy, the window draws itself through PrintWindow.
+/// start.) When Windows refuses that copy, the window draws itself through PrintWindow. It also does when a job stays in it and another program's
+/// window lies over it: the owner is working in that one, and nothing of it may get into a picture.
 /// </summary>
 internal static class Camera
 {
@@ -74,12 +77,13 @@ internal static class Camera
 
     /// <param name="hwnd">The window to fall back on when the desktop cannot be copied; 0 for none.</param>
     /// <param name="hidden">Places to paint over: windows that must never be in a picture.</param>
-    public static Picture? Take(Box wanted, nint hwnd, IReadOnlyList<Box> hidden, bool whole)
+    /// <param name="popups">Its open menus, for when it has to draw itself.</param>
+    public static Picture? Take(Box wanted, nint hwnd, IReadOnlyList<Box> hidden, bool whole, IReadOnlyList<nint>? popups = null)
     {
         var area = Whole(Choose.Meet(wanted, VirtualDesktop));
         if (area.W < 8 || area.H < 8) return null;
         using var canvas = new Canvas((int)area.W, (int)area.H);
-        if (!Grab(canvas, area, hwnd, hidden, whole)) return null;
+        if (!Grab(canvas, area, hwnd, hidden, whole, popups)) return null;
 
         var scale = Math.Min(1, Longest / Math.Max(area.W, area.H));
         int w = Math.Max(1, (int)Math.Round(area.W * scale)), h = Math.Max(1, (int)Math.Round(area.H * scale));
@@ -143,10 +147,39 @@ internal static class Camera
         return StretchBlt(to.Dc, 0, 0, to.W, to.H, from.Dc, 0, 0, from.W, from.H, SRCCOPY) && GdiFlush();
     }
 
+    /// <summary>A job stays in this window and another program's window lies over this part of it, so it has to draw itself.</summary>
+    public static bool Alone(nint hwnd, Box part) => hwnd != 0 && Workplace.On && AppWindow.Overlaid(hwnd, part);
+
+    /// <summary>The window as it draws itself, with its menus, whatever lies over it. False when it does not.</summary>
+    private static bool Drawn(Canvas canvas, Box area, nint hwnd, IReadOnlyList<nint>? popups)
+    {
+        if (!Answers(hwnd, 200)) return false;
+        // Its frame starts at the window rectangle, border included.
+        bool One(nint window)
+        {
+            GetWindowRect(window, out var r);
+            var full = ToBox(r);
+            using var own = new Canvas(Math.Max(1, (int)full.W), Math.Max(1, (int)full.H));
+            if (!PrintWindow(window, own.Dc, PW_RENDERFULLCONTENT) || !GdiFlush() || OneColour(own)) return false;
+            // A canvas only takes what lies on it.
+            return BitBlt(canvas.Dc, (int)(full.X - area.X), (int)(full.Y - area.Y), own.W, own.H, own.Dc, 0, 0, SRCCOPY) && GdiFlush();
+        }
+        if (!One(hwnd)) return false;
+        foreach (var popup in popups ?? []) One(popup);
+        return true;
+    }
+
     /// <summary>What the owner sees there, without Cue and with the hidden places painted over.</summary>
-    private static bool Grab(Canvas canvas, Box area, nint hwnd, IReadOnlyList<Box> hidden, bool whole)
+    private static bool Grab(Canvas canvas, Box area, nint hwnd, IReadOnlyList<Box> hidden, bool whole, IReadOnlyList<nint>? popups = null)
     {
         var painted = hidden.ToList();
+        if (!whole && Alone(hwnd, area))
+        {
+            // No picture is better than one of the owner's own window.
+            if (!Drawn(canvas, area, hwnd, popups)) return false;
+            foreach (var box in painted) Paint(canvas, area, box);
+            return true;
+        }
         bool copied, covered;
         using (var gone = new WithoutUs())
         {
@@ -156,15 +189,7 @@ internal static class Camera
             covered = gone.Stayed.Count(b => b.Hits(area)) > small.Count;
             painted.AddRange(small);
         }
-        if ((!copied || covered || OneColour(canvas)) && hwnd != 0 && !whole && Answers(hwnd, 200))
-        {
-            // The window draws itself, so nothing that lies over it is in the way. Its frame starts at the window rectangle, border included.
-            GetWindowRect(hwnd, out var r);
-            var full = ToBox(r);
-            using var own = new Canvas(Math.Max(1, (int)full.W), Math.Max(1, (int)full.H));
-            if (PrintWindow(hwnd, own.Dc, PW_RENDERFULLCONTENT) && GdiFlush() && !OneColour(own))
-                copied = BitBlt(canvas.Dc, 0, 0, canvas.W, canvas.H, own.Dc, (int)(area.X - full.X), (int)(area.Y - full.Y), SRCCOPY) && GdiFlush();
-        }
+        if ((!copied || covered || OneColour(canvas)) && hwnd != 0 && !whole) copied |= Drawn(canvas, area, hwnd, popups);
         if (!copied) return false;
         foreach (var box in painted) Paint(canvas, area, box);
         return true;
@@ -198,6 +223,49 @@ internal static class Camera
         private static readonly Lock Gate = new();
         private static readonly Dictionary<nint, uint> Changed = [];
         private static int users;
+        private static readonly ConcurrentDictionary<nint, IReadOnlyList<Box>> Parts = [];
+
+        /// <summary>Where a window of Cue draws, in pixels of the screen, when it is much larger than that. For any thread.</summary>
+        public static void Covers(nint hwnd, IReadOnlyList<Box> parts) => Parts[hwnd] = parts;
+
+        /// <summary>
+        /// A window of Cue comes up and says whether copies of the screen may have it. When somebody is copying without Cue just now, one that may
+        /// be in them has to wait until that is over: a window that became visible in the middle of it was taken for a change of the app below.
+        /// </summary>
+        /// <returns>True when Windows really leaves it out from now on.</returns>
+        public static bool Say(nint hwnd, bool hide)
+        {
+            lock (Gate)
+            {
+                if (hide)
+                {
+                    // Its own wish now, which the end of a copy must not undo.
+                    Changed.Remove(hwnd);
+                    return SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) && GetWindowDisplayAffinity(hwnd, out var now) && now == WDA_EXCLUDEFROMCAPTURE;
+                }
+                if (users == 0) SetWindowDisplayAffinity(hwnd, 0);
+                else if (Changed.ContainsKey(hwnd) || SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)) Changed[hwnd] = 0;
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// What of Cue could be in a copy that is taken now. Nothing, as the owner has it: there its windows are left out from before they are first
+        /// shown. One that is left out only for this moment is not trusted where it says what it draws, and one that is not left out at all counts whole.
+        /// </summary>
+        internal static List<Box> Showing()
+        {
+            var places = new List<Box>();
+            lock (Gate)
+                foreach (var (hwnd, box) in AppWindow.Ours())
+                {
+                    var left = GetWindowDisplayAffinity(hwnd, out var now) && now == WDA_EXCLUDEFROMCAPTURE;
+                    var says = Parts.TryGetValue(hwnd, out var parts);
+                    if (left && !(says && Changed.ContainsKey(hwnd))) continue;
+                    if (says) places.AddRange(parts!); else places.Add(box);
+                }
+            return places;
+        }
 
         public List<Box> Stayed { get; } = [];
 
@@ -231,41 +299,32 @@ internal static class Camera
 
     // ---- does it still move ----------------------------------------------------------------------------------------
 
-    public const int Columns = 32, Rows = 20;
+    public const int Columns = ScreenPrint.Columns, Rows = ScreenPrint.Rows;
 
     /// <summary>
     /// A number for each of 640 parts of the area. Two prints differ exactly where something changed on screen. Call it
-    /// inside a <see cref="WithoutUs"/>, since Cue's overlay moves all the time. Null when the screen cannot be copied.
+    /// inside a <see cref="WithoutUs"/>, since Cue's overlay moves all the time. What Cue draws is no change, also where it could not be left out
+    /// in time. Null when the screen cannot be copied.
     /// </summary>
     /// <param name="ours">Windows of Cue that could not be left out. They count as nothing, unless they cover most of the area.</param>
-    public static uint[]? Print(Box wanted, IReadOnlyList<Box> ours)
+    /// <param name="hwnd">The window that is looked at. What the owner does in another one that lies over it is no change of this one.</param>
+    public static uint[]? Print(Box wanted, IReadOnlyList<Box> ours, nint hwnd = 0, IReadOnlyList<nint>? popups = null)
     {
         var area = Whole(Choose.Meet(wanted, VirtualDesktop));
         if (area.W < 64 || area.H < 40) return null;
         try
         {
             using var canvas = new Canvas((int)area.W, (int)area.H);
-            if (!Copy(canvas, area)) return null;
-            var cells = new uint[Columns * Rows];
-            var pixels = canvas.Pixels;
-            for (int y = 0; y < canvas.H; y++)
-            {
-                var line = pixels.Slice(y * canvas.W, canvas.W);
-                var row = y * Rows / canvas.H * Columns;
-                for (int c = 0; c < Columns; c++)
-                {
-                    var hash = cells[row + c];
-                    foreach (var p in line[(c * canvas.W / Columns)..((c + 1) * canvas.W / Columns)]) hash = hash * 31 + p;
-                    cells[row + c] = hash;
-                }
-            }
-            double cw = area.W / Columns, ch = area.H / Rows;
-            var masks = ours.Where(o => Choose.Overlap(o, area) is > 0 and var share && share < 0.5 * Choose.Area(area)).ToList();
-            for (int i = 0; i < cells.Length && masks.Count > 0; i++)
-            {
-                var cell = new Box(area.X + i % Columns * cw, area.Y + i / Columns * ch, cw, ch);
-                if (masks.Any(o => o.Hits(cell))) cells[i] = 0;
-            }
+            // A copy is fast, and what lies over a part of it counts as nothing. Only what is covered for the most part has to draw itself: that takes
+            // some programs a quarter of a second, and settling looks many times.
+            var over = hwnd != 0 && Workplace.On ? AppWindow.Over(hwnd, area) : [];
+            var draws = over.Sum(Choose.Area) > 0.4 * Choose.Area(area);
+            // Before and after: a window may come up while the copy is taken.
+            var us = draws ? [] : WithoutUs.Showing();
+            if (!(draws ? Drawn(canvas, area, hwnd, popups) : Copy(canvas, area))) return null;
+            if (!draws) us.AddRange(WithoutUs.Showing());
+            var cells = ScreenPrint.Of(canvas.Pixels, canvas.W, canvas.H);
+            ScreenPrint.Blank(cells, area, ours.Concat(draws ? [] : over).Concat(us));
             return cells;
         }
         catch (OutOfMemoryException) { return null; }

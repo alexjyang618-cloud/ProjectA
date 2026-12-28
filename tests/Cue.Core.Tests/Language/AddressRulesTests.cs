@@ -28,7 +28,7 @@ public class AddressRulesTests
     {
         var v = Go(url);
         Assert.Equal(Ruling.Refuse, v.Ruling);
-        Assert.Equal(Ruling.Refuse, new Safety().Check(new Step.Put(Slot.Left, PutKind.Url, url), Seen, null, "summarize this page", new Settings { AskFirst = false }).Ruling);
+        Assert.Equal(Ruling.Refuse, new Safety().Check(new Step.Put(Slot.Left, PutKind.Url, url), Seen, null, "summarize this page", new Settings { Asks = Kinds.None }).Ruling);
     }
 
     [Theory]

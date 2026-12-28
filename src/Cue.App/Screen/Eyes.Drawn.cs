@@ -46,7 +46,7 @@ public sealed partial class Eyes
                 if (!Recogniser.There) return Recognised.Kept.Nothing;
 
                 List<Box> secret = [.. d.Vaults, .. nodes.Where(Choose.Private).Select(n => new Box(n.Box.X - 4, n.Box.Y - 4, n.Box.W + 8, n.Box.H + 8))];
-                if (Camera.Raw(frame, front.Hwnd, [.. SecretWindows(), .. secret]) is not { } picture) return Recognised.Kept.Nothing;
+                if (Camera.Raw(frame, front.Hwnd, [.. Camera.Alone(front.Hwnd, frame) ? [] : SecretWindows(), .. secret]) is not { } picture) return Recognised.Kept.Nothing;
                 var known = spotted is { } s && s.Print == picture.Print && s.Area == picture.Area ? s.Lines : null;
                 if ((known ?? Recogniser.Read(picture, LongestMs)) is not { } lines) return Recognised.Kept.Nothing;
                 spotted = new(picture.Print, picture.Area, lines);
@@ -66,7 +66,7 @@ public sealed partial class Eyes
         double side = 3 * was.H + 0.1 * was.W, up = Math.Max(1.5 * was.H, 40);
         var around = Choose.Meet(new Box(was.X - side, was.Y - up, was.W + 2 * side, was.H + 2 * up), Bounds(front.Hwnd));
         var clock = Stopwatch.StartNew();
-        List<Box> hidden = [.. SecretWindows(), .. newest is { } r && r.Front?.Hwnd == front.Hwnd ? r.Vaults : []];
+        List<Box> hidden = [.. Camera.Alone(front.Hwnd, around) ? [] : SecretWindows(), .. newest is { } r && r.Front?.Hwnd == front.Hwnd ? r.Vaults : []];
         var found = In(around);
         // In a small picture with little in it one word alone is sometimes not seen at all. In the whole window it was read before.
         var whole = found is null;

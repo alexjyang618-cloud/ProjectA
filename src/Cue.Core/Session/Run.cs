@@ -55,8 +55,12 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     public IReadOnlyList<string> Trail => trail;
     /// <summary>In plain words, for Claude: everything done, missed and noted.</summary>
     public IReadOnlyList<string> Facts => facts;
-    /// <summary>Cue has clicked, typed or moved something, so the owner's own mouse and keyboard now mean "stop".</summary>
+    /// <summary>Cue has clicked, typed or moved something, so the owner's own click or key in that window now means "stop".</summary>
     public bool Acting { get; set; }
+    /// <summary>The request before worked in this window, and this one goes on there, whatever the owner has in front by now. 0: wherever they are.</summary>
+    public long GoesOnIn { get; private set; }
+    /// <summary>It keeps to one window, and to what it opens from there.</summary>
+    public bool Stays { get; set; }
     /// <summary>The owner is shown where to click, so they have the PC and not Cue. From the first ring on, until Cue does something itself.</summary>
     public bool Walk { get; set; }
     /// <summary>Who does the clicking. Known when it begins, from the owner's words and the walk before.</summary>
@@ -70,6 +74,12 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     private string Named(string words) => Routine.Length == 0 ? words : RoutineWords.NoYes(words);
     /// <summary>"Focus time, 2 of 3" when this is a step of a routine: the words are the owner's, but they were said when it was made. Else empty.</summary>
     public string Routine { get; init; } = "";
+    /// <summary>
+    /// The owner was asked about all of this request and said yes (<see cref="Kinds.Rest"/>). It stays with the request: when words are added,
+    /// when it goes on after a stop, and through the steps of a routine.
+    /// </summary>
+    public bool GoAhead { get => goAhead; set => goAhead = value; }
+    private volatile bool goAhead;
 
     public void Did(string what) => trail = [.. trail.TakeLast(39), what];
     /// <summary>A note is Claude's own memory of the job, such as the whole list it copies. Everything else is one step.</summary>
@@ -149,7 +159,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
             Put = [.. entered.Fields.Select(f => (f.Field, f.Values, f.Count))], Clicked = [.. entered.Clicks.Select(c => (c.Label, c.Count))], Lines = entered.Lines, Rounds = new(rounds),
             Missed = [.. real.Where(f => Trouble.Any(t => f.StartsWith(t, StringComparison.Ordinal))).TakeLast(5).Select(f => M(f, 120))], Notes = [.. Few([.. real.Where(Note)]).Select(f => M(f, 300))],
             Said = M(Card.Length > 0 ? Card : Said, 2_000), Data = results is [.., var last] ? (M(last.What, 200), M(last.Text, 2_000)) : null,
-            Facts = [.. Few([.. real.SkipLast(25).Where(Note)]).Concat(real.TakeLast(25)).Select(f => M(f, 4_100))], Tier = Tier ?? default, Way = Left,
+            Facts = [.. Few([.. real.SkipLast(25).Where(Note)]).Concat(real.TakeLast(25)).Select(f => M(f, 4_100))], Tier = Tier ?? default, Way = Left, GoAhead = GoAhead,
         };
     }
 
@@ -265,10 +275,12 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     {
         since = before.since + "\n" + words;
         if (before.Maybe is { } left) MayGoOn(left, Request);
+        GoAhead = before.GoAhead;
         trail = before.trail;
         facts = before.facts; hints = before.hints;
         answers = before.answers;
         screen = before.screen;
+        GoesOnIn = before.Stays ? before.screen.Handle : before.GoesOnIn;
         // Chosen by its first words. "And open my calendar" on top of them is no follow-up to an older job.
         Works = before.Works;
         (other, places, results, Claude, From) = (before.other, before.places, before.results, before.Claude, before.From);
@@ -284,6 +296,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     {
         if (Maybe is not { } before) return;
         (From, Maybe) = (before, null);
+        GoAhead = before.GoAhead;
         since = more + since;
         Request = more.Length > 0 ? Joined(before.Request, more) : before.Request;
         Way = Language.ShowMe.Of(more, before.Way, goesOn: true);
@@ -320,8 +333,10 @@ internal interface IRunHost
     /// <summary>Something that is shown has changed.</summary>
     void Changed(Run run);
     /// <param name="sending">Cue is sending input right now, so what the keyboard hook sees is not the owner's.</param>
-    /// <param name="owns">Cue is using the desktop, so the owner's own mouse or keyboard means "let me".</param>
+    /// <param name="owns">Cue is using the desktop, so a click or a key of the owner's in the window it works in means "let me".</param>
     void Acting(Run run, bool sending, bool owns);
+    /// <summary>The request keeps to this window from now on. 0: it goes where the owner goes.</summary>
+    void Stay(Run run, long window) { }
     void Speak(Run run, string text);
     /// <summary>Puts up the ring and waits with it for the owner. It goes when this is disposed of. Null: it cannot be shown here, or the request is over.</summary>
     /// <param name="sight">The ring can be seen, or not any more.</param>

@@ -408,6 +408,25 @@ The three misses in the older scenarios are within chance. That they are chance 
 
 The new scenarios were right 49 times of 60 at first and 95 of 96 after fixes. Eight older scenarios with `system` words: 40 of 40. The pretend desktop has switches that work, so this says that Claude writes the right word, and nothing about whether Windows' own switches are found.
 
+## The quick model became another one (2026-12-28)
+
+"haiku" is a name that follows new releases, and it means Haiku 5.5 now. It answers sooner and costs less than Haiku 4.5, and it takes the first
+control that fits the word: with the pointer on the fourth row, "delete this one please" pressed Delete in the first.
+
+| The quick tier | The wrong row deleted | First step, middle |
+|---|---|---|
+| Haiku 5.5, effort low | 7 of 10 | 0.6 s |
+| Haiku 5.5, effort medium | 2 of 10 | 0.7 s |
+| Haiku 4.5, effort low | 0 of 5 | 4.0 s |
+| the stronger tier (Sonnet, low) | 0 of 5 | 0.9 s |
+
+"Delete order 118" in an app that only draws itself closed the window in 3 of 6 tries on low, and never on the stronger tier (5 tries).
+
+So the quick tier has effort medium, and a request that deletes starts on the stronger one (`TierPolicy.Deletes`), also when the plan is nearly used. All
+280 scenarios once each: 277 right, against 273 before. Where both runs stayed on the quick model, the first step came 0.03 s later in the middle of
+the pairs; 13 everyday requests, three times each, had it 0.14 s later and were done 0.4 s later. The price for all was the same, $1.65 against $1.63. What
+is still wrong in both: "what does this button do?" is hovered over before it is answered, and "what time is it in" another place.
+
 ## Routines, timers and the ring (2026-12-25)
 
 | | Passed |
@@ -417,3 +436,125 @@ The new scenarios were right 49 times of 60 at first and 95 of 96 after fixes. E
 | The ring: 5 new scenarios for "outline", "highlight", "find" and the like, 10 runs each | 50 of 50 |
 
 The last row is about Claude showing instead of clicking. How well the line follows a real button was not measured.
+
+## The orb and its glass (2026-12-28)
+
+On the owner's laptop: Windows 11, 60 Hz, Intel and NVIDIA graphics, scale 100 %. Three programs: Cue's overlay with the orb of "Opening Spotify", a window behind it
+that stands still or scrolls, and one that looks at every picture Windows puts on the screen and reads from it which picture of the orb it shows (Desktop
+Duplication). 11 seconds each, old and new in turn. Other work was going on on the PC.
+
+| | Before | Now |
+|---|---|---|
+| New pictures of the orb a second, on the screen | 50 to 52 | 60 |
+| Later than one and a half refreshes | 14 to 20 % | 0 to 0.1 % |
+| The longest wait for one | 51 to 135 ms | 20 to 48 ms |
+| Looks at the screen for the glass | 9 to 10 a second | none |
+| Processor, Cue | 12 to 13 % of one core | 8 to 13 % |
+| Processor, Windows' compositor, with all else that was on the screen | 19 to 25 % | 24 to 29 % |
+| Memory made anew | 310 KB/s | 38 KB/s |
+| Memory in use, without the speech model | 201 to 218 MB | 198 to 199 MB |
+
+One run of the new one was disturbed by a build that took half of the PC: 52 a second, 9 % late. Repeated twice without it: 60, none late.
+
+What made it stutter, each switched off by itself in the old version (share of refreshes that showed the old picture):
+
+| | |
+|---|---|
+| As it was | 13 to 15 % |
+| Without the looks at the screen | 7 to 9 %. One look takes 15 ms and costs Windows a frame |
+| Without the limit of 60 a second in the view, or with a strip of 160 instead of 860 | no difference |
+| What is left is WPF: it draws 54 to 56 frames a second here, whatever is in them | |
+
+What was tried for the new one, as small programs:
+
+| | New pictures a second | Late |
+|---|---|---|
+| A small window of its own, painted by a thread that waits for `DwmFlush` | 57 to 59 | 1.5 to 6 % |
+| The same with a look at the screen every 66 ms | 54 to 55 | 10 to 12 % |
+| Windows' compositor, thread waits for `DwmFlush` | 55 to 56 | 7 to 10 % |
+| Windows' compositor, thread waits for the compositor's clock, 240 visuals | 59 to 60 | 0.3 to 2 %, and 10 points more of a core for Windows |
+| The same with one picture of the orb a frame, through a device without a graphics card | 60 | 0.3 % |
+
+That last one is what Cue does. The same device on the graphics card took 37 MB more.
+
+**The glass can be read.** The sums of `GlassTone` against what Windows shows on the screen, over black, white, grey, red and two blues, light and dark: at most
+2 of 255 apart. The least contrast of any text in eleven acts over eleven grounds is 5.2:1 in light and 5.3:1 in dark, over any colour at all 4.7:1 and 5.0:1. The list of
+pages in the settings, on Windows' acrylic: 4.8:1 over black, 5.2:1 over a landscape and 5.3:1 over white, whichever of light and dark is worse.
+
+## Cue's own cursor: what each way of clicking does to the owner's (2026-12-28)
+
+Windows 11 26H2, two monitors at 60 Hz, one of them at negative places. Small windows of my own in processes of their own: Windows Forms, WPF, an Edge page (159) with a profile of its own, and the calculator (WinUI). The pointer
+was read some thousand times a second. "Behind" means that another window was in front and stayed there. The probe is not in the repository; what matters is checked by `SideBySideChecks` in `tests/Cue.WindowsCheck`.
+
+| Way | Forms | WPF | Edge, page and toolbar | Calculator | The owner's pointer | The front |
+|---|---|---|---|---|---|---|
+| A message to the window (`PostMessage`) | click, double, right; no Ctrl | nothing; in front the press arrives and the button ignores it | click, double, right, Ctrl, all trusted | nothing | does not move | stays |
+| UI Automation, as it comes | works | works | works | | does not move | **the window comes forward** |
+| UI Automation with `AutoSetFocus` off | works | works | works; a new value fires input and change | works | does not move | stays |
+| Real input, one packet: there, press, release, back | works | works | works | | away 3 to 6 ms in a quiet moment, 14 to 26 ms at worst | comes forward |
+| Pen (`InjectSyntheticPointerInput`) | | works | | | **jumps to the tap and is hidden there** | comes forward |
+| Touch, the same way | | works | | | **jumps to the tap and is hidden there** | comes forward |
+| Before: the pointer glides there | works | works | works | works | drags along for 120 ms and stays there | comes forward |
+
+So pen and touch are out: they are the owner's pointer again, only hidden. A click is a message where that works, UI Automation behind another window, and one packet of real input for the rest.
+
+- Each event of real input passes through the low-level hooks of every program that has one, 1 to 5 ms for each. That is all of the time in a packet.
+- A packet with the wheel in it did nothing in WPF: it turns what it last saw the pointer over. 2 ms of rest there were enough, so Cue rests 3.
+- Injected pen and touch input counts its places from the corner of all monitors together, not from the main one. My first taps went to a wrong place because of that.
+- A posted Enter is the key alone: Chromium makes the character itself, and with the character sent as well the form went off twice.
+- Hovering cannot be posted: the page's menu opened and closed again at once, because Windows tells the window that the pointer is not there.
+- A key like Shift that the owner holds in another window counts for a page behind it: the posted click was a Shift+click. Cue waits until it is up.
+
+### A window that is covered altogether
+
+| | Forms, WPF | Edge |
+|---|---|---|
+| Read, pressed and filled in through UI Automation | as ever | the page does it, but what it says of itself stays old for good |
+| Messages | arrive | arrive, except the wheel, which goes by what lies on top |
+| `PrintWindow` | the window | the page as it was drawn last |
+
+A browser stops drawing a page that nobody can see. It is woken by neither of these: an activation message, a press as a message, lifting the window to the top without the keyboard. It goes on for as long as a window of the class
+`TaskListThumbnailWnd` is shown, which is how it knows the taskbar's little pictures: awake after 29 to 34 ms, three times of three, and asleep again 0.4 to 0.7 s after that window went. So Cue shows one of its own, of one clear pixel.
+A first test had said that the activation message does it; with the owner's window really in use it did not.
+
+### Both at once
+
+The hands do a job in an Edge page: click, type into a field, tick, choose, double click, Ctrl+click, type and Enter, write into a text area, drag, scroll. First with nobody there, then while a pretended owner works in a window beside it:
+the mouse goes round all the time (a new place every 7 ms), clicks, turns of the wheel and words, with pauses of 0.25 and 1.5 s. Every place the pointer was at is compared with where the owner had put it, and both windows count what they got. Five runs:
+
+| | |
+|---|---|
+| Steps done | 10 of 10 in each run; the drag at the second try whenever the owner had clicked in the middle of it |
+| Letters the owner typed, and found in their window | 58 and 58, in order |
+| Letters of theirs in Cue's page | 0 |
+| Clicks they made, and found in their window | 5 or 6 of 5 or 6; one more was made during a drag in four of the runs, called that off, and did nothing |
+| Clicks and turns of the wheel that the page got | 10 and 5, the same as with nobody there |
+| Counted as taking over | 0 |
+| The pointer was anywhere the owner had not put it | for the drag, 0.76 to 0.79 s, and 0.26 to 0.67 s more for a try that was called off; for the other nine steps together 1 to 2 ms |
+
+Before the front was watched after a loan, 5 letters and a space went into the page: it had come forward by itself 3 ms after a click it got as a message.
+
+What a step needs of the owner, with them in another window:
+
+| | Pointer | Front |
+|---|---|---|
+| Click, choice, tick, scrolling, a field of a page with or without Enter, in Chrome and Edge | 0 | 0 |
+| The same with all of the page covered | 0 | 0 |
+| Pressing a button of a WPF or WinUI program | 0 | 0 |
+| Writing at the cursor, keys | 0 | 0.32 to 0.37 s |
+| Typing into a field of WPF and pressing Save after it | 36 to 40 ms | 0.45 to 0.63 s for both |
+| Drag | about 0.77 s | about 1 s |
+| Resting on a control that says no tip, or for a menu | up to 1.2 s; with a menu until it was read, at most 2.5 s more | the same |
+| With the window in front: a click in a program that takes no messages | 4 to 13 ms | |
+| A real turn of the wheel | 6 ms | |
+
+### Settling and typing
+
+| | |
+|---|---|
+| A row typed in Notepad, settled and read, without a job and with one | 288 and 295 ms |
+| The same while every look had the window draw itself, because something small lay over its corner | 0.7 to 0.8 s |
+| "a word" in Windows 11's Notepad, ten characters in a packet, as before | "a dd" |
+| One character in a packet, every 8 ms | "a ord" |
+| One character every 20 ms | "a word", and umlauts, Japanese and an emoji as well |
+

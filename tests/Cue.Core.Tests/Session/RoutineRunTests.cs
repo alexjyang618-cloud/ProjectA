@@ -70,7 +70,7 @@ public class RoutineRunTests
     public async Task A_yes_counts_for_the_step_it_was_given_in()
     {
         using var rig = New("send the first", "send the second", "mute");
-        rig.Safety.Rule = (step, _, _) => step is Step.Click ? new Verdict(Ruling.Ask, "Send it?") : Verdict.Allow;
+        rig.Safety.Rule = (step, _, _) => step is Step.Click ? Verdict.Ask(Kinds.Send, "Send it?") : Verdict.Allow;
         rig.Brain.Then(new Step.Click(5, "Send"), new Step.Done());
         rig.Brain.Then(new Step.Click(5, "Send"), new Step.Done());
         rig.Speak("focus time");
