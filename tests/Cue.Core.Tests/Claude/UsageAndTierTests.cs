@@ -107,6 +107,8 @@ public sealed class UsageAndTierTests : IDisposable
         // A list that goes into a form keeps the stronger model all the same: a wrong box saved in silence costs more than the plan.
         const string list = "put everyone on this list into the new hire form";
         Assert.Equal(Tier.Smart, policy.Start(list, ScreenState.None));
+        // So does what is deleted: the wrong row is gone, and nobody saw it go.
+        Assert.Equal(Tier.Smart, policy.Start("delete this one please", ScreenState.None));
         // And so does such a job that is already running, when its conversation starts over.
         Assert.Equal((Tier.Smart, Tier.Quick), (policy.GoOn(Tier.Smart), policy.GoOn(Tier.Quick)));
         // Saver is the owner's own word, and it holds for lists too.
@@ -166,6 +168,11 @@ public sealed class UsageAndTierTests : IDisposable
     [InlineData("save this scene")]
     [InlineData("open my thesis scene")]
     [InlineData("snap this to the left")]
+    [InlineData("cancel that")]
+    [InlineData("cancel the pasta timer")]
+    [InlineData("type please delete my account")]
+    [InlineData("remind me to delete the old photos tonight")]
+    [InlineData("undo that")]
     [InlineData("")]
     public void Everyday_requests_start_quick_even_on_a_big_screen(string request) => Assert.Equal(Tier.Quick, TierPolicy.Judge(request, Big));
 
@@ -198,6 +205,14 @@ public sealed class UsageAndTierTests : IDisposable
     [InlineData("where do I change the margins")]
     [InlineData("show me how to add a layer mask")]
     [InlineData("which button do I press to buy this")]
+    [InlineData("delete this one please")]
+    [InlineData("delete this")]
+    [InlineData("Get rid of this.")]
+    [InlineData("delete order 118")]
+    [InlineData("throw the old draft of my thesis away")]
+    [InlineData("remove Sam from the group")]
+    [InlineData("cancel my dentist appointment")]
+    [InlineData("empty the recycle bin")]
     public void Requests_that_need_thought_start_smart(string request) => Assert.Equal(Tier.Smart, TierPolicy.Judge(request, ScreenState.None));
 
     [Theory]

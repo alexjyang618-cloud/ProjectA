@@ -408,6 +408,25 @@ The three misses in the older scenarios are within chance. That they are chance 
 
 The new scenarios were right 49 times of 60 at first and 95 of 96 after fixes. Eight older scenarios with `system` words: 40 of 40. The pretend desktop has switches that work, so this says that Claude writes the right word, and nothing about whether Windows' own switches are found.
 
+## The quick model became another one (2026-12-28)
+
+"haiku" is a name that follows new releases, and it means Haiku 5.5 now. It answers sooner and costs less than Haiku 4.5, and it takes the first
+control that fits the word: with the pointer on the fourth row, "delete this one please" pressed Delete in the first.
+
+| The quick tier | The wrong row deleted | First step, middle |
+|---|---|---|
+| Haiku 5.5, effort low | 7 of 10 | 0.6 s |
+| Haiku 5.5, effort medium | 2 of 10 | 0.7 s |
+| Haiku 4.5, effort low | 0 of 5 | 4.0 s |
+| the stronger tier (Sonnet, low) | 0 of 5 | 0.9 s |
+
+"Delete order 118" in an app that only draws itself closed the window in 3 of 6 tries on low, and never on the stronger tier (5 tries).
+
+So the quick tier has effort medium, and a request that deletes starts on the stronger one (`TierPolicy.Deletes`), also when the plan is nearly used. All
+280 scenarios once each: 277 right, against 273 before. Where both runs stayed on the quick model, the first step came 0.03 s later in the middle of
+the pairs; 13 everyday requests, three times each, had it 0.14 s later and were done 0.4 s later. The price for all was the same, $1.65 against $1.63. What
+is still wrong in both: "what does this button do?" is hovered over before it is answered, and "what time is it in" another place.
+
 ## Routines, timers and the ring (2026-12-25)
 
 | | Passed |

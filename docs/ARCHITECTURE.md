@@ -46,6 +46,7 @@ It answers in half a second because it hardly thinks, so now and then it stops h
 - A text never goes into another person's chat, and a long text is read in full before it is replaced.
 - A click whose words are the beginning of the numbered control and all of another one's name clicks neither. The miss names both.
 - What it says about its plans is not read to the owner; an answer that sends them to the page to look for themselves is not either.
+- What deletes starts on the stronger model (`TierPolicy.Deletes`): the quick one took the wrong row, and nothing in code can know which one was meant.
 - After two misses or a circle the stronger model takes over. `docs/MEASUREMENTS.md` has the numbers.
 
 Words said while a request runs: a plain command ("volume 20") is done beside it, "okay" changes nothing, "wait" and "no" stop it, and anything else is joined with it, so that both get done and "no, tell Mia instead" is understood.
