@@ -682,8 +682,13 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
 
             var verdict = Judged(aimed, on);
             // The rules do not know the scenes. A name that is taken may be a slip of the tongue, and the old windows would be gone.
-            if (verdict.Ruling == Ruling.Allow && aimed is Step.Scene { Act: SceneAct.Save } save && t.Settings().AskFirst && t.Scenes?.Replaces(save.Name) is { } taken)
-                verdict = new(Ruling.Ask, $"Replace the scene “{Words.Cut(taken, 60)}”?", "It gets the windows that are open now.");
+            if (verdict.Ruling == Ruling.Allow && aimed is Step.Scene { Act: SceneAct.Save } save && t.Scenes?.Replaces(save.Name) is { } taken)
+                verdict = Verdict.Ask(Kinds.Delete, $"Replace the scene “{Words.Cut(taken, 60)}”?", "It gets the windows that are open now.");
+            var settings = t.Settings();
+            if (verdict.Ruling == Ruling.Ask && !settings.AsksFor(verdict.Kinds)) verdict = Verdict.Allow;
+            var changes = Language.Safety.Changes(aimed, run.OwnersWords);
+            var goAhead = verdict.Ruling == Ruling.Allow && changes && NeedsGoAhead(settings);
+            if (goAhead) verdict = GoAhead(aimed, on);
             if (verdict.Ruling == Ruling.Refuse)
             {
                 refusals++; allRefusals++;
@@ -703,6 +708,9 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                     end = new(EndKind.Declined, "Okay, I left it.");
                     return Flow.End;
                 }
+                // Before the screen is read again: the yes was for the whole request, also when this step has to be aimed anew.
+                if (goAhead) run.GoAhead = true;
+                begun |= changes;
                 aim = await AimAfterYesAsync(step, aimed, on).ConfigureAwait(false);
                 if (aim.Step is null) return Stale(aim.Why);
                 (aimed, on) = (aim.Step, aim.On);

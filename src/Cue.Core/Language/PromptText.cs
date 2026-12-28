@@ -98,6 +98,34 @@ internal static class PromptText
 
         """;
 
+    /// <summary>
+    /// What Claude is told about risky buttons, by what the owner is asked about. Careful and Full access have the text that was tried out. Those in
+    /// between are made of its parts and were not tried with real Claude yet: where Cue asks it presses, and where Cue does not ask it holds back
+    /// unless the owner wanted exactly that. The one question of <see cref="Kinds.Rest"/> is between Cue and the owner, so Claude hears nothing of it.
+    /// </summary>
+    public static string Risk(Kinds asks)
+    {
+        var (on, off) = (asks & Levels.Careful, Levels.Careful & ~asks);
+        if (off == Kinds.None) return RiskAsks;
+        if (on == Kinds.None) return RiskFree;
+        var send = on.HasFlag(Kinds.Send) ? " Writing to someone, replying and forwarding end with a click on Send (in a chat: key enter), unless the owner said draft or prepare." : "";
+        return $"""
+            - Asked to {Verbs(on)}: press that button too. Cue itself then asks the owner yes or no, so never ask for permission and never hold back. Cue does not ask before you {Verbs(off)}: do that only when the owner asked for exactly that. Not asked for exactly that: stop before the button.{send} Passwords are typed by the owner: say so.
+
+            """;
+    }
+
+    private static string Verbs(Kinds kinds)
+    {
+        List<string> all = [];
+        if (kinds.HasFlag(Kinds.Pay)) all.AddRange(["buy", "pay"]);
+        if (kinds.HasFlag(Kinds.Send)) all.AddRange(["send", "post"]);
+        if (kinds.HasFlag(Kinds.Delete)) all.Add("delete");
+        if (kinds.HasFlag(Kinds.Run)) all.AddRange(["install", "run commands"]);
+        if (kinds.HasFlag(Kinds.Secure)) all.Add("change security or accounts");
+        return all.Count == 1 ? all[0] : $"{string.Join(", ", all.SkipLast(1))} or {all[^1]}";
+    }
+
     public const string RulesEnd = """
         - Changing or translating text they selected: write all of it again, changed (shorter means half as long). Changing text that is not selected: click into it, key ctrl+a, then write all of it again; in a long document key ctrl+h, then look. New text for the front document or message: compose it yourself with write, not card. Dictation ("type ...", "write down ..."): their exact words with punctuation.
         - run is for facts about this PC, for moving, copying and renaming files (Move-Item '~\Downloads\a.pdf' '~\Documents'), and for what no other step can do, without { } ( ) $ or administrator rights.

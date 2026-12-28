@@ -207,6 +207,9 @@ What has a row of its own, and why it looks as it does:
   better. Its sentences are not announced to a screen reader, which would talk into the microphone. "Only my voice" is there only while "Keep listening after
   an answer" is on, and says how far Cue is with learning. "Names Cue mishears" is a row of chips below the owner's own words, hidden while it is empty.
   "Finish my word when I let go early" stands after "Keep listening after an answer" and is off at first.
+- **Permission.** Four cards as on Power, from the freest to the strictest, each with one sentence that says what Cue asks before. Below them, under "Ask me before", a switch for each kind of action,
+  nearer together than other rows. A card sets the switches, and a switch moves the choice to the card that fits. "Custom" is a fifth card, there only while none does; when it comes or goes above
+  the switches, the page scrolls by as much, so they stay under the hand. The card for Full access says what it costs. What Cue refuses in any case stands once, below the switches.
 - **Scenes.** The open scene says "Open now" and has "Wrap up". A line under a scene says what it does to sound and dark mode, with "Switch this off". The menu
   by the clock begins its scenes with "Thesis is open" and "Wrap up".
 - **Memory.** "Quick notes" offers the vaults that were found, "Another folder…" and "Off". The first note in a new place says where it went; after that Cue only

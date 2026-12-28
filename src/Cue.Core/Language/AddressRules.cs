@@ -5,11 +5,12 @@ namespace Cue.Core.Language;
 /// <summary>
 /// An address can carry the owner's data away just by being opened. Text on a page can talk Claude into building such an
 /// address, so one the owner did not say is looked at closely: where it goes, and whether what it carries came from this PC.
+/// Every question here is about what the address hands over, so it is of the kind Send.
 /// </summary>
 internal static partial class AddressRules
 {
     public const string Leak = "That address looks built to carry your information out, so I didn't open it.";
-    private const string Kind = "I only open normal web addresses, so I left that one alone.";
+    private const string NoAddress = "I only open normal web addresses, so I left that one alone.";
 
     /// <summary>Words of the request, folded: only these count as the owner's.</summary>
     public static HashSet<string> Words(string request) =>
@@ -36,25 +37,25 @@ internal static partial class AddressRules
     public static Verdict Check(string url, Given given, string request, bool inner = false)
     {
         var text = url.Trim();
-        if (text.Length > 2_000 || text.EnumerateRunes().Any(r => Clean.Hidden(r) || System.Text.Rune.IsWhiteSpace(r))) return new(Ruling.Refuse, Leak, Clean.Shown(text, 300));
+        if (text.Length > 2_000 || text.EnumerateRunes().Any(r => Clean.Hidden(r) || System.Text.Rune.IsWhiteSpace(r))) return Verdict.Refuse(Leak, Clean.Shown(text, 300));
         if (Scheme().Match(text) is { Success: true } s)
         {
-            if (s.Groups[1].Value.ToLowerInvariant() is not ("http" or "https")) return new(Ruling.Refuse, Kind, Clean.Shown(text, 300));
+            if (s.Groups[1].Value.ToLowerInvariant() is not ("http" or "https")) return Verdict.Refuse(NoAddress, Clean.Shown(text, 300));
         }
         else text = "https://" + text;
-        if (!Uri.TryCreate(text, UriKind.Absolute, out var u) || u.Host.Length == 0) return new(Ruling.Refuse, "That is not a web address I can open.", Clean.Shown(url, 300));
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var u) || u.Host.Length == 0) return Verdict.Refuse("That is not a web address I can open.", Clean.Shown(url, 300));
 
         var host = u.IdnHost.ToLowerInvariant().TrimEnd('.');
         if (host.StartsWith("www.", StringComparison.Ordinal)) host = host[4..];
         // Another site with the name of a known one ("amazon" said, amazon.shop asked for) was not said.
         var said = Said(host, request) && (Spelled(host, request) || Known(host) || !KnownHosts.Any(k => k.Split('.')[0] == host.Split('.')[0]));
         // https://google.com@evil.example goes to evil.example
-        if (u.UserInfo.Length > 0) return new(Ruling.Refuse, "That address hides where it really goes, so I didn't open it.", Clean.Shown(url, 300));
-        if (Collectors().IsMatch(host) && !said) return new(Ruling.Refuse, Leak, Clean.Shown(url, 300));
+        if (u.UserInfo.Length > 0) return Verdict.Refuse("That address hides where it really goes, so I didn't open it.", Clean.Shown(url, 300));
+        if (Collectors().IsMatch(host) && !said) return Verdict.Refuse(Leak, Clean.Shown(url, 300));
 
         var carried = Uri.UnescapeDataString((u.Query + " " + u.Fragment).Replace('+', ' ')).Trim();
         var path = Uri.UnescapeDataString(u.AbsolutePath);
-        if (SecretLike(carried) || SecretLike(path)) return new(Ruling.Refuse, Leak, Clean.Shown(url, 300));
+        if (SecretLike(carried) || SecretLike(path)) return Verdict.Refuse(Leak, Clean.Shown(url, 300));
 
         // The page shows this very link, so nothing was added to it. Opening it is like clicking it.
         if (given.Shows(Bare().Replace(url.Trim(), "").TrimEnd('/'))) return carried.Length > 400 ? Ask(url, host) : Verdict.Allow;
@@ -65,13 +66,13 @@ internal static partial class AddressRules
         {
             // The owner chose the site, not what is hung onto its address.
             var extra = values.Concat(path.Split('/')).Select(v => given.Taken(v, words, host) ?? given.Taken(v, words, host, line: true) ?? given.Taken(v, words, host, strict: true)).FirstOrDefault(v => v is not null);
-            return extra is null || Known(host) ? Verdict.Allow : new(Ruling.Ask, $"Open {Clean.Cut(host, 60)}? The address hands it “{Clean.Line(extra, 60)}”.", Clean.Shown(url, 500));
+            return extra is null || Known(host) ? Verdict.Allow : Verdict.Ask(Kinds.Send, $"Open {Clean.Cut(host, 60)}? The address hands it “{Clean.Line(extra, 60)}”.", Clean.Shown(url, 500));
         }
 
         var known = Known(host);
         var search = known && SearchPath(host, u.AbsolutePath);
         if (search && carried.Length <= 300 && !NestedLink().IsMatch(carried)) return Verdict.Allow;
-        if (Sends(host, u.AbsolutePath, u.Query)) return new(Ruling.Refuse, Leak, Clean.Shown(url, 300));
+        if (Sends(host, u.AbsolutePath, u.Query)) return Verdict.Refuse(Leak, Clean.Shown(url, 300));
         // A known site that only passes on to another one: that one counts.
         if (NestedLink().Match(carried) is { Success: true } next && !inner && Check(next.Value.TrimStart('=', ' ', '/'), given, request, true) is { Ruling: not Ruling.Allow } no) return no;
 
@@ -80,12 +81,12 @@ internal static partial class AddressRules
 
         // Data in the host name itself: aGVsbG8.evil.example
         var labels = host.Split('.');
-        if (labels.Length > 5 || labels.Any(l => l.Length > 30 || Opaque(l))) return new(Ruling.Refuse, Leak, Clean.Shown(url, 300));
+        if (labels.Length > 5 || labels.Any(l => l.Length > 30 || Opaque(l))) return Verdict.Refuse(Leak, Clean.Shown(url, 300));
         if (System.Net.IPAddress.TryParse(host.Trim('[', ']'), out var ip)) return Private(ip) ? Verdict.Allow : Ask(url, host);
 
         // An unknown one gets nothing that Claude read somewhere.
         if (values.Any(v => Opaque(v) && v.Length >= 24 || Mail().IsMatch(v)) || carried.Length > 160 || path.Split('/').Any(p => Opaque(p) && p.Length >= 24)
-            || path.Split('/').Concat(values).Any(p => given.Taken(p, words, host) is not null) || given.Taken(host, words, host, whole: false) is not null) return new(Ruling.Refuse, Leak, Clean.Shown(url, 300));
+            || path.Split('/').Concat(values).Any(p => given.Taken(p, words, host) is not null) || given.Taken(host, words, host, whole: false) is not null) return Verdict.Refuse(Leak, Clean.Shown(url, 300));
         // The owner's words of an earlier request, or the line about it: "now to Rome" needs them. But it was another request.
         // Also when a page holds those words in another order: then they may have come from there.
         if (path.Split('/').Concat(values).Any(p => given.Taken(p, words, host, line: true) is not null || given.Taken(p, words, host, strict: true) is not null)
@@ -96,13 +97,13 @@ internal static partial class AddressRules
         return host.StartsWith("xn--", StringComparison.Ordinal) || host.Contains(".xn--", StringComparison.Ordinal) ? Ask(url, host) : Verdict.Allow;
     }
 
-    private static Verdict Ask(string url, string host) => new(Ruling.Ask, $"Open {Clean.Cut(host, 60)}? You didn't name this address.", Clean.Shown(url, 500));
+    private static Verdict Ask(string url, string host) => Verdict.Ask(Kinds.Send, $"Open {Clean.Cut(host, 60)}? You didn't name this address.", Clean.Shown(url, 500));
 
     /// <summary>A site search. The sites Cue knows are safe to search; an address given as the site is judged like any address.</summary>
     public static Verdict CheckSearch(string site, string query, Given given, string request)
     {
-        if (SecretLike(query)) return new(Ruling.Refuse, "That search has something in it that looks like a password or key, so I didn't send it.", Clean.Shown(query, 200));
-        if (query.Length > 400 && Overlap(query, request) < 0.5) return new(Ruling.Ask, $"Search {Clean.Line(site, 40)} for this long text?", Clean.Shown(query, 1_000));
+        if (SecretLike(query)) return Verdict.Refuse("That search has something in it that looks like a password or key, so I didn't send it.", Clean.Shown(query, 200));
+        if (query.Length > 400 && Overlap(query, request) < 0.5) return Verdict.Ask(Kinds.Send, $"Search {Clean.Line(site, 40)} for this long text?", Clean.Shown(query, 1_000));
         if (!site.Contains('.')) return Verdict.Allow;
         // The words of a search never reach a site Cue does not know: it is searched through Google. Only its address counts.
         return Check(site, given, request);

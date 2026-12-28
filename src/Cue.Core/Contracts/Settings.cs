@@ -56,8 +56,39 @@ public sealed record Settings
     /// <summary>Turn other programs down while the owner talks and, a little, while Cue speaks. Music from the same laptop drowns speech otherwise.</summary>
     public bool QuietOthers { get; init; } = true;
 
-    /// <summary>Ask before sending, paying, deleting, installing and commands that change something. Off is the owner's choice and still never covers passwords.</summary>
-    public bool AskFirst { get; init; } = true;
+    // Asking first: one yes or no for each kind of action, and nothing else decides it. The levels on the settings page are names for some of
+    // these sets. What stands here and makes no sense means yes, and so does what is missing. Refusals hold whatever is chosen, passwords too.
+    [Cautious]
+    public bool AskPayments { get; init; } = true;
+    [Cautious]
+    public bool AskSending { get; init; } = true;
+    [Cautious]
+    public bool AskDeleting { get; init; } = true;
+    [Cautious]
+    public bool AskInstalling { get; init; } = true;
+    [Cautious]
+    public bool AskSecurity { get; init; } = true;
+    /// <summary>Everything else, once for a request. The only one that is off at first.</summary>
+    [Cautious]
+    public bool AskAnything { get; init; }
+
+    /// <summary>All six as one.</summary>
+    [JsonIgnore]
+    public Kinds Asks
+    {
+        get => (AskPayments ? Kinds.Pay : 0) | (AskSending ? Kinds.Send : 0) | (AskDeleting ? Kinds.Delete : 0) | (AskInstalling ? Kinds.Run : 0) | (AskSecurity ? Kinds.Secure : 0) | (AskAnything ? Kinds.Rest : 0);
+        init => (AskPayments, AskSending, AskDeleting, AskInstalling, AskSecurity, AskAnything) =
+            (value.HasFlag(Kinds.Pay), value.HasFlag(Kinds.Send), value.HasFlag(Kinds.Delete), value.HasFlag(Kinds.Run), value.HasFlag(Kinds.Secure), value.HasFlag(Kinds.Rest));
+    }
+
+    /// <summary>The owner wants to be asked about a step of these kinds: one of them is enough. No kind, or one that nobody knows, is asked about too.</summary>
+    public bool AsksFor(Kinds of) => (of & Asks) != 0 || of == Kinds.None || (of & ~Levels.All) != 0;
+
+    /// <summary>
+    /// Only for an older Cue, which has this one switch for all kinds: yes as soon as anything is asked about, so whoever goes back is asked
+    /// at least as often. How it is read is in <see cref="SettingsFile"/>.
+    /// </summary>
+    public bool AskFirst => Asks != Kinds.None;
     /// <summary>Claude may look at a picture of the screen when names and text are not enough.</summary>
     public bool Pictures { get; init; } = true;
     public bool WebSearch { get; init; } = true;

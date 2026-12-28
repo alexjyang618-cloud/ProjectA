@@ -186,7 +186,7 @@ public class SafetyPathTests
         using var rig = new Rig();
         // The owner starts to talk in the moment in which the question is being made.
         rig.Ears.Words = "yes";
-        rig.Safety.Rule = (s, _, _) => { if (s is not Step.Click) return Verdict.Allow; rig.Keys.Down(); return new Verdict(Ruling.Ask, "Send it?"); };
+        rig.Safety.Rule = (s, _, _) => { if (s is not Step.Click) return Verdict.Allow; rig.Keys.Down(); return Verdict.Ask(Kinds.Send, "Send it?"); };
         rig.Brain.Then(new Step.Click(5, "Send"));
         _ = rig.Conductor.SubmitAsync(Long);
         await rig.Until(() => rig.Stage.Questions.Count == 1);

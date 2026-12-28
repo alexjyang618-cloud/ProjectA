@@ -298,7 +298,7 @@ public class ShowTests
     public async Task A_click_of_claudes_is_shown_and_not_done()
     {
         using var rig = new Rig();
-        rig.Safety.Rule = (s, _, _) => s is Step.Show ? Verdict.Allow : new(Ruling.Ask, "Sure?");
+        rig.Safety.Rule = (s, _, _) => s is Step.Show ? Verdict.Allow : Verdict.Ask(Levels.Careful, "Sure?");
         rig.Brain.Then(new Step.Click(5, "Send"), new Step.Type(2, "Sam"), new Step.Key(["ctrl", "s"]));
         rig.Speak("show me how to send this");
         await Up(rig, 1);

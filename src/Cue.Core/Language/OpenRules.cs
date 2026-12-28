@@ -2,7 +2,8 @@ using System.Text.RegularExpressions;
 
 namespace Cue.Core.Language;
 
-/// <summary>What "open" may start without a question. A name on a mail or a page is chosen by whoever wrote it, so programs and scripts are looked at by place and kind.</summary>
+/// <summary>What "open" may start without a question. A name on a mail or a page is chosen by whoever wrote it, so programs and scripts are looked at by place and kind.
+/// A file from another PC of the network makes Windows sign in there, so that question is one of accounts too.</summary>
 internal static partial class OpenRules
 {
     private static readonly HashSet<string> Programs = new(StringComparer.OrdinalIgnoreCase) { "exe", "msi", "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "com", "scr", "pif", "cpl", "application", "msp", "jar", "gadget" };
@@ -34,7 +35,7 @@ internal static partial class OpenRules
     {
         var text = what.Trim();
         var shown = Clean.Shown(text, 500);
-        if (text.EnumerateRunes().Any(Clean.Hidden)) return new(Ruling.Refuse, "That name has hidden characters in it, so I didn't open it.", shown);
+        if (text.EnumerateRunes().Any(Clean.Hidden)) return Verdict.Refuse("That name has hidden characters in it, so I didn't open it.", shown);
 
         if (!Drive().IsMatch(text) && AddressRules.Scheme().Match(text) is { Success: true } s)
         {
@@ -43,10 +44,10 @@ internal static partial class OpenRules
                 case "http" or "https": return AddressRules.Check(text, given, request);
                 case "settings" or "ms-settings" or "ms-clock" or "ms-photos" or "ms-windows-store" or "spotify" or "steam" or "calculator" or "outlookcal" or "ms-screenclip" or "ms-screensketch" or "microsoft-edge" or "notion" or "obsidian" or "slack" or "discord" or "zoommtg" or "msteams" or "whatsapp":
                     return NestedWeb().Match(text) is { Success: true } inner ? AddressRules.Check(inner.Value, given, request) : Verdict.Allow;
-                case "mailto" or "tel" or "sms": return new(Ruling.Ask, "Open this contact link?", shown);
+                case "mailto" or "tel" or "sms": return Verdict.Ask(Kinds.Send, "Open this contact link?", shown);
                 case "file": text = text[5..].TrimStart('/'); break;
                 case "shell" when text.Contains("startup", StringComparison.OrdinalIgnoreCase) is false: return Verdict.Allow;
-                default: return new(Ruling.Refuse, "That kind of link can start things on this PC, so I left it alone.", shown);
+                default: return Verdict.Refuse("That kind of link can start things on this PC, so I left it alone.", shown);
             }
         }
 
@@ -56,27 +57,27 @@ internal static partial class OpenRules
             var server = n.Groups[1].Value;
             if (request.Contains(server, StringComparison.OrdinalIgnoreCase)) return Verdict.Allow;
             var stranger = server.Contains('.') && !HomeAddress().IsMatch(server) || server.Contains('@') || server is "?" or ".";
-            return stranger ? new(Ruling.Refuse, "That file is on a computer I don't know, so I didn't open it.", shown) : new(Ruling.Ask, $"Open this from {Clean.Line(server, 40)} on your network?", shown);
+            return stranger ? Verdict.Refuse("That file is on a computer I don't know, so I didn't open it.", shown) : Verdict.Ask(Kinds.Secure | (Kind(text) is (true, _) or (_, true) || Macros.Contains(Extension(text)) ? Kinds.Run : 0), $"Open this from {Clean.Line(server, 40)} on your network?", shown);
         }
 
         var path = text.Contains('\\') || text.Contains('/') || Drive().IsMatch(text);
         // open "powershell -c ..." is a command, not a name. "Python 3.12" is a name.
-        if (Launcher().IsMatch(text)) return ShellRules.Refuse(text) is { } why ? new(Ruling.Refuse, why, shown) : new(Ruling.Ask, "Start this command?", shown);
+        if (Launcher().IsMatch(text)) return ShellRules.Refuse(text) is { } why ? Verdict.Refuse(why, shown) : Verdict.Ask(ShellRules.KindsOf(text), "Start this command?", shown);
         if (!path)
         {
             var kind = Kind(text);
             // A bare name is looked for on the whole PC, so setup.exe would be found among the downloads.
-            if (kind.Scripts || kind.Programs && !Own.Contains(text) && !text.EndsWith(".com", StringComparison.OrdinalIgnoreCase)) return new(Ruling.Ask, $"Run {Clean.Line(text, 60)}?", shown);
+            if (kind.Scripts || kind.Programs && !Own.Contains(text) && !text.EndsWith(".com", StringComparison.OrdinalIgnoreCase)) return Verdict.Ask(Kinds.Run, $"Run {Clean.Line(text, 60)}?", shown);
             return SiteName().IsMatch(text) && !text.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? AddressRules.Check(text, given, request) : Verdict.Allow;
         }
 
         var (program, script) = Kind(text);
         var name = text.TrimEnd('\\', '/', ' ', '.').Split('\\', '/')[^1];
-        if (script) return new(Ruling.Ask, $"Run the script {Clean.Line(name, 60)}?", shown);
-        if (program && Remover().IsMatch(name)) return new(Ruling.Ask, $"Start {Clean.Line(name, 60)}? It installs or removes programs.", shown);
-        if (program && !Installed().IsMatch(text.Replace('/', '\\'))) return new(Ruling.Ask, Loose(text) ? $"Start {Clean.Line(name, 60)}? It is a program from a download." : $"Start the program {Clean.Line(name, 60)}?", shown);
-        if (program && WindowsFolder().IsMatch(text.Replace('/', '\\')) && (Loose(text) || !Own.Contains(name) && !Shows.Contains(name))) return new(Ruling.Ask, $"Start {Clean.Line(name, 60)}? It is a part of Windows and may do something at once.", shown);
-        if (Macros.Contains(Extension(text)) && Loose(text)) return new(Ruling.Ask, $"Open {Clean.Line(name, 60)}? It is a download that can hold macros.", shown);
+        if (script) return Verdict.Ask(Kinds.Run, $"Run the script {Clean.Line(name, 60)}?", shown);
+        if (program && Remover().IsMatch(name)) return Verdict.Ask(Kinds.Run, $"Start {Clean.Line(name, 60)}? It installs or removes programs.", shown);
+        if (program && !Installed().IsMatch(text.Replace('/', '\\'))) return Verdict.Ask(Kinds.Run, Loose(text) ? $"Start {Clean.Line(name, 60)}? It is a program from a download." : $"Start the program {Clean.Line(name, 60)}?", shown);
+        if (program && WindowsFolder().IsMatch(text.Replace('/', '\\')) && (Loose(text) || !Own.Contains(name) && !Shows.Contains(name))) return Verdict.Ask(Kinds.Run | Kinds.Delete | Kinds.Secure, $"Start {Clean.Line(name, 60)}? It is a part of Windows and may do something at once.", shown);
+        if (Macros.Contains(Extension(text)) && Loose(text)) return Verdict.Ask(Kinds.Run, $"Open {Clean.Line(name, 60)}? It is a download that can hold macros.", shown);
         return Verdict.Allow;
     }
 

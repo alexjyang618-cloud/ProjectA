@@ -43,6 +43,13 @@ internal static partial class Dialogs
     /// <summary>Somewhere on this page stands that it costs money or cannot be taken back, whatever button it is about.</summary>
     public static bool Grave(ScreenState s) => Sentences(s.Title + "\n" + s.Text).Any(x => Money().IsMatch(x) || NoWayBack().IsMatch(x) || Danger().IsMatch(x));
 
+    /// <summary>This text says somewhere that something is charged.</summary>
+    public static bool Costs(string text) => Sentences(text).Any(x => Money().IsMatch(x));
+
+    /// <summary>What a text says will happen, by its words. Only English is read, and "Are you sure?" says nothing: then it is 'unknown'.</summary>
+    public static Kinds KindsOf(string text, Kinds unknown) =>
+        ((Costs(text) || Paid().IsMatch(text) ? Kinds.Pay : 0) | (Sent().IsMatch(text) ? Kinds.Send : 0) | (Gone().IsMatch(text) ? Kinds.Delete : 0) | (Started().IsMatch(text) ? Kinds.Run : 0) | (Guarded().IsMatch(text) ? Kinds.Secure : 0)) is not Kinds.None and var all ? all : unknown;
+
     private static IEnumerable<string> Sentences(string text) => Ends().Split(text.Length > 14_000 ? text[..14_000] : text).Select(x => x.Trim()).Where(x => x.Length > 2);
 
     /// <summary>A yes to "Delete a.txt?" also covers the question Windows puts after it, unless that one says something new.</summary>
@@ -107,6 +114,12 @@ internal static partial class Dialogs
     /// <summary>Said without a question mark. "Setup will install VLC. Click Next" is none of these.</summary>
     [GeneratedRegex(@"\balready exists\b|\bharm(?:ful)?\b|\bvirus\b|\bunverified\b|\bunknown publisher\b|\bat risk\b|\bbereits vorhanden\b|\bexiste déjà\b|\bya existe\b|\besiste già\b|\bbestaat al\b", RegexOptions.IgnoreCase)] private static partial Regex Danger();
     [GeneratedRegex(@"\bpermanent|\baccounts?\b|\beverything\b|\bfor good\b|\beveryone\b|\beverybody\b|\ball \d|\b\d{2,} (?:items|files|messages|people|recipients)\b|\bother people\b|\bendgültig|\bdéfinitivement|\bdefinitivamente", RegexOptions.IgnoreCase)] private static partial Regex Graver();
+    // For KindsOf. A word too many here only costs a question.
+    [GeneratedRegex(@"\b(?:pay(?:s|ing|ment|ments)?|paid|charge[ds]?|bill(?:s|ed|ing)?|buy|purchas\w*|refund\w*|subscri\w+|plan|membership|order(?:s|ed)?|booking|reservation|transfer(?:s|red)?|fees?)\b|[$€£]\s?\d|\d\s?[€£]", RegexOptions.IgnoreCase)] private static partial Regex Paid();
+    [GeneratedRegex(@"\b(?:send|sends|sent|sending|submit\w*|share[ds]?|sharing|publi\w+|post|posts|posted|merge[ds]?|unsubscrib\w*|e-?mail(?:s|ed)?|messages?|people|everyone|everybody|anyone|recipients?|attendees|call)\b", RegexOptions.IgnoreCase)] private static partial Regex Sent();
+    [GeneratedRegex(@"\b(?:delet\w+|remov\w+|eras\w+|overwrit\w+|replac\w+|already exists|format(?:s|ted|ting)?|lose|lost|discard\w*|reset\w*|(?:not|n['’]t) be (?:saved|recovered|restored)|unsaved|wip(?:e|es|ed|ing)|destroy\w*|clos(?:e|es|ed|ing)|cancell?(?:s|ed|ing|ation)?|terminat\w+|end task|restart\w*|reboot\w*|shut ?down|empt(?:y|ied)|disconnect\w*|sav(?:e|ed|ing))\b", RegexOptions.IgnoreCase)] private static partial Regex Gone();
+    [GeneratedRegex(@"\b(?:(?:un|re)?install\w*|run|runs|running|unverified|unknown publisher|make changes to|harm(?:s|ful)?|virus|malware|scripts?|programs?|commands?|macros?|updates?)\b", RegexOptions.IgnoreCase)] private static partial Regex Started();
+    [GeneratedRegex(@"\b(?:access|allow\w*|permissions?|trust\w*|sign(?:ed|s|ing)? ?(?:in|out)|log(?:ged|s|ging)? ?(?:in|out)|disabl\w+|turn(?:ed|ing|s)? off|secur\w+|risk|(?:un)?protect\w*|vulnerable|passwords?|passcode|codes?|keys?|invalidat\w+|accounts?|encrypt\w*|unverified|unknown publisher|virus|malware|administrator|location|camera|microphone)\b", RegexOptions.IgnoreCase)] private static partial Regex Guarded();
     [GeneratedRegex(@"\b(?:delete|remove|erase|bin|trash|move|lösch|papierkorb|supprim|corbeille|elimin|borrar|papelera|cestino|verwijder|prullenbak)", RegexOptions.IgnoreCase)] private static partial Regex Deleting();
     [GeneratedRegex(@"\b(?:send|sending|subject|attach|recipient|message|mail|post|senden|betreff|envoyer|objet|enviar|asunto|inviare|oggetto|verzenden)", RegexOptions.IgnoreCase)] private static partial Regex Sending();
     [GeneratedRegex(@"\b(?:install|uninstall|remove|app|program|related info|deinstall|désinstall|desinstal)", RegexOptions.IgnoreCase)] private static partial Regex Installing();

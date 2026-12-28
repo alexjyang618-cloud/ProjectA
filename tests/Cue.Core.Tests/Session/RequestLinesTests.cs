@@ -238,7 +238,7 @@ public class RequestLinesTests
     [Fact]
     public async Task A_question_before_something_risky_is_not_agreed_to_by_a_correction()
     {
-        using var rig = new Rig(r => r.Safety.Rule = (step, _, _) => step == Send ? new Verdict(Ruling.Ask, "Send it to Pam?", "Hi") : Verdict.Allow);
+        using var rig = new Rig(r => r.Safety.Rule = (step, _, _) => step == Send ? Verdict.Ask(Kinds.Send, "Send it to Pam?", "Hi") : Verdict.Allow);
         rig.Brain.Then(Send, new Step.Done()).Then(new Step.Say("Okay."), new Step.Done());
         rig.Speak("email pam the report");
         await rig.Until(() => rig.Stage.Questions.Count == 1);
@@ -253,7 +253,7 @@ public class RequestLinesTests
     [Fact]
     public async Task Yes_in_the_box_that_lies_over_a_question_is_no_yes()
     {
-        using var rig = new Rig(r => r.Safety.Rule = (step, _, _) => step == Send ? new Verdict(Ruling.Ask, "Send it to Pam?", "Hi") : Verdict.Allow);
+        using var rig = new Rig(r => r.Safety.Rule = (step, _, _) => step == Send ? Verdict.Ask(Kinds.Send, "Send it to Pam?", "Hi") : Verdict.Allow);
         rig.Brain.Then(Send, new Step.Done());
         rig.Speak("email pam the report");
         await rig.Until(() => rig.Stage.Questions.Count == 1);

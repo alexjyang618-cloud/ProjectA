@@ -1677,6 +1677,15 @@ public static class UiChecks
                     Window(File(name), window, 1);
                     Long(File(name + "-whole"), window, i == 0 ? 1.5 : 1);
                 }
+                foreach (var level in Enum.GetValues<Level>())
+                {
+                    model.Change(c => c with { Asks = level.Asks() ?? Kinds.Pay | Kinds.Delete });
+                    window.Go(0); window.Go(2);
+                    await Task.Delay(150);
+                    Long(File("3-permission-" + level.ToString().ToLowerInvariant()), window, 1);
+                    if (level == Level.Custom) Window(File("3-permission-custom-as-it-opens"), window, 1);
+                }
+                model.Change(c => c with { Asks = Levels.Careful });
                 window.Go(0);
                 await Task.Delay(200);
                 model.Press(true);
@@ -1711,6 +1720,66 @@ public static class UiChecks
         }
         finally { Theme.Forced = null; }
         return (left == 0, $"{n} pictures{(left > 0 ? "; the microphone was not let go" : "")}");
+    }
+
+    /// <summary>The page Permission: a level sets the switches, a switch moves the level, and both always say what the settings hold.</summary>
+    public static async Task<(bool Ok, string Note)> SettingsLevelsAndSwitchesAgree(string outDir)
+    {
+        var wrong = new List<string>();
+        var model = new PretendSettings();
+        var window = new SettingsWindow(model);
+        window.Show();
+        window.Go(2);
+        await Task.Delay(300);
+        static string Name(DependencyObject o) => System.Windows.Automation.AutomationProperties.GetName(o);
+        List<RadioButton> cards = [.. Inside<RadioButton>(window).Where(c => c.GroupName.StartsWith("permission", StringComparison.Ordinal))];
+        List<CheckBox> switches = [.. Inside<CheckBox>(window).Where(c => Name(c).StartsWith("Ask before: ", StringComparison.Ordinal))];
+        Level[] levels = Enum.GetValues<Level>();
+        Kinds[] kinds = [Kinds.Pay, Kinds.Send, Kinds.Delete, Kinds.Run, Kinds.Secure, Kinds.Rest];
+        if (cards.Count != 5 || switches.Count != 6) { window.Close(); return (false, $"{cards.Count} cards and {switches.Count} switches"); }
+        void Fits(string after, Kinds want)
+        {
+            if (model.Settings.Asks != want) wrong.Add($"{after}: the settings hold {model.Settings.Asks}");
+            for (var i = 0; i < 6; i++) if (switches[i].IsChecked != want.HasFlag(kinds[i])) wrong.Add($"{after}: the switch for {kinds[i]} is wrong");
+            var level = Levels.Of(want);
+            for (var i = 0; i < 5; i++) if (cards[i].IsChecked != (levels[i] == level)) wrong.Add($"{after}: the card {levels[i]} is wrong");
+            if (cards[4].IsVisible != (level == Level.Custom)) wrong.Add($"{after}: Custom is {(cards[4].IsVisible ? "" : "not ")}there");
+        }
+        Fits("at first", Levels.Careful);
+        foreach (var i in new[] { 0, 3, 1, 2 }) { cards[i].IsChecked = true; window.UpdateLayout(); Fits("the card " + levels[i], levels[i].Asks()!.Value); }
+        // One switch after the other off and on again, from every level.
+        foreach (var level in levels.SkipLast(1))
+            for (var i = 0; i < 6; i++)
+            {
+                cards[(int)level].IsChecked = true;
+                var asks = level.Asks()!.Value;
+                switches[i].IsChecked = switches[i].IsChecked != true; window.UpdateLayout();
+                Fits($"{level}, {kinds[i]} switched", asks ^ kinds[i]);
+                switches[i].IsChecked = switches[i].IsChecked != true; window.UpdateLayout();
+                Fits($"{level}, {kinds[i]} switched back", asks);
+            }
+        // "Custom" comes in above the switches, and they stay where the hand is.
+        cards[2].IsChecked = true; window.UpdateLayout();
+        double At() { window.UpdateLayout(); return switches[1].TranslatePoint(new(), window).Y; }
+        var from = At();
+        switches[1].IsChecked = false;
+        if (Math.Abs(At() - from) > 1) wrong.Add($"the switches jump by {At() - from:0} when Custom comes");
+        switches[1].IsChecked = true;
+        if (Math.Abs(At() - from) > 1) wrong.Add($"the switches jump by {At() - from:0} when Custom goes");
+        // Changed elsewhere, such as by an older file that is read late.
+        model.Change(s => s with { Asks = Kinds.Pay }); model.Tell();
+        await Task.Delay(100);
+        window.UpdateLayout();
+        Fits("changed elsewhere", Kinds.Pay);
+        // A screen reader says what each is and means; the arrow keys stay among the cards, and Tab goes on to the switches.
+        foreach (var c in cards.Cast<FrameworkElement>().Concat(switches)) if (Name(c).Length == 0 || System.Windows.Automation.AutomationProperties.GetHelpText(c).Length < 10) wrong.Add("no words for a screen reader");
+        window.Activate();
+        cards[4].Focus();
+        if (cards[4].PredictFocus(System.Windows.Input.FocusNavigationDirection.Up) != cards[3]) wrong.Add("the arrow keys do not go through the cards");
+        cards[4].MoveFocus(new(System.Windows.Input.FocusNavigationDirection.Next));
+        if (System.Windows.Input.FocusManager.GetFocusedElement(window) != switches[0]) wrong.Add("Tab does not go from the cards to the switches");
+        window.Close();
+        return (wrong.Count == 0, wrong.Count == 0 ? "4 levels, 6 switches" : string.Join("; ", wrong.Distinct().Take(12)));
     }
 
     /// <summary>

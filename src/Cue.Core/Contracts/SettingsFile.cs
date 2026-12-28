@@ -23,6 +23,10 @@ internal sealed class KeysAttribute : Attribute;
 [AttributeUsage(AttributeTargets.Property)]
 internal sealed class NeededAttribute : Attribute;
 
+/// <summary>Whether Cue asks before something. A value that makes no sense is a yes, whatever the default is.</summary>
+[AttributeUsage(AttributeTargets.Property)]
+internal sealed class CautiousAttribute : Attribute;
+
 public enum SettingsState
 {
     /// <summary>All of it was read, or there is no file yet.</summary>
@@ -59,7 +63,7 @@ public sealed record SettingsRead(Settings Settings, SettingsState State, IReadO
 /// </summary>
 internal static partial class SettingsFile
 {
-    private static readonly PropertyInfo[] Fields = [.. typeof(Settings).GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(p => p.CanWrite && p.Name != nameof(Settings.Unknown))];
+    private static readonly PropertyInfo[] Fields = [.. typeof(Settings).GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(p => p.CanWrite && p.Name is not (nameof(Settings.Unknown) or nameof(Settings.Asks)))];
 
     public static string PathIn(string folder) => Path.Combine(folder, "settings.json");
 
@@ -99,18 +103,38 @@ internal static partial class SettingsFile
             var held = new Dictionary<string, JsonElement>();
             foreach (var p in doc.RootElement.EnumerateObject()) held[p.Name] = p.Value;
             var settings = new Settings();
+            var kinds = Fields.Where(Cautious).Any(f => held.ContainsKey(NameOf(f)));
             foreach (var field in Fields)
             {
                 // Null means that nothing was chosen.
                 if (!held.Remove(NameOf(field), out var given) || given.ValueKind == JsonValueKind.Null) continue;
                 var sound = true;
                 if (Value(given, field.PropertyType) is { } value && Usable(field, value, ref sound) is { } usable) field.SetValue(settings, usable);
-                else sound = false;
+                else { sound = false; if (Cautious(field)) field.SetValue(settings, true); }
                 if (!sound) putBack.Add(Label(field.Name));
             }
+            // Not one of the fields, because it is only written. Left among what is unknown it would stand in the file twice.
+            if (held.Remove("askFirst", out var first)) settings = settings with { Asks = WithFirst(settings.Asks, kinds, first, putBack) };
             return held.Count == 0 ? settings : settings with { Unknown = held.ToDictionary(p => p.Key, p => p.Value.Clone()) };
         }
         catch (JsonException) { return null; }
+    }
+
+    private static bool Cautious(PropertyInfo field) => field.IsDefined(typeof(CautiousAttribute));
+
+    /// <summary>
+    /// An older Cue has one switch for all kinds, askFirst. In a file that has nothing else it says Careful or Full access. Beside the switches
+    /// of this version it says whether an older one was used since: a yes, where all of them say no, was given there and brings back Careful.
+    /// A no beside switches that are on takes nothing away. Where the two differ, the stricter one holds.
+    /// </summary>
+    /// <param name="kinds">The file knows the kinds.</param>
+    private static Kinds WithFirst(Kinds asks, bool kinds, JsonElement first, List<string> putBack)
+    {
+        if (first.ValueKind == JsonValueKind.Null) return asks;
+        var said = Value(first, typeof(bool)) as bool?;
+        if (said is null) putBack.Add(Label(nameof(Settings.AskFirst)));
+        if (said == false) return kinds ? asks : Kinds.None;
+        return asks == Kinds.None ? Levels.Careful : asks;
     }
 
     private static string NameOf(PropertyInfo field) => JsonNamingPolicy.CamelCase.ConvertName(field.Name);
@@ -161,7 +185,9 @@ internal static partial class SettingsFile
     {
         nameof(Settings.TalkKeys) => "the talk keys", nameof(Settings.TypeKey) => "the key for typing", nameof(Settings.SilenceMs) => "quiet before sending", nameof(Settings.MicMode) => "sound of the microphone",
         nameof(Settings.KeepTakes) => "keeping requests with their sound", nameof(Settings.Words) => "your own words", nameof(Settings.OpenMic) => "listening after an answer", nameof(Settings.Speak) => "speak answers",
-        nameof(Settings.VoiceSpeed) => "speed of the voice", nameof(Settings.QuietOthers) => "turning other programs down", nameof(Settings.AskFirst) => "asking first", nameof(Settings.Pictures) => "pictures of the screen",
+        nameof(Settings.VoiceSpeed) => "speed of the voice", nameof(Settings.QuietOthers) => "turning other programs down", nameof(Settings.Pictures) => "pictures of the screen",
+        nameof(Settings.AskFirst) => "asking first", nameof(Settings.AskPayments) => "asking before payments", nameof(Settings.AskSending) => "asking before sending", nameof(Settings.AskDeleting) => "asking before deleting", nameof(Settings.AskInstalling) => "asking before installing and running", nameof(Settings.AskSecurity) => "asking before security and accounts",
+        nameof(Settings.AskAnything) => "asking before everything else (on now)",
         nameof(Settings.WebSearch) => "searching the web", nameof(Settings.DailySoftLimit) => "daily limit", nameof(Settings.OwnerName) => "your name",
         _ => Capital().Replace(field, m => (m.Index > 0 ? " " : "") + m.Value.ToLowerInvariant()),
     };

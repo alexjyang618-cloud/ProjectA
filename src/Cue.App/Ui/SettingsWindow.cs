@@ -380,17 +380,95 @@ public sealed class SettingsWindow : Window
 
     // ---- Permission ----
 
+    /// <summary>
+    /// The levels are names for sets of the switches below them. So a level sets the switches, and a switch moves the choice to the level that fits,
+    /// or to "Custom", which is only there while none does.
+    /// </summary>
     private StackPanel Permission()
     {
-        var ask = Parts.Note("");
-        CheckBox first = null!;
-        first = Switch(Now.AskFirst, on => { Change(s => s with { AskFirst = on }); Ask(); AutomationProperties.SetHelpText(first, ask.Text); });
-        void Ask() => ask.Text = Now.AskFirst
-            ? "Before it sends, pays, deletes, installs or runs a command that changes something, Cue shows exactly what it is about to do and waits for your yes."
-            : "Cue goes ahead without asking, also when it sends, pays or deletes. Password fields stay off limits.";
-        Ask();
-        return Page("Permission", "What Cue may do without you.",
-            Parts.Row("Ask first", ask, first),
+        var picks = new StackPanel { Margin = new(0, 0, 0, 12) };
+        Parts.ArrowsInside(picks);
+        List<(Level Level, RadioButton Card, TextBlock Words)> cards = [];
+        List<(Kinds Kind, CheckBox Switch)> switches = [];
+        var showing = false;
+        foreach (var (level, name, words) in new[]
+        {
+            (Level.Full, "Full access", "Cue never asks first. If a web page or a mail tricks it, no question stops it either."),
+            (Level.PayAndSend, "Payments and sending", "Cue asks before it pays or sends. It deletes, installs and changes settings without asking."),
+            (Level.Careful, "Careful", "Cue asks before it pays, sends, deletes, installs, or touches security and accounts."),
+            (Level.EveryTime, "Ask every time", "Like Careful, and Cue also asks once per request, before it does anything at all."),
+            (Level.Custom, "Custom", "Your own choice of the switches below."),
+        })
+        {
+            var note = Parts.Note(words);
+            AutomationProperties.SetName(note, $"{name}. {words}");
+            var card = new RadioButton { Style = Theme.Style("Cue.Pick"), GroupName = "permission" + GetHashCode(), Margin = new(0, 0, 0, 8), Content = new StackPanel { Children = { Parts.Label(name), note } } };
+            card.Checked += (_, _) => Parts.Safely(() => Set(level.Asks() ?? Now.Asks, false));
+            AutomationProperties.SetName(card, name);
+            AutomationProperties.SetHelpText(card, words);
+            cards.Add((level, card, note));
+            picks.Children.Add(card);
+        }
+        Border Kind(Kinds kind, string name, string words)
+        {
+            var on = Switch(false, on => Set(on ? Now.Asks | kind : Now.Asks & ~kind, true));
+            AutomationProperties.SetName(on, "Ask before: " + name);
+            switches.Add((kind, on));
+            var row = Parts.Row(name, Parts.Note(words), on);
+            // Six of one sort: nearer to each other than settings that have nothing to do with each other.
+            row.Padding = new(0, 11, 0, 13);
+            return row;
+        }
+        var head = Parts.Body("Ask me before");
+        head.Margin = new(0, 0, 0, 9);
+        var ask = new StackPanel
+        {
+            Margin = new(0, 0, 0, 6),
+            Children =
+            {
+                head,
+                Kind(Kinds.Pay, "Payments", "Buying, ordering, subscribing, moving money."),
+                Kind(Kinds.Send, "Sending", "Mail, messages, posts, calls, forms, sharing, and your text or files on a web page."),
+                Kind(Kinds.Delete, "Deleting", "Files, mail, scenes, and work that is not saved. Also before the PC restarts or shuts down."),
+                Kind(Kinds.Run, "Installing and running", "Programs, and commands that change something."),
+                Kind(Kinds.Secure, "Security and accounts", "Protection, permissions, sign-outs, Wi-Fi, passwords, and reading what you copied."),
+                Kind(Kinds.Rest, "Everything else", "Opening, clicking, typing. One question per request, not one per click. What you say outright, such as “volume 40”, needs none."),
+            },
+        };
+        void Set(Kinds asks, bool bySwitch)
+        {
+            if (showing) return;
+            var before = Levels.Of(Now.Asks);
+            Change(s => s with { Asks = asks });
+            var above = picks.ActualHeight;
+            Show();
+            if (!bySwitch || Levels.Of(asks) is var level && level == before) return;
+            // "Custom" comes and goes above the switches. They stay under the hand that is on one of them.
+            scroll.UpdateLayout();
+            scroll.ScrollToVerticalOffset(scroll.VerticalOffset + picks.ActualHeight - above);
+            // Whoever does not see the page hears that another level is chosen now.
+            Parts.Announce(cards.Single(c => c.Level == level).Words);
+        }
+        void Show()
+        {
+            var (asks, level) = (Now.Asks, Levels.Of(Now.Asks));
+            showing = true;
+            foreach (var (kind, on) in switches) on.IsChecked = asks.HasFlag(kind);
+            foreach (var (of, card, _) in cards)
+            {
+                card.IsChecked = of == level;
+                if (of == Level.Custom) card.Visibility = level == of ? Visibility.Visible : Visibility.Collapsed;
+            }
+            showing = false;
+        }
+        Show();
+        refresh = Show;
+        var never = Parts.Note("Whatever you choose, Cue never types into password fields, never looks into a password manager, and refuses commands that wipe a disk or switch off protection.");
+        never.Margin = new(0, 0, 0, 20);
+        return Page("Permission", "What Cue may do without asking you.",
+            picks,
+            ask,
+            never,
             Parts.Row("Pictures of the screen", Parts.Note("Cue reads names and text. When that is not enough, such as in a photo or a map, it may send Claude one picture of the window. A picture uses more of your plan."), Switch(Now.Pictures, on => Change(s => s with { Pictures = on }))),
             Parts.Row("Search the web", Parts.Note("For questions about today. A search takes about 6 seconds. Weather works without it."), Switch(Now.WebSearch, on => Change(s => s with { WebSearch = on }))));
     }

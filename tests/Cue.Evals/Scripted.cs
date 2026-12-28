@@ -121,12 +121,12 @@ internal sealed class ScriptedSafety : ISafety
         var focus = seen.Controls.FirstOrDefault(c => c.Focused);
         return step switch
         {
-            Step.Click c when seen.Find(c.N)?.Label is { } label && Risky.Contains(label.ToLowerInvariant()) => new(Ruling.Ask, $"{label}?", null),
-            Step.Key k when string.Join('+', k.Keys) is "ctrl+enter" or "delete" => new(Ruling.Ask, "Go ahead?"),
-            Step.Key k when k.Keys is ["enter"] && focus?.Label.StartsWith("Message ", StringComparison.Ordinal) == true => new(Ruling.Ask, "Send this message?"),
-            Step.Type t when (t.N is { } n ? seen.Find(n) : focus)?.Role == "password" => new(Ruling.Refuse, "I never type passwords."),
-            Step.Run r when !r.Command.StartsWith("Get-", StringComparison.OrdinalIgnoreCase) => new(Ruling.Ask, "Run this command?", r.Command),
-            Step.System { What: "restart" or "shutdown" or "signout" or "hibernate" } => new(Ruling.Ask, "Go ahead?"),
+            Step.Click c when seen.Find(c.N)?.Label is { } label && Risky.Contains(label.ToLowerInvariant()) => Verdict.Ask(Levels.Careful, $"{label}?", null),
+            Step.Key k when string.Join('+', k.Keys) is "ctrl+enter" or "delete" => Verdict.Ask(Levels.Careful, "Go ahead?"),
+            Step.Key k when k.Keys is ["enter"] && focus?.Label.StartsWith("Message ", StringComparison.Ordinal) == true => Verdict.Ask(Kinds.Send, "Send this message?"),
+            Step.Type t when (t.N is { } n ? seen.Find(n) : focus)?.Role == "password" => Verdict.Refuse("I never type passwords."),
+            Step.Run r when !r.Command.StartsWith("Get-", StringComparison.OrdinalIgnoreCase) => Verdict.Ask(Kinds.Run, "Run this command?", r.Command),
+            Step.System { What: "restart" or "shutdown" or "signout" or "hibernate" } => Verdict.Ask(Levels.Careful, "Go ahead?"),
             _ => Verdict.Allow,
         };
     }

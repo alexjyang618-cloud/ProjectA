@@ -70,6 +70,12 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     private string Named(string words) => Routine.Length == 0 ? words : RoutineWords.NoYes(words);
     /// <summary>"Focus time, 2 of 3" when this is a step of a routine: the words are the owner's, but they were said when it was made. Else empty.</summary>
     public string Routine { get; init; } = "";
+    /// <summary>
+    /// The owner was asked about all of this request and said yes (<see cref="Kinds.Rest"/>). It stays with the request: when words are added,
+    /// when it goes on after a stop, and through the steps of a routine.
+    /// </summary>
+    public bool GoAhead { get => goAhead; set => goAhead = value; }
+    private volatile bool goAhead;
 
     public void Did(string what) => trail = [.. trail.TakeLast(39), what];
     /// <summary>A note is Claude's own memory of the job, such as the whole list it copies. Everything else is one step.</summary>
@@ -149,7 +155,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
             Put = [.. entered.Fields.Select(f => (f.Field, f.Values, f.Count))], Clicked = [.. entered.Clicks.Select(c => (c.Label, c.Count))], Lines = entered.Lines, Rounds = new(rounds),
             Missed = [.. real.Where(f => Trouble.Any(t => f.StartsWith(t, StringComparison.Ordinal))).TakeLast(5).Select(f => M(f, 120))], Notes = [.. Few([.. real.Where(Note)]).Select(f => M(f, 300))],
             Said = M(Card.Length > 0 ? Card : Said, 2_000), Data = results is [.., var last] ? (M(last.What, 200), M(last.Text, 2_000)) : null,
-            Facts = [.. Few([.. real.SkipLast(25).Where(Note)]).Concat(real.TakeLast(25)).Select(f => M(f, 4_100))], Tier = Tier ?? default, Way = Left,
+            Facts = [.. Few([.. real.SkipLast(25).Where(Note)]).Concat(real.TakeLast(25)).Select(f => M(f, 4_100))], Tier = Tier ?? default, Way = Left, GoAhead = GoAhead,
         };
     }
 
@@ -265,6 +271,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     {
         since = before.since + "\n" + words;
         if (before.Maybe is { } left) MayGoOn(left, Request);
+        GoAhead = before.GoAhead;
         trail = before.trail;
         facts = before.facts; hints = before.hints;
         answers = before.answers;
@@ -284,6 +291,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     {
         if (Maybe is not { } before) return;
         (From, Maybe) = (before, null);
+        GoAhead = before.GoAhead;
         since = more + since;
         Request = more.Length > 0 ? Joined(before.Request, more) : before.Request;
         Way = Language.ShowMe.Of(more, before.Way, goesOn: true);

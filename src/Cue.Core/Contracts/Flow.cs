@@ -1,10 +1,23 @@
 namespace Cue.Core;
 
 public enum Ruling { Allow, Ask, Refuse }
-/// <summary>What is the plain question or reason for the owner; Detail is the exact thing (command, message, address).</summary>
-public sealed record Verdict(Ruling Ruling, string What = "", string? Detail = null)
+/// <summary>
+/// What is the plain question or reason for the owner; Detail is the exact thing (command, message, address). There are three ways to make one
+/// and no other: whoever writes a new question has to say of which <see cref="Cue.Core.Kinds"/> it is, or it does not compile.
+/// </summary>
+public sealed record Verdict
 {
-    public static Verdict Allow { get; } = new(Ruling.Allow);
+    private Verdict(Ruling ruling, Kinds kinds, string what, string? detail) => (Ruling, Kinds, What, Detail) = (ruling, kinds, what, detail);
+
+    public Ruling Ruling { get; }
+    /// <summary>What the step would do, all of it. Only for Ask.</summary>
+    public Kinds Kinds { get; }
+    public string What { get; init; }
+    public string? Detail { get; init; }
+
+    public static Verdict Allow { get; } = new(Ruling.Allow, Kinds.None, "", null);
+    public static Verdict Refuse(string why, string? detail = null) => new(Ruling.Refuse, Kinds.None, why, detail);
+    public static Verdict Ask(Kinds kinds, string what, string? detail = null) => new(Ruling.Ask, kinds, what, detail);
 }
 
 /// <summary>Rules in code, never a model's opinion. Checked for every step right before it runs.</summary>
@@ -79,6 +92,8 @@ public sealed record Work(int Id, DateTime At, string Request, Ending Ending = E
     public IReadOnlyList<string> Lines { get; init; } = [];
     /// <summary>All of that as the runner knows it, for a job that goes on.</summary>
     internal Session.Rounds? Rounds { get; init; }
+    /// <summary>The owner had said yes to all of it (<see cref="Kinds.Rest"/>), so "keep going" needs no second yes.</summary>
+    internal bool GoAhead { get; init; }
     /// <summary>Whatever else was done: opened, found, run.</summary>
     public IReadOnlyList<string> Other { get; init; } = [];
     public IReadOnlyList<string> Missed { get; init; } = [];
