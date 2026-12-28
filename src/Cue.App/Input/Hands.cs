@@ -650,6 +650,14 @@ public sealed partial class Hands(Eyes eyes) : IHands
                 if (eyes.Uia.Focus() is { } f)
                 {
                     if (f.Password) throw new MissedException("that is a password field. Only the owner types passwords");
+                    // What had the keyboard went away, a menu that closed for example, and until the browser comes to the click the whole page has it. The page
+                    // takes text too, but it is not what was clicked: "put it back" then compared its address with the words in the field.
+                    if (f is { Page: true, Editable: false } && node is { Page: false, Editable: true })
+                    {
+                        if (eyes.Uia.Again(node) is { Password: false, Focused: true } clicked) return clicked;
+                        Pause(25, ct);
+                        continue;
+                    }
                     var takes = Takes(f, front);
                     // Right after a click a page can still name something else that takes text, while the field itself has the keyboard already.
                     // That one tells no value, and then nobody would know what is written over.

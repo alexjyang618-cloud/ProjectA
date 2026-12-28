@@ -1525,6 +1525,8 @@ public static class UiChecks
             var p = stage.View.Panel;
             foreach (var (dx, dy) in new[] { (12.0, p.Height / 2), (p.Width - 12, p.Height / 2), (p.Width / 2, 3.0), (p.Width / 2, p.Height - 3) })
                 if (!Mine(p.Left + dx, p.Top + dy)) wrong.Add($"a click on the glass of {what} at {dx:0},{dy:0} goes to the app below");
+            // Where Cue draws the glass itself, its shadow is in the same window, and Windows finds it there. That window lets everything through as soon as the pointer is off the glass.
+            if (stage.Lens is null) return;
             foreach (var (dx, dy) in new[] { (-14.0, p.Height / 2), (p.Width + 14, p.Height / 2), (p.Width / 2, p.Height + 14) })
                 if (Mine(p.Left + dx, p.Top + dy)) wrong.Add($"a click beside {what} at {dx:0},{dy:0} is caught");
         }

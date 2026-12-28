@@ -78,29 +78,16 @@ public sealed partial class Hands
             return StepResult.Did("put the old text back");
         }
 
-        if (Holding(node) is not { } holds) throw new MissedException(changed);
-        node = holds;
+        if (!FieldText.Holds(node.Value, step.What.Wrote, place.After)) throw new MissedException(changed);
         var field = uia.Focus() is { } f && uia.Same(f.Element, node.Element) ? node : IntoField(node, new Control(0, "field", node.Name, node.Box), front, ct);
         // The click may have opened a list, or the real field somewhere else.
-        if (Holding(uia.Again(field) ?? field) is not { Password: false } ready) throw new MissedException(changed);
+        if ((uia.Again(field) ?? field) is not { Password: false } ready || !FieldText.Holds(ready.Value, step.What.Wrote, place.After)) throw new MissedException(changed);
         eyes.BeforeActing();
         SelectAll(ready, front, ct);
         Enter(old, ready, front, PasteFrom, ct, write: true, old: ready.Value);
         for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < 700; Pause(40, ct))
             if (uia.Again(ready) is not { Values: true, Value: var now } || FieldText.Same(now, old)) return StepResult.Did("put the old text back");
         throw new MissedException("I wrote the old text, but the field shows something else. Please have a look");
-
-        // A busy browser tells what a field holds a good while after it shows it. On a slow server the page had the new text for 0.7 s and the field did
-        // not say so yet, and the owner heard that they had changed it. So only a field that goes on saying something else has been changed.
-        Node? Holding(Node now)
-        {
-            for (var clock = Stopwatch.StartNew(); ; Pause(40, ct))
-            {
-                if (FieldText.Holds(now.Value, step.What.Wrote, place.After)) return now;
-                if (clock.ElapsedMilliseconds > 1000) return null;
-                now = uia.Again(now) ?? now;
-            }
-        }
     }
 
     /// <summary>The keyboard goes to this document, without a click: that could hit a link in it.</summary>
