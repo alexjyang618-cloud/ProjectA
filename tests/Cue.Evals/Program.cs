@@ -26,6 +26,7 @@ internal static class Program
           --blind             leaves out what Cue recognises in pictures, as it was before (for the kind "drawn")
           --no-pointer        leaves out where the pointer is, as it was before (for the kind "point")
           --stray-pointer     lets the pointer lie on some control in every other scenario, as it may by chance
+          --asks <level>      what the owner is asked about: full, payandsend, careful, everytime, or kinds such as pay,delete (default careful)
           --list              names the scenarios
           --scripted          plays the solutions instead of asking Claude
           --selftest          checks the scenarios themselves: solutions pass, doing nothing fails
@@ -53,7 +54,10 @@ internal static class Program
         if (!scripted && Plug.Real is null) { Console.Error.WriteLine("The real parts are not plugged in yet: set Plug.Real in tests/Cue.Evals/Plug.cs, or use --scripted or --selftest."); return 2; }
 
         // Pictures are off, because this desktop has none. Everything else is as the owner gets it.
-        var settings = new Settings { Pictures = false, HomePlace = "Boston", OwnerName = "Alex Kim" };
+        var asks = Value("--asks") is not { } said ? Levels.Careful : Enum.TryParse<Level>(said, true, out var level) && level.Asks() is { } set ? set
+            : Enum.TryParse<Kinds>(said, true, out var kinds) ? kinds : throw new ArgumentException($"There is no level {said}: use full, payandsend, careful, everytime, or kinds such as pay,delete.");
+        var settings = new Settings { Pictures = false, HomePlace = "Boston", OwnerName = "Alex Kim", Asks = asks };
+
         var folder = Path.Combine(Path.GetTempPath(), "cue-evals", Guid.NewGuid().ToString("N"));
         var real = scripted ? null : Plug.Real!(settings, new FakeDesktop(DateTime.Now).Apps, new DataFolders(folder, folder));
         var repeat = Whole("--repeat", 1);
