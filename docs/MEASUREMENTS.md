@@ -436,3 +436,47 @@ is still wrong in both: "what does this button do?" is hovered over before it is
 | The ring: 5 new scenarios for "outline", "highlight", "find" and the like, 10 runs each | 50 of 50 |
 
 The last row is about Claude showing instead of clicking. How well the line follows a real button was not measured.
+
+## The orb and its glass (2026-12-28)
+
+On the owner's laptop: Windows 11, 60 Hz, Intel and NVIDIA graphics, scale 100 %. Three programs: Cue's overlay with the orb of "Opening Spotify", a window behind it
+that stands still or scrolls, and one that looks at every picture Windows puts on the screen and reads from it which picture of the orb it shows (Desktop
+Duplication). 11 seconds each, old and new in turn. Other work was going on on the PC.
+
+| | Before | Now |
+|---|---|---|
+| New pictures of the orb a second, on the screen | 50 to 52 | 60 |
+| Later than one and a half refreshes | 14 to 20 % | 0 to 0.1 % |
+| The longest wait for one | 51 to 135 ms | 20 to 48 ms |
+| Looks at the screen for the glass | 9 to 10 a second | none |
+| Processor, Cue | 12 to 13 % of one core | 8 to 13 % |
+| Processor, Windows' compositor, with all else that was on the screen | 19 to 25 % | 24 to 29 % |
+| Memory made anew | 310 KB/s | 38 KB/s |
+| Memory in use, without the speech model | 201 to 218 MB | 198 to 199 MB |
+
+One run of the new one was disturbed by a build that took half of the PC: 52 a second, 9 % late. Repeated twice without it: 60, none late.
+
+What made it stutter, each switched off by itself in the old version (share of refreshes that showed the old picture):
+
+| | |
+|---|---|
+| As it was | 13 to 15 % |
+| Without the looks at the screen | 7 to 9 %. One look takes 15 ms and costs Windows a frame |
+| Without the limit of 60 a second in the view, or with a strip of 160 instead of 860 | no difference |
+| What is left is WPF: it draws 54 to 56 frames a second here, whatever is in them | |
+
+What was tried for the new one, as small programs:
+
+| | New pictures a second | Late |
+|---|---|---|
+| A small window of its own, painted by a thread that waits for `DwmFlush` | 57 to 59 | 1.5 to 6 % |
+| The same with a look at the screen every 66 ms | 54 to 55 | 10 to 12 % |
+| Windows' compositor, thread waits for `DwmFlush` | 55 to 56 | 7 to 10 % |
+| Windows' compositor, thread waits for the compositor's clock, 240 visuals | 59 to 60 | 0.3 to 2 %, and 10 points more of a core for Windows |
+| The same with one picture of the orb a frame, through a device without a graphics card | 60 | 0.3 % |
+
+That last one is what Cue does. The same device on the graphics card took 37 MB more.
+
+**The glass can be read.** The sums of `GlassTone` against what Windows shows on the screen, over black, white, grey, red and two blues, light and dark: at most
+2 of 255 apart. The least contrast of any text in eleven acts over eleven grounds is 5.2:1 in light and 5.3:1 in dark, over any colour at all 4.7:1 and 5.0:1. The list of
+pages in the settings, on Windows' acrylic: 4.8:1 over black, 5.2:1 over a landscape and 5.3:1 over white, whichever of light and dark is worse.

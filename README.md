@@ -26,7 +26,7 @@ To update, open the `CueSetup.exe` of the [new release](../../releases): the run
 | **Ctrl+Alt+Space** | type instead of talking, or put right what Cue has just heard |
 | **Esc**, or your own mouse and keyboard | stops Cue at once |
 
-Cue comes down from the top of the screen, below the camera: an orb whose dots show what it is doing, and a line of text under it with your words and then each step. Point at the line to see the steps so far, or press its stop button. While Cue works, the border of the screen has a faint blue glow, and a small blue pointer of its own, beside yours, shows where it clicks. The pointer is there only while Cue acts or shows you something, and Settings, This PC has a switch for it. Light or dark follows Windows.
+Cue comes down from the top of the screen, below the camera: an orb whose dots show what it is doing, and a line of text under it with your words and then each step. Point at the line to see the steps so far, or press its stop button. While Cue works, the border of the screen has a faint blue glow, and a small blue pointer of its own, beside yours, shows where it clicks. The pointer is there only while Cue acts or shows you something, and Settings, This PC has a switch for it. It is all of glass: what is behind it shows through, blurred. Windows does the blurring, and Cue does not look at your screen for it. With "Transparency effects" switched off in Windows it is plain. Light or dark follows Windows.
 
 Things to say:
 

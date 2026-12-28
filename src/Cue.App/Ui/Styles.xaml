@@ -2,9 +2,9 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <!--
     Control styles. Brushes come from Palette.ForXaml, so light, dark and high contrast swap them. Colours are only DynamicResource here.
-    An outline is two lines on top of each other: Line, and a little Edge over it. That is a quiet grey in light and dark, and in
-    high contrast, where both are the colour of the text, a full line. Only what has a label of its own gets this quiet outline;
-    fields and switches have the full Edge, because their outline is all there is to see.
+    A quiet button, a list and a segment are a soft fill without an outline: their words say what they are. In high contrast, where there are no fills,
+    each has a full line. Fields and switches have the full Edge (3:1), because their outline is all there is to see. Nothing has painted light on it.
+    Corners: 12 for a card, 8 for what stands in it, 6 for what stands in that.
   -->
 
   <!-- Buttons take their corners from here. A capsule or a circle puts another value under this key into its own Resources. -->
@@ -32,10 +32,10 @@
   <!-- Buttons: plain (outline), Cue.Main (the one that matters), Cue.Quiet (text or a drawn sign, no outline) -->
   <Style TargetType="{x:Type Button}">
     <Setter Property="Foreground" Value="{DynamicResource Cue.Ink}" />
-    <Setter Property="Background" Value="{DynamicResource Cue.Sheet}" />
+    <Setter Property="Background" Value="{DynamicResource Cue.Fill}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Cue.Line}" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="Padding" Value="12,4,12,4" />
+    <Setter Property="Padding" Value="14,4,14,4" />
     <Setter Property="MinHeight" Value="32" />
     <Setter Property="FontSize" Value="13.5" />
     <Setter Property="FontWeight" Value="Medium" />
@@ -49,8 +49,7 @@
           <Grid x:Name="All">
             <Border Background="{TemplateBinding Background}" CornerRadius="{DynamicResource Cue.Radius}" />
             <Border x:Name="Hot" Background="{DynamicResource Cue.Field}" CornerRadius="{DynamicResource Cue.Radius}" Visibility="Hidden" />
-            <Border BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{DynamicResource Cue.Radius}" />
-            <Border x:Name="Rim" BorderBrush="{DynamicResource Cue.Edge}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{DynamicResource Cue.Radius}" Opacity="0.28" />
+            <Border x:Name="Rim" BorderBrush="{DynamicResource Cue.Outline}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{DynamicResource Cue.Radius}" />
             <Border BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
               <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" RecognizesAccessKey="False">
                 <ContentPresenter.Resources>
@@ -62,7 +61,6 @@
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="Hot" Property="Visibility" Value="Visible" />
-              <Setter TargetName="Rim" Property="Opacity" Value="0.6" />
             </Trigger>
             <Trigger Property="IsPressed" Value="True">
               <Setter TargetName="Hot" Property="Background" Value="{DynamicResource Cue.Hover}" />
@@ -75,7 +73,6 @@
               </MultiDataTrigger.Conditions>
               <Setter TargetName="Rim" Property="BorderBrush" Value="{DynamicResource Cue.Accent}" />
               <Setter TargetName="Rim" Property="BorderThickness" Value="2" />
-              <Setter TargetName="Rim" Property="Opacity" Value="1" />
               <Setter TargetName="Hot" Property="Visibility" Value="Hidden" />
             </MultiDataTrigger>
             <Trigger Property="IsEnabled" Value="False">
@@ -133,7 +130,7 @@
     </Style.Triggers>
   </Style>
 
-  <!-- A switch: the knob goes to the right and the slot takes the accent. Parts.Switch lets the knob glide there. -->
+  <!-- A switch: a white knob in a slot, which takes the accent when it is on. Parts.Switch lets the knob glide there. -->
   <Style x:Key="Cue.Switch" TargetType="{x:Type CheckBox}">
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="FocusVisualStyle" Value="{StaticResource Cue.FocusRound}" />
@@ -142,33 +139,28 @@
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type CheckBox}">
           <Grid x:Name="All" Width="42" Height="24" Background="Transparent">
-            <Border x:Name="Slot" CornerRadius="12" BorderThickness="1.5" Background="Transparent" BorderBrush="{DynamicResource Cue.Edge}" />
-            <Border x:Name="Hot" CornerRadius="12" Background="{DynamicResource Cue.Field}" Visibility="Hidden" />
-            <Ellipse x:Name="Knob" Width="14" Height="14" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="5,0" Fill="{DynamicResource Cue.Edge}" />
+            <Border x:Name="Slot" CornerRadius="12" BorderThickness="1" Background="{DynamicResource Cue.Off}" BorderBrush="{DynamicResource Cue.Edge}" />
+            <Grid x:Name="Knob" Width="20" Height="20" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="2,0">
+              <Ellipse x:Name="Shade" Margin="-1,0,-1,-2" Fill="{DynamicResource Cue.Lift}" Opacity="0.55" />
+              <Ellipse x:Name="Disc" Fill="{DynamicResource Cue.Knob}" />
+            </Grid>
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Hot" Property="Visibility" Value="Visible" />
               <Setter TargetName="Slot" Property="BorderBrush" Value="{DynamicResource Cue.Soft}" />
-              <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource Cue.Soft}" />
             </Trigger>
             <Trigger Property="IsChecked" Value="True">
-              <Setter TargetName="Slot" Property="Background" Value="{DynamicResource Cue.Accent}" />
+              <Setter TargetName="Slot" Property="Background" Value="{DynamicResource Cue.On}" />
               <Setter TargetName="Slot" Property="BorderThickness" Value="0" />
-              <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource Cue.OnAccent}" />
+              <Setter TargetName="Disc" Property="Fill" Value="{DynamicResource Cue.KnobOn}" />
               <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right" />
+            </Trigger>
+            <DataTrigger Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True">
+              <Setter TargetName="Shade" Property="Visibility" Value="Collapsed" />
               <Setter TargetName="Knob" Property="Width" Value="16" />
               <Setter TargetName="Knob" Property="Height" Value="16" />
               <Setter TargetName="Knob" Property="Margin" Value="4,0" />
-            </Trigger>
-            <MultiTrigger>
-              <MultiTrigger.Conditions>
-                <Condition Property="IsChecked" Value="True" />
-                <Condition Property="IsMouseOver" Value="True" />
-              </MultiTrigger.Conditions>
-              <Setter TargetName="Slot" Property="Background" Value="{DynamicResource Cue.AccentHot}" />
-              <Setter TargetName="Hot" Property="Visibility" Value="Hidden" />
-            </MultiTrigger>
+            </DataTrigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter TargetName="All" Property="Opacity" Value="0.45" />
             </Trigger>
@@ -188,18 +180,20 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type RadioButton}">
-          <Border x:Name="Body" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="6" Padding="13,0" MinHeight="28">
-            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
-          </Border>
+          <Grid>
+            <Border x:Name="Shade" Margin="0,1,0,-1" Background="{DynamicResource Cue.Lift}" CornerRadius="6" Opacity="0.7" Visibility="Hidden" />
+            <Border x:Name="Body" Background="Transparent" CornerRadius="6" Padding="14,0" MinHeight="28">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
+            </Border>
+          </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Field}" />
               <Setter Property="Foreground" Value="{DynamicResource Cue.Ink}" />
             </Trigger>
             <Trigger Property="IsChecked" Value="True">
-              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Tint}" />
-              <Setter TargetName="Body" Property="BorderBrush" Value="{DynamicResource Cue.Accent}" />
-              <Setter Property="Foreground" Value="{DynamicResource Cue.OnTint}" />
+              <Setter TargetName="Shade" Property="Visibility" Value="Visible" />
+              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Raised}" />
+              <Setter Property="Foreground" Value="{DynamicResource Cue.OnRaised}" />
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter TargetName="Body" Property="Opacity" Value="0.45" />
@@ -210,37 +204,39 @@
     </Setter>
   </Style>
 
-  <!-- One of a few choices that need a sentence: a full-width row. The chosen one has the accent around it and a tick. -->
+  <!-- One of a few choices that need a sentence: a card of its own. The chosen one has the accent around it and a tick in its circle. -->
   <Style x:Key="Cue.Pick" TargetType="{x:Type RadioButton}">
     <Setter Property="Foreground" Value="{DynamicResource Cue.Ink}" />
     <Setter Property="Cursor" Value="Hand" />
-    <Setter Property="FocusVisualStyle" Value="{StaticResource Cue.Focus}" />
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Cue.FocusRound}" />
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type RadioButton}">
           <Grid x:Name="All">
-            <Border Background="{DynamicResource Cue.Ground}" CornerRadius="8" />
-            <Border x:Name="Hot" Background="{DynamicResource Cue.Field}" CornerRadius="8" Visibility="Hidden" />
-            <Border BorderBrush="{DynamicResource Cue.Line}" BorderThickness="1" CornerRadius="8" />
-            <Border x:Name="Rim" BorderBrush="{DynamicResource Cue.Edge}" BorderThickness="1" CornerRadius="8" Opacity="0.28" />
-            <Grid Margin="17,13,17,15">
+            <Border Background="{DynamicResource Cue.Card}" CornerRadius="12" />
+            <Border x:Name="Hot" Background="{DynamicResource Cue.Field}" CornerRadius="12" Visibility="Hidden" />
+            <Border x:Name="Rim" BorderBrush="{DynamicResource Cue.Line}" BorderThickness="1" CornerRadius="12" />
+            <Grid Margin="18,13,16,15">
               <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
               <ContentPresenter HorizontalAlignment="Stretch" RecognizesAccessKey="False" />
-              <Path x:Name="Tick" Grid.Column="1" Margin="20,3,0,0" VerticalAlignment="Top" Data="M1,7 L5.2,11.2 L13,2.6" Width="14" Height="14" Visibility="Hidden"
-                    Stroke="{DynamicResource Cue.Accent}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+              <Grid Grid.Column="1" Margin="20,1,0,0" Width="18" Height="18" VerticalAlignment="Top">
+                <Ellipse x:Name="Ring" Stroke="{DynamicResource Cue.Edge}" StrokeThickness="1.25" />
+                <Path x:Name="Tick" Data="M5.2,9.4 L8,12.1 L12.9,6.5" Visibility="Hidden"
+                      Stroke="{DynamicResource Cue.OnAccent}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+              </Grid>
             </Grid>
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="Hot" Property="Visibility" Value="Visible" />
-              <Setter TargetName="Rim" Property="Opacity" Value="0.6" />
             </Trigger>
             <Trigger Property="IsChecked" Value="True">
               <Setter TargetName="Hot" Property="Visibility" Value="Hidden" />
               <Setter TargetName="Rim" Property="BorderBrush" Value="{DynamicResource Cue.Accent}" />
               <Setter TargetName="Rim" Property="BorderThickness" Value="1.5" />
-              <Setter TargetName="Rim" Property="Opacity" Value="1" />
+              <Setter TargetName="Ring" Property="Fill" Value="{DynamicResource Cue.Accent}" />
+              <Setter TargetName="Ring" Property="StrokeThickness" Value="0" />
               <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
@@ -261,7 +257,7 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type RadioButton}">
-          <Border x:Name="Body" Background="Transparent" CornerRadius="8" Padding="12,0" MinHeight="36">
+          <Border x:Name="Body" Background="Transparent" CornerRadius="8" Padding="10,0" MinHeight="34">
             <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="False" />
           </Border>
           <ControlTemplate.Triggers>
@@ -269,8 +265,8 @@
               <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Field}" />
             </Trigger>
             <Trigger Property="IsChecked" Value="True">
-              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Tint}" />
-              <Setter Property="Foreground" Value="{DynamicResource Cue.OnTint}" />
+              <Setter TargetName="Body" Property="Background" Value="{DynamicResource Cue.Chosen}" />
+              <Setter Property="Foreground" Value="{DynamicResource Cue.OnChosen}" />
               <Setter Property="FontWeight" Value="SemiBold" />
             </Trigger>
           </ControlTemplate.Triggers>
@@ -354,7 +350,7 @@
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type Thumb}">
           <Grid Background="Transparent">
-            <Rectangle x:Name="Bar" Margin="2" RadiusX="3" RadiusY="3" Fill="{DynamicResource Cue.Edge}" Opacity="0.6" />
+            <Rectangle x:Name="Bar" Margin="2" RadiusX="3" RadiusY="3" Fill="{DynamicResource Cue.Edge}" Opacity="0.55" />
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
@@ -424,7 +420,7 @@
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type RepeatButton}">
           <Grid Background="Transparent">
-            <Rectangle Height="4" Margin="0,0,-8,0" RadiusX="2" RadiusY="2" VerticalAlignment="Center" Fill="{DynamicResource Cue.Accent}" />
+            <Rectangle Height="4" Margin="0,0,-10,0" RadiusX="2" RadiusY="2" VerticalAlignment="Center" Fill="{DynamicResource Cue.On}" />
           </Grid>
         </ControlTemplate>
       </Setter.Value>
@@ -436,9 +432,10 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type Thumb}">
-          <Grid Width="16" Height="16">
-            <Ellipse x:Name="Halo" Margin="-5" Fill="{DynamicResource Cue.Hover}" Visibility="Hidden" />
-            <Ellipse x:Name="Knob" Fill="{DynamicResource Cue.Accent}" />
+          <Grid Width="20" Height="20">
+            <Ellipse x:Name="Halo" Margin="-4" Fill="{DynamicResource Cue.Hover}" Visibility="Hidden" />
+            <Ellipse Margin="-1,0,-1,-2" Fill="{DynamicResource Cue.Lift}" Opacity="0.55" />
+            <Ellipse x:Name="Knob" Fill="{DynamicResource Cue.KnobOn}" Stroke="{DynamicResource Cue.Edge}" StrokeThickness="0.75" />
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
@@ -446,7 +443,6 @@
             </Trigger>
             <Trigger Property="IsDragging" Value="True">
               <Setter TargetName="Halo" Property="Visibility" Value="Visible" />
-              <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource Cue.AccentHot}" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -495,7 +491,7 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type ComboBoxItem}">
-          <Border x:Name="Body" Background="Transparent" CornerRadius="6" Padding="10,0" MinHeight="34">
+          <Border x:Name="Body" Background="Transparent" CornerRadius="8" Padding="10,0" MinHeight="34">
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
               <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="False" />
@@ -541,20 +537,18 @@
               <ToggleButton.Template>
                 <ControlTemplate TargetType="{x:Type ToggleButton}">
                   <Grid>
-                    <Border Background="{DynamicResource Cue.Sheet}" CornerRadius="8" />
+                    <Border Background="{DynamicResource Cue.Fill}" CornerRadius="8" />
                     <Border x:Name="Hot" Background="{DynamicResource Cue.Field}" CornerRadius="8" Visibility="Hidden" />
-                    <Border BorderBrush="{DynamicResource Cue.Line}" BorderThickness="1" CornerRadius="8" />
-                    <Border x:Name="Rim" BorderBrush="{DynamicResource Cue.Edge}" BorderThickness="1" CornerRadius="8" Opacity="0.28" />
-                    <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,1,13,0" Data="M0,0 L4,4 L8,0"
+                    <Border BorderBrush="{DynamicResource Cue.Outline}" BorderThickness="1" CornerRadius="8" />
+                    <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0" Data="M0,3.5 L3.5,0 L7,3.5 M0,8 L3.5,11.5 L7,8"
                           Stroke="{DynamicResource Cue.Ink}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
                   </Grid>
                   <ControlTemplate.Triggers>
                     <Trigger Property="IsMouseOver" Value="True">
                       <Setter TargetName="Hot" Property="Visibility" Value="Visible" />
-                      <Setter TargetName="Rim" Property="Opacity" Value="0.6" />
                     </Trigger>
                     <Trigger Property="IsChecked" Value="True">
-                      <Setter TargetName="Rim" Property="Opacity" Value="1" />
+                      <Setter TargetName="Hot" Property="Visibility" Value="Visible" />
                     </Trigger>
                   </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -570,10 +564,10 @@
             <Popup x:Name="PART_Popup" AllowsTransparency="True" Placement="Bottom" VerticalOffset="4" Focusable="False" PopupAnimation="None"
                    IsOpen="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}}">
               <Grid Margin="16,10,16,22" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
-                <Border x:Name="Shadow" Background="{DynamicResource Cue.Sheet}" CornerRadius="8">
-                  <Border.Effect><DropShadowEffect BlurRadius="20" ShadowDepth="5" Direction="270" Color="#0B1830" Opacity="0.2" /></Border.Effect>
+                <Border x:Name="Shadow" Background="{DynamicResource Cue.Sheet}" CornerRadius="12">
+                  <Border.Effect><DropShadowEffect BlurRadius="24" ShadowDepth="6" Direction="270" Color="#0B1830" Opacity="0.2" /></Border.Effect>
                 </Border>
-                <Border Background="{DynamicResource Cue.Sheet}" BorderBrush="{DynamicResource Cue.Line}" BorderThickness="1" CornerRadius="8" Padding="4"
+                <Border Background="{DynamicResource Cue.Sheet}" BorderBrush="{DynamicResource Cue.Line}" BorderThickness="1" CornerRadius="12" Padding="4"
                         MaxHeight="{TemplateBinding MaxDropDownHeight}">
                   <ScrollViewer>
                     <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" />
@@ -603,10 +597,10 @@
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type ToolTip}">
           <Grid Margin="10,4,10,14">
-            <Border x:Name="Shadow" Background="{DynamicResource Cue.Sheet}" CornerRadius="6">
+            <Border x:Name="Shadow" Background="{DynamicResource Cue.Sheet}" CornerRadius="8">
               <Border.Effect><DropShadowEffect BlurRadius="12" ShadowDepth="3" Direction="270" Color="#0B1830" Opacity="0.18" /></Border.Effect>
             </Border>
-            <Border Background="{DynamicResource Cue.Sheet}" BorderBrush="{DynamicResource Cue.Line}" BorderThickness="1" CornerRadius="6" Padding="9,5,9,6" MaxWidth="420">
+            <Border Background="{DynamicResource Cue.Sheet}" BorderBrush="{DynamicResource Cue.Line}" BorderThickness="1" CornerRadius="8" Padding="10,5,10,6" MaxWidth="420">
               <ContentPresenter RecognizesAccessKey="False">
                 <ContentPresenter.Resources>
                   <Style TargetType="{x:Type TextBlock}"><Setter Property="TextWrapping" Value="Wrap" /></Style>

@@ -16,59 +16,161 @@ internal sealed class StageView : Canvas
 {
     /// <summary>The widest card.</summary>
     public const double Wide = 520;
-    private const double Top = 6, OrbSize = 60, Between = 8;
+    internal const double Top = 6, OrbSize = 60;
+    private const double Between = 8;
     /// <summary>The text starts under the ring that the orb may have.</summary>
     private const double Under = Top + OrbSize + 2 * Orb.Collar;
-    private const double TextLate = 0.075, OrbLateOut = 0.06;
+    private const double TextLate = 0.075, OrbLateOut = 0.08;
 
-    private readonly Glass collar = new(0.7) { Opacity = 0 };
     private readonly Orb orb = new(OrbSize);
     private readonly GlassBox text = new(), note = new();
-    private readonly Drop orbDrop = new(-112, 0.66, 0.255, 0.34), textDrop = new(-160, 0.70, 0.27, 0.33), noteDrop = new(-160, 0.70, 0.27, 0.33);
+    private readonly Drop orbDrop = OrbDrop(), textDrop = TextDrop(), noteDrop = TextDrop();
     private Glide notePlace = new(Under, 0.085);
     // What drops is laid out where it will hang and only shifted from there, so that on its way nothing has to be drawn again.
     private readonly TranslateTransform orbShift = new(), textShift = new(), noteShift = new();
     private double unlit;
+    private Lens? lens;                      // Windows draws the glass and the orb, right behind this view
+    private bool see = true;
     private bool noted;                      // a message has its place under the text
-    private ImageSource? frost;
-    private Rect frosted;
-
     public StageView()
     {
+        hangs = [(text, textDrop), (note, noteDrop)];
         Theme.Dress(this);
         ClipToBounds = true;                     // what hangs above the edge is not there
         Background = null;                       // nothing drawn means the pointer goes through
-        foreach (var e in new UIElement[] { note, text, collar, orb }) Children.Add(e);
-        orb.RenderTransform = collar.RenderTransform = orbShift;
+        foreach (var e in new UIElement[] { note, text, orb }) Children.Add(e);
+        orb.RenderTransform = orbShift;
         (text.RenderTransform, note.RenderTransform) = (textShift, noteShift);
         AutomationProperties.SetName(this, "Cue");
         SizeChanged += (_, _) => { Refit(Calm, Calm); Place(); Moved?.Invoke(); };
         text.Resized += OnResized;
         note.Resized += OnResized;
+        text.Touched += () => stale[0] = true;
         Place();
     }
 
-    private void OnResized() { Refit(Calm, Calm); Place(); Moved?.Invoke(); }
+    private void OnResized() { stale[0] = stale[1] = true; Refit(Calm, Calm); Place(); Moved?.Invoke(); }
 
     /// <summary>New colours. The act has to be made again by whoever made it.</summary>
     public void Redress()
     {
         Theme.Dress(this);
         foreach (var g in new[] { text, note }) g.Redraw();
-        collar.Redraw();
         orb.InvalidateVisual();
+        lens?.Dress(Theme.Now, see);
     }
 
+    /// <summary>How the orb and the text come and go. What Windows blends behind this view moves by the same.</summary>
+    internal static Drop OrbDrop() => new(-112, 0.66, 0.255, 0.34);
+    internal static Drop TextDrop() => new(-160, 0.70, 0.27, 0.33);
+
+    /// <summary>What Windows blends behind this view. With it the glass here is clear, and the orb hangs there. Null: everything is drawn here.</summary>
+    public Lens? Lens
+    {
+        get => lens;
+        set
+        {
+            if (lens == value) return;
+            lens = value;
+            if (lens is not null)
+            {
+                var (look, trouble, ring, calm, there) = (orb.Look, orb.Trouble, orb.Ring, orb.Calm, orbDrop.Here);
+                lens.Dress(Theme.Now, see);
+                lens.Orb(b => (b.Calm, b.Look, b.Trouble, b.Ring) = (calm, look, trouble, ring));
+                lens.Move(d => d.Jump(there));
+                for (var i = 0; i < 2; i++) { var here = (i == 0 ? textDrop : noteDrop).Here; lens.Hang(i, d => d.Jump(here)); }
+            }
+            Clear();
+            Place();
+        }
+    }
+
+    /// <summary>Whether glass may be see-through at all.</summary>
+    public bool See { get => see; set { if (see == value) return; see = value; lens?.Dress(Theme.Now, see); Clear(); Place(); } }
+
+    private bool Composed => lens is not null && see;
+    private void Clear() => text.Open = note.Open = Composed;
+
+    // What WPF draws is on the screen some frames later than what Windows blends. So while a pane drops or leaves, Windows moves its words as
+    // well, as a picture, and the real ones are away for that time.
+    private readonly (GlassBox Box, Drop Drop)[] hangs;
+    /// <summary>Its words have changed since their picture was taken; it has still to set off, and since when.</summary>
+    private readonly bool[] stale = new bool[2], owed = new bool[2], carried = new bool[2];
+    private readonly long[] since = new long[2], until = new long[2];
+
+    private const double Overlap = 0.035;
+    private static long Now => System.Diagnostics.Stopwatch.GetTimestamp();
+    private static long Ticks(double seconds) => (long)(seconds * System.Diagnostics.Stopwatch.Frequency);
+
+    /// <summary>Has a pane come, once there is a picture of its words.</summary>
+    private void Send(int which, double late, bool fresh)
+    {
+        var drop = hangs[which].Drop;
+        if (fresh && lens is not null) { var up = drop.Up; lens.Hang(which, d => { d.Up = up; d.Jump(false); }); }
+        drop.Come(late);
+        if (lens is null || !drop.Moving) return;
+        if (Composed) (owed[which], since[which]) = (true, Now + Ticks(late));
+        else lens.Hang(which, d => d.Come(late));
+    }
+
+    /// <summary>Has it leave.</summary>
+    private void Dismiss(int which)
+    {
+        var drop = hangs[which].Drop;
+        // Its picture lies over the words for two frames before they go and it moves, or there would be a pane without words in between.
+        var rests = Composed && drop.Here && !carried[which] && !owed[which];
+        if (rests) { Picture(which); until[which] = Now + Ticks(0.02); }
+        drop.Go();
+        owed[which] = false;
+        var up = drop.Up;
+        lens?.Hang(which, d => { d.Up = up; d.Go(rests ? Overlap : 0); });
+    }
+
+    /// <summary>At once, there or away.</summary>
+    private void Land(int which, bool here)
+    {
+        hangs[which].Drop.Jump(here);
+        owed[which] = false;
+        var up = hangs[which].Drop.Up;
+        lens?.Hang(which, d => { d.Up = up; d.Jump(here); });
+    }
+
+    private void Picture(int which)
+    {
+        stale[which] = false;
+        if (hangs[which].Box.Picture(VisualTreeHelper.GetDpi(this).DpiScaleX) is var (pixels, wide, high)) lens!.Carry(which, pixels, wide, high);
+    }
+
+    /// <summary>Before each frame: what has to be known behind this view for the way.</summary>
+    private void Carry()
+    {
+        for (var i = 0; i < 2; i++)
+        {
+            if (!Composed || !hangs[i].Drop.Moving || !owed[i] && !carried[i]) { stale[i] = owed[i] = false; continue; }
+            if (owed[i] || stale[i]) Picture(i);
+            if (!owed[i]) continue;
+            owed[i] = false;
+            var late = Math.Max(0, (since[i] - Now) / (double)Ticks(1));
+            lens!.Hang(i, d => d.Come(late));
+        }
+    }
+
+    /// <summary>Changes the orb, here and behind.</summary>
+    private void Behind(Action<Bead> behind) => lens?.Orb(behind);
+    /// <summary>Has the orb come or go, here and behind.</summary>
+    private void Hang(Action<Drop> how) { how(orbDrop); lens?.Move(how); }
+
     /// <summary>Things that travel or fade show at once.</summary>
-    public bool Calm { get; set { field = value; orb.Calm = value; } }
+    public bool Calm { get; set { if (field == value) return; field = orb.Calm = value; Behind(b => b.Calm = value); } }
     /// <summary>What is on the glass, or null.</summary>
     public Act? Act => text.Act;
     public OrbLook Look => orb.Look;
     internal Orb Orb => orb;
-    internal int Pictures => orb.Pictures;
-    public double Level { set => orb.Level = value; }
+    internal int Pictures => lens?.Pictures ?? orb.Pictures;
+    /// <summary>How loud. The orb behind asks for that itself.</summary>
+    public double Level { set { if (lens is null) orb.Level = value; } }
     /// <summary>Progress or time left, 0 to 1. Null: no ring.</summary>
-    public double? Share { get => orb.Ring; set => orb.Ring = value; }
+    public double? Share { get => orb.Ring; set { if (orb.Ring == value) return; orb.Ring = value; Behind(b => b.Ring = value); } }
     public bool Up => textDrop.Here;
     public bool NoteUp => noteDrop.Here;
     /// <summary>Nothing at all can be seen.</summary>
@@ -77,9 +179,9 @@ internal sealed class StageView : Canvas
     public bool Lively => orbDrop.Here && orb.Look is not (OrbLook.Rest or OrbLook.Waiting);
 
     /// <summary>The parts the pointer may use, in this view's units.</summary>
-    public Rect Panel => Shifted(text.Panel, textShift);
-    public Rect Note => Shifted(note.Panel, noteShift);
-    private static Rect Shifted(Rect place, TranslateTransform by) => place.IsEmpty ? place : Rect.Offset(place, 0, by.Y);
+    public Rect Panel => Shifted(text.Panel, Composed ? textDrop.Value : textShift.Y);
+    public Rect Note => Shifted(note.Panel, Composed ? noteDrop.Value + notePlace.Value - notePlace.Target : noteShift.Y);
+    private static Rect Shifted(Rect place, double by) => place.IsEmpty ? place : Rect.Offset(place, 0, by);
     /// <summary>Something is dropping in or leaving.</summary>
     public bool Moving => orbDrop.Moving || textDrop.Moving || noteDrop.Moving;
     /// <summary>For the checks: where the upper edge of the orb's box is now.</summary>
@@ -90,7 +192,8 @@ internal sealed class StageView : Canvas
         get
         {
             if (!Up || text.Act?.StopSign is not { IsVisible: true } sign || sign.ActualWidth <= 0 || !IsAncestorOf(sign)) return Rect.Empty;
-            return sign.TransformToAncestor(this).TransformBounds(new(0, 0, sign.ActualWidth, sign.ActualHeight));
+            var at = sign.TransformToAncestor(this).TransformBounds(new(0, 0, sign.ActualWidth, sign.ActualHeight));
+            return Composed ? Shifted(at, textDrop.Value) : at;         // on its way it is where Windows shows it
         }
     }
 
@@ -111,8 +214,8 @@ internal sealed class StageView : Canvas
     /// <summary>The blurred screen, and where it lies in this view's units.</summary>
     public void Show(ImageSource? picture, Rect place)
     {
-        (frost, frosted) = (picture, place);
-        text.Show(picture, place); note.Show(picture, place); collar.Show(picture, place);
+        text.Show(picture, place); note.Show(picture, place);
+        orb.Show(picture, place.IsEmpty ? place : Rect.Offset(place, -GetLeft(orb), -GetTop(orb)));
     }
 
     private double Room => ActualWidth > 0 ? ActualWidth : double.IsNaN(Width) ? Wide + 2 * Glass.Shade : Width;
@@ -129,16 +232,22 @@ internal sealed class StageView : Canvas
         Shine(look, trouble);
         Refit(fresh || Calm, Calm);
         if (fresh) { textDrop.Up = Hidden(Under, text); textDrop.Jump(false); }
-        if (Calm) { orbDrop.Jump(true); textDrop.Jump(true); }
-        else { orbDrop.Come(); textDrop.Come(TextLate); }
+        if (Calm) { Hang(d => d.Jump(true)); Land(0, true); }
+        else { Hang(d => d.Come()); Send(0, TextLate, fresh); }
+        stale[0] = true;
         Lay();
         Place();
     }
 
     /// <summary>The act changed its own content.</summary>
-    public void Renew() { Refit(Calm, Calm); Lay(); Place(); }
+    public void Renew() { stale[0] = true; Refit(Calm, Calm); Lay(); Place(); }
 
-    public void Shine(OrbLook look, bool trouble = false) => (orb.Look, orb.Trouble) = (look, trouble);
+    public void Shine(OrbLook look, bool trouble = false)
+    {
+        if (orb.Look == look && orb.Trouble == trouble) return;
+        (orb.Look, orb.Trouble) = (look, trouble);
+        Behind(b => (b.Look, b.Trouble) = (look, trouble));
+    }
 
     /// <summary>Raised when an act changed its size by itself, so frames are needed.</summary>
     public event Action? Moved;
@@ -146,7 +255,7 @@ internal sealed class StageView : Canvas
     public void Leave()
     {
         textDrop.Up = Hidden(Under, text);
-        if (Calm) textDrop.Jump(false); else textDrop.Go();
+        if (Calm) Land(0, false); else Dismiss(0);
         // A message may still hang there. The orb over it has nothing to do any more.
         if (NoteUp) { Shine(OrbLook.Rest); Share = null; }
         Lift();
@@ -158,7 +267,7 @@ internal sealed class StageView : Canvas
     private void Lift()
     {
         if (Up || NoteUp) return;
-        if (Calm) orbDrop.Jump(false); else orbDrop.Go(OrbLateOut);
+        if (Calm) Hang(d => d.Jump(false)); else Hang(d => d.Go(OrbLateOut));
     }
 
     /// <summary>Shows a message under the text, or in its place when there is none.</summary>
@@ -171,15 +280,16 @@ internal sealed class StageView : Canvas
         Refit(Calm, fresh || Calm);
         Lay();
         if (fresh) { notePlace.Jump(notePlace.Target); noteDrop.Up = Hidden(notePlace.Target, note); noteDrop.Jump(false); }
-        if (Calm) { orbDrop.Jump(true); noteDrop.Jump(true); }
-        else { orbDrop.Come(); noteDrop.Come(Up ? 0 : TextLate); }
+        if (Calm) { Hang(d => d.Jump(true)); Land(1, true); }
+        else { Hang(d => d.Come()); Send(1, Up ? 0 : TextLate, fresh); }
+        stale[1] = true;
         Place();
     }
 
     public void Unsay()
     {
         noteDrop.Up = Hidden(notePlace.Value, note);
-        if (Calm) noteDrop.Jump(false); else noteDrop.Go();
+        if (Calm) Land(1, false); else Dismiss(1);
         noted = false;
         Refit(Calm, Calm);
         Lift();
@@ -207,17 +317,14 @@ internal sealed class StageView : Canvas
     public bool Glow(double dt)
     {
         unlit = 0;
-        var moves = orb.Step(Math.Min(dt, 0.05));          // after a hitch, go on from where it was
-        Collar();
-        return moves;
+        return lens is null && orb.Step(Math.Min(dt, 0.05));          // after a hitch, go on from where it was
     }
-
-    private void Collar() { if (collar.Opacity != orb.Collared) collar.Opacity = orb.Collared; }
 
     /// <summary>One frame. True while anything still moves; a resting orb does not count.</summary>
     public bool Step(double dt)
     {
         dt = Math.Min(dt, 0.05);
+        Carry();
         var busy = orbDrop.Step(dt) | textDrop.Step(dt) | noteDrop.Step(dt);
         busy |= text.Step(dt, Calm) | note.Step(dt, Calm);
         Lay();
@@ -226,7 +333,7 @@ internal sealed class StageView : Canvas
         if (noteDrop.Away && note.Act is not null) note.Clear();
         // The orb needs no more than 60 pictures a second, whatever the monitor can.
         if (!orbDrop.Away && (unlit += dt) > 0.012) Glow(unlit);
-        busy |= Lively && !Calm;
+        busy |= Lively && !Calm && lens is null;
         Place();
         return busy;
     }
@@ -242,7 +349,6 @@ internal sealed class StageView : Canvas
         for (var i = 0; i < 60; i++) { text.Act?.Step(0.05, true); note.Act?.Step(0.05, true); }
         (orb.Level, orb.Sharpness) = (level, sharp);
         orb.Settle(seconds);
-        Collar();
         Place();
     }
 
@@ -254,16 +360,25 @@ internal sealed class StageView : Canvas
         double left = Snap(middle - orb.Width / 2), top = Snap(Top);
         if (GetLeft(orb) != left) SetLeft(orb, left);
         if (GetTop(orb) != top) SetTop(orb, top);
-        collar.Put(new(left, top, orb.Width, orb.Height), orb.Width / 2);
         text.Place(middle, Under, Snap);
         note.Place(middle, notePlace.Target, Snap);
         var slide = notePlace.Value - notePlace.Target;         // the text above it grew or went
-        Shift(orbShift, orbDrop.Value, orbDrop.Moving, pixel, orb, collar);
-        Shift(textShift, textDrop.Value, textDrop.Moving, pixel, text);
-        Shift(noteShift, noteDrop.Value + slide, noteDrop.Moving || slide != 0, pixel, note);
-        orb.Visibility = collar.Visibility = orbDrop.Away ? Visibility.Hidden : Visibility.Visible;
+        Shift(orbShift, orbDrop.Value, orbDrop.Moving, pixel, orb);
+        Shift(textShift, Composed ? 0 : textDrop.Value, !Composed && textDrop.Moving, pixel, text);
+        Shift(noteShift, slide + (Composed ? 0 : noteDrop.Value), slide != 0 || !Composed && noteDrop.Moving, pixel, note);
+        orb.Visibility = orbDrop.Away || lens is not null ? Visibility.Hidden : Visibility.Visible;
         text.Visibility = textDrop.Away ? Visibility.Hidden : Visibility.Visible;
         note.Visibility = noteDrop.Away ? Visibility.Hidden : Visibility.Visible;
+        for (var i = 0; i < 2; i++)
+        {
+            var (box, drop) = hangs[i];
+            // The last of the spring nobody sees. The real words come back with it, and whoever types sees them at once.
+            var now = Composed && drop.Moving && !(drop.Here && Math.Abs(drop.Value) < 0.5 && Math.Abs(drop.Speed) < 15);
+            box.Carried = now && Now >= until[i];
+            if (carried[i] && !now) lens?.Release(i);
+            carried[i] = now;
+            lens?.Pane(i, drop.Away ? Rect.Empty : Shifted(box.Panel, i == 1 ? slide : 0), box.Round);
+        }
     }
 
     /// <summary>

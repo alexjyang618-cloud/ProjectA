@@ -41,6 +41,7 @@ internal sealed class StageWindow : Window
             Restyle();
             HwndSource.FromHwnd(hwnd)?.AddHook(OnMessage);
         };
+        IsVisibleChanged += (_, _) => { if (!IsVisible) Lens?.Hide(); };
         new WindowInteropHelper(this).EnsureHandle();
     }
 
@@ -78,28 +79,44 @@ internal sealed class StageWindow : Window
                 return MA_NOACTIVATE;
             case WM_DPICHANGED:
                 // WPF resizes the window to Windows' suggestion. Put it back where it belongs afterwards.
-                Dispatcher.BeginInvoke(() => { if (Where is { } a) Place(a, true); });
+                Dispatcher.BeginInvoke(() => { if (Where is { } a) { Place(a, true); if (View.Opacity > 0) Follow(); } });
                 break;
             case WM_DISPLAYCHANGE:
-                Dispatcher.BeginInvoke(() => { if (IsVisible) Place(Area.OfFront(), true); Moved?.Invoke(); });
+                Dispatcher.BeginInvoke(() => { if (IsVisible) { Place(Area.OfFront(), true); if (View.Opacity > 0) Follow(); } Moved?.Invoke(); });
                 break;
-            case WM_SETTINGCHANGE:
-                // Light or dark, transparency, another high contrast theme. Windows tells every window, also a hidden one.
+            case WM_SETTINGCHANGE or WM_POWERBROADCAST:
+                // Light or dark, transparency, another high contrast theme, or Windows saves energy. It tells every window, also a hidden one.
                 Dispatcher.BeginInvoke(Theme.Recheck);
                 break;
         }
         return 0;
     }
 
+    /// <summary>The window right behind this one, in which Windows blends the glass and the orb. Null: this Windows cannot.</summary>
+    public Lens? Lens { get; set { field = value; View.Lens = value; } }
+
     /// <summary>Shows the strip on this monitor, above everything. Safe to call when it is already there.</summary>
-    public void Appear(Area where)
+    /// <param name="rehearsal">Nothing of it is to be seen.</param>
+    public void Appear(Area where, bool rehearsal = false)
     {
         Unseen = UiNative.Hide(hwnd, Stage.HideFromCapture);
         Place(where);
-        if (IsVisible) return;
-        Coming?.Invoke();
-        Show();
-        Place(where);       // WPF may have moved it to where it thinks the window is
+        if (!IsVisible)
+        {
+            // The orb needs nothing of WPF, whose first picture takes a while. It sets off at once.
+            if (!rehearsal) Follow();
+            Coming?.Invoke();
+            Show();
+            Place(where);       // WPF may have moved it to where it thinks the window is
+        }
+        if (!rehearsal) Follow();
+    }
+
+    /// <summary>Has the window with the glass stand right behind this one, whatever came between them.</summary>
+    public void Follow()
+    {
+        if (Lens is null || Where is not { } at || !GetWindowRect(hwnd, out var me)) return;
+        Lens.Come(hwnd, me, at.Scale);
     }
 
     /// <summary>The strip in physical pixels, so every monitor scale works.</summary>

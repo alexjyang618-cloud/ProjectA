@@ -2,11 +2,11 @@
 
 ## The idea
 
-**A small dark orb drops out of the camera, and a line of text hangs under it.**
+**A small round pane of glass drops out of the camera, with dots in it, and a line of text hangs under it.**
 
 No panel, no window, nothing that looks like an app. The orb says what is going on, by what its dots do. The text says it in
-words. Both are gone when the work is done. The drawings that this was built from, live and with every state, are the canvas
-"Cue overlay redesign".
+words. Both are gone when the work is done. It is meant to sit on the owner's screen like a part of macOS would: clean, quiet, and made
+of what is behind it.
 
 | State | The orb | The text |
 |---|---|---|
@@ -15,8 +15,8 @@ words. Both are gone when the work is done. The drawings that this was built fro
 | Thinking | A spark hops from dot to dot | Your words, softer |
 | Reading the screen, a page, the clipboard | A beam of light goes round | "Reading the screen" |
 | Searching the web or files | A lens looks here and there | "Searching the web" |
-| Clicking, dragging | White dots stand together as a pointer and click | "Clicking “Reply”" |
-| Typing, pressing keys | White dots stand as three lines of text and are typed again | "Typing into “Message”" |
+| Clicking, dragging | The strong dots stand together as a pointer and click | "Clicking “Reply”" |
+| Typing, pressing keys | The strong dots stand as three lines of text and are typed again | "Typing into “Message”" |
 | Opening, moving, settings | A ring of light runs down | "Opening Spotify" |
 | Running a command | A spinning top | "Running a command" |
 | A scene opens or is put away | Eight spiral arms; while it opens, the ring around the orb fills | "Setting up Thesis", the parts under the pointer |
@@ -30,13 +30,17 @@ words. Both are gone when the work is done. The drawings that this was built fro
 | A timer or a reminder rings | As it was | A message under the orb with Stop and Snooze 5 minutes, until somebody answers |
 | Trouble | The orb is red | What to do about it |
 
-**It is always the same 240 dots.** When the state changes, the white ones travel to where white is needed next: the cluster
+**It is always the same 240 dots.** When the state changes, the strong ones travel to where strength is needed next: the cluster
 of a search flows into a pointer, the pointer into lines of text. Nothing is swapped, nothing fades in. 24 of them, the crew, make
 the pointer and the lines.
 
 The same orb is the microphone meter in settings and in the welcome window, and with its ring the progress of a download.
 
-What we do not do: gradients, colour on the orb, glows on things, theatre, spinners beside the orb, emoji. Two things have a faint light of their own, because they
+**No painted glare, anywhere.** No highlight, no hot spot, no crescent, no gloss, no fake reflection, no shade that makes a ball of the orb,
+no line that is brighter on the side of a pretended lamp. The first glass orb had them, and the owner found them cheap. The glass is real:
+it shows what is behind it, blurred. Everything else on it is flat and the same all over. `OrbBodyTests` keeps the orb that way.
+
+What else we do not do: colour on the orb except the red of trouble, glows on things, theatre, spinners beside the orb, emoji. Two things have a faint light of their own, because they
 lie on other programs' windows and have to be found there: the ring's line and Cue's pointer.
 
 ## The glow
@@ -96,30 +100,60 @@ glow. Brushes are in `Theme.cs` under the names below.
 
 | Name | Light | Dark | Use |
 |---|---|---|---|
-| Ground | `#FFFFFF` | `#1B1E24` | windows |
-| Side | `#F4F6F9` | `#16181D` | the list of pages |
+| Page | `#F2F4F7` | `#1B1E24` | the ground of a window |
+| Card | `#FFFFFF` | `#262A33` | what belongs together on a page |
+| Side | `#E8ECF2` | `#23272F` | the pane with the list of pages: solid, or as a veil of 69 % (dark: 72 %) over Windows' glass |
+| Ground | `#FFFFFF` | `#1B1E24` | fields |
 | Sheet | `#FFFFFF` | `#282C35` | lists and tooltips that open above |
+| Fill | navy 7% | white 10% | quiet buttons, lists, segments |
+| Raised | `#FFFFFF` | `#5A6270` | the chosen segment |
+| Off, On | `#D3D9E2`, `#1068D8` | `#434A57`, `#3585EA` | the slot of a switch; On is the slider's too |
 | Field | navy 6% | white 8% | fields, code, the exact text of a question |
 | Hover | navy 10% | white 14% | under the pointer, quiet buttons |
-| Line | `#E3E8EF` | `#30353F` | hairlines |
+| Line | `#E4E8EE` | `#363C47` | hairlines in windows; on glass navy 14% and white 16%  |
 | Edge | `#8490A1` | `#7A8596` | outlines of controls that must be seen (3:1) |
 | Ink | `#11151C` | `#F3F5F8` | text |
 | Soft | `#4A5463` | `#B9C1CD` | second rank |
 | Faint | `#5F6B7B` | `#9AA3B0` | hints, only on Ground and Side |
 | Main | ink | paper | the one main button |
 | Accent | `#1068D8` | `#6CB0FF` | on, ticked, chosen, focus. Small things only |
-| Tint | `#DFEAFA` | `#25354B` | the page that is chosen |
+| Chosen | navy 11% | white 15% | the page that is chosen |
+| On glass | Soft `#333C49`, Link `#0A4CA6` | Soft `#CDD4DE`, Link `#9CCBFF` | closer to the ink, because what is behind may shine through |
 | Trouble | `#C4302B` | `#FF8A80` | always with words |
 
-The orb is `#11151C` with white dots in both. On a dark desktop a thin light line keeps it visible. Every text colour has at least 4.5:1 where
-it is used, on glass over any window too: that is what the 80% of milk is for.
+Every text colour has at least 4.5:1 where it is used, on glass over anything too. How that is made sure of stands below.
 
 ## Glass
 
-The text stands on frosted glass: what is behind it, blurred, under 80% of white (dark: 86% of near-black), a bright line inside the edge, a
-dark hairline outside, and a soft shadow. WPF cannot blur what other programs show. But Cue's overlay is left out of screenshots, so Cue takes a picture of the small piece of
-screen behind it, blurs that itself and draws it into the glass (`Glass.cs`). The picture stays in memory for a moment, goes nowhere, and Claude never gets it.
-Where that cannot work (transparency effects off, a screen that cannot be read), the glass is plain paper.
+The orb, the text, the cards, the messages and the words of the ring are of one material: what is behind it, blurred; an even tint; a hairline
+that is as strong at the top as at the foot; a soft shadow. Nothing else. Think of a tile of macOS' Control Center, or its Dock.
+
+| | Light | Dark |
+|---|---|---|
+| What is behind | blurred, colours 1.8 times as strong, lifted 42 % towards white, nothing darker than 58 % | the same towards black, nothing lighter than 42 % |
+| Tint | `#FBFCFE` 58 %, the orb 50 % | `#181C24` 58 %, the orb 55 % |
+| Line inside the edge, and outside | white 55 %, navy 12 % | white 15 %, black 40 % |
+| Shadow | a wide one, 10 down, navy 17 %, and a small one close to the edge, 13 % | black 40 % and 34 % |
+| Dots | `#101828` | white |
+
+**It can be read over anything**, because of the limit on what is behind it: "nothing darker than 58 %" is a floor under the text, whatever is on the
+screen. The least contrast is 4.7:1 (light) and 5.0:1 (dark) over any colour there is, 5.2:1 and 5.3:1 for real texts over eleven grounds. The sum is in
+`GlassTone`, and the check `GlassCanBeRead` does it for every act.
+
+**Windows does the blurring** (Windows 11). Right behind the overlay's clear window stands another one (`Lens`) that Windows' own compositor fills: it
+blurs what is behind it at the full rate of the screen, and Cue never looks at the screen for it. A thread of its own draws the orb there, one picture for
+each refresh. Whatever moves is one thing: while a pane drops or leaves, the compositor carries a picture of its words too, because what WPF draws is on the
+screen two or three frames later. The window is left out of screenshots like the overlay itself, and lets every click through.
+
+Where Windows cannot do that (Windows 10), Cue draws the glass itself: it takes a picture of the small piece of screen behind it, blurs and tones that by the
+same sum (`Frost`), and hardly looks while the orb turns, since each look costs Windows a frame. The picture stays in memory for a moment, goes nowhere, and
+Claude never gets it.
+
+With transparency effects off, while Windows saves energy, and over a remote connection the glass is plain paper, and in high contrast a plain box with
+a line. The orb has the same dots everywhere.
+
+**Corners** flow: the sides begin to bend before the corner and bend more and more, as on Apple's things (`GlassLine`). Where there is no room for that, at the ends
+of a pill, they are circles.
 
 ## Type
 
@@ -142,11 +176,13 @@ Sentences, no capitals for effect. Three weights: Regular, Medium, SemiBold.
 
 The orb is 60 wide and stands 14 under the top edge of the free part of the screen, in the middle, on the monitor with the front window. The text starts 8 under it.
 
+- The orb is a flat round pane. With the ring it is 76 across, and the ring runs inside its edge.
 - **Pill**: 36 high, radius 18, as wide as its text up to 400. More text makes it a box of 400 with the same radius.
 - **Card**: radius 22, padding 18; 400 wide for a question, 440 when it shows a command, 520 for more than 600 characters of it, 480 for an answer.
 - A message hangs 8 under the text. A long card gets lower to make room for it, because cards can be scrolled and the message has to be seen.
 - Buttons on cards are capsules of 36. Icon buttons are circles of 28 with a drawing of 16. The stop button is a circle of 20.
-- In windows, controls have a radius of 8 and hairlines stand between rows, not boxes in boxes.
+- In windows, what belongs together stands on a card with a radius of 12, a hairline between its rows, a small heading above it where that helps. Controls have a
+  radius of 8, what stands in them 6. The list of pages floats at the left as a pane of its own, 8 from the edge of the window, radius 14.
 
 ## Motion
 
@@ -155,7 +191,8 @@ The orb and the text are two things. Each moves by itself.
 | What | How |
 |---|---|
 | Coming | The orb drops from above the edge, goes about 7 too far and settles: a spring with a damping of 0.66. The text follows 75 ms later from behind the orb, damping 0.70 |
-| Going | A dip of a few units, then up in 0.33 s. The text goes first, the orb 60 ms later |
+| Going | A dip of a few units, then up in 0.33 s. The text goes first, the orb 80 ms later |
+| Trouble | The orb turns red in 0.2 s |
 | A new state | The dots travel for about half a second. The pill finds its new width in 0.3 s; new words rise 9 units into place |
 | Pill to card and back | The box grows from the pill; what is in it comes in 0.26 s |
 | The ring | The line goes once round in 0.4 s. Its words slide 10 out from behind it, 75 ms later. Both go in 0.2 s, at once with the click. When the control moves they follow in about 0.15 s |
@@ -165,11 +202,13 @@ The orb and the text are two things. Each moves by itself.
 Every movement can turn round halfway and keeps its speed. With reduced motion (Cue's own setting, or Windows') nothing travels: things
 appear and leave at once, and the orb holds still but still shows its state, the time and your voice.
 
-What drops or leaves is drawn once and then only moved, by parts of a pixel, and the glass keeps its picture until it hangs still. The movement
-starts when the window's first picture is on the screen. The log says how evenly each drop ran.
+What drops or leaves is drawn once and then only moved, by parts of a pixel. The orb sets off with the key, before WPF has its first picture.
 
-Frames are only drawn while something moves. The orb is drawn 60 times a second while Cue listens or works, 30 times while something is only up, and
-not at all in the dark.
+**The orb never stutters.** While it turns there is a new picture for each refresh of the screen, and each is as far from the last as a refresh is long, however
+late its thread woke up (`OrbBeat`). While Cue only rests with something up, every other refresh has one; what rang long ago is drawn four times a second; and
+nothing is drawn in the dark. When the overlay goes, the log says how many pictures there were and how many came late.
+
+Frames of WPF are only drawn while something of the text moves.
 
 ## Behaviour
 
@@ -193,10 +232,18 @@ not at all in the dark.
   When nobody speaks, a short answer leaves with it, as any answer does. A longer one or a card stays for the time it still has, and the room of
   the small line stays with it, so that nothing moves under the eyes of whoever reads.
 - The talk key answers a question. The orb follows the voice, the words show beside the buttons, and the question's time waits.
-- It is left out of screenshots and recordings (`Stage.HideFromCapture`), so Claude never reads Cue's own words back.
+- It is left out of screenshots and recordings (`Stage.HideFromCapture`), its glass too, so Claude never reads Cue's own words back.
 - Yes is never a slip: Enter counts only when the question has been up for 0.6 s and nothing else was typed just before. No, Esc and
   silence all mean no.
 - The exact thing to be approved is shown whole, in the mono face, with invisible characters made visible.
+
+## Windows
+
+Settings, Welcome and "Find the best sound" are of the same family. The page and the title bar are one quiet surface. The list of pages stands on a pane of glass:
+Windows' acrylic, blurred by Windows, under a veil that keeps its words at 4.5:1 or better over any desktop. Where there is no acrylic (Windows 10, transparency
+effects off, saving energy, high contrast, or Windows refuses), the pane has a solid colour, and everything stays in its place. The signs of the pages are
+lines in the accent colour. A switch is a white knob in a slot; the chosen segment is raised; a radio card has a ring around it and a tick in its circle; keys and
+words are drawn as caps, so that nobody takes them for buttons. The focus of the keyboard is a ring of 2, 1 off the control.
 
 ## Settings
 
@@ -218,7 +265,7 @@ What has a row of its own, and why it looks as it does:
 
 ## Marks
 
-The icon is the orb: a dark disc with white dots. By the clock it is the same disc in the taskbar's own ink; paused turns it down, trouble adds a red dot. It is laid
+The icon is the orb as a mark: a dark disc with white dots. An icon has nothing behind it to be glass over. By the clock it is the same disc in the taskbar's own ink; paused turns it down, trouble adds a red dot. It is laid
 out in whole pixels for each size Windows asks for, so it is as sharp at 125 and 150 % as at 100 %.
 
 ## Sound

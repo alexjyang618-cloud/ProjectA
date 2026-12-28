@@ -9,17 +9,17 @@ using static Cue.App.Ui.UiNative;
 namespace Cue.App.Ui;
 
 /// <summary>
-/// What is behind the overlay, blurred, for the glass. WPF cannot blur what other programs show, so this takes a picture of
-/// the small piece of screen behind it some times a second, makes it tiny, blurs that and hands it over; drawn large again it
-/// looks like frosted glass. Cue's own windows are left out of every screenshot, or the glass would show itself. Where Windows
-/// cannot do that, one picture is taken before the overlay comes up, and kept.
+/// What is behind the overlay, blurred, for the glass, where Windows does not do that itself (<see cref="Lens"/>): on Windows 10, mostly.
+/// WPF cannot blur what other programs show, so this takes a picture of the small piece of screen behind it some times a second, makes
+/// it tiny, blurs that and hands it over; drawn large again it looks like frosted glass. Cue's own windows are left out of every
+/// screenshot, or the glass would show itself. Where Windows cannot do that, one picture is taken before the overlay comes up, and kept.
 /// The pictures stay in memory, are written over by the next one, and go nowhere.
 /// </summary>
 internal sealed class Frost : IDisposable
 {
     /// <summary>The blur, as the standard deviation that CSS means by it, in units.</summary>
     private const double Blur = 26;
-    private const int Lively = 66, Still = 220, Tired = 400;        // ms between two pictures
+    private const int Lively = 66, Still = 220, Tired = 400, Rare = 1500;        // ms between two pictures
 
     private readonly Dispatcher ui;
     private readonly object gate = new();
@@ -27,7 +27,7 @@ internal sealed class Frost : IDisposable
     private Thread? worker;
     private RECT want;
     private double scale = 1;
-    private bool on, gone, still = true;
+    private bool on, gone, still = true, spares;
     private bool owed;        // owed: the next picture is handed over even if it looks like the last one
 
     public Frost(Dispatcher ui) => this.ui = ui;
@@ -45,10 +45,12 @@ internal sealed class Frost : IDisposable
 
     /// <summary>Keeps this piece of the screen in the glass until <see cref="Rest"/>. Only when Cue's windows are left out of screenshots.</summary>
     /// <param name="still">Nothing of the overlay moves. While it does, one picture has to do: reading the screen would cost it frames.</param>
-    public void Watch(RECT place, double scale, bool still = true)
+    /// <param name="spare">The orb turns. Each look at the screen costs Windows one of its frames (measured), so there are few.</param>
+    public void Watch(RECT place, double scale, bool still = true, bool spare = false)
     {
         lock (gate)
         {
+            spares = spare;
             var goOn = still && !this.still;
             this.still = still;
             if (gone || on && Same(place, want) && scale == this.scale) { if (goOn) wake.Set(); return; }
@@ -66,6 +68,9 @@ internal sealed class Frost : IDisposable
         using var camera = new Camera();
         (Picture, Where) = camera.Take(place, scale) is { } p ? (p.Picture, p.Where) : (null, default);
     }
+
+    /// <summary>For pictures: this ground as it looks through the glass.</summary>
+    internal static BitmapSource? Of(BitmapSource ground, double scale) { using var camera = new Camera(); return camera.Of(ground, scale); }
 
     /// <summary>The overlay is gone. The last picture is thrown away.</summary>
     public void Rest()
@@ -116,7 +121,7 @@ internal sealed class Frost : IDisposable
             catch (Exception e) { if (++failed == 1) Log.Error("glass", e); }
             // A screen that stands still, or one that is slow to read, is looked at less often.
             var took = Environment.TickCount64 - began;
-            wake.WaitOne((int)Math.Min(Tired, Math.Max(took * 5, failed > 0 ? Tired : same > 4 ? Still : Lively)));
+            wake.WaitOne(Volatile.Read(ref spares) ? Rare : (int)Math.Min(Tired, Math.Max(took * 5, failed > 0 ? Tired : same > 4 ? Still : Lively)));
         }
     }
 
@@ -143,6 +148,7 @@ internal sealed class Frost : IDisposable
         private int[] small = [], swap = [], last = [];
         private bool known;             // there is a last picture, and it was of the place below
         private RECT was;
+        private bool wasDark;
         private byte[] pixels = [];
 
         /// <summary>The place with some of what is around it, since a blur brings in the neighbours. Null when the screen cannot be read.</summary>
@@ -165,8 +171,22 @@ internal sealed class Frost : IDisposable
             Interlocked.Increment(ref reads);
             try { ok = BitBlt(dc, 0, 0, w * cell, h * cell, screen, r.Left, r.Top, SRCCOPY); GdiFlush(); }
             finally { ReleaseDC(0, screen); }
-            if (!ok) return null;
+            return ok ? Frosted(r, w, h, cell, scale) : null;
+        }
 
+        /// <summary>For pictures: a ground that is no screen.</summary>
+        public unsafe BitmapSource? Of(BitmapSource ground, double scale)
+        {
+            var cell = Math.Max(1, (int)Math.Round(Blur * scale / 4));
+            int w = ground.PixelWidth / cell, h = ground.PixelHeight / cell;
+            if (w < 2 || h < 2 || !Room(w * cell, h * cell)) return null;
+            new FormatConvertedBitmap(ground, PixelFormats.Bgr32, null, 0).CopyPixels(new(0, 0, w * cell, h * cell), bits, wide * high * 4, wide * 4);
+            return Frosted(new() { Right = w * cell, Bottom = h * cell }, w, h, cell, scale).Picture;
+        }
+
+        /// <summary>What was read, made tiny, blurred, and toned as Windows' own glass is.</summary>
+        private unsafe (BitmapSource Picture, RECT Where, bool New) Frosted(RECT r, int w, int h, int cell, double scale)
+        {
             var n = w * h * 3;
             if (small.Length != n) (small, swap, last, pixels, known) = (new int[n], new int[n], new int[n], new byte[w * h * 4], false);
             Shrink((byte*)bits, w, h, cell);
@@ -177,19 +197,21 @@ internal sealed class Frost : IDisposable
             var differs = !known || !Same(r, was);
             (known, was) = (true, r);
             for (var i = 0; i < n && !differs; i++) if (Math.Abs(small[i] - last[i]) > 256) { differs = true; break; }
+            var dark = Theme.Now.Dark;
+            differs |= dark != wasDark;
+            wasDark = dark;
             if (differs) small.CopyTo(last, 0);
             for (int i = 0, o = 0; i < n; i += 3, o += 4)
             {
-                // A little more colour, which the milk over it takes away again.
-                int b = small[i], g = small[i + 1], red = small[i + 2], grey = (b * 18 + g * 183 + red * 54) / 255;
-                pixels[o] = Byte(grey + (b - grey) * 23 / 20); pixels[o + 1] = Byte(grey + (g - grey) * 23 / 20); pixels[o + 2] = Byte(grey + (red - grey) * 23 / 20); pixels[o + 3] = 255;
+                var (red, green, blue) = Core.Look.GlassTone.Of(small[i + 2] / 65280.0, small[i + 1] / 65280.0, small[i] / 65280.0, dark);
+                (pixels[o], pixels[o + 1], pixels[o + 2], pixels[o + 3]) = (Byte(blue), Byte(green), Byte(red), 255);
             }
             var picture = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgr32, null, pixels, w * 4);
             picture.Freeze();
             return (picture, r, differs);
         }
 
-        private static byte Byte(int v) => (byte)Math.Clamp((v + 128) >> 8, 0, 255);
+        private static byte Byte(double v) => (byte)(v * 255 + 0.5);
 
         /// <summary>The average of each cell, times 256. Of a large cell every other pixel is enough.</summary>
         private unsafe void Shrink(byte* from, int w, int h, int cell)

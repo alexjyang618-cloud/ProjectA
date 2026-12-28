@@ -39,10 +39,18 @@ internal sealed class GlassBox : Canvas
     public Act? Act => front?.Act;
     /// <summary>Where the glass is, in the view's units.</summary>
     public Rect Panel => glass.Panel;
+    /// <summary>Its corners.</summary>
+    public double Round { get; private set; } = 18;
+    /// <summary>Windows blends the glass, and only the words are drawn here.</summary>
+    public bool Open { set => glass.Open = value; }
+    /// <summary>Windows shows a picture of the words for now. They are here all the same, for the pointer and the keyboard.</summary>
+    public bool Carried { set { if (boards.Opacity != (value ? 0 : 1)) boards.Opacity = value ? 0 : 1; } }
     /// <summary>How high it will be.</summary>
     public double Tall => height.Target;
     /// <summary>The act changed its size by itself.</summary>
     public event Action? Resized;
+    /// <summary>Its words look different, though they need no other size: something was typed.</summary>
+    public event Action? Touched;
 
     /// <summary>Puts an act on the glass. The old one fades while the glass finds its new size.</summary>
     /// <param name="fresh">The glass was out of sight: nothing has to change before the owner's eyes.</param>
@@ -52,6 +60,7 @@ internal sealed class GlassBox : Canvas
         front = new(act);
         act.RenderTransform = front.Shift;
         act.Resized += () => { if (front?.Act == act) Resized?.Invoke(); };
+        act.Touched += () => { if (front?.Act == act) Touched?.Invoke(); };
         boards.Children.Add(act);
         (front.Seen, act.Opacity) = fresh ? (1, 1) : (0, 0);
         if (fresh) Sweep();
@@ -132,7 +141,7 @@ internal sealed class GlassBox : Canvas
     {
         double w = snap(width.Value), h = snap(height.Value), left = snap(middle - w / 2);
         var panel = new Rect(left, snap(top), w, h);
-        var corner = Math.Min(round.Value, h / 2);
+        var corner = Round = Math.Min(round.Value, h / 2);
         glass.Put(panel, corner);
         (edge.Rect, edge.RadiusX, edge.RadiusY) = (panel, corner, corner);
         foreach (var layer in front is { } f ? leaving.Append(f) : leaving)
@@ -144,6 +153,22 @@ internal sealed class GlassBox : Canvas
             layer.Shift.X = act.Follows ? left + pad.Left : snap(middle - (layer.Size.Width + pad.Left + pad.Right) / 2) + pad.Left;
             layer.Shift.Y = panel.Top + pad.Top + (layer == front && !act.Follows ? Rise * (1 - Ease.Out(layer.Seen)) : 0);
         }
+    }
+
+    /// <summary>The words as they are now, without the glass: premultiplied BGRA, as large as the pane. Null: there are none.</summary>
+    public (byte[] Pixels, int Wide, int High)? Picture(double scale)
+    {
+        if (front is null || Panel.IsEmpty) return null;
+        UpdateLayout();
+        int w = (int)Math.Round(Panel.Width * scale), h = (int)Math.Round(Panel.Height * scale);
+        if (w < 1 || h < 1) return null;
+        var drawn = new DrawingVisual();
+        using (var dc = drawn.RenderOpen()) dc.DrawRectangle(new VisualBrush(boards) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = Panel, Stretch = Stretch.Fill }, null, new(0, 0, w / scale, h / scale));
+        var picture = new System.Windows.Media.Imaging.RenderTargetBitmap(w, h, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        picture.Render(drawn);
+        var pixels = new byte[w * h * 4];
+        picture.CopyPixels(pixels, w * 4, 0);
+        return (pixels, w, h);
     }
 
     public void Show(ImageSource? picture, Rect place) => glass.Show(picture, place);

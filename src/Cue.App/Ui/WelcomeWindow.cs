@@ -109,17 +109,18 @@ public sealed class WelcomeWindow : Window
         if (now == drawn) return;
         drawn = now;
         var (inSteps, inButtons) = (steps.IsKeyboardFocusWithin, buttons.IsKeyboardFocusWithin);
+        var held = (System.Windows.Input.Keyboard.FocusedElement as Button)?.Content as string;
         steps.Children.Clear();
         for (var i = 0; i < pages.Length; i++)
         {
             var at = i;
             var done = pages[i].Done();
-            var mark = Parts.Mark(done ? true : null, i != page ? null : Theme.Now.HighContrast ? Theme.Now.OnTint : Theme.Now.Soft);
+            var mark = Parts.Mark(done ? true : null, i != page ? null : Theme.Now.HighContrast ? Theme.Now.OnChosen : Theme.Now.Soft);
             mark.Margin = new(0, 1, 11, 0);
-            var ink = i == page ? Theme.Now.OnTint : Theme.Now.Ink;
+            var ink = i == page ? Theme.Now.OnChosen : Theme.Now.Ink;
             var name = new TextBlock { Text = pages[i].Name, FontFamily = Theme.Text, FontSize = 14, FontWeight = i == page ? FontWeights.SemiBold : FontWeights.Normal, Foreground = ink, VerticalAlignment = VerticalAlignment.Center };
-            var b = new Button { Style = Theme.Style("Cue.Quiet"), Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { mark, name } }, Padding = new(12, 0, 12, 0), MinHeight = 36, Margin = new(0, 0, 0, 3), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
-            if (i == page) b.Background = Theme.Now.Tint;
+            var b = new Button { Style = Theme.Style("Cue.Quiet"), Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { mark, name } }, Padding = new(10, 0, 10, 0), MinHeight = 34, Margin = new(0, 0, 0, 2), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
+            if (i == page) b.Background = Theme.Now.Chosen;
             AutomationProperties.SetName(b, $"Step {i + 1}, {pages[i].Name}{(done ? ", done" : "")}{(i == page ? ", open now" : "")}");
             b.Click += (_, _) => Go(at);
             steps.Children.Add(b);
@@ -133,7 +134,7 @@ public sealed class WelcomeWindow : Window
         buttons.Children.Add(next);
         if (page > 0) { var back = Parts.Button("Back", () => Go(page - 1), "Cue.Quiet"); back.Margin = new(8, 0, 0, 0); back.MinHeight = 36; buttons.Children.Add(back); }
         // Whoever works with the keyboard goes on where they were.
-        if (inButtons) next.Focus(); else if (inSteps) steps.Children[page].Focus();
+        if (inButtons) (buttons.Children.OfType<Button>().FirstOrDefault(b => b.Content as string == held) ?? next).Focus(); else if (inSteps) steps.Children[page].Focus();
     }
 
     private static Grid Page(string title, string lead, params UIElement[] rest)
@@ -141,7 +142,7 @@ public sealed class WelcomeWindow : Window
         var s = new StackPanel();
         s.Children.Add(Parts.Title(title));
         s.Children.Add(Parts.Lead(lead));
-        foreach (var e in rest) s.Children.Add(e);
+        foreach (var e in Parts.Grouped(rest)) s.Children.Add(e);
         return Parts.AtMost(580, s);
     }
 
@@ -203,7 +204,7 @@ public sealed class WelcomeWindow : Window
         }
         Fill();
         refresh = Fill;
-        return Page("First, Claude", "Cue thinks with your own Claude plan, through Claude Code on this PC. There is no extra bill and no key to paste.", body);
+        return Page("First, Claude", "Cue thinks with your own Claude plan, through Claude Code on this PC. There is no extra bill and no key to paste.", Parts.Plain(body));
     }
 
     /// <summary>A line to paste, with a button that copies it.</summary>
@@ -230,10 +231,10 @@ public sealed class WelcomeWindow : Window
         meter = new(model, () => model.Microphone, Calm, pick) { Margin = new(-Orb.Collar, 0, 0, 0) };
         meter.FirstHeard += () => { heardVoice = true; Steps(); };
         var privacy = Parts.Button("Open Windows' microphone settings", model.OpenMicrophonePrivacy);
-        privacy.Margin = new(0, 18, 0, 0);
+        privacy.Margin = new(0, 0, 0, 0);
         privacy.Visibility = Visibility.Collapsed;
         meter.Problem += p => privacy.Visibility = p is null ? Visibility.Collapsed : Visibility.Visible;
-        return Page("Can Cue hear you?", "Say anything. If the orb does not move, press the microphone key on your keyboard, in case it is muted, or pick another microphone.", meter, privacy);
+        return Page("Can Cue hear you?", "Say anything. If the orb does not move, press the microphone key on your keyboard, in case it is muted, or pick another microphone.", Parts.Plain(meter), privacy);
     }
 
     private static bool Calm => !SystemParameters.ClientAreaAnimation;
@@ -287,7 +288,7 @@ public sealed class WelcomeWindow : Window
         }
         Fill();
         refresh = Fill;
-        return Page("Speech stays here", "Cue turns your voice into text on this PC. No sound ever leaves it. The speech model is downloaded once.", body);
+        return Page("Speech stays here", "Cue turns your voice into text on this PC. No sound ever leaves it. The speech model is downloaded once.", Parts.Plain(body));
     }
 
     // ---- 4: try it ----
@@ -302,14 +303,14 @@ public sealed class WelcomeWindow : Window
         key.Margin = new(0, 0, 9, 6);
         how.Children.Add(key);
         how.Children.Add(Word("and say one of these. Then let go."));
-        var tries = new StackPanel();
+        var tries = Parts.Rows();
         foreach (var s in new[] { "What time is it in Tokyo?", "Turn the volume down to 20", "Open Notepad and write a short poem about rain" })
         {
             var t = Parts.Body("\u201C" + s + "\u201D", false);
             t.FontSize = 16; t.LineHeight = 24;
-            tries.Children.Add(Parts.Ruled(t, 11, 12));
+            tries.Children.Add(Parts.Ruled(t, 12, 13));
         }
-        var result = Parts.Ruled(new Border(), 18, 0);
+        var result = Parts.Ruled(new Border(), 16, 17);
         (string, bool?)? shown = null;
         void Fill()
         {

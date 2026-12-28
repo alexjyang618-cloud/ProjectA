@@ -42,6 +42,9 @@ internal abstract class Act : DockPanel
     /// <summary>The act changed its size by itself.</summary>
     public event Action? Resized;
     protected void Resize() => Resized?.Invoke();
+    /// <summary>It looks different, but needs no other size.</summary>
+    public event Action? Touched;
+    protected void Touch() => Touched?.Invoke();
 
     /// <summary>The size it wants when it may be this wide.</summary>
     public virtual Size Want(double room)
@@ -54,7 +57,7 @@ internal abstract class Act : DockPanel
     /// <summary>The width that was just measured. Sizes come back rounded to whole pixels: without the one more, the longest line may not fit.</summary>
     protected double Snug(double room) => Math.Min(room, Math.Ceiling(DesiredSize.Width) + 1);
 
-    protected static Palette Now => Theme.Now;
+    protected static Palette Now => Theme.Now.OnGlass;
 
     protected void Down(UIElement e) { SetDock(e, Dock.Top); Children.Add(e); }
 
@@ -341,7 +344,7 @@ internal sealed class ConfirmAct : Act
         {
             CornerRadius = new(5), Padding = new(6, 1, 6, 2), Margin = new(9, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
             Background = main ? Palette.Solid(Color.FromArgb(40, Now.OnMain.Color.R, Now.OnMain.Color.G, Now.OnMain.Color.B)) : Now.Dark ? Now.Field : Brushes.White,
-            Child = Words(key, 12, 16, FontWeights.Medium, main ? Now.OnMain : Now.Soft),
+            Child = Words(key, 12, 16, FontWeights.Medium, main ? Now.OnMain : Now.Ink),
         };
         if (Now.HighContrast) cap.Background = null;
         var b = new Button
@@ -450,7 +453,7 @@ internal sealed class TypeAct : Act
         arrow.Margin = new(10, 0, 0, 0);
         SetDock(arrow, Dock.Right);
         Down(new DockPanel { Margin = new(20, 6, 6, 6), Children = { arrow, new Grid { MinHeight = 32, Children = { ghost, Box } } } });
-        Box.TextChanged += (_, _) => { Ghost(); arrow.Opacity = Box.Text.Trim().Length > 0 ? 1 : 0.35; };
+        Box.TextChanged += (_, _) => { Ghost(); arrow.Opacity = Box.Text.Trim().Length > 0 ? 1 : 0.35; Touch(); };
         arrow.Opacity = start.Trim().Length > 0 ? 1 : 0.35;
         Ghost();
         Box.SizeChanged += (_, e) => { if (e.HeightChanged) Resize(); };

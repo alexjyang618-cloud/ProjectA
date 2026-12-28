@@ -10,15 +10,19 @@ namespace Cue.WindowsCheck;
 /// <summary>
 /// Runs every public static Task&lt;(bool Ok, string Note)&gt; Name(string outDir) of the *Checks classes on a real Windows
 /// desktop, one after another, each with a time limit, and prints PASS or FAIL. Failures leave a screenshot.
-/// Options: --out DIR, --only TEXT (class or method name; several with | between), --skip TEXT (likewise), --repeat N.
+/// Options: --out DIR, --only TEXT (class or method name; several with | between), --skip TEXT (likewise), --repeat N, --no-shot (no pictures of the whole screen: on a PC that somebody uses).
 /// UiChecks run on an STA thread with a dispatcher; the others run on worker threads.
 /// </summary>
 internal static class Program
 {
     private sealed record Row(string Name, bool Ok, string Note, double Seconds);
 
+    /// <summary>--no-shot: no picture of the whole screen is taken, because it is somebody's.</summary>
+    public static bool NoShot { get; private set; }
+
     private static int Main(string[] args)
     {
+        NoShot = args.Contains("--no-shot");
         string Opt(string name, string or) => Array.IndexOf(args, name) is >= 0 and var i && i + 1 < args.Length ? args[i + 1] : or;
         var outDir = Path.GetFullPath(Opt("--out", "out/check"));
         var only = Opt("--only", ""); var skip = Opt("--skip", "");
@@ -93,6 +97,7 @@ internal static class Program
     /// <summary>The whole primary screen as a PNG.</summary>
     public static void Shoot(string path)
     {
+        if (NoShot) return;
         try
         {
             var b = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;

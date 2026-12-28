@@ -143,6 +143,11 @@ internal sealed class RingView : Canvas
         layer.Visual.Offset = new(at.X, at.Y);
     }
 
+    /// <summary>What Windows blends behind the words. Null: the glass is drawn here.</summary>
+    public Lens? Lens { get; set { field = value; glass.Open = value is not null && See; Draw(); } }
+    /// <summary>Whether glass may be see-through at all.</summary>
+    public bool See { get; set { field = value; glass.Open = value && Lens is not null; } } = true;
+
     /// <summary>The blurred screen behind the words, and where it lies in this view's units.</summary>
     public void Show(ImageSource? picture, Rect place) => glass.Show(picture, place);
 
@@ -182,6 +187,7 @@ internal sealed class RingView : Canvas
         pill.Opacity = There(out_.Value, -Slide);
         // It comes out from behind the ring. In the ring there is nothing to come from.
         (slide.X, slide.Y) = side == (0, 0) ? (0, -out_.Value) : (out_.Value * side.X, out_.Value * side.Y);
+        Lens?.Pane(0, pill.Opacity <= 0 || out_.Away ? Rect.Empty : Rect.Offset(glass.Panel, slide.X, slide.Y), Math.Min(18, glass.Panel.Height / 2), pill.Opacity);
         var there = There(close.Value, -Away);
         front.Visual.Opacity = there * Soft(swap);
         back.Visual.Opacity = there * (1 - Soft(swap));

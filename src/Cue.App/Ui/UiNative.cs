@@ -31,7 +31,7 @@ internal static class UiNative
     public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOREDRAW = 0x8, SWP_NOACTIVATE = 0x10, SWP_SHOWWINDOW = 0x40, SWP_NOOWNERZORDER = 0x200, SWP_NOSENDCHANGING = 0x400;
     public static readonly nint HWND_TOPMOST = -1;
     public const int SW_HIDE = 0, SW_SHOWNA = 8, SW_RESTORE = 9;
-    public const int WM_MOUSEACTIVATE = 0x21, WM_DPICHANGED = 0x2E0, WM_DISPLAYCHANGE = 0x7E, WM_NCHITTEST = 0x84, WM_SETTINGCHANGE = 0x1A;
+    public const int WM_MOUSEACTIVATE = 0x21, WM_DPICHANGED = 0x2E0, WM_DISPLAYCHANGE = 0x7E, WM_NCHITTEST = 0x84, WM_SETTINGCHANGE = 0x1A, WM_POWERBROADCAST = 0x218;
     public const int MA_NOACTIVATE = 3;
     public const uint MONITOR_DEFAULTTONEAREST = 2, MONITOR_DEFAULTTOPRIMARY = 1;
     public const uint WDA_NONE = 0, WDA_EXCLUDEFROMCAPTURE = 0x11;
@@ -102,6 +102,10 @@ internal static class UiNative
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern nint GetModuleHandleW(string? name);
 
     [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
+    [StructLayout(LayoutKind.Sequential)] public struct MARGINS { public int Left, Right, Top, Bottom; }
+    [DllImport("dwmapi.dll")] public static extern int DwmExtendFrameIntoClientArea(nint hwnd, ref MARGINS margins);
+    [StructLayout(LayoutKind.Sequential)] public struct POWER { public byte Line, Battery, Percent, Saver; public uint Left, Full; }
+    [DllImport("kernel32.dll")] public static extern bool GetSystemPowerStatus(out POWER status);
     [DllImport("winmm.dll", CharSet = CharSet.Unicode)] public static extern bool PlaySoundW(nint data, nint module, uint flags);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool DestroyIcon(nint icon);
 

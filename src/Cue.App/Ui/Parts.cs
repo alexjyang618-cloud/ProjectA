@@ -39,6 +39,58 @@ internal static class Parts
 
     // ---- rows ----
 
+    private static readonly DependencyProperty IsRow = DependencyProperty.RegisterAttached("IsRow", typeof(bool), typeof(Parts));
+    /// <summary>From the edge of a card to what stands in it.</summary>
+    public const double Inset = 18;
+
+    /// <summary>A list of rows that is filled later. It goes into a card like a row.</summary>
+    public static StackPanel Rows()
+    {
+        var s = new StackPanel();
+        s.SetValue(IsRow, true);
+        return s;
+    }
+
+    /// <summary>Rows that belong together, on a card. The hairline above the first one that shows lies under the edge.</summary>
+    public static Border Card(params UIElement[] rows)
+    {
+        var inside = new StackPanel { Margin = new(0, -1, 0, 0) };
+        foreach (var r in rows) inside.Children.Add(r);
+        return new()
+        {
+            Background = Now.Card, CornerRadius = new(Rounded), BorderBrush = Now.HighContrast ? Now.Edge : Now.Line, BorderThickness = new(Now.HighContrast || !Now.Dark ? 1 : 0),
+            Margin = new(0, 0, 0, 18), Child = new Border { ClipToBounds = true, Child = inside },
+        };
+    }
+
+    /// <summary>The corners of a card. What stands in it has 8.</summary>
+    private const double Rounded = 12;
+
+    /// <summary>What the next card is about.</summary>
+    public static TextBlock Heading(string text)
+    {
+        var t = new TextBlock { Text = text, FontFamily = Theme.Text, FontWeight = FontWeights.SemiBold, FontSize = 13, LineHeight = 18, Foreground = Now.Soft, Margin = new(Inset, 8, 0, 8) };
+        AutomationProperties.SetHeadingLevel(t, AutomationHeadingLevel.Level2);
+        return t;
+    }
+
+    /// <summary>What stands on a page, with the rows that follow each other on one card.</summary>
+    public static IEnumerable<UIElement> Grouped(IEnumerable<UIElement?> rows)
+    {
+        var card = new List<UIElement>();
+        foreach (var r in rows)
+        {
+            if (r is null) continue;
+            if (r.GetValue(IsRow) is true) { card.Add(r); continue; }
+            if (card.Count > 0) { yield return Card([.. card]); card.Clear(); }
+            yield return r;
+        }
+        if (card.Count > 0) yield return Card([.. card]);
+    }
+
+    /// <summary>Something that is no setting, as a row of a card.</summary>
+    public static Border Plain(FrameworkElement inside) => Ruled(inside, 20, 22);
+
     /// <summary>A setting: what it is and what it means on the left, its control on the right. A hairline above.</summary>
     public static Border Row(string label, TextBlock? note, FrameworkElement control)
     {
@@ -62,7 +114,12 @@ internal static class Parts
         return Ruled(s);
     }
 
-    public static Border Ruled(FrameworkElement inside, double above = 18, double below = 20) => new() { BorderBrush = Now.Line, BorderThickness = new(0, 1, 0, 0), Padding = new(0, above, 0, below), Child = inside };
+    public static Border Ruled(FrameworkElement inside, double above = 15, double below = 16)
+    {
+        var b = new Border { BorderBrush = Now.Line, BorderThickness = new(0, 1, 0, 0), Margin = new(Inset, 0, 0, 0), Padding = new(0, above, Inset, below), Child = inside };
+        b.SetValue(IsRow, true);
+        return b;
+    }
 
     /// <summary>As wide as there is room, but not wider than this, and at the left. (MaxWidth alone would put it in the middle.)</summary>
     public static Grid AtMost(double most, FrameworkElement e, FrameworkElement? after = null)
@@ -93,7 +150,7 @@ internal static class Parts
         // The style has put the knob where it belongs. It starts from where it was and comes there.
         void Glide(bool to)
         {
-            if (!c.IsLoaded || !glides() || c.Template?.FindName("Knob", c) is not Ellipse knob) return;
+            if (!c.IsLoaded || !glides() || c.Template?.FindName("Knob", c) is not FrameworkElement knob) return;
             var way = new TranslateTransform();
             knob.RenderTransform = way;
             way.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(to ? -18 : 18, 0, TimeSpan.FromMilliseconds(150)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
@@ -113,7 +170,7 @@ internal static class Parts
             AutomationProperties.SetName(r, c.Name);
             row.Children.Add(r);
         }
-        var box = new Border { Background = Now.Field, BorderBrush = Now.Line, BorderThickness = new(Now.HighContrast ? 1 : 0), CornerRadius = new(8), Padding = new(3), Child = row, HorizontalAlignment = HorizontalAlignment.Left };
+        var box = new Border { Background = Now.Fill, BorderBrush = Now.Line, BorderThickness = new(Now.HighContrast ? 1 : 0), CornerRadius = new(8), Padding = new(2), Child = row, HorizontalAlignment = HorizontalAlignment.Left };
         AutomationProperties.SetName(box, name);
         return box;
     }
@@ -246,7 +303,7 @@ internal static class Parts
         return new() { Children = { mark, words } };
     }
 
-    /// <summary>The name of a key on a ground of its own, with room for a button that takes it away.</summary>
+    /// <summary>The name of a key, drawn like the cap of one, so that it is not taken for a button. With room for a button that takes it away.</summary>
     public static Border Chip(string text, Button? remove = null)
     {
         var words = new TextBlock { Text = text, FontFamily = Theme.Text, FontWeight = FontWeights.Medium, FontSize = 13.5, Foreground = Now.Ink, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -255,7 +312,7 @@ internal static class Parts
         row.Children.Add(words);
         return new()
         {
-            Height = 32, VerticalAlignment = VerticalAlignment.Center, Background = Now.Field, BorderBrush = Now.Line, BorderThickness = new(Now.HighContrast ? 1 : 0),
+            Height = 32, VerticalAlignment = VerticalAlignment.Center, Background = Now.Dark ? Now.Field : Now.Ground, BorderBrush = Now.HighContrast ? Now.Edge : Palette.Solid(Color.FromArgb(0x73, Now.Edge.Color.R, Now.Edge.Color.G, Now.Edge.Color.B)), BorderThickness = new(1),
             CornerRadius = new(8), Padding = new(13, 0, remove is null ? 13 : 5, 0), Child = row,
         };
     }
@@ -268,7 +325,7 @@ internal static class Parts
         {
             var c = (Color)ColorConverter.ConvertFromString(text.StartsWith('#') ? text : "#" + text);
             c.A = 255;
-            for (var i = 0; i < 20 && Contrast(c, Now.Ground.Color) < 3; i++) c = Blend(c, Now.Ink.Color, 0.1);
+            for (var i = 0; i < 20 && Contrast(c, Now.Card.Color) < 3; i++) c = Blend(c, Now.Ink.Color, 0.1);
             return Palette.Solid(c);
         }
         catch (FormatException) { return Now.Ink; }
@@ -331,7 +388,7 @@ internal static class Parts
         w.SourceInitialized += (_, _) => Safely(() =>
         {
             var hwnd = new WindowInteropHelper(w).Handle;
-            TitleBar(hwnd);
+            TitleBar(w, hwnd);
             // In the middle of the monitor the owner is working on, in its own scale, never larger than its free part.
             var a = Area.OfFront();
             int pw = Math.Min(a.Work.Width - 24, (int)(width * a.Scale)), ph = Math.Min(a.Work.Height - 24, (int)(height * a.Scale));
@@ -345,22 +402,73 @@ internal static class Parts
     public static void Paint(Window w)
     {
         Theme.Dress(w);
-        w.Background = Now.Ground;
+        w.Background = Now.Page;
         w.Foreground = Now.Ink;
-        if (new WindowInteropHelper(w).Handle is var hwnd && hwnd != 0) TitleBar(hwnd);
+        if (new WindowInteropHelper(w).Handle is var hwnd && hwnd != 0) TitleBar(w, hwnd);
     }
 
+    /// <summary>Windows lays its own glass behind this window, and the list of pages shows it.</summary>
+    public static bool Glassy(Window w) => w.GetValue(HasGlass) is true;
+    private static readonly DependencyProperty HasGlass = DependencyProperty.RegisterAttached("HasGlass", typeof(bool), typeof(Parts));
+    /// <summary>For the checks: Windows' glass was asked for and refused, or is not wanted.</summary>
+    internal static bool NoGlass { get; set; }
+
     /// <summary>
-    /// A title bar in the colour of the list below it, with light or dark letters. High contrast has a bar of its own.
-    /// Older Windows ignores what it does not know.
+    /// Behind the window lies the acrylic glass of Windows 11, where there is one and it may be: not with transparency off, while Windows
+    /// saves energy, or in high contrast. It is seen where the window leaves itself clear, under its list. The title bar has the colour of the
+    /// page. Older Windows ignores what it does not know.
     /// </summary>
-    private static void TitleBar(nint hwnd)
+    private static void TitleBar(Window w, nint hwnd)
     {
-        const int darkNow = 20, darkBefore = 19, ground = 35, usual = -1;
-        var c = Now.Side.Color;
-        int dark = Now.Dark && !Now.HighContrast ? 1 : 0, colour = Now.HighContrast ? usual : c.B << 16 | c.G << 8 | c.R;
+        const int darkNow = 20, darkBefore = 19, ground = 35, behind = 38, usual = -1, none = 1, acrylic = 3;
+        int dark = Now.Dark && !Now.HighContrast ? 1 : 0;
         if (UiNative.DwmSetWindowAttribute(hwnd, darkNow, ref dark, sizeof(int)) != 0) UiNative.DwmSetWindowAttribute(hwnd, darkBefore, ref dark, sizeof(int));
+
+        var glass = Theme.Transparency && !Now.HighContrast && !NoGlass && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621);
+        var all = new UiNative.MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+        var kind = acrylic;
+        glass = glass && UiNative.DwmExtendFrameIntoClientArea(hwnd, ref all) == 0 && UiNative.DwmSetWindowAttribute(hwnd, behind, ref kind, sizeof(int)) == 0;
+        if (!glass)
+        {
+            kind = none;
+            all = default;
+            UiNative.DwmSetWindowAttribute(hwnd, behind, ref kind, sizeof(int));
+            UiNative.DwmExtendFrameIntoClientArea(hwnd, ref all);
+        }
+        w.SetValue(HasGlass, glass);
+        // What WPF leaves clear shows the glass only when its surface has no ground of its own.
+        if (HwndSource.FromHwnd(hwnd)?.CompositionTarget is { } surface) surface.BackgroundColor = glass ? Colors.Transparent : Now.Page.Color;
+        w.Background = glass ? Brushes.Transparent : Now.Page;
+        if (w.Content is Panel { Children: [Surround around, ..] }) around.InvalidateVisual();
+
+        var c = Now.Page.Color;
+        var colour = Now.HighContrast ? usual : c.B << 16 | c.G << 8 | c.R;
         UiNative.DwmSetWindowAttribute(hwnd, ground, ref colour, sizeof(int));
+    }
+
+    private const double Float = 8, ListWide = 206;
+
+    /// <summary>The ground of such a window, all but the pane that the list stands on. There Windows' glass shows through, or a solid colour.</summary>
+    private sealed class Surround : FrameworkElement
+    {
+        public Surround()
+        {
+            IsHitTestVisible = false;
+            Loaded += (_, _) => InvalidateVisual();         // only now it knows its window
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            var all = new Rect(RenderSize);
+            var pane = new Rect(Float, 2, ListWide, Math.Max(1, all.Height - 2 - Float));
+            var shape = Glass.Smooth(pane, Rounded + 2);
+            if (Now.HighContrast) { dc.DrawRectangle(Now.Page, null, all); dc.DrawGeometry(null, new Pen(Now.Edge, 1), shape); return; }
+            var around = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(all), shape);
+            around.Freeze();
+            dc.DrawGeometry(Now.Page, null, around);
+            dc.DrawGeometry(Window.GetWindow(this) is { } w && Glassy(w) ? Now.SideVeil : Now.Side, null, shape);
+            dc.DrawGeometry(null, new Pen(Now.Rim, 1), Glass.Smooth(Rect.Inflate(pane, -0.5, -0.5), Rounded + 1.5));
+        }
     }
 
     /// <summary>The two parts of a window: the orb, Cue's name and a list on the left, the page on the right.</summary>
@@ -377,12 +485,14 @@ internal static class Parts
         // Room for the ring of a control with the focus: the scroll viewer cuts off what stands over its edge.
         list.Margin = new(4, 4, 4, 0);
         side.Children.Add(new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, Margin = new(-4, -4, -4, 0) });
+        // The list floats in the window as a pane of glass. Page and title bar are one quiet surface around it.
+        side.Margin = new(Float + 10, Float + 12, 10, Float + 14);
+        side.Width = ListWide - 20;
+        side.HorizontalAlignment = HorizontalAlignment.Left;
         Grid.SetColumn(page, 1);
-        return new()
-        {
-            Background = Now.Ground, ColumnDefinitions = { new() { Width = new(212) }, new() },
-            Children = { new Border { Background = Now.Side, BorderBrush = Now.Line, BorderThickness = new(0, 0, Now.HighContrast ? 1 : 0, 0), Padding = new(12, 16, 12, 20), Child = side }, page },
-        };
+        var ground = new Surround();
+        Grid.SetColumnSpan(ground, 2);
+        return new() { ColumnDefinitions = { new() { Width = new(ListWide + Float) }, new() }, Children = { ground, side, page } };
     }
 
     /// <summary>Opens a window, or brings it back, in front of everything.</summary>

@@ -25,7 +25,7 @@ internal sealed class WeekChart : Grid
         var most = Math.Max(week.Max(d => d.Dollars), 0.0001);
         var busiest = week.FindLastIndex(d => d.Dollars == most);
         var now = Theme.Now;
-        var past = now.HighContrast ? now.Accent : Palette.Solid(Parts.Blend(now.Ground.Color, now.Accent.Color, now.Dark ? 0.55 : 0.66));
+        var past = now.HighContrast ? now.Accent : Palette.Solid(Parts.Blend(now.Card.Color, now.Accent.Color, now.Dark ? 0.55 : 0.66));
         for (var i = 0; i < 7; i++)
         {
             ColumnDefinitions.Add(new());

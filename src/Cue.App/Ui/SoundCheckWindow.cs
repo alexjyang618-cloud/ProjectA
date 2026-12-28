@@ -30,7 +30,7 @@ internal sealed class SoundCheckWindow : Window
         orb.Calm = model.Settings.ReducedMotion || !SystemParameters.ClientAreaAnimation;
         orb.Settle(0);
         Parts.Frame(this, "Find the best sound", 600, 500);
-        Content = new ScrollViewer { Content = stand, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
+        Dress();
         stand.Padding = new(44, 28, 44, 32);
         Theme.Changed += OnTheme;
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && !e.Handled) { e.Handled = true; Close(); } };
@@ -43,7 +43,17 @@ internal sealed class SoundCheckWindow : Window
         Go(Intro);
     }
 
-    private void OnTheme() => Parts.Safely(() => { Parts.Paint(this); page(); });
+    private readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
+
+    /// <summary>The page on the ground that all windows share. Only the title bar shows Windows' glass.</summary>
+    private void Dress()
+    {
+        (scroll.Parent as Border)?.Child = null;
+        scroll.Content = stand;
+        Content = new Border { Background = Theme.Now.Page, Child = scroll };
+    }
+
+    private void OnTheme() => Parts.Safely(() => { Parts.Paint(this); Dress(); page(); });
 
     private void Go(Action to)
     {
@@ -58,7 +68,7 @@ internal sealed class SoundCheckWindow : Window
         var row = new WrapPanel { Margin = new(0, 24, 0, 0) };
         foreach (var b in buttons) { b.Margin = new(0, 0, 8, 0); row.Children.Add(b); }
         var all = new StackPanel { Children = { Parts.Title(title) } };
-        foreach (var p in parts) all.Children.Add(p);
+        foreach (var p in Parts.Grouped(parts)) all.Children.Add(p);
         all.Children.Add(row);
         stand.Child = all;
     }
