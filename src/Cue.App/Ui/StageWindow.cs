@@ -92,8 +92,8 @@ internal sealed class StageWindow : Window
         return 0;
     }
 
-    /// <summary>The window right behind this one, in which Windows blends the glass and the orb. Null: this Windows cannot.</summary>
-    public Lens? Lens { get; set { field = value; View.Lens = value; } }
+    /// <summary>The window right behind this one, in which Windows blends the glass and the orb. Null: all of it is drawn here.</summary>
+    public Lens? Lens { get; set { field = value; View.Lens = value; covers = []; } }
 
     /// <summary>Shows the strip on this monitor, above everything. Safe to call when it is already there.</summary>
     /// <param name="rehearsal">Nothing of it is to be seen.</param>

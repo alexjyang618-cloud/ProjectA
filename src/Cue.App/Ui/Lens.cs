@@ -14,7 +14,7 @@ namespace Cue.App.Ui;
 /// <summary>
 /// A window right behind one of Cue's clear windows. It holds all that is glass: the panes (<see cref="LensPane"/>) and the orb. Windows' own compositor blurs and blends it, at the full rate of the screen, and Cue never reads the screen for it. A thread
 /// of its own draws the orb, one picture for each picture of the screen, so nothing that WPF does can hold it up.
-/// Windows 11 only. Where it cannot be had, <see cref="Open"/> says so, and WPF draws everything over pictures from <see cref="Frost"/>.
+/// Windows 11 only, and only where Windows really blurs (<see cref="Trusted"/>). Else WPF draws everything over pictures from <see cref="Frost"/>.
 /// The pointer goes through it, it never has the keyboard, and it is left out of screenshots. Every member may be called from any thread.
 /// </summary>
 internal sealed class Lens : IDisposable
@@ -35,9 +35,20 @@ internal sealed class Lens : IDisposable
     private static LensNative.Easel easel = null!;
     private static OrbBeat beat = new(0);
     private static readonly CompositionBrush?[] Behind = new CompositionBrush?[2];
+    private static CompositionCapabilities? abilities;
+    private static volatile Heard heard = new(null, null, []);
+    private static volatile string cannot = "this Windows cannot blur what is behind a window";
+    private static string? told;
+    private sealed record Heard(bool? Effects, bool? Fast, List<(uint Maker, uint Flags)> Cards);
 
     /// <summary>For the checks: as on a PC whose Windows cannot do it.</summary>
     internal static bool Forbidden { get; set; }
+    /// <summary>For the checks: as on a PC of which this is true.</summary>
+    internal static GlassFacts? Pretended { get; set; }
+    /// <summary>What speaks for and against Windows' blur just now.</summary>
+    internal static GlassFacts Facts => Pretended ?? new(heard.Effects, heard.Fast, heard.Cards is not [var first, ..] || GlassWay.StandIn(first.Maker, first.Flags), Theme.Remote, Theme.Saving);
+    /// <summary>For the checks.</summary>
+    internal static IReadOnlyList<(uint Maker, uint Flags)> Cards => heard.Cards;
 
     /// <summary>Null: this Windows cannot do it. The first time takes a tenth of a second, so not on the UI thread.</summary>
     public static Lens? Open()
@@ -50,6 +61,27 @@ internal sealed class Lens : IDisposable
             catch (Exception e) { Log.Error("glass window", e); made.SetResult(null); }
         });
         return made.Task.GetAwaiter().GetResult();
+    }
+
+    /// <summary>
+    /// The one to use from now on: this one where Windows really blurs, or null, and then Cue does it itself. To be asked whenever something with glass
+    /// comes up, since it changes while Cue runs: somebody connects from afar, or Windows begins to save energy. The log hears of each change, and why. On the UI thread.
+    /// </summary>
+    /// <param name="made">What <see cref="Open"/> gave.</param>
+    public static Lens? Trusted(Lens? made)
+    {
+        var against = Forbidden ? "a check wants it so" : made is null ? cannot : GlassWay.Against(Facts);
+        if (told != (against ?? "")) Log.Info("glass", (told = against ?? "") is "" ? "Windows blurs what is behind the glass" : $"Cue blurs what is behind the glass itself: {against}");
+        // For the next time, should Windows not tell of a change.
+        if (made is not null) Do(Ask);
+        return against is null ? made : null;
+    }
+
+    /// <summary>Hears what Windows says of its effects. On the thread of the glass.</summary>
+    private static void Ask()
+    {
+        try { heard = new(abilities?.AreEffectsSupported(), abilities?.AreEffectsFast(), LensNative.Cards()); }
+        catch (Exception e) { heard = new(null, null, []); Log.Error("glass", e); }
     }
 
     private static bool Begin()
@@ -66,9 +98,17 @@ internal sealed class Lens : IDisposable
                 compositor = new();
                 easel = new(compositor);
                 _ = Tone(false);        // an effect that Windows does not take fails here, and not with the first request
+                try
+                {
+                    // For a window that is never shown.
+                    abilities = LensNative.Abilities(Window());
+                    abilities.Changed += (_, _) => Do(Ask);
+                }
+                catch (Exception e) { Log.Info("glass", "Windows does not tell what its effects can do: " + e.Message); }
+                Ask();
                 works = true;
             }
-            catch (Exception e) { Log.Info("glass", "Windows cannot blend the glass here, so Cue does it: " + e.Message); }
+            catch (Exception e) { cannot = "Windows cannot do it: " + e.Message; }
             finally { ready.Set(); }
             if (works) Work();
         }) { IsBackground = true, Name = "Cue glass", Priority = ThreadPriority.AboveNormal };
@@ -146,13 +186,19 @@ internal sealed class Lens : IDisposable
     /// <summary>How loud the voice is, asked for each picture.</summary>
     public Func<double>? Voice { get; set; }
 
-    private unsafe Lens()
+    /// <summary>A new one, not shown yet.</summary>
+    private static nint Window()
     {
         var c = new WNDCLASSEXW { cbSize = Marshal.SizeOf<WNDCLASSEXW>(), lpfnWndProc = Marshal.GetFunctionPointerForDelegate(Proc), hInstance = GetModuleHandleW(null), lpszClassName = Class };
         RegisterClassExW(ref c);            // fails the second time, and then it is there
         const long unpainted = 0x00200000;  // everything in it comes from the compositor
-        hwnd = CreateWindowExW((uint)(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | unpainted), Class, "", unchecked((uint)WS_POPUP), 0, 0, 1, 1, 0, 0, c.hInstance, 0);
-        if (hwnd == 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        var made = CreateWindowExW((uint)(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | unpainted), Class, "", unchecked((uint)WS_POPUP), 0, 0, 1, 1, 0, 0, c.hInstance, 0);
+        return made != 0 ? made : throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+    }
+
+    private Lens()
+    {
+        hwnd = Window();
         SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
         const int seesBehind = 17;
         var yes = 1;
@@ -292,6 +338,7 @@ internal sealed class Lens : IDisposable
     private void Fail(Exception e)
     {
         Log.Error("glass", e);
+        cannot = "Windows' compositor was lost";
         All.Remove(this);
         shown = false;
         ShowWindow(hwnd, SW_HIDE);

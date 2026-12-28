@@ -31,6 +31,39 @@ internal static unsafe class LensNative
     /// <summary>The compositor works for the thread that makes it, and needs this queue there.</summary>
     public static void Queue() => Need(CreateDispatcherQueueController(new() { Size = sizeof(QueueOptions), Thread = 2, Apartment = 0 }, out _));
 
+    // ---- whether Windows really blurs ----
+
+    // The beginning of DXGI_ADAPTER_DESC1 is the name, and what lies between the numbers and the flags is not needed.
+    [StructLayout(LayoutKind.Explicit, Size = 312)] private struct Card { [FieldOffset(256)] public uint Maker; [FieldOffset(304)] public uint Flags; }
+
+    [DllImport("dxgi.dll")] private static extern int CreateDXGIFactory1(in Guid iid, out nint factory);
+    private static nint cards;
+
+    /// <summary>The graphics cards, the one with the main screen first, and Windows' own stand-in for one. For one thread. Quick after the first time, as long as none comes or goes.</summary>
+    public static List<(uint Maker, uint Flags)> Cards()
+    {
+        if (cards != 0 && ((delegate* unmanaged<nint, int>)Slot(cards, 13))(cards) == 0) { Marshal.Release(cards); cards = 0; }
+        if (cards == 0) Need(CreateDXGIFactory1(new Guid("770aae78-f26f-4dba-a829-253c83d1b387"), out cards));
+        var all = new List<(uint, uint)>();
+        nint one;
+        while (all.Count < 16 && ((delegate* unmanaged<nint, uint, nint*, int>)Slot(cards, 12))(cards, (uint)all.Count, &one) == 0)
+        {
+            Card card;
+            try { Need(((delegate* unmanaged<nint, Card*, int>)Slot(one, 10))(one, &card)); } finally { Marshal.Release(one); }
+            all.Add((card.Maker, card.Flags));
+        }
+        return all;
+    }
+
+    /// <summary>Windows' own word on its effects, for a window of the calling thread. Apps from the Store ask for their view, and Cue has none.</summary>
+    public static CompositionCapabilities Abilities(nint hwnd)
+    {
+        using var maker = WinRT.ActivationFactory.Get("Windows.UI.Composition.CompositionCapabilities", new Guid("2C9DB356-E70D-4642-8298-BC4AA5B4865C"));
+        nint made;
+        Need(((delegate* unmanaged<nint, nint, nint*, int>)Slot(maker.ThisPtr, 6))(maker.ThisPtr, hwnd, &made));
+        try { return CompositionCapabilities.FromAbi(made); } finally { Marshal.Release(made); }
+    }
+
     private static bool noClock;
 
     /// <summary>Waits until Windows begins its next picture of the screen.</summary>

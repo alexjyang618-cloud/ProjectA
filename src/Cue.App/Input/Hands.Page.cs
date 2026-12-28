@@ -14,7 +14,7 @@ namespace Cue.App.Input;
 public sealed partial class Hands
 {
     /// <summary>The place a part was sent to is reached in this time, smoothly or not.</summary>
-    private const int RestMs = 600;
+    private const int RestMs = 600, LateMs = 2000;
     /// <summary>For counting rows and turning back; a sheet that is slower than this keeps what it has.</summary>
     private const int SheetMs = 4000;
     private const uint SPI_GETWHEELSCROLLLINES = 0x68;
@@ -104,7 +104,8 @@ public sealed partial class Hands
         try { pattern.SetScrollPercent(-1, Extent.Next(was, now, down, overlap)); }
         catch (Exception e) when (Uia.Known(e)) { return null; }
         Part? last = null;
-        for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < RestMs;)
+        // Nothing yet does not mean that it will not come: a busy page moved after more than 0.6 s, the wheel had been turned as well by then, and rows were passed over.
+        for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < RestMs || clock.ElapsedMilliseconds < LateMs && (last is null || last.At == now.At && last.View == now.View);)
         {
             Pause(50, ct);
             var here = eyes.Uia.Measure(element);

@@ -171,7 +171,8 @@ public static class SideBySideChecks
             for (var n = 0; n < 7; n++)
             {
                 var state = await Eyes.LookAsync(false, default);
-                await Hands.DoAsync(new Step.Type(null, $"row {n}\n"), state, null, default);
+                // Long enough to be seen as a change: a few letters are no more than a cursor that blinks, and then settling waits for something to happen.
+                await Hands.DoAsync(new Step.Type(null, $"row {n} of a list that goes on for some time\n"), state, null, default);
                 var clock = Stopwatch.StartNew();
                 await Eyes.SettleAsync(false, TimeSpan.FromSeconds(1.5), default);
                 all.Add(clock.Elapsed.TotalMilliseconds);

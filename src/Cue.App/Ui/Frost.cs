@@ -9,7 +9,8 @@ using static Cue.App.Ui.UiNative;
 namespace Cue.App.Ui;
 
 /// <summary>
-/// What is behind the overlay, blurred, for the glass, where Windows does not do that itself (<see cref="Lens"/>): on Windows 10, mostly.
+/// What is behind the overlay, blurred, for the glass, where Windows does not do that itself (<see cref="Lens"/>): on Windows 10,
+/// without a graphics card, over a remote connection, and while Windows saves energy.
 /// WPF cannot blur what other programs show, so this takes a picture of the small piece of screen behind it some times a second, makes
 /// it tiny, blurs that and hands it over; drawn large again it looks like frosted glass. Cue's own windows are left out of every
 /// screenshot, or the glass would show itself. Where Windows cannot do that, one picture is taken before the overlay comes up, and kept.

@@ -181,6 +181,7 @@ internal static class Sender
     /// Presses at the place given and puts the pointer back where the owner has it, all in one packet: a hand on the mouse cannot pull the click away,
     /// and the pointer is gone for less than a picture of the screen takes.
     /// </summary>
+    /// <param name="count">With two the pointer rests there for a moment first: on a slow server a WPF window made nothing of a double click whose pointer had left at once.</param>
     /// <param name="held">Ctrl or Shift, down around the click. It goes down and up in this same packet, so nothing that stops Cue in between can leave it down.</param>
     public static void Click(int x, int y, int count, bool right, ushort held = 0)
     {
@@ -189,9 +190,13 @@ internal static class Sender
         var list = new List<INPUT> { MoveTo(x, y) };
         for (int n = 0; n < count; n++) { list.Add(Mouse(down)); list.Add(Mouse(up)); }
         if (held != 0) { list.Insert(0, Press(held, false)); list.Add(Press(held, true)); }
-        list.Add(To(home.X, home.Y));
+        if (count == 1) list.Add(To(home.X, home.Y));
         Guard?.Invoke(Under(x, y));
-        try { Send(list); }
+        try
+        {
+            Send(list);
+            if (count > 1) { Thread.Sleep(Twice); Return(home.X, home.Y); }
+        }
         catch (InputRefusedException)
         {
             // Windows may have taken the first part of it: neither the key nor the button may stay down, nor the pointer away.
@@ -201,6 +206,9 @@ internal static class Sender
         }
         Interlocked.Exchange(ref put, long.MinValue);
     }
+
+    /// <summary>Two pictures of the screen.</summary>
+    private static readonly TimeSpan Twice = TimeSpan.FromMilliseconds(35);
 
     public static void Hold(int x, int y) { Guard?.Invoke(Under(x, y)); Send([MoveTo(x, y), Mouse(Button(false).Down)]); }
     public static void LetGo() => Send([Mouse(Button(false).Up)]);
