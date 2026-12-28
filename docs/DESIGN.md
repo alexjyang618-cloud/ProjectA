@@ -150,12 +150,15 @@ blurs what is behind it at the full rate of the screen, and Cue never looks at t
 each refresh. Whatever moves is one thing: while a pane drops or leaves, the compositor carries a picture of its words too, because what WPF draws is on the
 screen two or three frames later. The window is left out of screenshots like the overlay itself, and lets every click through.
 
-Where Windows cannot do that (Windows 10), Cue draws the glass itself: it takes a picture of the small piece of screen behind it, blurs and tones that by the
+**Only where Windows really blurs.** On a machine without a graphics card Windows gave black instead of its blur and told nobody, so the glass was one flat
+grey. To save energy it may leave the blur out too, and over a remote connection nothing is certain. `GlassWay` decides, each time something comes up: no remote connection, no saving of energy, a real graphics card,
+and Windows' own word that its effects are there and fast (`CompositionCapabilities`). What is up stays as it is until it goes. The log says which it is, and why.
+
+Everywhere else, and on Windows 10, Cue draws the glass itself: it takes a picture of the small piece of screen behind it, blurs and tones that by the
 same sum (`Frost`), and hardly looks while the orb turns, since each look costs Windows a frame. The picture stays in memory for a moment, goes nowhere, and
 Claude never gets it.
 
-With transparency effects off, while Windows saves energy, and over a remote connection the glass is plain paper, and in high contrast a plain box with
-a line. The orb has the same dots everywhere.
+With transparency effects off the glass is plain paper, and in high contrast a plain box with a line. The orb has the same dots everywhere.
 
 **Corners** flow: the sides begin to bend before the corner and bend more and more, as on Apple's things (`GlassLine`). Where there is no room for that, at the ends
 of a pill, they are circles.
@@ -246,7 +249,7 @@ Frames of WPF are only drawn while something of the text moves.
 
 Settings, Welcome and "Find the best sound" are of the same family. The page and the title bar are one quiet surface. The list of pages stands on a pane of glass:
 Windows' acrylic, blurred by Windows, under a veil that keeps its words at 4.5:1 or better over any desktop. Where there is no acrylic (Windows 10, transparency
-effects off, saving energy, high contrast, or Windows refuses), the pane has a solid colour, and everything stays in its place. The signs of the pages are
+effects off, saving energy, a remote connection, high contrast, or Windows refuses), the pane has a solid colour, and everything stays in its place. The signs of the pages are
 lines in the accent colour. A switch is a white knob in a slot; the chosen segment is raised; a radio card has a ring around it and a tick in its circle; keys and
 words are drawn as caps, so that nobody takes them for buttons. The focus of the keyboard is a ring of 2, 1 off the control.
 

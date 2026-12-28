@@ -29,7 +29,8 @@ internal sealed class Ring : IRing, IDisposable
     private readonly RingView view = new();
     private readonly RingWindow window;
     private readonly Frost frost;
-    private Lens? lens;                     // Windows blends the glass, in a window right behind this one
+    private Lens? made, lens;               // the window right behind this one in which Windows can blend the glass, and the same while it is used
+    private bool asked;                     // whether there is one is known
     private readonly AutoResetEvent wake = new(false);
     private readonly Helper tracer = new("Cue ring shape");
     private int turn;                       // grows with every Show and Hide: whoever has an older one is late
@@ -78,17 +79,20 @@ internal sealed class Ring : IRing, IDisposable
         Theme.Changed += OnTheme;
     }
 
-    /// <summary>From now on Windows blends the glass under the words.</summary>
-    private void Adopt(Lens? made)
+    /// <summary>Windows could make its glass, or not (null). Whether it is used is asked anew each time a ring comes.</summary>
+    private void Adopt(Lens? one)
     {
-        if (made is null || gone) { made?.Dispose(); return; }
-        lens = made;
-        lens.Hang(0, d => d.Jump(true));     // the words slide out by themselves
-        lens.Lost += () => ui.BeginInvoke(() => Parts.Safely(() => { (lens, view.Lens) = (null, null); if (view.Up) Watch(); }));
-        view.Lens = lens;
-        window.Lens = lens;
-        if (view.Up) Watch();
+        if (gone) { one?.Dispose(); return; }
+        (made, asked) = (one, true);
+        made?.Hang(0, d => d.Jump(true));     // the words slide out by themselves
+        if (made is not null) made.Lost += () => ui.BeginInvoke(() => Parts.Safely(() => { made = null; Use(null); if (view.Up) Watch(); }));
+        Choose();
     }
+
+    /// <summary>Who blends the glass under the words from now on: Windows, or WPF. Not while a ring is up.</summary>
+    private void Choose() { if (asked && !window.IsVisible) Use(Lens.Trusted(made)); }
+
+    private void Use(Lens? now) { if (now != lens) lens = view.Lens = window.Lens = now; }
 
     // ---- from any thread ----
 
@@ -98,7 +102,7 @@ internal sealed class Ring : IRing, IDisposable
         now = null;
         wake.Set();
         // The last one is over, also when its Hide came too late to be done: what goes by its place must not take this one for the same.
-        Post(mine, () => { if (view.Up) view.Go(Calm); Tell(default); words = view.Say(mark.Caption); (shape, pictured, known) = (default, default, false); });
+        Post(mine, () => { Choose(); if (view.Up) view.Go(Calm); Tell(default); words = view.Say(mark.Caption); (shape, pictured, known) = (default, default, false); });
         Worker.Run("Cue ring", () => { Watch(mark, mine); return true; });
     }
 
@@ -308,7 +312,7 @@ internal sealed class Ring : IRing, IDisposable
         gone = true;
         if (frames) CompositionTarget.Rendering -= OnFrame;
         Theme.Changed -= OnTheme;
-        lens?.Dispose();
+        made?.Dispose();
         frost.Dispose();
         tracer.Dispose();
         window.Close();

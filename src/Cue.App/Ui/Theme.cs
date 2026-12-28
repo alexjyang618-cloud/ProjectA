@@ -173,14 +173,20 @@ internal static class Theme
     /// <summary>For the checks: as if the owner had just changed Windows' colours.</summary>
     internal static void Force(Palette? palette) { Forced = palette; Tell(); }
 
-    /// <summary>Whether anything may be see-through: not with Windows' "Transparency effects" off, not while it saves energy, and not over a remote connection.</summary>
-    public static bool Transparency => Clear ?? clear;
-    private static bool clear = MayBeClear();
+    /// <summary>Whether anything may be see-through: not with Windows' "Transparency effects" off.</summary>
+    public static bool Transparency => Clear ?? clear.See;
+    /// <summary>Whether Windows gives its own windows acrylic just now. Not while it saves energy, and not over a remote connection.</summary>
+    public static bool Acrylic => Clear ?? clear.Blurs;
+    private static (bool See, bool Blurs) clear = MayBeClear();
     /// <summary>For the checks: as if Windows were set that way.</summary>
     internal static bool? Clear { get; set; }
 
-    private static bool MayBeClear() =>
-        Reads("EnableTransparency", 1) != 0 && !SystemParameters.IsRemoteSession && !(UiNative.GetSystemPowerStatus(out var power) && power.Saver == 1);
+    /// <summary>The owner looks at this PC from another one.</summary>
+    public static bool Remote => SystemParameters.IsRemoteSession;
+    /// <summary>Windows saves energy.</summary>
+    public static bool Saving => UiNative.GetSystemPowerStatus(out var power) && power.Saver == 1;
+
+    private static (bool, bool) MayBeClear() => Reads("EnableTransparency", 1) != 0 ? (true, !Remote && !Saving) : (false, false);
 
     /// <summary>Light became dark, high contrast went on or off, or its colours changed. On the UI thread.</summary>
     public static event Action? Changed;
