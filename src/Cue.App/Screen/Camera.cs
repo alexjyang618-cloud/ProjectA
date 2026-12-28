@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 using Cue.Core;
+using Cue.Core.Sight;
 using static Cue.App.Screen.ScreenNative;
 
 namespace Cue.App.Screen;
@@ -221,6 +223,49 @@ internal static class Camera
         private static readonly Lock Gate = new();
         private static readonly Dictionary<nint, uint> Changed = [];
         private static int users;
+        private static readonly ConcurrentDictionary<nint, IReadOnlyList<Box>> Parts = [];
+
+        /// <summary>Where a window of Cue draws, in pixels of the screen, when it is much larger than that. For any thread.</summary>
+        public static void Covers(nint hwnd, IReadOnlyList<Box> parts) => Parts[hwnd] = parts;
+
+        /// <summary>
+        /// A window of Cue comes up and says whether copies of the screen may have it. When somebody is copying without Cue just now, one that may
+        /// be in them has to wait until that is over: a window that became visible in the middle of it was taken for a change of the app below.
+        /// </summary>
+        /// <returns>True when Windows really leaves it out from now on.</returns>
+        public static bool Say(nint hwnd, bool hide)
+        {
+            lock (Gate)
+            {
+                if (hide)
+                {
+                    // Its own wish now, which the end of a copy must not undo.
+                    Changed.Remove(hwnd);
+                    return SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) && GetWindowDisplayAffinity(hwnd, out var now) && now == WDA_EXCLUDEFROMCAPTURE;
+                }
+                if (users == 0) SetWindowDisplayAffinity(hwnd, 0);
+                else if (Changed.ContainsKey(hwnd) || SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)) Changed[hwnd] = 0;
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// What of Cue could be in a copy that is taken now. Nothing, as the owner has it: there its windows are left out from before they are first
+        /// shown. One that is left out only for this moment is not trusted where it says what it draws, and one that is not left out at all counts whole.
+        /// </summary>
+        internal static List<Box> Showing()
+        {
+            var places = new List<Box>();
+            lock (Gate)
+                foreach (var (hwnd, box) in AppWindow.Ours())
+                {
+                    var left = GetWindowDisplayAffinity(hwnd, out var now) && now == WDA_EXCLUDEFROMCAPTURE;
+                    var says = Parts.TryGetValue(hwnd, out var parts);
+                    if (left && !(says && Changed.ContainsKey(hwnd))) continue;
+                    if (says) places.AddRange(parts!); else places.Add(box);
+                }
+            return places;
+        }
 
         public List<Box> Stayed { get; } = [];
 
@@ -254,11 +299,12 @@ internal static class Camera
 
     // ---- does it still move ----------------------------------------------------------------------------------------
 
-    public const int Columns = 32, Rows = 20;
+    public const int Columns = ScreenPrint.Columns, Rows = ScreenPrint.Rows;
 
     /// <summary>
     /// A number for each of 640 parts of the area. Two prints differ exactly where something changed on screen. Call it
-    /// inside a <see cref="WithoutUs"/>, since Cue's overlay moves all the time. Null when the screen cannot be copied.
+    /// inside a <see cref="WithoutUs"/>, since Cue's overlay moves all the time. What Cue draws is no change, also where it could not be left out
+    /// in time. Null when the screen cannot be copied.
     /// </summary>
     /// <param name="ours">Windows of Cue that could not be left out. They count as nothing, unless they cover most of the area.</param>
     /// <param name="hwnd">The window that is looked at. What the owner does in another one that lies over it is no change of this one.</param>
@@ -273,27 +319,12 @@ internal static class Camera
             // some programs a quarter of a second, and settling looks many times.
             var over = hwnd != 0 && Workplace.On ? AppWindow.Over(hwnd, area) : [];
             var draws = over.Sum(Choose.Area) > 0.4 * Choose.Area(area);
+            // Before and after: a window may come up while the copy is taken.
+            var us = draws ? [] : WithoutUs.Showing();
             if (!(draws ? Drawn(canvas, area, hwnd, popups) : Copy(canvas, area))) return null;
-            var cells = new uint[Columns * Rows];
-            var pixels = canvas.Pixels;
-            for (int y = 0; y < canvas.H; y++)
-            {
-                var line = pixels.Slice(y * canvas.W, canvas.W);
-                var row = y * Rows / canvas.H * Columns;
-                for (int c = 0; c < Columns; c++)
-                {
-                    var hash = cells[row + c];
-                    foreach (var p in line[(c * canvas.W / Columns)..((c + 1) * canvas.W / Columns)]) hash = hash * 31 + p;
-                    cells[row + c] = hash;
-                }
-            }
-            double cw = area.W / Columns, ch = area.H / Rows;
-            var masks = ours.Concat(draws ? [] : over).Where(o => Choose.Overlap(o, area) is > 0 and var share && share < 0.5 * Choose.Area(area)).ToList();
-            for (int i = 0; i < cells.Length && masks.Count > 0; i++)
-            {
-                var cell = new Box(area.X + i % Columns * cw, area.Y + i / Columns * ch, cw, ch);
-                if (masks.Any(o => o.Hits(cell))) cells[i] = 0;
-            }
+            if (!draws) us.AddRange(WithoutUs.Showing());
+            var cells = ScreenPrint.Of(canvas.Pixels, canvas.W, canvas.H);
+            ScreenPrint.Blank(cells, area, ours.Concat(draws ? [] : over).Concat(us));
             return cells;
         }
         catch (OutOfMemoryException) { return null; }

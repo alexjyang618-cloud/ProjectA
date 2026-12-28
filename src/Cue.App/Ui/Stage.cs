@@ -401,6 +401,7 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
     /// <summary>What lies around the overlay and follows what it shows: the glow on the screen's border, and the place of the stop button.</summary>
     private void Around()
     {
+        window.Cover();
         // Where the owner is shown the way, the PC is theirs.
         if (Busy && !shown.Yours && window.Where is { } screen) glow.Come(screen, Calm, window.Handle); else if (glow.Up) glow.Go(Calm);
         var at = window.OnScreen(StopSign());

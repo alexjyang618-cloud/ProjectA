@@ -134,6 +134,19 @@ internal sealed class StageWindow : Window
         else SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE);
     }
 
+    private List<Cue.Core.Box> covers = [];
+
+    /// <summary>Tells whoever looks at the screen for changes where the overlay draws: what moves there is not the app below.</summary>
+    public void Cover()
+    {
+        if (!IsVisible || !GetWindowRect(hwnd, out var me)) return;
+        var now = View.Covers(new(me.Left, me.Top, me.Width, me.Height), VisualTreeHelper.GetDpi(View).DpiScaleX);
+        if (now.SequenceEqual(covers)) return;
+        covers = now;
+        Screen.Camera.WithoutUs.Covers(hwnd, now);
+        if (Lens is { } lens) Screen.Camera.WithoutUs.Covers(lens.Handle, now);
+    }
+
     /// <summary>A place of the view in screen pixels.</summary>
     public RECT OnScreen(Rect place)
     {

@@ -39,6 +39,16 @@ internal sealed class GlassBox : Canvas
     public Act? Act => front?.Act;
     /// <summary>Where the glass is, in the view's units.</summary>
     public Rect Panel => glass.Panel;
+    /// <summary>All that it covers from now until it has the size that its act wants.</summary>
+    public Rect Whole
+    {
+        get
+        {
+            if (Panel.IsEmpty) return Panel;
+            var (w, h) = (Math.Max(Panel.Width, width.Target), Math.Max(Panel.Height, height.Target));
+            return new(Panel.X + (Panel.Width - w) / 2, Panel.Y, w, h);
+        }
+    }
     /// <summary>Its corners.</summary>
     public double Round { get; private set; } = 18;
     /// <summary>Windows blends the glass, and only the words are drawn here.</summary>

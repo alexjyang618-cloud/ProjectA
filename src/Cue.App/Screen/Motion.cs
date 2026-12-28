@@ -7,9 +7,7 @@ internal sealed record Glance(nint Hwnd, string Title, int Popups, uint[]? Cells
     public List<int> Changed(Glance other)
     {
         if (Cells is null || other.Cells is null || Cells.Length != other.Cells.Length) return [];
-        var changed = new List<int>();
-        for (int i = 0; i < Cells.Length; i++) if (Cells[i] != other.Cells[i]) changed.Add(i);
-        return changed;
+        return Cue.Core.Sight.ScreenPrint.Changed(Cells, other.Cells);
     }
 
     public bool SamePlace(Glance other) => Hwnd == other.Hwnd && Title == other.Title && Popups == other.Popups;

@@ -110,8 +110,7 @@ internal static class UiNative
     [DllImport("user32.dll", SetLastError = true)] public static extern bool DestroyIcon(nint icon);
 
     /// <summary>Leaves a window of Cue's out of screenshots and recordings, or not. True when Windows really leaves it out.</summary>
-    public static bool Hide(nint hwnd, bool hide) =>
-        SetWindowDisplayAffinity(hwnd, hide ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE) && hide && GetWindowDisplayAffinity(hwnd, out var now) && now == WDA_EXCLUDEFROMCAPTURE;
+    public static bool Hide(nint hwnd, bool hide) => Screen.Camera.WithoutUs.Say(hwnd, hide);
 
     public static bool Down(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
     /// <summary>Whether a key is down, and whether it went down since the last time somebody asked: it may be up again by now.</summary>

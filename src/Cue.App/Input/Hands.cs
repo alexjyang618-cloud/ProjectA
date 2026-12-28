@@ -979,7 +979,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
         return false;
     }
 
-    private static int Differs(uint[] a, uint[] b) => a.Zip(b).Count(p => p.First != p.Second);
+    private static int Differs(uint[] a, uint[] b) => Cue.Core.Sight.ScreenPrint.Changed(a, b).Count;
 
     /// <summary>The page or document in the window, else the window without its top edge.</summary>
     private Box Content(ScreenState seen, AppWindow front)

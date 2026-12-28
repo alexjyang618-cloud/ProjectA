@@ -6,9 +6,11 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using Cue.App.Screen;
 using Cue.App.Ui;
 using Cue.Core;
 using Cue.Core.Look;
+using ScreenPrint = Cue.Core.Sight.ScreenPrint;
 
 namespace Cue.WindowsCheck;
 
@@ -825,6 +827,69 @@ public static class UiChecks
         finally { Stage.HideFromCapture = false; other.Close(); }
         return (wrong.Count == 0, wrong.Count == 0 ? follows + "; the border glows on all sides while Cue works, and only then" : string.Join("; ", wrong));
     }
+
+    /// <summary>
+    /// Notepad stands small under the overlay, and a new step comes up exactly when Cue looks whether Notepad still changes. What Cue draws there is no
+    /// change, whether screenshots may have it or not. When the orb counted, each settling took over 700 ms, of which 450 were for "a small thing that never stops".
+    /// </summary>
+    public static Task<(bool Ok, string Note)> WhatCueDrawsIsNoChange(string outDir) => ScreenInputChecks.WithNotepad(outDir, "Some words.", async (hwnd, _) =>
+    {
+        var wrong = new List<string>();
+        var said = new List<string>();
+        var b = System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
+        // In a window as large as the screen the orb is no more than the four parts that a blinking cursor may have, and nothing would be proved.
+        UiNative.SetWindowPos(hwnd, 0, b.Left + (b.Width - 900) / 2, b.Top, 900, 620, UiNative.SWP_NOZORDER | UiNative.SWP_NOACTIVATE);
+        await Task.Delay(500);
+        var area = ScreenNative.Bounds(hwnd);
+        Task<(long Ms, int Most)> Settle() => Task.Run(() =>
+        {
+            using var gone = new Camera.WithoutUs();
+            var (motion, clock, most) = (new Motion(130), Stopwatch.StartNew(), 0);
+            Glance? last = null;
+            while (clock.ElapsedMilliseconds < 2000)
+            {
+                var now = new Glance(hwnd, "", 0, Camera.Print(area, gone.Stayed, hwnd) ?? throw new InvalidOperationException("the screen cannot be copied"));
+                most = Math.Max(most, last?.Changed(now).Count ?? 0);
+                last = now;
+                if (motion.Still(now, clock.ElapsedMilliseconds)) break;
+                Thread.Sleep(40);
+            }
+            return (clock.ElapsedMilliseconds, most);
+        });
+        try
+        {
+            var alone = await Settle();
+            said.Add($"without the overlay {alone.Ms} ms");
+            foreach (var hidden in new[] { false, true })
+            {
+                Stage.HideFromCapture = hidden;
+                using var stage = new Stage(Dispatcher.CurrentDispatcher, () => new Settings { Sounds = false });
+                await Task.Delay(1700);
+                var (each, most, under) = (new List<long>(), 0, 0);
+                for (var i = 0; i < 10; i++)
+                {
+                    stage.Render(new() { Mode = Mode.Acting, Line = $"Step {i} of the list", Doing = Doing.Working });
+                    var (ms, parts) = await Settle();
+                    each.Add(ms); most = Math.Max(most, parts);
+                    UiNative.GetWindowRect(stage.Handle, out var me);
+                    var cells = Enumerable.Repeat(1u, ScreenPrint.Columns * ScreenPrint.Rows).ToArray();
+                    ScreenPrint.Blank(cells, area, stage.View.Covers(new(me.Left, me.Top, me.Width, me.Height), VisualTreeHelper.GetDpi(stage.View).DpiScaleX));
+                    under = Math.Max(under, cells.Count(c => c == ScreenPrint.Covered));
+                    // Every second time the overlay goes and comes again, and its windows are shown anew.
+                    if (i % 2 == 0) continue;
+                    stage.Render(new());
+                    for (var k = 0; k < 40 && !stage.Asleep; k++) await Task.Delay(50);
+                }
+                var how = $"{(hidden ? "left out of screenshots" : "as in a recording")}{(stage.Lens is null ? ", drawn by WPF" : "")}";
+                said.Add($"{how}: {string.Join(", ", each)} ms, at most {most} parts changed, and the overlay lies over {under}");
+                if (under <= Motion.Tiny) wrong.Add($"{how}: the overlay lies over {under} parts of Notepad, so nothing is proved");
+                if (most > Motion.Tiny) wrong.Add($"{how}: {most} parts changed although Notepad did nothing");
+                if (each.Max() >= 450) wrong.Add($"{how}: settling took {each.Max()} ms");
+            }
+        }
+        finally { Stage.HideFromCapture = false; }
+        return (wrong.Count == 0, string.Join("; ", wrong.Concat(said)));
+    });
 
     /// <summary>
     /// The orb turns for some seconds over a page that scrolls. Where Windows blends the glass, WPF draws nothing meanwhile, nobody reads the

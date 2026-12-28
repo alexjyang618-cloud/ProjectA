@@ -182,6 +182,16 @@ internal sealed class StageView : Canvas
     public Rect Panel => Shifted(text.Panel, Composed ? textDrop.Value : textShift.Y);
     public Rect Note => Shifted(note.Panel, Composed ? noteDrop.Value + notePlace.Value - notePlace.Target : noteShift.Y);
     private static Rect Shifted(Rect place, double by) => place.IsEmpty ? place : Rect.Offset(place, 0, by);
+    /// <summary>Where on the screen anything of the overlay is drawn now, or will be in a moment.</summary>
+    /// <param name="strip">This view, in pixels of the screen.</param>
+    public List<Cue.Core.Box> Covers(Cue.Core.Box strip, double scale)
+    {
+        static Cue.Core.Box In(Rect r) => r.IsEmpty ? default : new(r.X, r.Y, r.Width, r.Height);
+        // A message glides up when the text above it goes, and is then for a moment lower than its place.
+        var low = Math.Max(0, notePlace.Value - notePlace.Target);
+        return StageCover.Of(strip, scale, orbDrop.Away ? null : (Room / 2, Top + orb.Height / 2), hangs.Where(h => !h.Drop.Away).Select(h => new StageCover.Pane(In(h.Box.Whole) is var at && low > 0 ? at with { H = at.H + low } : at, h.Drop.Moving || low > 0)));
+    }
+
     /// <summary>Something is dropping in or leaving.</summary>
     public bool Moving => orbDrop.Moving || textDrop.Moving || noteDrop.Moving;
     /// <summary>For the checks: where the upper edge of the orb's box is now.</summary>

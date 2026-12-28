@@ -230,6 +230,8 @@ internal sealed class Ring : IRing, IDisposable
         var scale = VisualTreeHelper.GetDpi(view).DpiScaleX;
         Rect In(Box b) => new((b.X - left) / scale, (b.Y - top) / scale, b.W / scale, b.H / scale);
         view.Put(In(spot.Ring), spot.Corner / scale, In(spot.Words), spot.Side, scale);
+        // Its glass is a window of its own, and only the words stand on it.
+        if (lens is not null) Camera.WithoutUs.Covers(lens.Handle, StageCover.Of(new(left, top, right - left, bottom - top), scale, null, [new(new((spot.Words.X - left) / scale, (spot.Words.Y - top) / scale, spot.Words.W / scale, spot.Words.H / scale), false)]));
         // A control of which only a part can still be seen has a box around that part.
         var fits = shape.Path is not null && Tracing.Alike(pictured, new(0, 0, w.Target, h.Target));
         view.Trace(fits ? shape.Path : null, 1 / scale, new((control.X - left) / scale, (control.Y - top) / scale),
