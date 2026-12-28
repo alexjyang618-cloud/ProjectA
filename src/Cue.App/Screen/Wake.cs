@@ -185,6 +185,7 @@ internal sealed class Watch : IDisposable
 
     private void Seen(nint hwnd)
     {
+        Workplace.Came(hwnd);
         // The copy that Windows lays over a hung window comes and goes with it. What was there before counts.
         if (!AppWindow.Real(hwnd) || Behind(hwnd) != hwnd) return;
         Volatile.Write(ref last, hwnd);

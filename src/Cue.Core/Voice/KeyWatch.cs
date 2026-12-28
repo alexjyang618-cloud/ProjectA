@@ -98,9 +98,10 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
         if (on) Recorded = null;
     }
 
-    /// <param name="acting">Cue is working in another app right now, so a key press there means the owner took over.</param>
+    /// <param name="acting">Cue is working right now, so a key press in the window it works in means that the owner took over.</param>
+    /// <param name="away">The owner is in another window than Cue. Their keys there stop nothing; only Escape does, wherever it is pressed.</param>
     /// <returns>True to keep the key from other programs.</returns>
-    public bool Key(uint vk, uint scan, bool isKeyDown, long now, bool acting, List<KeySignal> to)
+    public bool Key(uint vk, uint scan, bool isKeyDown, long now, bool acting, List<KeySignal> to, bool away = false)
     {
         // Right Alt on many layouts (AltGr) comes with a left Ctrl that nobody pressed.
         if (vk == 0xA2 && scan == 0x21D) return false;
@@ -108,7 +109,7 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
         // The last key of a chord repeats for as long as it is held, also when the other one is up. To Windows, Win would look alone then.
         if (isKeyDown && spent.Contains(vk) && down.TryGetValue(vk, out var last) && now - last < FreshMs) { down[vk] = now; return true; }
         spent.Remove(vk);
-        var keep = isKeyDown ? Down(vk, now, acting, to) : Up(vk, now, to);
+        var keep = isKeyDown ? Down(vk, now, acting, away, to) : Up(vk, now, to);
         Rename(to, from, dictating);
         return keep;
     }
@@ -129,8 +130,9 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
         if (!Dictating) spent.UnionWith(down.Keys.Where(k => KeySpec.ModOf(k) != Mods.None && !kept.Contains(k)));
     }
 
-    private bool Down(uint vk, long now, bool acting, List<KeySignal> to)
+    private bool Down(uint vk, long now, bool acting, bool away, List<KeySignal> to)
     {
+        var takes = acting && !away && KeySpec.ModOf(vk) == Mods.None && !Elsewhere(vk);
         var repeat = down.TryGetValue(vk, out var last) && now - last < FreshMs;
         down[vk] = now;
         repeating = repeat ? vk : 0;
@@ -159,7 +161,13 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
 
         // The key was down all along and goes down again: its up got lost, and with it the end of that talk.
         if (held is not null && Part(held, vk)) End(now, to);
-        else if (held is not null && !Elsewhere(vk)) { held = null; to.Add(KeySignal.TalkAborted); }
+        else if (held is not null && !Elsewhere(vk))
+        {
+            held = null;
+            // Said first: whoever hears that the talk is over knows by then whether that was a shortcut in the window Cue works in.
+            if (takes && talks.Concat(dictates).Append(type).All(k => k?.Main != vk)) { to.Add(KeySignal.TookOver); takes = false; }
+            to.Add(KeySignal.TalkAborted);
+        }
 
         foreach (var talk in talks)
         {
@@ -187,7 +195,7 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
             return type.Swallow;
         }
         if (vk == KeySpec.Escape) to.Add(KeySignal.Escape);
-        else if (acting && KeySpec.ModOf(vk) == Mods.None && !Elsewhere(vk)) to.Add(KeySignal.TookOver);
+        else if (takes) to.Add(KeySignal.TookOver);
         return false;
     }
 
@@ -235,11 +243,12 @@ public sealed class KeyWatch(Func<uint, bool> isDown)
     }
 
     /// <summary>A mouse button or the wheel, outside Cue's own windows.</summary>
+    /// <param name="acting">Cue is working, and this was in the window it works in. A click in another one stops nothing.</param>
     public void Mouse(bool wheel, long now, bool acting, List<KeySignal> to)
     {
         var (from, dictating) = (to.Count, Dictating);
+        if (acting && !wheel) to.Add(KeySignal.TookOver);
         if (held is { } key && (key.Chord || key.OnModifier) && now - heldAt < ClickMs) { held = null; to.Add(KeySignal.TalkAborted); }
-        else if (acting && !wheel) to.Add(KeySignal.TookOver);
         Rename(to, from, dictating);
     }
 

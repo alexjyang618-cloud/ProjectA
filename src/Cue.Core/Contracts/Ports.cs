@@ -27,9 +27,24 @@ public interface IEyes
     /// <summary>Waits until the front window stops changing after an action (or the time is up), then reads it.</summary>
     Task<ScreenState> SettleAsync(bool withText, TimeSpan atMost, CancellationToken ct);
     Task<Picture?> SeeAsync(bool whole, CancellationToken ct);
+    /// <summary>
+    /// A job works in this window. From now on every look and picture is of it, and of what Cue brings up from there, whatever the owner goes to
+    /// meanwhile. 0: the job is over, and a look is of what is in front.
+    /// </summary>
+    void Stay(long window) { }
+    /// <summary>What the owner has in front, also while a job stays in another window: for what they are saying now.</summary>
+    Task<ScreenState> GlanceAsync(CancellationToken ct) => LookAsync(false, ct);
+    /// <summary>Cue is about to do something. A window that comes up now is from that, and not one that the owner went to.</summary>
+    /// <param name="opens">It brings up a window: an app, a page, another window of the list.</param>
+    void Acts(bool opens) { }
+    /// <summary>That is done. When the owner was working in another window, they have the front again after this.</summary>
+    Task ActedAsync() => Task.CompletedTask;
 }
 
-/// <summary>Acts on the front window with real mouse and keyboard input or UI Automation. Refuses to act when the window behind 'seen' is no longer in front.</summary>
+/// <summary>
+/// Acts on the window that a job stays in, without the owner's pointer and, where that is possible, without the front. Without a job it acts on the
+/// window in front. Refuses to act when that is not the window behind 'seen'.
+/// </summary>
 public interface IHands
 {
     /// <summary>
@@ -60,8 +75,8 @@ public interface IRing
 }
 
 /// <summary>
-/// Cue's own pointer: a picture that shows where Cue acts. It never moves the pointer of Windows, takes no click and is left out of
-/// pictures of the screen. Calls come from any thread, return at once and never throw, so no step waits for it. In screen pixels.
+/// Cue's own pointer: the cursor that Cue works with, its tip on the point of the click. It never moves the pointer of Windows, takes no click and is
+/// left out of pictures of the screen. Calls come from any thread, return at once and never throw. In screen pixels.
 /// </summary>
 public interface IPointer
 {
@@ -69,7 +84,7 @@ public interface IPointer
     void Begin();
     /// <summary>Cue is about to press here.</summary>
     void FlyTo(int x, int y);
-    /// <summary>Cue drags something there, and the pointer of Windows takes this long.</summary>
+    /// <summary>Cue drags something there, and that takes this long.</summary>
     void Follow(int x, int y, int ms);
     /// <summary>The press.</summary>
     void Click();

@@ -72,9 +72,11 @@ internal static class Desk
     /// </summary>
     public static async Task<bool> RaiseAsync(nint w, CancellationToken ct)
     {
-        if (InFront(w) && !IsIconic(w)) return true;
+        if (InFront(w) && !IsIconic(w)) { Screen.Workplace.Came(w, ours: true); return true; }
         // On a worker: another app's window can hold up the caller for as long as that app hangs.
         var work = Task.Run(() => Raise(w), CancellationToken.None);
+        // A job that runs goes on in this window.
+        Screen.Workplace.Came(w, ours: true);
         try { return await work.WaitAsync(TimeSpan.FromSeconds(3), ct); }
         catch (TimeoutException) { return InFront(w); }
     }

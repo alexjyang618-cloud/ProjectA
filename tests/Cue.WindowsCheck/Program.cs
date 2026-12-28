@@ -30,6 +30,7 @@ internal static class Program
         using var log = new StreamWriter(Path.Combine(outDir, "log.txt")) { AutoFlush = true };
         Log.Sink = line => { lock (log) log.WriteLine(line); };
 
+        Fence.Raise();
         // The servers have Windows' animations switched off. The owner's PC has not, and its movement is a part of what is checked.
         Cue.App.Ui.Stage.Moves = true;
         Dispatcher? ui = null;
@@ -67,12 +68,14 @@ internal static class Program
             }
             catch (TimeoutException) { (ok, note) = (false, "ran out of time"); }
             catch (Exception e) { (ok, note) = (false, (e is TargetInvocationException { InnerException: { } inner } ? inner : e).ToString()); }
+            if (Fence.Broken is { } fence) (ok, note) = (false, fence + ". " + note);
             // Windows' screen reader takes over the keyboard on pages. Nothing Cue does may switch it on, and later checks must not suffer.
             if (NarratorCame()) (ok, note) = (false, "NARRATOR CAME UP during this check. " + note);
             var row = new Row(name, ok, note, Math.Round(clock.Elapsed.TotalSeconds, 2));
             rows.Add(row);
             Console.WriteLine($"{(ok ? "PASS" : "FAIL")} {name} ({row.Seconds:0.0} s) {note.ReplaceLineEndings("\n       ")}");
             if (!ok) Shoot(Path.Combine(outDir, $"FAIL-{name}.png"));
+            if (Fence.Broken is { } why) { Console.WriteLine(why + ". The other checks were not begun"); break; }
         }
         File.WriteAllText(Path.Combine(outDir, "results.json"), JsonSerializer.Serialize(rows, new JsonSerializerOptions { WriteIndented = true }));
         var bad = rows.Count(r => !r.Ok);

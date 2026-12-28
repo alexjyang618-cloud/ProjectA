@@ -353,9 +353,10 @@ public sealed partial class Conductor : IRunHost, IDisposable
             l.Again = false;
             return;
         }
-        // The talk key was part of a shortcut. For a request that is clicking and typing, that is the owner taking over.
+        // The talk key was part of a shortcut. In the window that a request is clicking and typing in, that is the owner taking over, and the
+        // keys have said so before this. In any other window it is the owner at their own work.
         DropListening();
-        Back(touched: true);
+        Back(l.Touched);
     });
 
     private void OnTypeBox()
@@ -762,7 +763,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         active = null; reply = false;
         Lines.Ended(a.Run.Id);
-        lock (acting) { a.Over = true; a.Run.Acting = false; keys.Acting = false; }
+        lock (acting) { a.Over = true; a.Run.Acting = false; keys.Acting = false; eyes.Stay(0); }
     }
 
     private void Record(Run run, Ending ending, string why)
@@ -799,6 +800,12 @@ public sealed partial class Conductor : IRunHost, IDisposable
             run.Acting = owns;
             keys.Acting = sending || owns;
         }
+    }
+
+    void IRunHost.Stay(Run run, long window)
+    {
+        // A request that has been stopped may still be letting go. It has no say in where the next one works.
+        lock (acting) if (Volatile.Read(ref active) is { Over: false } a && a.Run == run) eyes.Stay(window);
     }
 
     void IRunHost.Speak(Run run, string text) => Speak(run, text);

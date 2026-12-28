@@ -86,7 +86,17 @@ internal sealed class FakePc : IEyes, IHands, IShell
     public readonly ConcurrentQueue<Step> Started = new();
     public IReadOnlyList<string> Apps { get; set; } = ["Spotify", "Google Chrome", "Notepad", "File Explorer", "Word", "Microsoft Teams", "Settings"];
 
-    public Task<ScreenState> LookAsync(bool withText, CancellationToken ct) { Interlocked.Increment(ref Looks); return Read(withText, ct); }
+    /// <summary>The window that the owner went to while a job stays in <see cref="Screen"/>. Null: they are where Cue is.</summary>
+    public volatile ScreenState? Elsewhere;
+    private long stays;
+    public readonly ConcurrentQueue<long> Stays = new();
+    public readonly ConcurrentQueue<string> Moves = new();
+    public void Stay(long window) { Volatile.Write(ref stays, window); Stays.Enqueue(window); }
+    public void Acts(bool opens) => Moves.Enqueue(opens ? "opens" : "acts");
+    public Task ActedAsync() { Moves.Enqueue("acted"); return Task.CompletedTask; }
+    public async Task<ScreenState> GlanceAsync(CancellationToken ct) { Interlocked.Increment(ref Looks); return Elsewhere ?? await Read(false, ct); }
+
+    public async Task<ScreenState> LookAsync(bool withText, CancellationToken ct) { Interlocked.Increment(ref Looks); return Volatile.Read(ref stays) == 0 && Elsewhere is { } theirs ? theirs : await Read(withText, ct); }
     public Task<ScreenState> SettleAsync(bool withText, TimeSpan atMost, CancellationToken ct) { Interlocked.Increment(ref Settles); return Read(withText, ct); }
     private async Task<ScreenState> Read(bool text, CancellationToken ct)
     {

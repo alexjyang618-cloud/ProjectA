@@ -63,7 +63,7 @@ public static class VoiceChecks
         public void Dispose() { Keys.Dispose(); ui.InvokeShutdown(); }
     }
 
-    private static void Down(uint vk, nuint tag = 0) => Win32.Key((ushort)vk, false, tag);
+    private static void Down(uint vk, nuint tag = 0) { Fence.Keys(); Win32.Key((ushort)vk, false, tag); }
     private static void Up(uint vk, nuint tag = 0) => Win32.Key((ushort)vk, true, tag);
 
     private static async Task Press(int holdMs, params uint[] keys)

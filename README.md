@@ -24,9 +24,9 @@ To update, open the `CueSetup.exe` of the [new release](../../releases): the run
 | **Tap** the same key, then speak | stops listening by itself when you do |
 | **Hold Alt+Win**, speak, let go | types your words where the cursor is, without Claude |
 | **Ctrl+Alt+Space** | type instead of talking, or put right what Cue has just heard |
-| **Esc**, or your own mouse and keyboard | stops Cue at once |
+| **Esc**, or a click or a key in the window Cue works in | stops Cue at once |
 
-Cue comes down from the top of the screen, below the camera: an orb whose dots show what it is doing, and a line of text under it with your words and then each step. Point at the line to see the steps so far, or press its stop button. While Cue works, the border of the screen has a faint blue glow, and a small blue pointer of its own, beside yours, shows where it clicks. The pointer is there only while Cue acts or shows you something, and Settings, This PC has a switch for it. It is all of glass: what is behind it shows through, blurred. Windows does the blurring, and Cue does not look at your screen for it. With "Transparency effects" switched off in Windows it is plain. Light or dark follows Windows.
+Cue comes down from the top of the screen, below the camera: an orb whose dots show what it is doing, and a line of text under it with your words and then each step. Point at the line to see the steps so far, or press its stop button. While Cue works, the border of the screen has a faint blue glow, and it works with a small blue pointer of its own. Yours stays with you: you can go on in any other window while Cue clicks and types in its own. A click or a key in the window Cue works in means that you take over, and it stops. For a few steps Cue needs that window in front; then it waits until you pause, brings it forward for about half a second and gives you yours back, with everything you typed meanwhile. Only for dragging something, and for menus that open when a pointer rests on them, does it borrow your pointer for a second or so, because Windows has no other. Click meanwhile and you have it back, and Cue tries again later. The blue pointer is there only while Cue acts or shows you something, and Settings, This PC has a switch for it. The orb and the text are of glass: what is behind them shows through, blurred. Windows does the blurring, and Cue does not look at your screen for it. With "Transparency effects" switched off in Windows they are plain. Light or dark follows Windows.
 
 Things to say:
 
@@ -55,7 +55,7 @@ Hold **Alt+Win** and speak, and your words are typed at the cursor. This costs n
 
 ### Point and ask
 
-Rest the mouse on something and say "what is this?", "how much is this one?" or "delete this". Selected text comes first. After "what does this button do?" Cue rests the pointer on the button, reads its tip and tells you. It presses nothing.
+Rest the mouse on something and say "what is this?", "how much is this one?" or "delete this". Selected text comes first. After "what does this button do?" Cue asks the button for its tip and tells you. It presses nothing.
 
 ### Being shown
 
@@ -133,7 +133,7 @@ Cue keeps no sound of you. One switch changes that, for finding out why it mishe
 
 ## Known limits
 
-- The newest parts were built and tested without a Windows PC at hand: dictation, reading aloud, quick notes, the switches, Dia's tabs, "Only my voice", the blue line and Cue's pointer among them. Expect a rough edge there.
+- The newest parts were built and tested without a Windows PC at hand: dictation, reading aloud, quick notes, the switches, Dia's tabs, "Only my voice", and the blue line among them. Expect a rough edge there.
 - Speech recognition is English only.
 - A job that only clicks through many things, with nothing typed or chosen, still stops after forty turns.
 - A list in a spreadsheet that is wider or longer than its window is read through the clipboard: what you had copied is replaced by the list, and the list stays selected in the sheet. An empty row in the list is noticed; an empty column, or several empty rows together, can still cut it short, so compare the number Cue says at the end with your list.

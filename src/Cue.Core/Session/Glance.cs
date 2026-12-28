@@ -49,7 +49,8 @@ internal sealed class Glance(IEyes eyes, TimeProvider time) : IDisposable
     {
         try
         {
-            var screen = await eyes.LookAsync(false, stop.Token).WaitAsync(Limit, time, stop.Token).ConfigureAwait(false);
+            // What the owner looks at, also while a job works in another window.
+            var screen = await eyes.GlanceAsync(stop.Token).WaitAsync(Limit, time, stop.Token).ConfigureAwait(false);
             lock (gate) newest = (screen, time.GetTimestamp());
             return screen;
         }

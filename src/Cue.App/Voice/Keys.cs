@@ -1,7 +1,10 @@
 // Adapted from OsmoDive (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
 using System.Runtime.InteropServices;
 using System.Windows.Threading;
+using Cue.App.Input;
+using Cue.App.Screen;
 using Cue.Core;
+using Cue.Core.Session;
 using Cue.Core.Voice;
 using Microsoft.Win32;
 using static Cue.App.Voice.Win32;
@@ -13,12 +16,13 @@ namespace Cue.App.Voice;
 /// The owner's keys, anywhere in Windows: a low-level hook on its own high-priority thread with its own message loop, so a
 /// busy Cue never delays typing. What a key means is decided by <see cref="KeyWatch"/>; events go to the UI thread.
 /// The mouse hook is only there while a talk key is held or Cue acts, so it costs nothing the rest of the time.
-/// From the type key until the typing box has the keyboard, the owner's keys wait here (see <see cref="KeyWait"/>).
+/// From the type key until the typing box has the keyboard, the owner's keys wait here (see <see cref="KeyWait"/>). They also wait while Cue has
+/// borrowed the front from the window they are typing in, and while it has the pointer for a drag their mouse does nothing (<see cref="Owner"/>).
 /// Windows drops a hook that once answered too slowly, without a word: a timer notices and puts it back.
 /// </summary>
 public sealed class Keys : IKeys, IDisposable
 {
-    private const uint WM_RELOAD = WM_APP + 1, WM_SETTLE = WM_APP + 2, WM_RECORD = WM_APP + 3, WM_LOCKED = WM_APP + 4, WM_RENEW = WM_APP + 5, WM_PASS = WM_APP + 6;
+    private const uint WM_RELOAD = WM_APP + 1, WM_SETTLE = WM_APP + 2, WM_RECORD = WM_APP + 3, WM_LOCKED = WM_APP + 4, WM_RENEW = WM_APP + 5, WM_PASS = WM_APP + 6, WM_REPAID = WM_APP + 7;
     private const int HoldTimer = 100, IdleTimer = 1000;
 
     private readonly Dispatcher ui;
@@ -45,7 +49,9 @@ public sealed class Keys : IKeys, IDisposable
     private readonly Dictionary<int, KeySpec> hotkeys = [];
     private long lastKeyAt;
     private long actedAt = long.MinValue / 2;       // the owner's last click, or shortcut that may lead to another window
-    private int holdAsked;
+    private int holdAsked, loanAsked;
+    private bool lent;          // the keys wait because Cue has the front, and not for the typing box
+    private nint lentBy;        // the window they were typed for, and the only one they may go to
     private volatile bool boxed;
     private const int ActedMs = 2000;
 
@@ -123,6 +129,8 @@ public sealed class Keys : IKeys, IDisposable
         (this.ui, this.settings, this.off) = (ui, settings, off);
         (keyProc, mouseProc) = (OnKey, OnMouse);
         watch = new KeyWatch(vk => (GetAsyncKeyState((int)vk) & 0x8000) != 0);
+        Owner.HoldKeys = home => { Volatile.Write(ref lentBy, home); Volatile.Write(ref loanAsked, 1); Send(WM_SETTLE); };
+        Owner.PassKeys = () => Send(WM_REPAID);
         thread = new Thread(Loop) { IsBackground = true, Name = "Cue keys", Priority = ThreadPriority.Highest };
         thread.Start();
         started.Wait(2000);
@@ -221,6 +229,8 @@ public sealed class Keys : IKeys, IDisposable
                     case WM_LOCKED: watch.Reset(signals); owed = 0; SendOn(wait.GiveUp(), false); break;
                     case WM_RENEW: watch.Reset(signals); owed = 0; SendOn(wait.GiveUp(), false); Install(); break;
                     case WM_PASS: SendOn(wait.Pass(), true); break;
+                    // Not those that wait for the typing box.
+                    case WM_REPAID: Volatile.Write(ref loanAsked, 0); if (lent) SendOn(wait.Pass(), true); break;
                     case WM_RECORD: watch.Record(msg.WParam != 0); break;
                     case WM_HOTKEY: OnHotkey((int)msg.WParam); break;
                     default: break;      // WM_SETTLE: only what is below
@@ -316,8 +326,8 @@ public sealed class Keys : IKeys, IDisposable
     /// </summary>
     private void Settle()
     {
-        if (Interlocked.Exchange(ref holdAsked, 0) != 0) wait.Begin(Environment.TickCount64);
-        var want = acting || guiding || boxed || watch.Holding || stop is not null || owed != 0 || Environment.TickCount64 - spentAt < DoubleClickMs;
+        Begin(Environment.TickCount64);
+        var want = acting || guiding || boxed || watch.Holding || stop is not null || owed != 0 || Owner.Pointer.Lent || Environment.TickCount64 - spentAt < DoubleClickMs;
         if (want && mouse == 0)
         {
             mouse = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, GetModuleHandleW(null), 0);
@@ -329,11 +339,19 @@ public sealed class Keys : IKeys, IDisposable
         Raise();
     }
 
+    /// <summary>From the very next key on they wait, when somebody has asked for that.</summary>
+    private void Begin(long now)
+    {
+        if (Volatile.Read(ref holdAsked) != 0 && Interlocked.Exchange(ref holdAsked, 0) != 0) { wait.Begin(now); lent = false; }
+        if (Volatile.Read(ref loanAsked) != 0 && Interlocked.Exchange(ref loanAsked, 0) != 0) { wait.Begin(now, SideBySide.LoanMs); lent = true; }
+    }
+
     /// <summary>The keys that waited for the typing box go on, as the owner's own. Not from inside a hook, and not from the hook's thread: each of them comes through the hook again.</summary>
     /// <param name="marked">A sign comes after the last one, so that the hook knows when they have all arrived.</param>
-    private static void SendOn(IReadOnlyList<KeyStroke> keys, bool marked)
+    private void SendOn(IReadOnlyList<KeyStroke> keys, bool marked)
     {
         if (keys.Count == 0) return;
+        var only = lent ? Volatile.Read(ref lentBy) : 0;
         var all = new INPUT[keys.Count + (marked ? 1 : 0)];
         for (var i = 0; i < keys.Count; i++)
         {
@@ -342,7 +360,12 @@ public sealed class Keys : IKeys, IDisposable
         }
         // The key that belongs to nobody, going up: no program makes anything of it, should it ever get past the hook.
         if (marked) all[^1] = new() { Type = 1, U = new INPUTUNION { Key = new KEYBDINPUT { Vk = 0xE8, Flags = KEYEVENTF_KEYUP, ExtraInfo = KeptEnd } } };
-        ThreadPool.UnsafeQueueUserWorkItem(static keys => SendInput((uint)keys.Length, keys, Marshal.SizeOf<INPUT>()), all, false);
+        ThreadPool.UnsafeQueueUserWorkItem(static x =>
+        {
+            // Looked at right before. In any other window these would be somebody's shortcuts, or words in the wrong place: then they are lost, and that is the lesser harm.
+            if (x.only != 0 && GetForegroundWindow() != x.only) { Log.Info("keys", $"{x.all.Length} keys of the owner were let go: their window was not in front any more"); if (!x.marked) return; x.all = [x.all[^1]]; }
+            SendInput((uint)x.all.Length, x.all, Marshal.SizeOf<INPUT>());
+        }, (all, only, marked), false);
     }
 
     private void SetPace()
@@ -397,14 +420,28 @@ public sealed class Keys : IKeys, IDisposable
         {
             var now = lastKeyAt = Environment.TickCount64;
             var down = (int)wParam is WM_KEYDOWN or WM_SYSKEYDOWN;
-            if (Volatile.Read(ref holdAsked) != 0 && Interlocked.Exchange(ref holdAsked, 0) != 0) wait.Begin(now);
+            Begin(now);
+            var front = GetForegroundWindow();
+            // An app that Cue has opened came to the front over the window that the owner is typing in. They get it back in a moment, and what they type until then.
+            if (down && !wait.On && Workplace.Home is not 0 and var home && front != home && Workplace.Has(front)) { wait.Begin(now, SideBySide.LoanMs); lent = true; Volatile.Write(ref lentBy, home); }
+            // The window Cue works in came forward by itself, and nobody has said so yet. This key was meant for the window before.
+            else if (down && !wait.On && Workplace.Slipped(front) is not 0 and var theirs)
+            {
+                wait.Begin(now, SideBySide.LoanMs); lent = true; Volatile.Write(ref lentBy, theirs);
+                ThreadPool.UnsafeQueueUserWorkItem(static f => Workplace.Came(f), front, false);
+            }
+            var borrowed = wait.On && lent;
+            // In any other window than Cue's they can type, and Win and Alt+Tab only lead to one.
+            var away = !guiding && (borrowed || Workplace.On && !Workplace.Has(front) || Leaves(k->VkCode));
             // Typing into Cue's own box or settings is not a takeover, nor are the keys that wait for the box.
-            keep = watch.Key(k->VkCode, k->ScanCode, down, now, (acting || guiding) && !wait.On && Pid(GetForegroundWindow()) != Environment.ProcessId, signals);
+            keep = watch.Key(k->VkCode, k->ScanCode, down, now, (acting || guiding) && (!wait.On || borrowed) && Pid(front) != Environment.ProcessId, signals, away);
+            if (down) Owner.Pressed(Leads(k->VkCode) || k->VkCode == 0x0D && away, chooses: Leaves(k->VkCode));
             if (down && !keep && Leads(k->VkCode)) Volatile.Write(ref actedAt, now);
-            if (signals.Contains(KeySignal.TypeBox)) wait.Begin(now);
+            if (signals.Contains(KeySignal.TypeBox)) { wait.Begin(now); lent = false; }
             // Whoever holds a talk key now speaks instead: nothing waits for the box any longer, and Windows has to know that key as it is.
-            else if (wait.On && watch.Holding) Send(WM_PASS);
-            else if (!keep) keep = wait.Key(new(k->VkCode, k->ScanCode, down, (k->Flags & LLKHF_EXTENDED) != 0));
+            else if (wait.On && watch.Holding) { if (!borrowed) Send(WM_PASS); }
+            // They have clicked their way into a third window meanwhile: what they press down there is for that one.
+            else if (!keep && !(down && borrowed && front != 0 && front != Volatile.Read(ref lentBy) && !Workplace.Has(front))) keep = wait.Key(new(k->VkCode, k->ScanCode, down, (k->Flags & LLKHF_EXTENDED) != 0));
             if (signals.Count > 0) { touch = new(TouchKind.Key); Raise(); Send(WM_SETTLE); }
             else if (down && !keep) Screen.PointerWatch.Key(k->VkCode);
         }
@@ -412,16 +449,39 @@ public sealed class Keys : IKeys, IDisposable
         return keep ? 1 : CallNextHookEx(keyboard, code, wParam, lParam);
     }
 
+    private static bool Held(int key) => (GetAsyncKeyState(key) & 0x8000) != 0;
+
     /// <summary>A key of the owner's that may bring another window to the front: the Windows key, or any key while Ctrl, Alt or Win is held.</summary>
-    private static bool Leads(uint vk)
+    private static bool Leads(uint vk) => vk is 0x5B or 0x5C || KeySpec.ModOf(vk) == Mods.None && (Held(0x11) || Held(0x12) || Held(0x5B) || Held(0x5C));
+
+    /// <summary>It surely does and changes nothing in the window it is pressed in: Alt+Tab, and all that goes with Win.</summary>
+    private static bool Leaves(uint vk) => vk == 0x09 && Held(0x12) || Held(0x5B) || Held(0x5C);
+
+    /// <summary>
+    /// Cue has the pointer for a moment. What the owner does with the mouse would happen where Cue is, so it is kept from Windows, and nothing of it is
+    /// done later. A press asks for the pointer, and that ends the loan.
+    /// </summary>
+    private static unsafe bool Kept(int what, MSLLHOOKSTRUCT* m)
     {
-        static bool Held(int key) => (GetAsyncKeyState(key) & 0x8000) != 0;
-        return vk is 0x5B or 0x5C || KeySpec.ModOf(vk) == Mods.None && (Held(0x11) || Held(0x12) || Held(0x5B) || Held(0x5C));
+        if (m->ExtraInfo == OwnInput) return false;
+        try
+        {
+            return what switch
+            {
+                WM_MOUSEMOVE => Owner.Pointer.Sees(LentPointer.Did.Move),
+                WM_MOUSEWHEEL => Owner.Pointer.Sees(LentPointer.Did.Wheel),
+                WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN or WM_XBUTTONDOWN => Owner.Pointer.Sees(LentPointer.Did.Press, what),
+                WM_LBUTTONUP or WM_RBUTTONUP or WM_MBUTTONUP or WM_XBUTTONUP => Owner.Pointer.Sees(LentPointer.Did.Release, what - 1),
+                _ => Owner.Pointer.Lent,
+            };
+        }
+        catch (Exception e) { Log.Error("keys", e); return false; }       // an exception out of a hook ends the program
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private unsafe nint OnMouse(int code, nint wParam, nint lParam)
     {
+        if (code == 0 && Kept((int)wParam, (MSLLHOOKSTRUCT*)lParam)) return 1;
         if (code == 0 && (int)wParam is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN or WM_XBUTTONDOWN or WM_MOUSEWHEEL or WM_LBUTTONUP or WM_RBUTTONUP)
         {
             try
@@ -451,10 +511,13 @@ public sealed class Keys : IKeys, IDisposable
                     if (now - spentAt < DoubleClickMs && spent?.Has(m->Pt) == true) { owed = release; return 1; }
                 }
                 // A click on Cue's own windows (Yes, No, the settings) is not a takeover.
-                if (m->ExtraInfo != OwnInput && Pid(GetAncestor(WindowFromPoint(m->Pt), GA_ROOT)) != Environment.ProcessId)
+                if (m->ExtraInfo != OwnInput && GetAncestor(WindowFromPoint(m->Pt), GA_ROOT) is var under && Pid(under) != Environment.ProcessId)
                 {
                     var wheel = (int)wParam == WM_MOUSEWHEEL;
-                    watch.Mouse(wheel, Environment.TickCount64, acting || guiding, signals);
+                    // Two hands in one window ruin the job, so a click in Cue's takes over. In any other window the owner clicks as they like.
+                    var here = !Workplace.On || Workplace.Has(under);
+                    if (!wheel) Owner.Pressed(switches: !here, chooses: true);
+                    watch.Mouse(wheel, Environment.TickCount64, guiding || acting && here, signals);
                     touch = new(wheel ? TouchKind.Wheel : TouchKind.Click, m->Pt.X, m->Pt.Y);
                     // The wheel takes nothing over, but whoever turns it is still there.
                     if (wheel && guiding && signals.Count == 0) signals.Add(KeySignal.TookOver);
@@ -508,6 +571,7 @@ public sealed class Keys : IKeys, IDisposable
     {
         if (disposed) return;
         disposed = true;
+        (Owner.HoldKeys, Owner.PassKeys) = (null, null);
         try { SystemEvents.SessionSwitch -= OnSession; SystemEvents.PowerModeChanged -= OnPower; }
         catch (InvalidOperationException) { }
         lock (recordGate) recording?.TrySetResult(null);

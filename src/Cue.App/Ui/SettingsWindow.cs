@@ -706,7 +706,7 @@ public sealed class SettingsWindow : Window
             Parts.Heading("Windows"),
             Parts.Row("Start with Windows", trouble, start),
             Parts.Row("Reduced motion", Parts.Note("Nothing glides or fades. Cue also does this when Windows has animations switched off."), Switch(Now.ReducedMotion, on => Change(s => s with { ReducedMotion = on }))),
-            Parts.Row("Show Cue's pointer", Parts.Note("A small blue pointer beside yours shows where Cue clicks, and points at what you asked for."), Switch(Now.CuePointer, on => Change(s => s with { CuePointer = on }))),
+            Parts.Row("Show Cue's pointer", Parts.Note("Cue works with a blue pointer of its own, and yours stays with you. Switched off, it clicks without showing where."), Switch(Now.CuePointer, on => Change(s => s with { CuePointer = on }))),
             Parts.Row("Logs", Parts.Note("What happened and how long it took. Never your words or what is on your screen."), Parts.Button("Open the folder", model.OpenLogs)));
     }
 

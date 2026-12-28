@@ -30,10 +30,15 @@ internal static class ScreenNative
     public const uint GA_ROOT = 2;
     [DllImport("user32.dll")] public static extern nint GetWindow(nint hwnd, uint cmd);
     public const uint GW_OWNER = 4;
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(nint hwnd);
+    [DllImport("user32.dll")] public static extern nint GetLastActivePopup(nint hwnd);
+    [DllImport("user32.dll")] public static extern bool PostMessageW(nint hwnd, uint msg, nint wParam, nint lParam);
+    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(nint hwnd, int cmd);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int w, int h, uint flags);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern nint GetWindowLongPtr(nint hwnd, int index);
     private const int GWL_EXSTYLE = -20, GWL_STYLE = -16;
     public const long WS_POPUP = 0x80000000, WS_CAPTION = 0x00C00000;
-    public const long WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000, WS_EX_NOACTIVATE = 0x8000000;
+    public const long WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000, WS_EX_NOACTIVATE = 0x8000000;
 
     public delegate bool EnumProc(nint hwnd, nint lParam);
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc proc, nint lParam);
@@ -189,6 +194,17 @@ internal static class ScreenNative
     }
 
     public static Box VirtualDesktop => new(GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(78), GetSystemMetrics(79));
+
+    private delegate bool MonitorProc(nint monitor, nint dc, ref RECT place, nint lParam);
+    [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(nint dc, nint clip, MonitorProc proc, nint lParam);
+
+    /// <summary>The places of all monitors. Between them there may be places that none shows.</summary>
+    public static List<Box> Monitors()
+    {
+        var all = new List<Box>();
+        EnumDisplayMonitors(0, 0, (nint _, nint _, ref RECT r, nint _) => { all.Add(ToBox(r)); return true; }, 0);
+        return all;
+    }
 
     public static Box MonitorOf(nint hwnd)
     {

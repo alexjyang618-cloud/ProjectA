@@ -89,7 +89,7 @@ public sealed partial class Hands
     private static bool Pulled(AppWindow front, Box goal, CancellationToken ct)
     {
         if (Desk.FitAsync(front.Hwnd, goal, PcNative.WorkArea(front.Hwnd), ct).GetAwaiter().GetResult() is null) return false;
-        Rest(Choose.Meet(Bounds(front.Hwnd), VirtualDesktop), ct);
+        Rest(Choose.Meet(Bounds(front.Hwnd), VirtualDesktop), front, ct);
         var well = Hangs(front) is null;
         Log.Info("hands", well ? "pulled a window onto its screen" : "a window did not let itself be pulled onto its screen");
         return well;
@@ -132,8 +132,8 @@ public sealed partial class Hands
 
         var now = Extent.PageSheet(was, all, down, Lines(), notches =>
         {
-            Turn(new Step.Scroll(notches), area, front, ct);
-            Rest(Choose.Meet(area, VirtualDesktop), ct);
+            Turn(new Step.Scroll(notches), area, front, ct, sheet: true);
+            Rest(Choose.Meet(area, VirtualDesktop), front, ct);
             return Extent.Rows(Look());
         }, () => clock.ElapsedMilliseconds > SheetMs);
         if (now.Count == 0) return StepResult.Did($"scrolled {(down ? "down" : "up")}, but how far could not be seen");
@@ -142,14 +142,14 @@ public sealed partial class Hands
     }
 
     /// <summary>Until two glances are the same.</summary>
-    private static void Rest(Box frame, CancellationToken ct)
+    private static void Rest(Box frame, AppWindow front, CancellationToken ct)
     {
         using var gone = new Camera.WithoutUs();
-        var last = Camera.Print(frame, gone.Stayed);
+        var last = Camera.Print(frame, gone.Stayed, front.Hwnd);
         for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < RestMs;)
         {
             Pause(70, ct);
-            var now = Camera.Print(frame, gone.Stayed);
+            var now = Camera.Print(frame, gone.Stayed, front.Hwnd);
             if (last is null || now is null || Differs(last, now) <= Motion.Tiny) return;
             last = now;
         }

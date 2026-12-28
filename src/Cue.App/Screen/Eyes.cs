@@ -18,8 +18,8 @@ namespace Cue.App.Screen;
 internal sealed record Reading(AppWindow? Front, Box Frame, IReadOnlyList<Node> Nodes, Node? Page, Node? Reload, IReadOnlyList<Box> Vaults, Edges? Edges, Choose.Rest? Rest, double? After);
 
 /// <summary>
-/// Reads the front window through UI Automation and takes pictures of the screen. Safe from any thread. Every read runs
-/// on a thread of its own and has a hard limit; when an app is slow, the state holds what was found until then.
+/// Reads the front window, or the one that a job stays in, through UI Automation and takes pictures of the screen. Safe from any thread. Every
+/// read runs on a thread of its own and has a hard limit; when an app is slow, the state holds what was found until then.
 /// </summary>
 public sealed partial class Eyes : IEyes, IDisposable
 {
@@ -96,11 +96,17 @@ public sealed partial class Eyes : IEyes, IDisposable
         public Box Frame;
         public double Scale = 1;
         public string Way = "none";
+        /// <summary>The window that the owner has in front, also when a job stays in another one.</summary>
+        public bool Theirs;
         public List<Node> Copy() { lock (Nodes) return [.. Nodes]; }
         public void Replace(List<Node> nodes) { lock (Nodes) { Nodes.Clear(); Nodes.AddRange(nodes); } }
     }
 
-    private async Task<ScreenState> ReadAsync(bool withText, int limitMs, CancellationToken ct) => (await OnceAsync(withText, limitMs, ct).ConfigureAwait(false)).State;
+    private async Task<ScreenState> ReadAsync(bool withText, int limitMs, CancellationToken ct, bool theirs = false)
+    {
+        try { return (await OnceAsync(withText, limitMs, ct, theirs).ConfigureAwait(false)).State; }
+        finally { if (!theirs) Looked(); }
+    }
 
     /// <summary>
     /// Reads after something was opened or pressed. The first Explorer window after a start is there, but for some seconds it says
@@ -113,6 +119,7 @@ public sealed partial class Eyes : IEyes, IDisposable
     {
         var clock = Stopwatch.StartNew();
         var (state, busy, isNew) = await OnceAsync(withText, limitMs, ct).ConfigureAwait(false);
+        Looked();
         var hwnd = (nint)state.Handle;
         if (!isNew || !busy) return state;
         var looks = 1;
@@ -130,10 +137,10 @@ public sealed partial class Eyes : IEyes, IDisposable
     }
 
     /// <returns>Busy: the app was too slow to say what is in its window, and next to nothing came. New: this window was not looked at before.</returns>
-    private async Task<(ScreenState State, bool Busy, bool New)> OnceAsync(bool withText, int limitMs, CancellationToken ct)
+    private async Task<(ScreenState State, bool Busy, bool New)> OnceAsync(bool withText, int limitMs, CancellationToken ct, bool theirs = false)
     {
         ct.ThrowIfCancellationRequested();
-        var draft = new Draft();
+        var draft = new Draft { Theirs = theirs };
         var work = Worker.Run("Cue eyes", () => { Fill(draft, withText, limitMs); return true; });
         using (var timer = CancellationTokenSource.CreateLinkedTokenSource(ct))
         {
@@ -157,7 +164,8 @@ public sealed partial class Eyes : IEyes, IDisposable
         if (front is null) return ScreenState.None with { Windows = d.Windows, Partial = d.Partial, ReadMs = d.Clock.Elapsed.TotalMilliseconds };
         var nodes = d.Copy();
         var secret = AppNames.IsSecret(front.Exe);
-        Focused(nodes, d.Focus);
+        // Behind the owner's window nothing has the keyboard. What would get it says so itself, and often what is around it does too.
+        Focused(nodes, d.Focus ?? (!d.Theirs && Workplace.Elsewhere ? nodes.LastOrDefault(n => n is { Focused: true, Page: false }) : null));
         // The whole window, also what hangs over the edge of the screen: a list that is scrolled to its end shows its last rows there, and
         // without them nobody would know that they are missing. A click on them says that they are out of view.
         var edges = d.Edges;
@@ -250,8 +258,12 @@ public sealed partial class Eyes : IEyes, IDisposable
             d.Partial = false;
             return;
         }
-        var front = AppWindow.Front(watch.Last);
+        var front = d.Theirs ? AppWindow.Front(watch.Last) : Front();
         if (front is null) { d.Windows = AppWindow.List(null); d.Partial = false; return; }
+        var behind = !d.Theirs && Workplace.Elsewhere;
+        if (behind) Uncover(front);
+        // Only now: a browser puts away the window of a page that nobody sees.
+        var views = front.WebViews();
         d.Frame = front.IsDesktop ? VirtualDesktop : Bounds(front.Hwnd);
         d.Scale = ScaleOf(front.Hwnd);
         d.Front = front;
@@ -267,8 +279,9 @@ public sealed partial class Eyes : IEyes, IDisposable
         var popups = front.Popups().Select(ui.Root).OfType<IUIAutomationElement>().ToList();
         if (root is null) { d.Way = "no root"; return; }
 
-        // The keyboard and the selection first: "this" in the owner's words is most often there. While Cue's own box has the keyboard, there is nothing to ask.
-        if (!AppWindow.Own(GetForegroundWindow()))
+        // The keyboard and the selection first: "this" in the owner's words is most often there. While Cue's own box has the keyboard, there is nothing
+        // to ask, and what has it in the owner's own window is not for a job in another one.
+        if (!behind && !AppWindow.Own(GetForegroundWindow()))
         {
             d.Focus = ui.Focus();
             if (!AppNames.IsSecret(front.Exe)) d.Selection = PageText.Selection(d.Focus);
@@ -276,7 +289,6 @@ public sealed partial class Eyes : IEyes, IDisposable
         if (Stop()) return;
 
         var pointer = AskPointer(d, ui, front);
-        var views = front.WebViews();
         var web = views.Any(v => Choose.Area(Choose.Meet(Bounds(v), d.Frame)) > 0.5 * Choose.Area(d.Frame));
         // Never all of the time: the text comes after.
         var most = withText ? limitMs - 700 : limitMs;
@@ -442,24 +454,30 @@ public sealed partial class Eyes : IEyes, IDisposable
     /// <summary>
     /// Hands call this right before they act, so settling can tell "nothing happened yet" from "it is done".
     /// </summary>
-    internal void BeforeActing()
+    /// <returns>True when nothing has changed on the screen since the last time.</returns>
+    internal bool BeforeActing()
     {
         try
         {
             using var gone = new Camera.WithoutUs();
-            if (Look(gone.Stayed) is { } g) before = new Before(g, Environment.TickCount64);
+            if (Look(gone.Stayed) is not { } g) return false;
+            before = new Before(g, Environment.TickCount64);
+            var was = Interlocked.Exchange(ref acted, g);
+            return was is not null && was.SamePlace(g) && was.Changed(g).Count <= Motion.Tiny;
         }
-        catch (Exception e) { Log.Error("glance", e); }
+        catch (Exception e) { Log.Error("glance", e); return false; }
     }
+
+    private Glance? acted;
 
     private Glance? Look(IReadOnlyList<Box> ours)
     {
-        if (AppWindow.Front(watch.Last) is not { } front) return null;
+        if (Front() is not { } front) return null;
         var popups = front.Popups();
         var hash = new HashCode();
         foreach (var p in popups) { hash.Add(p); hash.Add(Bounds(p)); }
         var frame = Choose.Meet(Bounds(front.Hwnd), VirtualDesktop);
-        return new Glance(front.Hwnd, front.Title, popups.Count == 0 ? 0 : hash.ToHashCode(), Camera.Print(frame, ours));
+        return new Glance(front.Hwnd, front.Title, popups.Count == 0 ? 0 : hash.ToHashCode(), Camera.Print(frame, ours, front.Hwnd, popups));
     }
 
     public async Task<ScreenState> SettleAsync(bool withText, TimeSpan atMost, CancellationToken ct)
@@ -544,24 +562,31 @@ public sealed partial class Eyes : IEyes, IDisposable
     private Picture? See(bool whole)
     {
         if (Away()) return null;
-        var front = AppWindow.Front(watch.Last);
+        var front = Front();
+        // The owner is in another window by now, and that is none of the job's business: neither all of the screen nor the desktop behind it.
+        var behind = Workplace.Elsewhere;
+        if (Workplace.On && (front is null || front.IsDesktop && behind)) return null;
         var hidden = SecretWindows();
         if (front is null || front.IsDesktop) return Camera.Take(MonitorOf(front?.Hwnd ?? 0), 0, hidden, true);
-        if (whole) return Camera.Take(MonitorOf(front.Hwnd), 0, hidden, true);
+        if (whole && !behind) return Camera.Take(MonitorOf(front.Hwnd), 0, hidden, true);
+        if (behind) Uncover(front);
         // The address from the last read holds as long as the title is the same.
         var url = newest is { } r && r.Front?.Hwnd == front.Hwnd && r.Front.Title == front.Title ? r.Page?.Value : null;
         if (AppNames.IsSecret(front.Exe) || AppNames.IsSecretPage(front.Exe, front.Title, url)) return null;
-        if (newest is { } known && known.Front?.Hwnd == front.Hwnd) hidden.AddRange(known.Vaults);
         var area = Bounds(front.Hwnd);
+        var popups = front.Popups();
+        // The window draws itself then, and what lies over it is not in the picture.
+        if (Camera.Alone(front.Hwnd, area)) hidden.Clear();
+        if (newest is { } known && known.Front?.Hwnd == front.Hwnd) hidden.AddRange(known.Vaults);
         // A menu can hang out over the edge of its window.
-        foreach (var p in front.Popups())
+        foreach (var p in popups)
         {
             var b = Bounds(p);
             var x = Math.Min(area.X, b.X);
             var y = Math.Min(area.Y, b.Y);
             area = new Box(x, y, Math.Max(area.Right, b.Right) - x, Math.Max(area.Bottom, b.Bottom) - y);
         }
-        return Camera.Take(area, front.Hwnd, hidden, false);
+        return Camera.Take(area, front.Hwnd, hidden, false, popups);
     }
 
     /// <summary>Password managers that can be seen now. They are painted over in every picture.</summary>
@@ -582,7 +607,6 @@ public sealed partial class Eyes : IEyes, IDisposable
     // ---- for Hands -------------------------------------------------------------------------------------------------
 
     internal Uia Uia => uia.Value;
-    internal AppWindow? Front() => AppWindow.Front(watch.Last);
     /// <summary>The address of the page in this window when it was last read.</summary>
     internal string? PageIn(AppWindow front) => newest is { } r && r.Front?.Hwnd == front.Hwnd ? r.Page?.Value : null;
     internal Reading? ReadingOf(ScreenState seen) => readings.TryGetValue(seen.Controls, out var r) ? r : null;
