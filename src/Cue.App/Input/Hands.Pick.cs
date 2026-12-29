@@ -77,7 +77,12 @@ public sealed partial class Hands
             eyes.BeforeActing();
             list.Open();
             var found = list.Search(wanted, ListMs, unopened: 400);
-            if (found.All.Count == 0 && !list.Expanded && ClickOn(node, front, ct)) found = list.Search(wanted, ListMs);
+            if (found.All.Count == 0 && !list.Expanded && ClickOn(node, front, ct))
+            {
+                found = list.Search(wanted, ListMs);
+                // On a busy PC a long list came up only when it had been clicked as well, and that click closed it again.
+                if (found.All.Count == 0 && !list.Expanded && list.Expands) { list.Open(); found = list.Search(wanted, ListMs); }
+            }
             if (found.Hit is null && found.All.Count > 0) found = list.Stored(wanted, found);
             if (found.All.Count == 0) throw new MissedException(list.Busy ? $"{front.App} is too busy to show the list of {Quote(control)}. Try once more" : $"no list came up at {Quote(control)}. Click it, then look");
             return Take(list, Meant(found, wanted, control, ""), node, control, front, ct);
@@ -321,6 +326,9 @@ public sealed partial class Hands
 
         private IUIAutomationExpandCollapsePattern? Pattern => Uia.Pattern<IUIAutomationExpandCollapsePattern>(node.Element, UIA_PatternIds.UIA_ExpandCollapsePatternId);
         public bool Expanded { get { try { return Pattern?.CurrentExpandCollapseState == ExpandCollapseState.ExpandCollapseState_Expanded; } catch (Exception e) when (Uia.Known(e)) { return false; } } }
+
+        /// <summary>It can be told to open. Asked twice it stays open, unlike with a click.</summary>
+        public bool Expands => Pattern is not null;
 
         /// <summary>What is there before. One that is open already is closed first, or its own entries would count as others.</summary>
         public void Remember()
