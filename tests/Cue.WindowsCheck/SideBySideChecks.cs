@@ -258,7 +258,10 @@ public static class SideBySideChecks
 
     // ---- the pieces ------------------------------------------------------------------------------------------------
 
-    /// <summary>What the page counted: every click, every turn of the wheel, and the letter keys of a keyboard, which Cue never presses alone.</summary>
+    /// <summary>
+    /// What the page counted: every click, every notch of the wheel, and the letter keys of a keyboard, which Cue never presses alone. Notches and not events:
+    /// a browser makes one event of two notches when it is busy, and not every time.
+    /// </summary>
     private static (int Clicks, int Turns, int Letters) PageCount(nint page)
     {
         var all = ScreenInputChecks.TitleOf(page).Split("counted ")[^1].Split('.')[0].Split(' ').Select(w => int.TryParse(w, out var n) ? n : -1).ToList();
@@ -563,7 +566,7 @@ public static class SideBySideChecks
         <p><label>Letter <textarea id="letter" rows="2" cols="40" onfocus="log('cursor.')" oninput="log('letter='+this.value+'.')"></textarea></label></p>
         <button draggable="true" ondragstart="event.dataTransfer.setData('text/plain','x')">Pull me</button><button ondragover="event.preventDefault()" ondrop="event.preventDefault();log('dropped.')">Drop it here</button>
         <div id="pink"></div><div id="tall"></div>
-        <script>const log=s=>document.title='Cue test page: '+s;let was=0,clicks=0,turns=0,letters=0;addEventListener('click',()=>clicks++,true);addEventListener('wheel',()=>turns++,true);
+        <script>const log=s=>document.title='Cue test page: '+s;let was=0,clicks=0,turns=0,letters=0;addEventListener('click',()=>clicks++,true);addEventListener('wheel',e=>turns+=Math.round(Math.abs(e.wheelDeltaY)/120),true);
         addEventListener('keydown',e=>{if(e.code.startsWith('Key')&&!e.ctrlKey)letters++},true);
         onscroll=()=>{if(Math.abs(scrollY-was)>40){was=scrollY;log('scrolled.')}};</script></body></html>
         """;
