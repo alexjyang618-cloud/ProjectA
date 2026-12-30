@@ -590,6 +590,22 @@ public sealed class ClaudeBrainTests : IDisposable
         Assert.Equal(0, ledger.Today.Turns);
     }
 
+    /// <summary>After 20 unused minutes only the quick one is left. "Delete this" is said in less than the three seconds that the smart one was held back for.</summary>
+    [Fact]
+    public async Task The_smart_one_waits_only_for_a_quick_one_that_loads()
+    {
+        settings = settings with { Power = "auto" };
+        var b = Brain(new() { SmartDelay = TimeSpan.FromHours(1) });
+        world.LoadMs = 200;
+        b.Warm(Tier.Quick);
+        await Until(() => b.Health.State == BrainState.Ready, "ready");
+        await Once(b, "x");
+        Assert.Equal("haiku", Assert.Single(world.Started).Spec.Model);
+        b.Warm(Tier.Quick);
+        await Until(() => world.Started.Count == 2, "smart came at once");
+        Assert.Equal("sonnet", world.Started.Last().Spec.Model);
+    }
+
     [Fact]
     public async Task A_worn_process_is_swapped_in_the_background()
     {
