@@ -64,14 +64,21 @@ public static class Replay
     public static async Task<Replayed> PlayAsync(Recording take, Func<float[], string> decode, IVoiceGate? model, Cutting? cutting = null)
     {
         var about = take.About ?? new KeptTake { KeyUpAt = take.Sound.Length };
-        var busy = false;
+        int busy = 0, begun = 0, last = 0;
         double lastMs = 0, lastSeconds = 0;
+        var times = new Lock();
         string Decode(float[] clip)
         {
-            Volatile.Write(ref busy, true);
+            Interlocked.Increment(ref busy);
+            var number = Interlocked.Increment(ref begun);
             var clock = Stopwatch.StartNew();
             try { return decode(clip); }
-            finally { (lastMs, lastSeconds) = (clock.Elapsed.TotalMilliseconds, (double)clip.Length / Sound.Rate); Volatile.Write(ref busy, false); }
+            finally
+            {
+                // The last words come from the decode that began last; one for the live words may still run beside it.
+                lock (times) if (number > last) (last, lastMs, lastSeconds) = (number, clock.Elapsed.TotalMilliseconds, (double)clip.Length / Sound.Rate);
+                Interlocked.Decrement(ref busy);
+            }
         }
 
         IVoiceGate gate = model is null || about.LoudnessOnly ? new EnergyGate() : new DoubleGate(model, about.OwnerLevel);
@@ -115,7 +122,7 @@ public static class Replay
             frame = at / VoiceGate.Frame;
             // A moment for the listener's thread to see the frame; while it decodes, as long as the frame lasts.
             var clock = Stopwatch.StartNew();
-            do Thread.Sleep(1); while (Volatile.Read(ref busy) && clock.Elapsed.TotalMilliseconds < VoiceGate.FrameMs);
+            do Thread.Sleep(1); while (Volatile.Read(ref busy) > 0 && clock.Elapsed.TotalMilliseconds < VoiceGate.FrameMs);
         }
         string heard;
         try { heard = await words!.WaitAsync(Longest).ConfigureAwait(false); }

@@ -20,8 +20,7 @@ public class ModelFilesTests
             Assert.All(f.Urls, u => Assert.DoesNotContain("/resolve/main/", u));
         });
         Assert.Equal(kind, m.Kind);
-        // One small file needs no second source in an archive; it has two addresses.
-        if (m.Archive is { } a) Assert.Matches("^[0-9a-f]{64}$", a.Sha256); else Assert.All(m.Files, f => Assert.True(f.Urls.Length > 1));
+        if (m.Archive is { } a) Assert.Matches("^[0-9a-f]{64}$", a.Sha256);
         Assert.Equal(m.Files.Count, m.Files.Select(f => f.Name).Distinct().Count());
     }
 
@@ -52,15 +51,23 @@ public class ModelFilesTests
     public void Knows_how_to_go_on(int status, long asked, long? starts, ModelFiles.Next next) => Assert.Equal(next, ModelFiles.After(status, asked, starts, 1000));
 
     [Theory]
-    [InlineData("sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/tokens.txt", "tokens.txt")]
-    [InlineData("./sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/encoder.int8.onnx", "encoder.int8.onnx")]
-    [InlineData("sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/README.md", null)]
-    [InlineData("sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/test_wavs/0.wav", null)]
-    [InlineData("../tokens.txt", null)]
-    [InlineData("sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/../tokens.txt", null)]
-    [InlineData("/etc/tokens.txt", null)]
-    [InlineData("C:\\Windows\\tokens.txt", null)]
-    public void Unpacks_only_what_it_knows(string entry, string? name) => Assert.Equal(name, ModelFiles.Entry(ModelFiles.Hearing, entry));
+    [InlineData("sherpa-onnx-supertonic-tts-int8-2026-03-06/tts.json", "tts.json")]
+    [InlineData("./sherpa-onnx-supertonic-tts-int8-2026-03-06/vocoder.int8.onnx", "vocoder.int8.onnx")]
+    [InlineData("sherpa-onnx-supertonic-tts-int8-2026-03-06/README.md", null)]
+    [InlineData("sherpa-onnx-supertonic-tts-int8-2026-03-06/test_wavs/0.wav", null)]
+    [InlineData("../tts.json", null)]
+    [InlineData("sherpa-onnx-supertonic-tts-int8-2026-03-06/../tts.json", null)]
+    [InlineData("/etc/tts.json", null)]
+    [InlineData("C:\\Windows\\tts.json", null)]
+    public void Unpacks_only_what_it_knows(string entry, string? name) => Assert.Equal(name, ModelFiles.Entry(ModelFiles.Voice, entry));
+
+    /// <summary>The archive of the speech model was replaced by its maker, so nothing in one may be taken for its files.</summary>
+    [Fact]
+    public void The_speech_model_comes_file_by_file_only()
+    {
+        Assert.Null(ModelFiles.Hearing.Archive);
+        Assert.Null(ModelFiles.Entry(ModelFiles.Hearing, "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/encoder.int8.onnx"));
+    }
 
     [Fact]
     public void Waits_longer_each_time_but_not_for_ever() => Assert.Equal([1, 2, 4, 8, 15, 15], Enumerable.Range(1, 6).Select(ModelFiles.Wait));

@@ -826,3 +826,108 @@ in percent; times with four threads, in turn with v2, on a PC at 1 to 100 % load
 - **Not measured:** the graphics chip and the NPU (sherpa-onnx's builds for Windows know only the processor and CUDA), Whisper turbo, Canary, v2 in 16 or 32 bits. A better int8 of
   v2, with its convolutions left in 32 bits as v3 and Ultra have them, is the best lead that nobody has tried: the project reports 5.41 to 4.49 % for v3 from that alone.
 - A synthetic voice drops and slurs words itself, and three takes say little about the owner's voice. The harness and every transcript were kept outside the repository.
+
+## Decoding faster (2026-12-30)
+
+The owner's laptop: Core Ultra 7 155H, 6 fast cores with two logical processors each, 8 slow and 2 very slow ones, 16 GB, plugged in. Other programs kept it 30 to 100 % busy, except where a quiet PC is named, so old and new took turns, and the ratio is
+always between runs of the same round. The program that measured had no window, and another program was in front (`GetForegroundWindow` was asked). The sound is real read speech (LibriSpeech) with the listener's silence around it.
+
+**Before and after on a busy PC**, ten rounds, each with a recogniser loaded anew. Times are ms, median (best):
+
+| Speech | Time before | after | after / before | Processor time before | after |
+|---|---|---|---|---|---|
+| 2 s | 434 (287) | 271 (210) | 0.60 | 4188 | 1554 |
+| 3 s | 567 (451) | 326 (253) | 0.56 | 4312 | 1867 |
+| 5 s | 849 (554) | 480 (399) | 0.59 | 5586 | 2836 |
+| 8 s | 1266 (741) | 689 (591) | 0.52 | 7141 | 3961 |
+
+The new way was faster in all 40 pairs.
+
+**On a quiet PC the gain is small.** Later the other programs were nearly still (2 to 7 % busy, with the test itself 12 to 39 %), and the same was measured again, 10 to 28 pairs for each length:
+
+| Speech | Time before | after | after / before | Processor time before | after |
+|---|---|---|---|---|---|
+| 2 s | 205 (189) | 177 (161) | 0.87 | 2430 | 1039 |
+| 3 s | 256 (234) | 247 (218) | 0.93 | 2828 | 1250 |
+| 5 s | 375 (349) | 330 (303) | 0.89 | 3640 | 1852 |
+| 8 s | 535 (516) | 502 (449) | 0.95 | 4274 | 2641 |
+
+The new way was faster in 54 of 64 pairs, for 3 s only in 19 of 28. So most of what is won is that other programs no longer hold a decode up, and that it needs 0.43 to 0.62 of the processor time. With four threads the short wait and the fast cores gain nothing here (1.03);
+eight take 0.90 of the time of four.
+
+**The words are the same in all 1,060 clips** (real speech, spoken commands, both with noise, silence). Three takes of the owner that have words, six times each through the whole listener with the old
+and the new program: the last decode took 0.65, 0.66 and 0.70 of the time, with the same words. Twice each on the quiet PC it was 0.84 to 0.98.
+
+**What the threads do while they wait.** The recogniser is three models, each with threads of its own, and ONNX Runtime's threads wait for work in a busy loop. One recogniser each, on the fast cores with priority, 3 s and 8 s of speech, against the old way:
+
+| Wait | Threads | 3 s, processor time | Time, both lengths, against before |
+|---|---|---|---|
+| as installed | 4 | 4524 | 1.00 (Windows chooses the cores) |
+| none | 4 | 1391 | 0.81 |
+| until the model is done (`force_spinning_stop`) | 4 | 1578 | 0.73 |
+| 1 ms | 4 | 1219 | 0.60 |
+| **0.2 ms** | 4 | 1164 | 0.67 |
+| none | 6 | 1133 | 0.63 |
+| 0.2 ms | 6 | 1438 | 0.56 |
+| none | 8 | 1250 | 0.56 |
+
+- These are six rounds on a busy PC, so differences below 0.1 say nothing. 0.2 ms was taken because with four threads, which most PCs get, none at all was slower; with eight it makes no difference.
+- **How many threads.** With the long wait more threads are worse: one clip of 3 s took 426 ms with four, 532 with eight, 968 with twelve and 15 s of processor time. With the short one eight took 0.74 of the time of four (ten rounds, four
+  lengths) and 0.86 of the time of six (18 pairs). Twelve were no better than eight in the one round they had.
+
+**Which cores.** One recogniser with four threads, switched between these ways in turn, ten rounds, the wait as installed:
+
+| | Time against before |
+|---|---|
+| As before: Cue asks Windows for full speed (`Win32.FullSpeed`) | 1.00 |
+| Windows decides for itself | 1.12 |
+| The thrifty mode for programs in the background | 1.51 |
+| Only the fast cores | 0.99 |
+| Only one logical processor of each fast core | 1.25 |
+| A little priority (`ABOVE_NORMAL`) for the recogniser's threads | 0.76 |
+| **Priority and only the fast cores** | 0.64 |
+
+- `Win32.FullSpeed` has been there since the first version and earns its keep. It says nothing about which cores: four busy threads of such a program ran on slow ones for 36 % of the time, and for 34 % in the other two modes.
+- The fast cores alone gain nothing on a busy PC, because everybody wants those. With priority they take the four threads from 0.76 to 0.64. With six
+  threads and the short wait it was 0.88 of the time on all cores, but the middle half of the pairs goes from 0.71 to 1.14.
+
+**What it costs.** A thread with 9 ms of work every 16 ms, as a window that moves has, beside decodes without a break, three times 4 s: late in 8, 10 and 29 % of its turns with the new way, in 11, 43 and 44 % with the old one, and in 10, 12 and
+20 % with no decode at all. The processor time of a decode is 0.37 to 0.55 of before. What that is in battery could not be measured: the chip's own counter showed about 33 W with decodes and without, and the difference for one decode came out
+between -0.4 and 0.4 J the old way and between -0.2 and 2.6 J the new way. So nothing here shows that the new way takes less energy, and fast cores with priority may well take more for each second.
+
+**A pause that waits.** While a decode for the live words ran, the one for a pause had to wait for it. By the listener's rules on 553 pauses of real speech that was so in 27 %, for 143 ms or more in one of ten (39 ms over all pauses). Now both
+run at once, with eight threads and 3 s of speech, eight times each:
+
+| The live decode is done to | Pause alone | after the other | beside the other | |
+|---|---|---|---|---|
+| 20 % | 337 | 651 | 422 | 0.65 |
+| 50 % | 352 | 527 | 401 | 0.76 |
+| 80 % | 346 | 430 | 362 | 0.84 |
+
+By the same rules the words are there 364 ms after a pause instead of 397 on average, and in nine of ten within 507 instead of 568. The live decode itself takes a tenth longer. On the quiet PC (ten times each) the ratios are 0.81, 0.90 and 1.01:
+there is less to wait for. A gap of one frame between two
+words is now more often seen as a pause, because nothing holds the pause back: 280 of 3,000 made takes instead of 165 to 221. The words at the end were right in all of them.
+
+**The silence around a clip.** Its 0.82 s cost 73 ms of 401 (3 s of speech, 16 rounds), as much for each second as speech does. With 250 ms before and 160 ms after the speech
+instead of 500 and 320 a decode would take 346 ms instead of 401. On the 1,060 clips real speech has 358 wrong words of 8,304 instead of 364, but the spoken commands 132 of 1,884 instead of 130 (the 95 % range of the difference: 0.32
+points better to 0.55 worse). Neither makes words from silence. That is not clearly as accurate, so the silence stays as it is.
+
+**The natural voice** gains from the short wait too. Sixteen times each, a sentence of two words and one of sixteen, median ms:
+
+| Threads, wait | Short | Long | Processor time, long |
+|---|---|---|---|
+| 2, as installed (before) | 408 | 909 | 3102 |
+| 4, as installed | 569 | 1030 | 7062 |
+| 2, 0.2 ms | 457 | 924 | 1398 |
+| **4, 0.2 ms** | 301 | 627 | 2024 |
+
+On the quiet PC the last row against the first is 120 against 145 for the short one and 228 against 323 for the long one. With priority and the fast cores it would be another tenth or so; that was not built. The voice gate and the speaker model have one thread, so there is nothing in them that waits.
+
+**Tried and dropped**
+
+- A second decode to warm the model: the first one after a load took 341 ms without any warming and the fourth 327.
+- `session.dynamic_block_base=4`, meant for uneven cores: 0.99. `session.set_denormal_as_zero`, for the silence: 0.97. Both are noise.
+- ONNX Runtime maps a model into memory only in its own file format, which would be another file to download. sherpa-onnx has no way to stop a decode, so one that is out of date runs to its end.
+- The settings go to sherpa-onnx in a file, and it cannot open one whose path has other than ASCII letters: then the threads wait as installed. It does not find a model in such a folder either, with or without the settings (tried with
+  `Jürgen`, `Łukasz` and `日本`), so there the words do not come at all, as before.
+- **Not measured**: on battery, in Windows' saver mode, on a chip with one kind of core or with fewer fast ones, and with the real microphone. There the rules are the old four threads, with the short wait and the priority.

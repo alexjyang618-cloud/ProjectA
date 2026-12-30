@@ -18,8 +18,11 @@ public sealed record VoiceChoice(string Id, string Name, bool Natural);
 /// </summary>
 public sealed partial class Mouth : IVoiceOut, ISpeaks, IDisposable
 {
-    /// <summary>Two threads make short sentences faster than four: the pieces of work are small.</summary>
-    private const int Threads = 2;
+    /// <summary>
+    /// Four threads make a short sentence in 0.73 of the time that two took (measured). Two were better while ONNX Runtime's threads waited in
+    /// a busy loop (<see cref="Native.Patient"/>).
+    /// </summary>
+    private static readonly int Threads = Math.Clamp(Environment.ProcessorCount / 2, 2, 4);
 
     private readonly Func<Settings> settings;
     private readonly SpeechModels models;
