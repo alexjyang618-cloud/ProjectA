@@ -15,6 +15,24 @@ public class RoutineRunTests
     private static Task Over(Rig rig, double stepMs = 5) => rig.Until(() => !rig.Conductor.Busy && rig.Stage.Now.Mode is Mode.Answer or Mode.Error, "the routine to end", stepMs);
 
     [Fact]
+    public async Task Words_added_to_a_step_and_put_right_in_the_box_do_not_strand_the_rest()
+    {
+        using var rig = New("do the thing", "mute");
+        rig.Brain.Then(new Step.Click(1, "Save"), new TaskCompletionSource().Task).Then(new Step.Click(5, "Send"), new TaskCompletionSource().Task).Then(new Step.Type(2, "x"), new Step.Done());
+        rig.Speak("focus time");
+        await rig.Until(() => rig.Pc.Did.Count == 1);
+        rig.Speak("and open my colander after that");
+        await rig.Until(() => rig.Pc.Did.Count == 2);
+        rig.Keys.Box();
+        rig.Conductor.Lines.Open();
+        rig.Conductor.Typing(true);
+        _ = rig.Conductor.SubmitAsync("and open my calendar after that");
+        await rig.Until(() => rig.Stage.Now.Line == "Focus time is done.");
+        Assert.False(rig.Conductor.Busy);
+        Assert.Equal(new Step.Volume(null, VolumeMove.Mute), rig.Pc.Steps[^1]);
+    }
+
+    [Fact]
     public async Task Its_name_does_every_step_in_order()
     {
         using var rig = New("open my thesis scene", "volume 20", "press the big button", "mute");

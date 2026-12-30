@@ -26,6 +26,9 @@ public sealed partial class Conductor
         Close(a, null);
         a.Run.Hint($"Cue had misheard the owner's last words as \"{Words.Cut(was.Words, 200)}\". They never said that; the request now has the right words");
         Lines.Began(words, spoken: false, count + 1);
-        return Begin(Run.Joined(was.Before, words), handsFree: false, glance, a.Run, words);
+        var both = Begin(Run.Joined(was.Before, words), handsFree: false, glance, a.Run, words, routine: a.Run.Routine);
+        // Still the same step of a routine: the next one waits for it.
+        if (going is { } g && g.Now == a) g.Now = both;
+        return both;
     }
 }
