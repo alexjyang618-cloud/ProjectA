@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 
 namespace Cue.Core.Voice;
 
@@ -10,7 +11,8 @@ public enum ListenEnd { Silence, NoSpeech, TooLong, Failed }
 /// One take: hears 16 kHz mono sound and turns it into words while it is still coming in.
 /// The recogniser works on whole recordings, so the sound so far is decoded again and again: about every 400 ms for the
 /// live words, and at once in every short pause. So the words are usually ready when the owner lets the key go or the
-/// silence after a tap has passed, and only the last bit is ever waited for.
+/// silence after a tap has passed, and only the last bit is ever waited for. A pause never waits for a decode for the live
+/// words that is still running: those have a thread of their own, and what comes back too late is thrown away.
 /// All times are counted in samples, not on a clock, so a slow computer never ends a take early.
 /// Where a take begins, ends and is cut is decided as the sound comes in, never by how far the decoding is. So the last
 /// decode always gets the same clip, and one recording always gives the same words, on a slow computer too.
@@ -49,6 +51,8 @@ public sealed class Listener : IDisposable
     private const int GapMs = 5000;
     /// <summary>The model invents "Yeah." and "Okay." for clips under half a second, so short ones get silence behind them.</summary>
     private const int ShortestMs = 1000;
+    /// <summary>Hands-free: whether a silence ends the take depends on the words before it. So long at most the sound after it waits for them, on a slow computer.</summary>
+    private const int HoldMs = 10_000;
 
     private readonly Func<float[], string> decode;
     private readonly IVoiceGate gate;
@@ -58,7 +62,10 @@ public sealed class Listener : IDisposable
     private readonly AutoResetEvent wake = new(false);
     private readonly TaskCompletionSource<string> final = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource heardAll = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly object hearing = new();        // one at a time in Hear and FinishAsync; taken before 'key'
     private readonly float[] frame = new float[Frame];
+    private readonly Queue<float[]> waiting = new();    // sound that came before it was known whether the take is over; see Waits
+    private bool heldLong;                              // it waited for HoldMs, and does not do so again
     private int inFrame;
     private float loudest = 0.02f;          // for the meter: quiet microphones still move the waveform
 
@@ -81,8 +88,12 @@ public sealed class Listener : IDisposable
     private string words = "";              // words from 'from' on, as of the last decode
     private int decodedTo;                  // the last decode covered the sound up to here
     private double decodeMs = 150;          // how long the last decode took
+    private bool liveRuns;                  // a decode for the live words is on its way
+    private Live? landed;                   // it is back, and the decoding thread has not looked at it yet
     private string shown = "";
+    private string settled = "";            // the words of the last pause that was told
     private bool finishing, over, cancelled, closed, handsFree, ended;
+    private bool asked;                     // FinishAsync was called: no silence ends the take any more
     private int patientFrom;                // hands-free: from here the owner has GiveUpMs to begin
     private int releasedAt;
     private bool midWord;                   // the key came up while the owner was sounding
@@ -93,12 +104,17 @@ public sealed class Listener : IDisposable
 
     /// <summary>The words so far, when they change. On the decoding thread.</summary>
     public event Action<string>? Partial;
-    /// <summary>0 to 1, once per 32 ms of sound. On the thread that calls <see cref="Hear"/>.</summary>
+    /// <summary>
+    /// The owner is silent, and a take that ended now would end with exactly these words. Once for each pause that brought other words. On the
+    /// decoding thread, after <see cref="Partial"/>.
+    /// </summary>
+    public event Action<string>? Settled;
+    /// <summary>0 to 1, once per 32 ms of sound. On the thread that calls <see cref="Hear"/>, or on the decoding thread for sound that waited for words.</summary>
     public event Action<double>? Level;
-    /// <summary>The take is over by itself: call <see cref="FinishAsync"/> for the words. On the thread that calls <see cref="Hear"/>, or the decoding thread for Failed.</summary>
+    /// <summary>The take is over by itself: call <see cref="FinishAsync"/> for the words. On the thread that calls <see cref="Hear"/>, or on the decoding thread: for Failed, and for sound that waited for words.</summary>
     public event Action<ListenEnd>? Ended;
 
-    /// <param name="decode">Turns 16 kHz mono sound into words. Called on one thread at a time.</param>
+    /// <param name="decode">Turns 16 kHz mono sound into words. Called on two threads at a time at most: one for the live words, one for the rest.</param>
     /// <param name="silenceMs">Hands-free: this much silence after speech ends the take.</param>
     /// <param name="cutting">Other settings than live, for the replay.</param>
     public Listener(Func<float[], string> decode, IVoiceGate gate, int silenceMs = 900, bool handsFree = false, Cutting? cutting = null)
@@ -142,20 +158,53 @@ public sealed class Listener : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public void Hear(ReadOnlySpan<float> samples)
     {
-        while (!samples.IsEmpty)
+        lock (hearing)
+            while (!samples.IsEmpty)
+            {
+                var take = Math.Min(samples.Length, Frame - inFrame);
+                samples[..take].CopyTo(frame.AsSpan(inFrame));
+                inFrame += take;
+                samples = samples[take..];
+                if (inFrame < Frame) return;
+                inFrame = 0;
+                CatchUp();
+                if (waiting.Count == 0 && !Waits()) HearFrame(frame);
+                else if (waiting.Count < Ms(MostMs) / Frame) waiting.Enqueue([.. frame]);
+                heldLong |= waiting.Count >= Ms(HoldMs) / Frame;
+            }
+    }
+
+    /// <summary>
+    /// Words have come in, so the sound that waited for them is heard now, and not with the next sound from the microphone: that may be a
+    /// while, or never when the microphone is gone. On the decoding thread, which holds no lock here.
+    /// </summary>
+    private void Drain() { lock (hearing) CatchUp(); }
+
+    /// <summary>For tests that feed a recording and look at once: no sound waits for words any more, or the time is over.</summary>
+    internal bool CaughtUp(int ms = 5000) => SpinWait.SpinUntil(() => { lock (hearing) return waiting.Count == 0; }, ms);
+
+    /// <summary>The sound that waited, as far as it is wanted now. One at a time.</summary>
+    private void CatchUp() { while (waiting.Count > 0 && !Waits()) HearFrame(waiting.Dequeue()); }
+
+    /// <summary>
+    /// The next sound may not belong to the take any more. Either a silence has ended it, and nobody has called <see cref="FinishAsync"/> yet; or the silence
+    /// is long enough, and the words before it, which can ask for more time, are not there yet. In both cases it waits. Else a slow computer, or one that
+    /// gets several seconds at once after "Hey Cue", would end the take at another place than a fast one.
+    /// </summary>
+    private bool Waits()
+    {
+        lock (key)
         {
-            var take = Math.Min(samples.Length, Frame - inFrame);
-            samples[..take].CopyTo(frame.AsSpan(inFrame));
-            inFrame += take;
-            samples = samples[take..];
-            if (inFrame < Frame) return;
-            inFrame = 0;
-            HearFrame();
+            if (!handsFree || finishing || cancelled || closed) return false;
+            if (ended) return true;
+            var quiet = heard + Frame - lastVoice;          // with the next sound
+            return !asked && spoke && quiet >= Ms(silenceMs) && quiet < Ms(silenceMs + ThinkMs) && !heldLong
+                && !(cuts.Count == 0 && (decodedTo >= lastVoice + Ms(EdgeMs) || lastVoice <= from));
         }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private void HearFrame()
+    private void HearFrame(float[] frame)
     {
         lock (key) if (closed || cancelled || over || heard >= Ms(MostMs)) return;
         var level = Sound.Rms(frame);
@@ -195,7 +244,7 @@ public sealed class Listener : IDisposable
             if (finishing) { if (Over()) Enough(); }
             else if (spoke && quiet == 0) CutLong();        // in silence it may be over, and what is there is decoded already
 
-            if (!finishing && !ended)
+            if (!finishing && !ended && !asked)
             {
                 if (heard >= Ms(MostMs)) end = ListenEnd.TooLong;
                 else if (handsFree && !spoke && heard - patientFrom >= Ms(GiveUpMs)) end = ListenEnd.NoSpeech;
@@ -215,6 +264,19 @@ public sealed class Listener : IDisposable
     /// </summary>
     public Task<string> FinishAsync()
     {
+        lock (hearing)
+        {
+            lock (key) asked = true;
+            CatchUp();              // what waited was said before this; after an end it still waits
+            Finish();
+            CatchUp();
+        }
+        wake.Set();
+        return final.Task;
+    }
+
+    private void Finish()
+    {
         lock (key)
         {
             if (!finishing)
@@ -226,8 +288,6 @@ public sealed class Listener : IDisposable
                 if (Over()) Enough();
             }
         }
-        wake.Set();
-        return final.Task;
     }
 
     /// <summary>After <see cref="FinishAsync"/>: waits for no more of the owner's voice. The key is down again, and the next take wants the microphone.</summary>
@@ -253,7 +313,10 @@ public sealed class Listener : IDisposable
 
     // ---- the decoding thread --------------------------------------------------------------------------------------
 
-    private enum Job { None, Words, Cut, Final, Stop }
+    private enum Job { None, Live, Words, Cut, Final, Stop }
+
+    /// <summary>What a decode for the live words gave for the sound between two places, or why it failed.</summary>
+    private sealed record Live(int From, int To, string Text, double Ms, Exception? Failed);
 
     private void Work()
     {
@@ -261,31 +324,32 @@ public sealed class Listener : IDisposable
         {
             while (true)
             {
-                Job job; float[] clip; int to;
-                lock (key) (job, clip, to) = Next();
+                Job job; float[] clip; int to; Live? live;
+                lock (key)
+                {
+                    (live, landed) = (landed, null);
+                    (job, clip, to) = live is null ? Next() : (Job.None, [], 0);
+                    if (job == Job.Live) { liveRuns = true; Beside(clip, from, to); }
+                }
+                if (live is not null) { Landed(live); Drain(); continue; }
                 switch (job)
                 {
+                    case Job.Live: continue;
                     case Job.None: wake.WaitOne(finishing ? 15 : 200); continue;
                     case Job.Stop: return;
                     case Job.Final: End(); return;
                 }
                 var clock = Stopwatch.StartNew();
                 var text = decode(clip);
+                var cut = job == Job.Cut;
                 lock (key)
                 {
                     if (cancelled) return;
                     decodeMs = clock.Elapsed.TotalMilliseconds;
-                    if (job == Job.Cut) { Cut(to, text); continue; }
-                    words = HeardText.Clean(text, voiced * VoiceGate.FrameMs);
-                    decodedTo = to;
-                    ready[to] = text;
-                    if (finishing) continue;
-                    // The model ends every clip like a sentence. The owner is still talking, so no full stop yet.
-                    text = HeardText.Join(done, words).TrimEnd('.');
-                    if (text.Length == 0 || text == shown) continue;
-                    shown = text;
+                    if (cut) Cut(to, text);
                 }
-                Partial?.Invoke(text);
+                if (!cut) Heard(text, to);
+                Drain();
             }
         }
         catch (Exception e)
@@ -298,6 +362,59 @@ public sealed class Listener : IDisposable
             Ended?.Invoke(ListenEnd.Failed);
         }
         finally { Close(); }
+    }
+
+    /// <summary>The live words on a thread of their own, so that a pause that begins meanwhile is decoded at once. Under the lock.</summary>
+    private void Beside(float[] clip, int start, int to) => new Thread(() =>
+    {
+        var clock = Stopwatch.StartNew();
+        Live live;
+        try { live = new(start, to, decode(clip), clock.Elapsed.TotalMilliseconds, null); }
+        catch (Exception e) { live = new(start, to, "", 0, e); }
+        lock (key) (landed, liveRuns) = (live, false);
+        wake.Set();
+    }) { IsBackground = true, Name = "Cue live words", Priority = ThreadPriority.AboveNormal }.Start();
+
+    private void Landed(Live live)
+    {
+        if (live.Failed is { } why) ExceptionDispatchInfo.Throw(why);
+        lock (key)
+        {
+            if (cancelled) return;
+            decodeMs = live.Ms;
+            // A pause was decoded meanwhile and knows more, or the take was cut.
+            if (live.From != from || live.To <= decodedTo) return;
+        }
+        Heard(live.Text, live.To);
+    }
+
+    /// <summary>The words from the last cut up to here. On the decoding thread.</summary>
+    private void Heard(string text, int to)
+    {
+        string? pause;
+        lock (key)
+        {
+            if (cancelled) return;
+            words = HeardText.Clean(text, voiced * VoiceGate.FrameMs);
+            decodedTo = to;
+            ready[to] = text;
+            if (finishing) return;
+            pause = Pause();
+            // The model ends every clip like a sentence. The owner is still talking, so no full stop yet.
+            text = HeardText.Join(done, words).TrimEnd('.');
+            if (text == shown) text = "";
+            if (text.Length > 0) shown = text;
+        }
+        if (text.Length > 0) Partial?.Invoke(text);
+        if (pause is not null) Settled?.Invoke(pause);
+    }
+
+    /// <summary>What <see cref="End"/> would give now, when the owner is silent and the last decode covered all of their voice. Else null. Under the lock.</summary>
+    private string? Pause()
+    {
+        if (!spoke || cuts.Count > 0 || decodedTo < lastVoice + Ms(EdgeMs) || heard - lastVoice < Ms(PauseMs)) return null;
+        var now = HeardText.Join(done, words);
+        return now.Length == 0 || now == settled ? null : settled = now;
     }
 
     /// <summary>What to do now. Called under the lock.</summary>
@@ -327,9 +444,10 @@ public sealed class Listener : IDisposable
         if (!spoke || lastVoice + Ms(EdgeMs) <= decodedTo || lastVoice <= from) return (Job.None, [], 0);        // nothing new was said
         var quiet = heard - lastVoice;
         if (quiet >= Ms(PauseMs)) return (Job.Words, Clip(from, end), end);
-        // In the first moment of silence it waits for the pause: a decode that starts now would only hold up the one that counts.
+        // In the first moment of silence it waits for the pause: a decode that starts now would only slow down the one that counts.
+        if (liveRuns) return (Job.None, [], 0);
         var wait = Math.Max(Ms(PartialMs), Ms(2.5 * decodeMs));
-        return quiet == 0 && heard - Math.Max(decodedTo, start) >= wait ? (Job.Words, Clip(from, end), end) : (Job.None, [], 0);
+        return quiet == 0 && heard - Math.Max(decodedTo, start) >= wait ? (Job.Live, Clip(from, end), end) : (Job.None, [], 0);
     }
 
     /// <summary>The part up to here is finished.</summary>
@@ -417,6 +535,8 @@ public sealed class Listener : IDisposable
 
     private void Close()
     {
+        lock (key) closed = true;
+        lock (hearing) waiting.Clear();
         lock (key)
         {
             closed = true;

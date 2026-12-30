@@ -8,6 +8,8 @@ $env:CUE_LIVE = "1"      # PowerShell; "quick" asks the quick model only
 dotnet test tests/Cue.Core.Tests -c Release --filter Live --logger "console;verbosity=detailed"
 ```
 
+Nothing here was measured through the API with a key yet. `$env:CUE_LIVE = "api"` with a key in `ANTHROPIC_API_KEY` and `--filter LiveApi` does that; it costs some ten cents.
+
 ## One request, on a warm process with a clean conversation (screen of about 2,400 tokens)
 
 | Request | Tier | First line | Finished | Cost |
@@ -29,12 +31,31 @@ Middle time to the first word over all of them: 0.4 s on both. When quick thinks
 
 | Measured | So |
 |---|---|
-| Loading takes 0.1 to 0.5 s here (Windows: to be measured). An `initialize` message is answered when it is done, without asking Claude anything. | Ready is known exactly, for free. |
+| Loading takes 0.1 to 0.5 s here. On the owner's laptop, from its log: mostly 0.2 to 1 s, and up to 4 s after a long rest. An `initialize` message is answered when it is done, without asking Claude anything. | Ready is known exactly, for free. |
 | First word without a warm-up turn 0.7 to 1.0 s, with one 0.4 to 1.2 s: the same within the noise, because thinking decides it. A warm-up turn costs $0.0002 (quick) or $0.003 (smart). The system prompt's cache is shared between processes and lasts an hour. | No warm-up turns, ever. |
 | `/clear` empties the conversation of a running process in 7 ms, for free. Otherwise every request would pay to read all earlier screens again and could mix them up. | Each request starts clean on the same process. |
 | `interrupt` stops a turn in about 5 ms and the process stays good. The caller is free after about 1 ms. | Cancel means interrupt, then `/clear`. The process is ended only when it does not react within 1.5 s. |
-| A waiting process: 150 MB, 0.3 to 0.5 % of one core. | One quick and one smart wait. Smart ends after 20 unused minutes, quick after 2 hours. The hotkey brings them back. |
+| A waiting process: 150 MB, 0.3 to 0.5 % of one core. | One quick and one smart wait. Smart ends after 20 unused minutes, quick after 12 hours. The hotkey brings them back, first the quick one, and the smart one as soon as that is loaded. |
 | Claude Code adds a note about the folder and platform to every request, about 270 tokens. | Switched off. |
+
+### Who still waits for a process (2026-12-30)
+
+The time from the owner's last word until an answer comes, **with a pretend Claude (`FakeClaude`) that answers at once**, so only the waiting for
+its process is in it. How long the real one takes to load is from the log; the rest has not been measured with it.
+
+| | Loading takes | before | now |
+|---|---|---|---|
+| Cue unused for 3 hours, the owner talks for 2 s | 1 or 2 s | 0 s | 0 s |
+| | 4 s | 2.0 s | 0 s |
+| unused for a night, "delete this" in 1 s | 0.3 s | 0.3 s | 0 s |
+| | 0.6 s | 0.6 s | 0.2 s |
+| a request while the note of a scene is written | 0.75 s | 0.75 s | 0 s |
+| | 2.5 s | 2.5 s | 0 s |
+| the process of the last request does not stop | 0.3 s | 1.9 s | 0.65 s |
+| | 1.5 s | 3.0 s | 1.7 s |
+
+After a night the quick one is still loaded anew, so a load of 4 s leaves an owner who talks for 2 s waiting for the other 2. In eight days of the
+log no process ever failed to stop. From "begin" to the process's input a warm request takes 2 ms.
 
 ## Tools make the quick model think
 
@@ -427,6 +448,11 @@ So the quick tier has effort medium, and a request that deletes starts on the st
 the pairs; 13 everyday requests, three times each, had it 0.14 s later and were done 0.4 s later. The price for all was the same, $1.65 against $1.63. What
 is still wrong in both: "what does this button do?" is hovered over before it is answered, and "what time is it in" another place.
 
+Since 2026-12-30 more words start on the stronger model: what clears or drops a table or a calendar, a sum of money, one form, "all except", and answers
+that have to be found in several mails. Fewer do whose words only sound like it: "open the trash", "how do I delete a page", "remove the bold",
+"reply to all", "open the organize tab". These were judged by reading, against lists in `UsageAndTierTests`, and not measured with the real Claude yet.
+"Delete the last word", "remove the filter" (a rule in some mail programs) and "discard changes" stay on the stronger one.
+
 ## Routines, timers and the ring (2026-12-25)
 
 | | Passed |
@@ -558,3 +584,352 @@ What a step needs of the owner, with them in another window:
 | One character in a packet, every 8 ms | "a ord" |
 | One character every 20 ms | "a word", and umlauts, Japanese and an emoji as well |
 
+## Marks that are said, and fumbles (2026-12-30)
+
+The real recogniser on seven of the ten synthetic Supertonic voices, about 60 sentences, half a second of silence in front as in a take. **A synthetic voice is not the owner's**: this shows the habits of the model and is no rate of errors.
+
+| Said | What the recogniser writes |
+|---|---|
+| "hello comma world", with and without a pause | the word nearly every time: "Hello, comma, world.", "Hello comma, world.", "Hello, comma world."; now and then "Kama" or "come" |
+| "... tonight question mark" | "tonight? Question mark.", "tonight question mark?" |
+| "exclamation mark", "exclamation point" | the words; once "exclamation, Mark" |
+| "at six period see you then" | "at six period. See you then.", or a full stop and no word, when there was a pause |
+| "colon", "semicolon", "open quote", "close paren", "hyphen", "dash" | the words, with commas where the pauses were |
+| "um", "uh", "erm", "hmm" | left out about half the time, else as "um", "uh", "erm", "Hm" |
+| "er" | "er"; at the beginning of a sentence "Or" or "Err" |
+| "we we", "was was", "he he", "you you" | twice, as said |
+
+`Fumbles` and `SpokenMarks` were then run over 23,214 sentences from this repository's documents, comments and tests. They changed only those that are examples of a spoken mark or a stutter.
+
+## Reading the screen faster (2026-12-30)
+
+The real `Eyes`, before and now, in turn, on the same windows: Explorer on `C:\Windows`, the calculator, a page of Settings, and pages in an Edge with a profile of its own. Only counts, times and a number for each list were kept. The PC was busy with other work, and not evenly, so only the two numbers of one line can be compared, not two lines. Median and worst in ms, 12 reads each:
+
+| Window | Read | Before | Now | Before, PC very busy | Now, PC very busy |
+|---|---|---|---|---|---|
+| Explorer, 69 controls | look | 445, 853 | 312, 417 | 638, 873 | 506, 751 |
+| | with text | 662, 864 | 337, 412 | 967, 1869 | 502, 747 |
+| Settings, 35 controls | look | 122, 302 | 99, 109 | 538, 694 | 272, 605 |
+| | with text | 200, 243 | 116, 329 | 678, 1110 | 258, 498 |
+| Calculator, 35 controls | look | 170, 459 | 142, 256 | 466, 1135 | 272, 886 |
+| | with text | 160, 237 | 127, 150 | 394, 593 | 278, 1312 |
+
+Explorer was read in parts each time. The other two get one question, and parts only when it was late.
+
+Pages, 15 reads each:
+
+| Page | Read | Before | Now | How it is read now |
+|---|---|---|---|---|
+| Wikipedia, "Germany" | look | 350, 789 | 350, 463 | in parts |
+| | with text | 1034, 1503 | 467, 851 | in parts |
+| Wikipedia, "Coffee" | look | 340, 458 | 306, 400 | in parts |
+| | with text | 775, 1005 | 408, 636 | in parts |
+| Wikipedia, "Aglet", 3 screens | look | 201, 376 | 157, 349 | one question |
+| | with text | 272, 385 | 217, 349 | one question, then the text |
+| A list of links (Hacker News) | look | 256, 377 | 294, 550 | one question |
+| | with text | 325, 556 | 317, 475 | one question, then the text |
+| A form | look | 225, 315 | 207, 265 | one question |
+| | with text | 211, 247 | 213, 363 | one question, then the text |
+
+A look at "Germany" was 264 before and 219 now in another 15. At Hacker News two other rounds gave 380 before and 353 now, and 337 and 316: it is asked the same question as before, and what differs is the PC. So short pages are not faster in a way that could be told from chance, and long ones are, above all with their text.
+
+What came back is more than before, not less:
+
+| | Before | Now |
+|---|---|---|
+| Explorer, 48 reads | 2, 7 or 16 controls in some, 63 in most | 69 in each |
+| Settings, 48 reads | 19 or 33 of 35 in some | 35 in each |
+| Calculator, 48 reads | none in one | 15 of 35 in one, with the PC very busy; 35 in the others |
+| "Germany", 30 looks | none, 7 or 112 (of 141) in three | whole in each |
+
+The text has the same letters in Explorer (1,236) and Settings (744), and 11,993 for 11,927 in "Germany". One list got shorter, and rightly: the old walk went through a page level by level, and so named 15 controls that lay hidden under a banner.
+
+Waiting until a window has settled takes as long as before, because most of it is the wait; only the slowest ones got quicker. 20 each:
+
+| | Before | Now |
+|---|---|---|
+| Explorer | 964, 1662 | 906, 1177 |
+| Settings | 643, 920 | 618, 783 |
+| "Germany" | 1048, 2688 | 1045, 1438 |
+
+### Where the time goes
+
+One question for all the controls, a walk level by level as before, and the question in parts. Medians in ms:
+
+| | One question | Walk | In parts |
+|---|---|---|---|
+| Wikipedia, "Germany" | 1168 | 246 | 190 |
+| Wikipedia, "Basel" | 1174 | 294 | 236 |
+| A page of MDN | 1230 | 268 | 197 |
+| Python, `os` | 908 | 204 | 157 |
+| Wikipedia, "Coffee" | 699 | 330 | 241 |
+| "Shoelaces", 13 screens | 407 | 446 | 300 |
+| "Aglet", 3 screens | 230 | 343 | 334 |
+| Hacker News | 253 | 368 | 290 |
+| A form | 76 | 108 | 101 |
+| Explorer | 383 | 569 | 355 |
+| Settings | 100 | 186 | 105 |
+| Calculator | 69 | 101 | 93 |
+
+A browser tests every element of the page for one question, also those far below. In parts it is only asked for what shows. How long a page is costs 3 to 8 ms to ask, and from about ten screens on the parts win. A question that takes more than 750 ms is given up by Windows, and then there is nothing at all: that was the empty read.
+
+### Kept
+
+In ms, each measured by itself when it was made:
+
+| | |
+|---|---|
+| The controls come without their children, which nobody looked at | Explorer 472 to 368, Settings 255 to 150, calculator 132 to 100 |
+| So does the window itself, which every read starts with | 18 to 2 |
+| The text of a window of Windows' own kind comes in the same answer | Settings 320 to 200, Explorer 920 to 470 |
+| Pages of ten screens and more are read in parts, with their text from the same parts | the text of one page 552 to 97 |
+| Explorer and its like as well, for a minute, after an answer that was late or took more than 300 ms | 445 to 312, and 638 to 506 with the PC very busy |
+| Windows' text recognition is loaded after the start and not with the first picture | that takes 80 to 165; the first picture 98 to 200, each one after it 25 to 30. About 3 MB |
+
+### Tried and dropped
+
+| | |
+|---|---|
+| Starting the second way after 200 ms and not 420 | slower: 456 and not 364 with one question that took 550. The app answers both from one thread. 12 of 15 reads then took the second way, with controls missing |
+| Waiting 550 or 700 ms for the one question | under load 3 of 10 looks had 0 to 9 controls |
+| A shorter minute: trying the one question again after some seconds | it ran into the next read, once with 2 controls of 69. In parts the minute costs next to nothing, so it stays |
+| Web pages in parts after 300 ms, as Explorer is | Hacker News 509 and not 352 |
+| Other tests first in the question | no difference. Of 252 ms, 156 are the app going through its own tree |
+
+### Not measured
+
+- Pages asleep. Edge did not fall asleep in 46 s without anybody at the keyboard. In the owner's log only Notion shows it: 730 to 760 ms and not 186, three reads. Nothing was changed for it.
+- The owner's own apps, before and now: Dia, Spotify, Claude, Notion, Excel. The log has only the time before: 133, 162, 97, 213 and 293 ms.
+
+## The wake word (2026-12-30)
+
+"Hey Cue" through the real `WakeDoor`, with the real small model (`kws-zipformer-zh-en-3M`) and Parakeet, on the owner's laptop (Core Ultra 7 155H) while it was busy. No microphone and no room was in it, and **a synthetic voice is not the owner's**: these numbers chose the settings. What the owner's own "Hey Cue" does, only the owner can find out.
+
+The sounds: "Hey Cue" alone, and with "what time is it", "open Spotify" and "remind me at five to call the bank" right behind it. 40 voices of Piper (LibriTTS) and the 11 of Kokoro got the name spelled as its sounds. The ten Supertonic voices got it as a word, at three speeds; three of those clips came out silent and are left out.
+
+| | Clips | The small model spoke up | Cue woke |
+|---|---|---|---|
+| Piper and Kokoro, the phrase alone | 51 | 51 | 49 (96%) |
+| the same, a request right behind it | 153 | 149 | 148 (97%) |
+| Supertonic, alone | 27 | 17 | 15 (56%) |
+| the same, a request behind it | 90 | 74 | 64 (71%) |
+| all of Supertonic, slow / usual / fast | 39 each | 26 / 31 / 34 | 24 / 26 / 29 |
+
+With noise, and softer. Piper and Kokoro, the phrase alone and with "what time is it", 102 clips a row:
+
+| | The small model spoke up | Cue woke |
+|---|---|---|
+| Noise 20 dB below the voice | 94 | 86 (84%) |
+| Noise 10 dB below | 70 | 66 (65%) |
+| 20 dB softer, no noise | 101 | 99 (97%) |
+| 30 dB softer, no noise | 92 | 84 (82%) |
+
+Woken by something else:
+
+| | The small model spoke up | Cue woke |
+|---|---|---|
+| LibriSpeech, 73 people reading, 10.75 hours | 23 times, 2.1 an hour | 0 |
+| "Thank you" and "Oh, thank you", 100 voices, clean | 0 of 200 | 0 |
+| the same, noise 20 dB below | 1 of 200 | 1 |
+| "Hey, queue up over there", "Hey Kyu, did you see that" | 31 of 40 | 28 |
+| "Hey Hugh", two sentences | 6 of 40 | 3 |
+| 32 other sentences that sound a little like it ("hey you", "okay, cool", "I hate you", "a haiku", "hey, cute dog", "they cue the music") | 115 of 640 | 2 |
+
+- **The aim was 9 of 10 caught, clean and in mild noise, and less than one false wake in ten hours.** False wakes: reached, on people who read books aloud. Caught: reached with Piper and Kokoro in silence, not in noise (84%), and not with Supertonic (68% of all). There the recogniser writes "Hey Curie", "Hey Kuru" or "Hey Keuer" for many of the clips that were refused, so part of it is how that voice says the name.
+- **These numbers flatter a little.** The list of ways in which the recogniser writes the name (`WakePhrase`) was made from the same clips that are counted here. The hours of LibriSpeech ran before the last rule, that ordinary words need a second look; it can only refuse more.
+- **What was not tried**: conversation, television, several people at once, music, a real room. Read books hold few short sentences that stand alone, and those are the harder ones here: the phrase alone counts even when the recogniser writes "Thank you" for it.
+- **"Okay Cue" is no better**: the small model spoke up for 156 of 160 with Piper and 31 of 40 with Supertonic, against 157 and 34 for "Hey Cue" (with 4 paths).
+- **The small model is set loose on purpose** (boost 2, threshold 0.05, 8 paths), because the second check is strict. With 4 paths, which is usual, it caught 92 of 102 at 20 dB, with 8 it caught 100, and it spoke up falsely 2 times in the 10.75 hours instead of 22. "Thank you" as a second phrase brought its false ones at 20 dB from 8 of 200 to 2. (These are of the model alone on the whole sound; in the door it sleeps between sounds and catches a little less.)
+- **The phrase alone, given to the recogniser twice in a row**, is what makes it work when said alone. Before that Cue woke for 38 of these 51 clips, after it for 48.
+- **The request behind the phrase** has as many wrong words as when the recogniser reads the whole recording at once: 117 against 116, of 676. Nothing of the phrase was left in any of 212 requests; one came out empty.
+- **The same words on a slow PC.** The same recordings, with 0, 0.9 and 2 s of new sound coming in during each look of the recogniser. At first a look took "all there is by now", and of the 27 clips in which the second look decided, 18 gave the take another beginning or other words when the PC was slower: "What tie is it?" became "What ties it?". Since each look has a fixed piece of the sound: 0 of 27.
+- **The natural voice is no recording.** Supertonic makes another sound each time it says the same sentence. Of 12 times "Hey Cue, what time is it?" in one voice, 5 woke Cue, and one of these was heard as "What is it?". So the Windows check plays a fixed recording. That one gave the right words in 45 of 45 tries with other places in the sound, loudness and noise.
+- **Only my voice** on the phrase alone, Supertonic, each voice known from its longer clips: 21 of 27 of the owner's let in, 8 of 243 of the others'. Whoever is refused is asked about again when they go on talking.
+
+What it costs:
+
+| | |
+|---|---|
+| Processor, in silence or steady noise | 0.02% of one core, because the small model sleeps |
+| Processor, while somebody talks without a pause | 2% of one core; 3 to 5% on a busy PC |
+| One look of the big recogniser | 0.14 s; 0.36 s on a busy PC |
+| Memory | about 50 MB |
+| The microphone's thread, for each 10 ms of sound | 0.3 µs on average, 2.6 ms at most: it only copies |
+| From the end of the phrase until Cue shows that it listens | about 0.4 to 1 s, added up from the parts. The sound of that time is kept, so nobody has to wait for it |
+
+The battery was not measured. The microphone itself, which is on all day, is not in these numbers.
+
+## A head start, and the whole of one day's work (2026-12-30)
+
+On the owner's laptop (Core Ultra 7 155H, 16 GB, Windows 11, one screen of 1920 x 1200 at 150 %), while other work loaded it heavily. Claude Code 2.1.358.
+
+**The head start.** All of Cue with its real ears, a pretended microphone that speaks "Tell me something nice about Mondays." after a tap, and a pretended Claude that thinks for
+500 ms (`WholeChecks.AHeadStartBeginsInThePause`), twice each way, in turn:
+
+| | The answer stands, after the take has ended |
+|---|---|
+| With a head start, the take ends after 2 s of silence | 0 and 11 ms |
+| Without | 506 and 519 ms |
+| With a head start, the take ends after the usual 0.9 s | 198 and 484 ms |
+| Without | 507 and 515 ms |
+
+- With the usual silence the head start had 250 to 310 ms and not 500, because the decode of the pause took 450 to 620 ms on the loaded PC: the words of a pause are known that
+  much after the last one, and Claude is asked only then. So what the head start gains is the silence after a tap less the decode of the pause, and every millisecond off that
+  decode is one off every request. The first of the four was slower still: its first read of the screen took 277 ms.
+- With a key that is held, the gain is the time between the decoded pause and the key coming up. It was not measured with a person.
+- How often a head start is adopted, and how often two are thrown away in one take, will show in the owner's log ("ahead by", "head start dropped").
+
+**The evals** (real Claude on the pretend desktop, 280 scenarios once each, `--parallel 6`, on the same loaded PC):
+
+| | Passed | First step, middle | 9 of 10 within | Turns | For all |
+|---|---|---|---|---|---|
+| `main` before this day | 277 | 858 ms | 2087 ms | 2.6 | $1.78 |
+| With the fixes, the head start and the second brain | 276 | 930 ms | 2009 ms | 2.7 | $1.61 |
+| With everything | 277 | 763 ms | 1875 ms | 2.6 | $1.62 |
+
+The differences are chance: the two that failed only in the second row passed 6 of 6 afterwards on both builds. Wrong in every row: the time "there" in "what's the capital of
+Australia and what time is it there" (the router answers "what time is it in Canberra" by itself now, but not a question in two parts), and "what does this button do?", which is
+hovered over first. The evals type their requests, so they say nothing about the head start.
+
+**Real Claude, real Edge** (`LiveChecks.FiveInEdge`): five people from a list into a form, 5 of 5 right, the request took 32.6 s in 5 turns and 69 steps. Each look at the page
+between two saves took 230 to 290 ms.
+
+**Words that need no Claude, on a real page** (`WholeChecks.NamesAndNumbersNeedNoClaude`): "click Press me" 0.8 to 1.1 s the first time (the first read of a page) and "check Send
+news" 0.2 to 0.6 s after it; "show numbers" 0.1 to 0.2 s for 27 numbers; the number of the box 0.2 to 0.3 s until the box is unticked; no turn of Claude. In the first picture of
+the real page the numbers of the fields covered the last letters of the labels before them, so a field has its number inside now, at its right end.
+
+**Not run on this laptop:** the checks that open Notepad. Windows 11's Notepad comes back with the owner's own unsaved tabs, and the fence refused to type into them, as it should.
+`ScreenInputChecks.PagesOfACrowdedPage` fails here on `main` as well, 2 of 2: the window of the check is taller than this screen.
+
+## Other speech models (2026-12-30)
+
+Is another recogniser more accurate or faster than Parakeet TDT 0.6b v2 (int8), on this laptop, through sherpa-onnx? 1,060 clips: LibriSpeech test-clean and test-other, the
+same with noise 10 dB below the voice, 80 command sentences in two synthetic voices with a noisy copy, the owner's three takes with words and their seventeen without. Wrong words
+in percent; times with four threads, in turn with v2, on a PC at 1 to 100 % load.
+
+| Model | Clean | Other | With noise | Commands | Words out of 17 silent takes | Time against v2 |
+|---|---|---|---|---|---|---|
+| **Parakeet v2 int8 (in use)** | 1.97 | 4.83 | 5.37 | 6.79 | 0 | 1 |
+| Cohere Transcribe 2.0 Nano int8 | 2.02 | 5.50 | 4.99 | 6.37 | 0 | about 0.7 |
+| Parakeet Unified, not streaming (368 clips) | 2.71 | 3.61 | 5.86 | 6.06 | 0 | |
+| Parakeet Ultra (368) | 2.57 | 3.31 | 6.37 | 6.36 | 3 ("Oh") | |
+| Parakeet v3 (368) | 3.14 | 3.91 | 6.22 | 6.67 | 0 | |
+| Nemotron streaming, 560 ms (163) | 5.08 against 3.48 for v2 on the same clips | | | | | 0.34 after the pause, at three times the processor |
+| Moonshine v2 base (368) | 7.85 | 18.80 | 18.01 | 7.88 | 0 | 0.36 |
+
+- **v2 stays.** Clip by clip on real speech, Cohere is a tie (363 wrong words against 364), Unified and Ultra are no better within chance, v3 is worse, and the one true streaming
+  model is clearly worse (1.6 points) and not instant: it needs 140 to 290 ms after the pause of a 3 s take, and a stream that was finished cannot go on when the owner does.
+- **Two models**, a small one for the live words and the head start and v2 for the final ones, would throw away one head start in four or five: the small one gives v2's words in
+  75 % of real utterances (Nemotron) or 51 % (Moonshine).
+- **Cohere Nano** is worth another look once sherpa-onnx's package can load it (2.0.4 gives empty text): the same accuracy at about 0.7 of the time, for 0.4 GB more memory.
+- **How long v2 takes here**, with the 0.82 s of silence that the listener puts around a clip, middle and best of 35 runs: 2 s of speech 494 and 286 ms, 3 s 660 and 399 ms,
+  5 s 968 and 546 ms, 8 s 1265 and 874 ms. One run of 3 s took 3.2 s: the PC was that busy.
+- **Hotwords** still need a beam search. With sherpa-onnx 2.0.4 that search invented words in 7 of 17 silent takes and wrote "Open Spotify. Open Spotify. Open Open Spotify." once.
+- **Not measured:** the graphics chip and the NPU (sherpa-onnx's builds for Windows know only the processor and CUDA), Whisper turbo, Canary, v2 in 16 or 32 bits. A better int8 of
+  v2, with its convolutions left in 32 bits as v3 and Ultra have them, is the best lead that nobody has tried: the project reports 5.41 to 4.49 % for v3 from that alone.
+- A synthetic voice drops and slurs words itself, and three takes say little about the owner's voice. The harness and every transcript were kept outside the repository.
+
+## Decoding faster (2026-12-30)
+
+The owner's laptop: Core Ultra 7 155H, 6 fast cores with two logical processors each, 8 slow and 2 very slow ones, 16 GB, plugged in. Other programs kept it 30 to 100 % busy, except where a quiet PC is named, so old and new took turns, and the ratio is
+always between runs of the same round. The program that measured had no window, and another program was in front (`GetForegroundWindow` was asked). The sound is real read speech (LibriSpeech) with the listener's silence around it.
+
+**Before and after on a busy PC**, ten rounds, each with a recogniser loaded anew. Times are ms, median (best):
+
+| Speech | Time before | after | after / before | Processor time before | after |
+|---|---|---|---|---|---|
+| 2 s | 434 (287) | 271 (210) | 0.60 | 4188 | 1554 |
+| 3 s | 567 (451) | 326 (253) | 0.56 | 4312 | 1867 |
+| 5 s | 849 (554) | 480 (399) | 0.59 | 5586 | 2836 |
+| 8 s | 1266 (741) | 689 (591) | 0.52 | 7141 | 3961 |
+
+The new way was faster in all 40 pairs.
+
+**On a quiet PC the gain is small.** Later the other programs were nearly still (2 to 7 % busy, with the test itself 12 to 39 %), and the same was measured again, 10 to 28 pairs for each length:
+
+| Speech | Time before | after | after / before | Processor time before | after |
+|---|---|---|---|---|---|
+| 2 s | 205 (189) | 177 (161) | 0.87 | 2430 | 1039 |
+| 3 s | 256 (234) | 247 (218) | 0.93 | 2828 | 1250 |
+| 5 s | 375 (349) | 330 (303) | 0.89 | 3640 | 1852 |
+| 8 s | 535 (516) | 502 (449) | 0.95 | 4274 | 2641 |
+
+The new way was faster in 54 of 64 pairs, for 3 s only in 19 of 28. So most of what is won is that other programs no longer hold a decode up, and that it needs 0.43 to 0.62 of the processor time. With four threads the short wait and the fast cores gain nothing here (1.03);
+eight take 0.90 of the time of four.
+
+**The words are the same in all 1,060 clips** (real speech, spoken commands, both with noise, silence). Three takes of the owner that have words, six times each through the whole listener with the old
+and the new program: the last decode took 0.65, 0.66 and 0.70 of the time, with the same words. Twice each on the quiet PC it was 0.84 to 0.98.
+
+**What the threads do while they wait.** The recogniser is three models, each with threads of its own, and ONNX Runtime's threads wait for work in a busy loop. One recogniser each, on the fast cores with priority, 3 s and 8 s of speech, against the old way:
+
+| Wait | Threads | 3 s, processor time | Time, both lengths, against before |
+|---|---|---|---|
+| as installed | 4 | 4524 | 1.00 (Windows chooses the cores) |
+| none | 4 | 1391 | 0.81 |
+| until the model is done (`force_spinning_stop`) | 4 | 1578 | 0.73 |
+| 1 ms | 4 | 1219 | 0.60 |
+| **0.2 ms** | 4 | 1164 | 0.67 |
+| none | 6 | 1133 | 0.63 |
+| 0.2 ms | 6 | 1438 | 0.56 |
+| none | 8 | 1250 | 0.56 |
+
+- These are six rounds on a busy PC, so differences below 0.1 say nothing. 0.2 ms was taken because with four threads, which most PCs get, none at all was slower; with eight it makes no difference.
+- **How many threads.** With the long wait more threads are worse: one clip of 3 s took 426 ms with four, 532 with eight, 968 with twelve and 15 s of processor time. With the short one eight took 0.74 of the time of four (ten rounds, four
+  lengths) and 0.86 of the time of six (18 pairs). Twelve were no better than eight in the one round they had.
+
+**Which cores.** One recogniser with four threads, switched between these ways in turn, ten rounds, the wait as installed:
+
+| | Time against before |
+|---|---|
+| As before: Cue asks Windows for full speed (`Win32.FullSpeed`) | 1.00 |
+| Windows decides for itself | 1.12 |
+| The thrifty mode for programs in the background | 1.51 |
+| Only the fast cores | 0.99 |
+| Only one logical processor of each fast core | 1.25 |
+| A little priority (`ABOVE_NORMAL`) for the recogniser's threads | 0.76 |
+| **Priority and only the fast cores** | 0.64 |
+
+- `Win32.FullSpeed` has been there since the first version and earns its keep. It says nothing about which cores: four busy threads of such a program ran on slow ones for 36 % of the time, and for 34 % in the other two modes.
+- The fast cores alone gain nothing on a busy PC, because everybody wants those. With priority they take the four threads from 0.76 to 0.64. With six
+  threads and the short wait it was 0.88 of the time on all cores, but the middle half of the pairs goes from 0.71 to 1.14.
+
+**What it costs.** A thread with 9 ms of work every 16 ms, as a window that moves has, beside decodes without a break, three times 4 s: late in 8, 10 and 29 % of its turns with the new way, in 11, 43 and 44 % with the old one, and in 10, 12 and
+20 % with no decode at all. The processor time of a decode is 0.37 to 0.55 of before. What that is in battery could not be measured: the chip's own counter showed about 33 W with decodes and without, and the difference for one decode came out
+between -0.4 and 0.4 J the old way and between -0.2 and 2.6 J the new way. So nothing here shows that the new way takes less energy, and fast cores with priority may well take more for each second.
+
+**A pause that waits.** While a decode for the live words ran, the one for a pause had to wait for it. By the listener's rules on 553 pauses of real speech that was so in 27 %, for 143 ms or more in one of ten (39 ms over all pauses). Now both
+run at once, with eight threads and 3 s of speech, eight times each:
+
+| The live decode is done to | Pause alone | after the other | beside the other | |
+|---|---|---|---|---|
+| 20 % | 337 | 651 | 422 | 0.65 |
+| 50 % | 352 | 527 | 401 | 0.76 |
+| 80 % | 346 | 430 | 362 | 0.84 |
+
+By the same rules the words are there 364 ms after a pause instead of 397 on average, and in nine of ten within 507 instead of 568. The live decode itself takes a tenth longer. On the quiet PC (ten times each) the ratios are 0.81, 0.90 and 1.01:
+there is less to wait for. A gap of one frame between two
+words is now more often seen as a pause, because nothing holds the pause back: 280 of 3,000 made takes instead of 165 to 221. The words at the end were right in all of them.
+
+**The silence around a clip.** Its 0.82 s cost 73 ms of 401 (3 s of speech, 16 rounds), as much for each second as speech does. With 250 ms before and 160 ms after the speech
+instead of 500 and 320 a decode would take 346 ms instead of 401. On the 1,060 clips real speech has 358 wrong words of 8,304 instead of 364, but the spoken commands 132 of 1,884 instead of 130 (the 95 % range of the difference: 0.32
+points better to 0.55 worse). Neither makes words from silence. That is not clearly as accurate, so the silence stays as it is.
+
+**The natural voice** gains from the short wait too. Sixteen times each, a sentence of two words and one of sixteen, median ms:
+
+| Threads, wait | Short | Long | Processor time, long |
+|---|---|---|---|
+| 2, as installed (before) | 408 | 909 | 3102 |
+| 4, as installed | 569 | 1030 | 7062 |
+| 2, 0.2 ms | 457 | 924 | 1398 |
+| **4, 0.2 ms** | 301 | 627 | 2024 |
+
+On the quiet PC the last row against the first is 120 against 145 for the short one and 228 against 323 for the long one. With priority and the fast cores it would be another tenth or so; that was not built. The voice gate and the speaker model have one thread, so there is nothing in them that waits.
+
+**Tried and dropped**
+
+- A second decode to warm the model: the first one after a load took 341 ms without any warming and the fourth 327.
+- `session.dynamic_block_base=4`, meant for uneven cores: 0.99. `session.set_denormal_as_zero`, for the silence: 0.97. Both are noise.
+- ONNX Runtime maps a model into memory only in its own file format, which would be another file to download. sherpa-onnx has no way to stop a decode, so one that is out of date runs to its end.
+- The settings go to sherpa-onnx in a file, and it cannot open one whose path has other than ASCII letters: then the threads wait as installed. It does not find a model in such a folder either, with or without the settings (tried with
+  `Jürgen`, `Łukasz` and `日本`), so there the words do not come at all, as before.
+- **Not measured**: on battery, in Windows' saver mode, on a chip with one kind of core or with fewer fast ones, and with the real microphone. There the rules are the old four threads, with the short wait and the priority.

@@ -243,6 +243,77 @@ public sealed class ClaudeBrainTests : IDisposable
         Assert.Equal(BrainState.Ready, b.Health.State);
     }
 
+    // ---- A head start (Conductor.Ahead.cs) ----
+
+    [Fact]
+    public async Task A_head_start_counts_as_a_request_only_when_it_becomes_one()
+    {
+        var b = Brain();
+        List<TurnUsage> used = [];
+        b.Used += u => { lock (used) used.Add(u); };
+        await using (var kept = b.Begin(Tier.Quick))
+        {
+            ((IEarlyTalk)kept).Ahead = true;
+            await Ask(kept, "kept");
+            Assert.Equal((0, 0), (ledger.Today.Requests, ledger.Today.Turns));
+            ((IEarlyTalk)kept).Ahead = false;
+            Assert.Equal((1, 1), (ledger.Today.Requests, ledger.Today.Turns));
+            await Ask(kept, "its second turn");
+        }
+        Assert.Equal((1, 2), (ledger.Today.Requests, ledger.Today.Turns));
+        await using (var dropped = b.Begin(Tier.Quick))
+        {
+            ((IEarlyTalk)dropped).Ahead = true;
+            await Ask(dropped, "dropped");
+        }
+        // It was no request, but it was paid for.
+        Assert.Equal((1, 3), (ledger.Today.Requests, ledger.Today.Turns));
+        await Until(() => { lock (used) return used.Count == 3; }, "all three were told");
+    }
+
+    /// <summary>The owner goes on talking while Claude writes, and says the rest at once: the real request must not load a program.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_request_after_a_dropped_head_start_gets_the_warm_process(bool written)
+    {
+        var b = Brain();
+        await Once(b, "warm");
+        await Until(() => world.Started.Single().Clears == 1, "cleared");
+        var before = ledger.Today;
+        var asked = (before.Requests, before.Turns);
+        var time = new Session.VirtualTime();
+        var (keys, ears, pc, stage, prompts) = (new Session.FakeKeys(), new Session.FakeEars(), new Session.FakePc(), new Session.FakeStage(), new Session.FakePrompt());
+        using var conductor = new Cue.Core.Session.Conductor(keys, ears, pc, pc, pc, b, prompts, new Session.FakeReader(), new Session.FakeSafety(), new Session.FakePolicy(), new Session.FakeScenes(),
+            stage, stage, stage, time, () => settings, folders, time);
+        var old = Session.Lines.For(new Step.Click(1, "Save"));
+        // Either the answer is all there, or Claude is still writing it.
+        world.Turns.Enqueue(f => written ? f.Say(old + "\n") : f.Say(string.Concat(Enumerable.Repeat(old + "\n", 5000)), pieceMs: 5));
+        world.Turns.Enqueue(f => f.Say(Session.Lines.For(new Step.Click(3, "Cancel")) + "\n" + Session.Lines.For(new Step.Done()) + "\n"));
+        keys.Down(); keys.Tap();
+        await Until(() => pc.Looks > 0, "a look");
+        ears.Settle("Save this file.");
+        await Until(() => world.Started.Single().Turns == 2, "the head start");
+        if (written) await Until(() => ledger.Today.Turns >= asked.Turns, "the answer", 1000);
+        await Task.Delay(50);
+        // From here on a new program takes three seconds.
+        world.LoadMs = 3_000;
+        ears.Hear("save this file and cancel");
+        ears.Finish("Save this file and cancel.");
+        var clock = Stopwatch.StartNew();
+        while (pc.Steps.Count == 0 && clock.ElapsedMilliseconds < 10_000) { await Task.Delay(1); time.Advance(TimeSpan.FromMilliseconds(1)); }
+        Assert.True(clock.ElapsedMilliseconds < 2_000, $"it took {clock.ElapsedMilliseconds} ms");
+        await Until(() => !conductor.Busy, "the end");
+        Assert.Equal([new Step.Click(3, "Cancel")], pc.Steps);
+        var warm = world.Started.First();
+        Assert.Equal(3, warm.Turns);
+        Assert.Equal(written ? 0 : 1, warm.Interrupts);
+        await Until(() => warm.Clears == 3, "cleared after each");
+        Assert.Single(world.Started);
+        await Until(() => ledger.Today.Requests == asked.Requests + 1, "the one bill of a request");
+        Assert.Equal(asked.Requests + 1, ledger.Today.Requests);
+    }
+
     [Fact]
     public async Task After_a_cancel_the_same_talk_can_go_on()
     {
@@ -253,6 +324,22 @@ public sealed class ClaudeBrainTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Ask(talk, "one", stop.Token));
         Assert.Equal(["say \"ok\""], await Ask(talk, "two"));
         Assert.Single(world.Started);
+    }
+
+    /// <summary>The interrupt could get to Claude before the request that it was meant for. Then nothing stopped, and the warm process was ended after 1.5 s.</summary>
+    [Fact]
+    public async Task A_stop_right_behind_the_request_does_not_overtake_it()
+    {
+        world.Otherwise = (f, _) => f.Hang();
+        var spec = new LaunchSpec("claude", Tier.Quick, "haiku", "low", false, "p.txt", "r.txt", "f");
+        for (var i = 0; i < 25; i++)
+        {
+            var p = new ClaudeProcess(new FakeClaude(world, spec), spec);
+            await p.Ready;
+            var live = p.Send(new("x"), TurnLimits.For(Tier.Quick, false), null, null);
+            Assert.True(await p.SettleAsync(live), $"try {i}");
+            p.Close();
+        }
     }
 
     [Fact]
@@ -268,6 +355,39 @@ public sealed class ClaudeBrainTests : IDisposable
         Assert.Equal(["say \"ok\""], await Once(b, "next"));
         Assert.Equal(2, world.Started.Count);
         await Until(() => world.Alive == 1, "the stuck one ended");
+    }
+
+    /// <summary>The one that will not stop is ended after 1.5 s. The next request waited for that, and then for a new one to load.</summary>
+    [Fact]
+    public async Task Another_one_loads_while_the_last_one_will_not_stop()
+    {
+        world.IgnoresInterrupt = true;
+        var b = Brain();
+        await Once(b, "warm");
+        world.LoadMs = 300;
+        world.Turns.Enqueue(async f => { await f.Start(); await f.Text("say \"stuck\"\n"); });
+        using var stop = new CancellationTokenSource();
+        await using (var talk = b.Begin(Tier.Quick))
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => { await foreach (var _ in talk.SendAsync(new("x"), stop.Token)) await stop.CancelAsync(); });
+        var stuck = world.Started.Single();
+        Assert.Equal(["say \"ok\""], await Once(b, "next"));
+        // Nobody waited until it was ended, so it is still there.
+        Assert.False(stuck.HasExited);
+        Assert.Equal(1, world.Started.Last().Turns);
+        await Until(() => world.Alive == 1 && stuck.HasExited, "the stuck one ended");
+        Assert.Equal(2, world.Started.Count);
+    }
+
+    /// <summary>It was only slow. The request went on without it, and nothing is lost or left over.</summary>
+    [Fact]
+    public async Task One_that_gets_done_late_after_all_is_no_trouble()
+    {
+        var b = Brain(new() { Stuck = TimeSpan.Zero });
+        for (var i = 0; i < 20; i++) Assert.Equal(["say \"ok\""], await Once(b, $"request {i}"));
+        await Until(() => world.Alive == 1, "one stays");
+        Assert.Equal(20, world.Started.Sum(f => f.Turns));
+        Assert.Equal(["say \"ok\""], await Once(b, "one more"));
+        Assert.Equal(BrainState.Ready, b.Health.State);
     }
 
     [Fact]
@@ -367,6 +487,23 @@ public sealed class ClaudeBrainTests : IDisposable
         Assert.Contains("did not answer", e.Message);
         Assert.InRange(t.ElapsedMilliseconds, 500, 20_000);
         Assert.Equal(["say \"ok\""], await Once(b, "z"));
+    }
+
+    /// <summary>The fresh process was judged by the turn of the one before and thrown away, so the next request waited for a third.</summary>
+    [Fact]
+    public async Task Cancelled_while_the_second_try_loads_leaves_its_process_to_the_next_request()
+    {
+        var b = Brain(new() { Limits = (_, _) => Fast });
+        world.Turns.Enqueue(f => { world.LoadMs = 700; return f.Hang(); });
+        using var stop = new CancellationTokenSource();
+        var talk = b.Begin(Tier.Quick);
+        var asked = Ask(talk, "x", stop.Token);
+        await Until(() => world.Started.Count == 2, "the second try began");
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asked);
+        await talk.DisposeAsync();
+        Assert.Equal(["say \"ok\""], await Once(b, "y"));
+        Assert.Equal(2, world.Started.Count);
     }
 
     [Fact]
@@ -557,6 +694,87 @@ public sealed class ClaudeBrainTests : IDisposable
         Assert.Equal(0, ledger.Today.Turns);
     }
 
+    /// <summary>After 20 unused minutes only the quick one is left. "Delete this" is said in less than the three seconds that the smart one was held back for.</summary>
+    [Fact]
+    public async Task The_smart_one_waits_only_for_a_quick_one_that_loads()
+    {
+        settings = settings with { Power = "auto" };
+        var b = Brain(new() { SmartDelay = TimeSpan.FromHours(1) });
+        world.LoadMs = 200;
+        b.Warm(Tier.Quick);
+        await Until(() => b.Health.State == BrainState.Ready, "ready");
+        await Once(b, "x");
+        Assert.Equal("haiku", Assert.Single(world.Started).Spec.Model);
+        b.Warm(Tier.Quick);
+        await Until(() => world.Started.Count == 2, "smart came at once");
+        Assert.Equal("sonnet", world.Started.Last().Spec.Model);
+    }
+
+    /// <summary>
+    /// After a night both are gone. The smart one waited 3 s after the key went down, and most requests are said in 2, so "delete this" then
+    /// waited for all of its loading.
+    /// </summary>
+    [Fact]
+    public async Task When_both_are_cold_the_smart_one_follows_as_soon_as_the_quick_one_is_there()
+    {
+        settings = settings with { Power = "auto" };
+        // The first time of all is the start of Cue, where the speech model loads as well.
+        var b = Brain(new() { SmartDelay = TimeSpan.FromHours(1) });
+        b.Warm(Tier.Quick);
+        await Until(() => world.Alive == 1, "quick is loaded");
+        await Task.Delay(100);
+        Assert.Single(world.Started);
+        await Until(() => { b.PretendUnused(TimeSpan.FromHours(13)); return world.Alive == 0; }, "all gone");
+
+        world.LoadMs = 400;
+        b.Warm(Tier.Quick);
+        await Until(() => world.Started.Count == 2, "quick starts");
+        await Task.Delay(100);
+        Assert.Equal(2, world.Started.Count);
+        await Until(() => world.Started.Count == 3, "smart starts right after it");
+        Assert.Equal("sonnet", world.Started.Last().Spec.Model);
+    }
+
+    /// <summary>Loading has taken 4 s after a long rest, and the owner talks for 2. So an afternoon without Cue does not end the quick one.</summary>
+    [Fact]
+    public async Task The_first_request_of_the_afternoon_does_not_wait_for_a_program()
+    {
+        var b = Brain(new() { SmartDelay = TimeSpan.Zero });
+        await Once(b, "in the morning");
+        await Until(() => world.Started.Single().Clears == 1, "back in the pool");
+        b.PretendUnused(TimeSpan.FromHours(6));
+        world.LoadMs = 4_000;
+        b.Warm(Tier.Quick);
+        var clock = Stopwatch.StartNew();
+        await Once(b, "in the afternoon");
+        Assert.True(clock.ElapsedMilliseconds < 2_000, $"it took {clock.ElapsedMilliseconds} ms");
+        Assert.Equal(2, world.Started.First().Turns);
+    }
+
+    /// <summary>The note of a scene had the only warm process, and what the owner asked for right behind it waited for a new one to load.</summary>
+    [Fact]
+    public async Task What_is_written_aside_leaves_the_warm_process_to_the_owner()
+    {
+        var b = Brain();
+        await Once(b, "warm");
+        await Until(() => world.Started.Single().Clears == 1, "back in the pool");
+        world.LoadMs = 3_000;
+        world.Turns.Enqueue(f => f.Say("say \"ok\"\n"));
+        world.Turns.Enqueue(f => f.Say("You were at the budget."));
+        await using (var talk = b.BeginAside(Tier.Quick))
+        {
+            var note = Ask(talk, "a note");
+            await Until(() => world.Started.Count == 2, "it has a process of its own");
+            var clock = Stopwatch.StartNew();
+            Assert.Equal(["say \"ok\""], await Once(b, "what the owner asks"));
+            Assert.True(clock.ElapsedMilliseconds < 2_000, $"it took {clock.ElapsedMilliseconds} ms");
+            Assert.False(note.IsCompleted);
+            Assert.Equal(["You were at the budget."], await note);
+        }
+        await Until(() => world.Alive == 1, "one stays");
+        Assert.Equal(3, ledger.Today.Turns);
+    }
+
     [Fact]
     public async Task A_worn_process_is_swapped_in_the_background()
     {
@@ -631,7 +849,7 @@ public sealed class ClaudeBrainTests : IDisposable
         await Until(() => world.Alive == 2, "both loaded");
         await Until(() => { b.PretendUnused(TimeSpan.FromMinutes(21)); return world.Alive == 1; }, "smart went first");
         Assert.Equal("haiku", world.Started.Single(f => !f.HasExited).Spec.Model);
-        await Until(() => { b.PretendUnused(TimeSpan.FromMinutes(121)); return world.Alive == 0; }, "then quick");
+        await Until(() => { b.PretendUnused(TimeSpan.FromHours(12.1)); return world.Alive == 0; }, "then quick");
         Assert.Equal(2, world.Started.Count);
         b.Warm(Tier.Quick);
         await Until(() => world.Alive == 2, "back");

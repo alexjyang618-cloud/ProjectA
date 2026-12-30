@@ -16,9 +16,11 @@ internal sealed class MoodHost(FakeStage stage) : FakeHost(stage), ISceneHostExt
     /// <summary>Nothing about the sound can be read just now.</summary>
     public bool Deaf { get; set; }
     public int Changes;
+    public Action? OnReadMood { get; set; }
 
     public Task<MoodNow> ReadMoodAsync(string? output, CancellationToken ct)
     {
+        OnReadMood?.Invoke();
         var now = new MoodNow { Output = output ?? Output, AppsDark = Dark.Apps, WindowsDark = Dark.Windows };
         return Task.FromResult(!Deaf && Sound.TryGetValue(output ?? Output, out var s) ? now with { Volume = s.Volume, Muted = s.Muted } : now);
     }
@@ -421,6 +423,22 @@ public sealed class SceneStayTests : IDisposable
         using var later = Director();
         Assert.Null(later.Current);
         await later.MoodWork;
+        Assert.Equal((50, (false, false)), (host.Volume, host.Dark));
+    }
+
+    /// <summary>A virus scanner or a sync program has the file open just then.</summary>
+    [Fact]
+    public async Task WhatWasThereBeforeIsNotForgottenWhenItsFileIsHeld()
+    {
+        Moods();
+        await d.OpenAsync("wind down", None);
+        using (var held = new FileStream(store.MoodFile, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            host.OnReadMood = held.Dispose;
+            await d.OpenAsync("meeting", None);
+        }
+        host.OnReadMood = null;
+        await d.WrapAsync("", None);
         Assert.Equal((50, (false, false)), (host.Volume, host.Dark));
     }
 

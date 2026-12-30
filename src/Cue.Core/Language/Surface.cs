@@ -37,6 +37,9 @@ internal static partial class Surface
 
     public static bool Browser(ScreenState s) => Browsers.Contains(s.Exe) || s.Url is { Length: > 0 };
     public static bool Mail(ScreenState s) => Mails.Contains(s.Exe) || MailHost().IsMatch(Host(s));
+    /// <summary>Pages that keep files, photos and appointments: the Delete key takes away the one that is chosen, as in Explorer.</summary>
+    public static bool Drive(ScreenState s) => Host(s) is "drive.google.com" or "photos.google.com" or "onedrive.live.com" or "dropbox.com" || Calendar(s) || Host(s).EndsWith(".sharepoint.com", StringComparison.Ordinal);
+    public static bool Calendar(ScreenState s) => Host(s) == "calendar.google.com";
     public static bool Vault(ScreenState s) => Vaults.Contains(s.Exe) || VaultHost().IsMatch(Host(s)) || Browsers.Contains(s.Exe) && (VaultPage().IsMatch(s.Url ?? "") || s.Title.StartsWith("Password Manager", StringComparison.OrdinalIgnoreCase));
     /// <summary>A program whose windows send what is given to them somewhere else.</summary>
     public static bool Outgoing(ScreenState s) => Browser(s) || Mails.Contains(s.Exe) || Chat(s) || Ais.Contains(s.Exe);

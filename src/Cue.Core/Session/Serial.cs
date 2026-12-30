@@ -9,6 +9,9 @@ internal sealed class Mailbox(string name)
     private readonly Queue<Action> waiting = new();
     private bool busy;
 
+    /// <summary>Runs after each one, in the box: for what follows from how things stand, whatever changed it.</summary>
+    public Action? After { get; set; }
+
     public void Post(Action act)
     {
         lock (waiting)
@@ -26,6 +29,8 @@ internal sealed class Mailbox(string name)
                 next = waiting.Dequeue();
             }
             try { next(); }
+            catch (Exception e) { Log.Error(name, e); }
+            try { After?.Invoke(); }
             catch (Exception e) { Log.Error(name, e); }
         }
     }
@@ -64,6 +69,8 @@ internal sealed class Gate
     }
 
     public void Resume() => Interlocked.Exchange(ref closed, null)?.TrySetResult();
+
+    public bool Closed => Volatile.Read(ref closed) is not null;
 
     public Task WhenOpen(CancellationToken ct) => Volatile.Read(ref closed) is { } c ? c.Task.WaitAsync(ct) : Task.CompletedTask;
 }

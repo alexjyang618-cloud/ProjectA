@@ -12,8 +12,8 @@ namespace Cue.App.Voice;
 /// The recogniser loads in the background (about 2 seconds). A request that starts before it is ready is recorded and
 /// understood as soon as it is.
 /// </summary>
-/// <remarks>Partial, Level, Finished, Voiced, Broke and Changed come on worker threads.</remarks>
-public sealed class Ears : IEars, IOpenEars, IKeyEars, IDisposable
+/// <remarks>Partial, Settled, Level, Finished, Voiced, Broke and Changed come on worker threads.</remarks>
+public sealed partial class Ears : IEars, IOpenEars, IKeyEars, IEarlyEars, IWakeEars, IDisposable
 {
     private const string NotInstalled = "Speech is not set up yet. Right-click the Cue icon by the clock to finish that, or type instead.";
     private const string Loading = "Speech recognition is starting. Try again in a few seconds.";
@@ -37,6 +37,8 @@ public sealed class Ears : IEars, IOpenEars, IKeyEars, IDisposable
         public KeptTake? About;
         /// <summary>Opened after an answer, without a key.</summary>
         public bool Open;
+        /// <summary>Begun by the wake word (Ears.Wake.cs).</summary>
+        public bool Woken;
         /// <summary>Only while Cue learns the owner's voice, and only for a take with the key held.</summary>
         public VoiceSample? Sample { get; init; }
     }
@@ -61,6 +63,7 @@ public sealed class Ears : IEars, IOpenEars, IKeyEars, IDisposable
     public event Action<string>? Partial;
     public event Action<double>? Level;
     public event Action<string>? Finished;
+    public event Action<string>? Settled;
     public event Action? Voiced;
     public event Action? Broke;
     /// <summary><see cref="Ready"/> or <see cref="Problem"/> changed.</summary>
@@ -140,6 +143,7 @@ public sealed class Ears : IEars, IOpenEars, IKeyEars, IDisposable
             takeProblem = null;
             Reload();
             var take = New(handsFree);
+            door?.Dispose(); door = null;
             current = take;
             mic.Start(Sampled(take, take.Tape is { } tape ? sound => { tape.Hear(sound); take.Listener.Hear(sound); } : take.Listener.Hear), why =>
             {
@@ -180,6 +184,7 @@ public sealed class Ears : IEars, IOpenEars, IKeyEars, IDisposable
                 Voiced?.Invoke();
             };
             door.Nobody += () => _ = Task.Run(() => Leave(take));
+            this.door?.Dispose(); this.door = null;
             current = take;
             mic.Start(door.Hear, why => { take.Failure = why; _ = Task.Run(() => EndByItself(take, ListenEnd.Failed)); });
         }
@@ -219,26 +224,30 @@ public sealed class Ears : IEars, IOpenEars, IKeyEars, IDisposable
     // Right after sleep or the lock screen a request is likely, and nobody waits yet.
     private void OnPower(object sender, PowerModeChangedEventArgs e)
     {
+        Asleep(e.Mode);
         if (e.Mode != PowerModes.Resume) return;
         Wake();
         // A microphone that was kept prepared before the sleep may give no sound after it, and the first words would be lost finding that out.
         mic.Refresh();
     }
-    private void OnSession(object sender, SessionSwitchEventArgs e) { if (e.Reason == SessionSwitchReason.SessionUnlock) Wake(); }
+    private void OnSession(object sender, SessionSwitchEventArgs e) { Locked(e.Reason); if (e.Reason == SessionSwitchReason.SessionUnlock) Wake(); }
 
     /// <summary>The same, and beside it what is needed to learn the owner's voice, if the owner wants that.</summary>
     private static Action<ReadOnlySpan<float>> Sampled(Take take, Action<ReadOnlySpan<float>> hear) =>
         take.Sample is { } sample ? sound => { sample.Hear(sound); hear(sound); } : hear;
 
-    private Take New(bool handsFree)
+    /// <param name="reads">For the wake word, which knows what came before the take.</param>
+    private Take New(bool handsFree, Func<float[], string>? reads = null)
     {
         var s = settings();
         var voice = voices is { } model ? new DoubleGate(model, ownerLevel) : null;
-        var listener = new Listener(Decode, voice is null ? new EnergyGate() : voice, s.SilenceMs, handsFree, Cutting.For(s));
+        var listener = new Listener(reads ?? Decode, voice is null ? new EnergyGate() : voice, s.SilenceMs, handsFree, Cutting.For(s));
         var take = new Take(listener, voice) { Tape = s.KeepTakes && Takes is not null ? new(handsFree, s.SilenceMs, s.MicMode, voice is null ? 0 : ownerLevel, voice is null) : null,
-            Sample = !handsFree && s is { OpenMic: true, OnlyMyVoice: true } && Own is not null ? new() : null };
+            Sample = !handsFree && OwnVoice.Wanted(s) && Own is not null ? new() : null };
         if (take.Tape is { } tape) { listener.Partial += tape.Showed; listener.Ended += tape.Ended; }
-        listener.Partial += words => { if (IsCurrent(take)) Partial?.Invoke(words); };
+        listener.Partial += words => { if (IsCurrent(take)) Partial?.Invoke(Asked(take, words)); };
+        // An open microphone gives the listener nothing before the owner is let in, so nothing settles before that either.
+        listener.Settled += words => { if (IsCurrent(take) && Settled is { } tell && Repaired(Asked(take, words)) is { Length: > 0 } left) tell(left); };
         listener.Level += level => { if (IsCurrent(take)) Level?.Invoke(level); };
         listener.Ended += why => { if (listener.HandsFree || why == ListenEnd.TooLong) _ = Task.Run(() => EndByItself(take, why)); };
         return take;
@@ -292,6 +301,7 @@ public sealed class Ears : IEars, IOpenEars, IKeyEars, IDisposable
         {
             Forget(current);
             (current, late) = (null, null);
+            door?.Dispose(); door = null;
             StopMic();
             Write(Interlocked.Exchange(ref lingering, null));
         }
@@ -352,7 +362,7 @@ public sealed class Ears : IEars, IOpenEars, IKeyEars, IDisposable
         {
             if (!ReferenceEquals(current, take)) return null;
             (current, late) = (null, take.ByItself ? take.Words : null);
-            if (words.Length == 0 && take.Failure is null && !take.Open) takeProblem = NoSound.Why(asked, sound, take.Listener.Loudest, mic.Facts.Bluetooth, Mic.MutedText);
+            if (words.Length == 0 && take.Failure is null && !take.Open && !take.Woken) takeProblem = NoSound.Why(asked, sound, take.Listener.Loudest, mic.Facts.Bluetooth, Mic.MutedText);
             // Without words the owner may just have been too soft, or have moved away: then nothing is expected next time.
             // What came in without a key never makes the bar lower, or a voice further off could get in after a few.
             var level = words.Length > 0 ? take.Voice?.Owner ?? 0 : 0;
@@ -363,11 +373,16 @@ public sealed class Ears : IEars, IOpenEars, IKeyEars, IDisposable
         if (takeProblem is not null) Tell();
         // Whoever holds the key is the owner. A tap may have been one word, and after it anybody could be talking.
         if (words.Length > 0 && !take.Open && !take.Listener.HandsFree) _ = Own?.Learn(take.Sample?.Said(take.Listener.Voiced));
-        var given = words;
-        try { given = NameRepair.Fix(words, Apps(), Scenes(), settings().Words); }
-        catch (Exception e) { Log.Error("ears", e); }
+        var given = Repaired(Asked(take, words));
         Linger(take, words, given);
         return given;
+    }
+
+    /// <summary>The words as they are given. Those of a pause and those of the end go through here, so that both are the same.</summary>
+    private string Repaired(string words)
+    {
+        try { return NameRepair.Fix(words, Apps(), Scenes(), settings().Words); }
+        catch (Exception e) { Log.Error("ears", e); return words; }
     }
 
     /// <summary>
@@ -419,6 +434,7 @@ public sealed class Ears : IEars, IOpenEars, IKeyEars, IDisposable
                 lingering = null;
                 if (current is null) StopMic();
             }
+            Settle();
             Write(take);
         }, TaskScheduler.Default);
     }
@@ -563,12 +579,13 @@ public sealed class Ears : IEars, IOpenEars, IKeyEars, IDisposable
         Tell();
     }
 
-    private void Tell() { try { Changed?.Invoke(); } catch (Exception e) { Log.Error("ears", e); } }
+    private void Tell() { Settle(); try { Changed?.Invoke(); } catch (Exception e) { Log.Error("ears", e); } }
 
     public void Dispose()
     {
         if (disposed) return;
         disposed = true;
+        Unwake();
         models.Changed -= OnModels;
         SystemEvents.PowerModeChanged -= OnPower;
         SystemEvents.SessionSwitch -= OnSession;

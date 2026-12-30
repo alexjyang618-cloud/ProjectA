@@ -14,9 +14,15 @@ public sealed record TimerItem(int Id, DateTime At, string Label, bool Reminder,
     public int? Day { get; init; }
     /// <summary>What it was set for before more was added: the owner may still call it the ten minute timer.</summary>
     public TimeSpan? Was { get; init; }
+    /// <summary>It does not ring: at that time Cue does what <see cref="Label"/> says (<see cref="Schedules"/>).</summary>
+    public bool Runs { get; init; }
+    /// <summary>With <see cref="Runs"/>: the label is the name of a routine, and else a plain command.</summary>
+    public bool Routine { get; init; }
+    /// <summary>With <see cref="Runs"/>: the one day on which it is left out.</summary>
+    public DateTime? Skip { get; init; }
 
     /// <summary>"timer", "reminder" or "alarm", as the owner calls it.</summary>
-    public string Kind => !Reminder ? "timer" : Label == "Alarm" ? "alarm" : "reminder";
+    public string Kind => Runs ? "schedule" : !Reminder ? "timer" : Label == "Alarm" ? "alarm" : "reminder";
     public bool Paused => Left is not null;
 }
 
@@ -38,6 +44,7 @@ public sealed class Timers : IDisposable
     private readonly ITimer alarm;
     private TimerItem[] all;
     private bool started, closed;
+    private readonly bool borrowed;
     private int ids;
 
     /// <summary>Raised on a worker thread, once per timer. True: it is late.</summary>
@@ -46,14 +53,16 @@ public sealed class Timers : IDisposable
 
     public Timers(DataFolders folders, IClock clock) : this(folders, clock, TimeProvider.System) { }
 
-    internal Timers(DataFolders folders, IClock clock, TimeProvider time)
+    /// <param name="shared">The rings of other timers, which take in what these missed. Null: rings of their own.</param>
+    internal Timers(DataFolders folders, IClock clock, TimeProvider time, string file = "timers.json", Rings? shared = null)
     {
         this.clock = clock; this.time = time;
-        path = Path.Combine(folders.Roaming, "timers.json");
+        path = Path.Combine(folders.Roaming, file);
         all = [.. Sorted(SmallFile.Read<Kept>(path).Select(Read).OfType<TimerItem>()).Take(Most)];
         ids = all.Select(t => t.Id).DefaultIfEmpty(0).Max();
         alarm = time.CreateTimer(_ => Check(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-        Rings = new Rings(folders, clock, time);
+        Rings = shared ?? new Rings(folders, clock, time);
+        borrowed = shared is not null;
         Desk = new TimerDesk(this, clock);
     }
 
@@ -78,14 +87,15 @@ public sealed class Timers : IDisposable
     /// <summary>Null when there are already too many.</summary>
     /// <param name="after">In so long, whatever 'at' says. A timer always counts like that.</param>
     /// <param name="day">Every month: the day that was asked for, when 'at' lies in a month that is too short for it.</param>
-    public TimerItem? Add(DateTime at, string label, bool reminder, TimeSpan? length = null, Repeat every = Repeat.Once, TimeSpan? after = null, int? day = null)
+    /// <param name="routine">It runs instead of ringing: the label is a routine (true) or a plain command (false). Null: it rings.</param>
+    public TimerItem? Add(DateTime at, string label, bool reminder, TimeSpan? length = null, Repeat every = Repeat.Once, TimeSpan? after = null, int? day = null, bool? routine = null)
     {
         TimerItem item;
         lock (gate)
         {
             if (all.Length >= Most) return null;
             DateTime? due = after is { } wait ? clock.UtcNow + wait : reminder ? null : clock.UtcNow + (at - clock.Now);
-            item = new TimerItem(++ids, due is { } utc ? clock.Local(utc) : at, Words.Cut(label.Trim(), 120), reminder, length, every) { Due = due, Day = every == Repeat.Monthly ? day ?? at.Day : null };
+            item = new TimerItem(++ids, due is { } utc ? clock.Local(utc) : at, Words.Cut(label.Trim(), 120), reminder, length, every) { Due = due, Day = every == Repeat.Monthly ? day ?? at.Day : null, Runs = routine is not null, Routine = routine == true };
             touched = (item.Id, clock.Now, false);
             Keep(all.Append(item));
         }
@@ -118,7 +128,14 @@ public sealed class Timers : IDisposable
     private void Keep(IEnumerable<TimerItem> items)
     {
         all = [.. Sorted(items)];
-        SmallFile.Write(path, [.. all.Select(Write)]);
+        Kept[] mine = [.. all.Select(Write)];
+        if (SmallFile.Write(path, mine, out var whole) && whole is not null)
+        {
+            // The file could not be read at the start. What it holds besides counts too, with numbers that nothing here has yet.
+            TimerItem[] more = [.. whole.Except(mine).Select(Read).OfType<TimerItem>().Select(t => t with { Id = ++ids })];
+            all = [.. Sorted(all.Concat(more))];
+            SmallFile.Write(path, [.. all.Select(Write)]);
+        }
         Arm();
     }
 
@@ -133,7 +150,7 @@ public sealed class Timers : IDisposable
         return true;
     }
 
-    public void Dispose() { lock (gate) { closed = true; alarm.Dispose(); } Rings.Dispose(); }
+    public void Dispose() { lock (gate) { closed = true; alarm.Dispose(); } if (!borrowed) Rings.Dispose(); }
 
     /// <summary>The first time after 'now'. "Every month" on the 31st means the last day of a shorter month, and the 31st again after it.</summary>
     /// <param name="day">Every month: the day that was asked for. 'at' may lie in a short month.</param>
@@ -154,7 +171,8 @@ public sealed class Timers : IDisposable
     private void Arm()
     {
         if (!started || closed) return;
-        if (all.Length == 0 || all[0].Paused) { alarm.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan); return; }
+        // A file that could not be read is tried again.
+        if (all.Length == 0 || all[0].Paused) { alarm.Change(SmallFile.Unread(path) ? Look : Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan); return; }
         var wait = LeftOf(all[0]);
         alarm.Change(wait < TimeSpan.Zero ? TimeSpan.Zero : wait > Look ? Look : wait + TimeSpan.FromMilliseconds(5), Timeout.InfiniteTimeSpan);
     }
@@ -169,9 +187,12 @@ public sealed class Timers : IDisposable
             lock (gate)
             {
                 if (closed) return;
+                // A reminder in a file that could not be read at the start would never ring.
+                var late = SmallFile.Unread(path);
+                if (late) Keep(all);
                 // In another time zone the same moment has another time on the clock, and nine o'clock is another moment.
                 TimerItem[] here = [.. Sorted(all.Select(t => t is { Due: { } at, Paused: false } && clock.Local(at) is var wall && wall != t.At ? t with { At = wall } : t))];
-                moved = !here.SequenceEqual(all);
+                moved = late || !here.SequenceEqual(all);
                 due = [.. here.Where(t => !t.Paused && Moment(t) <= utc)];
                 if (due.Length > 0 || moved)
                 {
@@ -200,10 +221,13 @@ public sealed class Timers : IDisposable
         public TimeSpan? Left { get; init; }
         public int? Day { get; init; }
         public TimeSpan? Was { get; init; }
+        public bool Runs { get; init; }
+        public bool Routine { get; init; }
+        public DateTime? Skip { get; init; }
     }
 
     private static Kept Write(TimerItem t) => new(t.Id, DateTime.SpecifyKind(t.At, DateTimeKind.Unspecified).ToString("O", CultureInfo.InvariantCulture), t.Label, t.Reminder, t.Length, t.Every)
-    { Due = t.Due is { } d ? DateTime.SpecifyKind(d, DateTimeKind.Utc) : null, Left = t.Left, Day = t.Day, Was = t.Was };
+    { Due = t.Due is { } d ? DateTime.SpecifyKind(d, DateTimeKind.Utc) : null, Left = t.Left, Day = t.Day, Was = t.Was, Runs = t.Runs, Routine = t.Routine, Skip = t.Skip };
 
     private TimerItem? Read(Kept k)
     {
@@ -213,6 +237,6 @@ public sealed class Timers : IDisposable
         var wall = whole?.DateTime ?? said;
         DateTime? due = k.Due is { } d ? d.ToUniversalTime() : k.Reminder ? null : whole?.UtcDateTime ?? clock.Utc(wall);
         return new TimerItem(k.Id, due is { } utc ? clock.Local(utc) : wall, k.Label, k.Reminder, k.Length, k.Every)
-        { Due = due, Left = k.Left, Day = k.Every == Repeat.Monthly ? k.Day ?? wall.Day : null, Was = k.Was };
+        { Due = due, Left = k.Left, Day = k.Every == Repeat.Monthly ? k.Day ?? wall.Day : null, Was = k.Was, Runs = k.Runs, Routine = k.Routine, Skip = k.Skip };
     }
 }

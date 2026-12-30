@@ -24,6 +24,8 @@ public sealed record Show
     public bool YesNo { get; init; }
     /// <summary>Asking only: the exact thing to be approved, such as a command or a message.</summary>
     public string Detail { get; init; } = "";
+    /// <summary>Asking only: it came up by itself, at a set time. Enter is no yes to it, because whoever presses it may be typing somewhere else.</summary>
+    public bool Alone { get; init; }
     /// <summary>Thinking and Acting: what the line is about.</summary>
     public Doing Doing { get; init; }
     /// <summary>Acting only: how far a scene is, 0 to 1.</summary>

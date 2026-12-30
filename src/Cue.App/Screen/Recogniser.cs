@@ -27,6 +27,12 @@ internal static class Recogniser
     /// <summary>The first call loads it.</summary>
     public static bool There => Engine.Value is not null;
 
+    /// <summary>
+    /// Loads it, and lets it read an empty picture, for nobody. It takes a tenth of a second to load and nearly as long again for the first picture,
+    /// and 3 MB of memory. Blocks, so only for a worker thread.
+    /// </summary>
+    public static void Warm() { if (There) Read(new Camera.Pixels(new byte[64 * 64 * 4], 64, 64, new Box(0, 0, 64, 64), 0), 2000); }
+
     /// <summary>The lines with a place on the screen for each word. Blocks, so only for a worker thread. Null: it could not be read, or not in time.</summary>
     public static IReadOnlyList<IReadOnlyList<Word>>? Read(Camera.Pixels picture, int mostMs)
     {

@@ -88,6 +88,13 @@ public class AppCatalogTests
     public void Knows_names_as_speech_recognition_writes_them(string said, string app) => Assert.Equal(app, Apps.Find(said).App?.Name);
 
     [Theory]
+    [InlineData("fusion 360", "Autodesk Fusion", "Autodesk Fusion")]
+    [InlineData("autodesk fusion 360", "Autodesk Fusion", "Autodesk Fusion")]
+    [InlineData("fusion 360", "Autodesk Fusion 360", "Autodesk Fusion 360")]
+    public void An_app_that_was_renamed_opens_by_its_old_name(string said, string installed, string opens) =>
+        Assert.Equal(opens, AppCatalog.Build([new(installed, AppKind.Shortcut, @"C:\m\f.lnk"), new("Notion", AppKind.Shortcut, @"C:\m\n.lnk")]).Find(said).App?.Name);
+
+    [Theory]
     [InlineData("outlook")]
     [InlineData("git")]
     [InlineData("adobe")]

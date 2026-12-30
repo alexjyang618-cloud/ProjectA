@@ -14,6 +14,7 @@ internal sealed class Glance(IEyes eyes, TimeProvider time) : IDisposable
     private readonly object gate = new();
     private (ScreenState Screen, long At)? newest;
     private Task<ScreenState?>? reading;
+    private volatile bool enough;
 
     public ScreenState? Latest { get { lock (gate) return newest?.Screen; } }
 
@@ -33,6 +34,7 @@ internal sealed class Glance(IEyes eyes, TimeProvider time) : IDisposable
             {
                 // Slower after a while: a long dictation does not need thirty reads.
                 await Task.Delay(TimeSpan.FromMilliseconds(n < 5 ? 900 : 1300), time, stop.Token).ConfigureAwait(false);
+                if (enough) return;
                 await Read().ConfigureAwait(false);
             }
         }
@@ -58,15 +60,28 @@ internal sealed class Glance(IEyes eyes, TimeProvider time) : IDisposable
         catch (Exception e) { Log.Error("glance", e); return null; }
     }
 
-    /// <summary>The newest look, waiting for one only when there is none that is fresh. Never throws except for 'ct'.</summary>
+    /// <summary>How long ago <see cref="Latest"/> was read.</summary>
+    public TimeSpan Age { get { lock (gate) return newest is { } n ? time.GetElapsedTime(n.At) : TimeSpan.MaxValue; } }
+
+    /// <summary>It need not be kept fresh any more. It can still be read.</summary>
+    public void Enough() => enough = true;
+
+    /// <summary>The newest look, waiting for one only when there is none that is fresh. The last one: nothing is read after it. Never throws except for 'ct'.</summary>
     public async Task<ScreenState> TakeAsync(CancellationToken ct)
+    {
+        var screen = await NewestAsync(ct).ConfigureAwait(false);
+        stop.Cancel();
+        return screen;
+    }
+
+    /// <summary>The same for a head start: the owner may go on talking, so the glance goes on too.</summary>
+    public async Task<ScreenState> NewestAsync(CancellationToken ct)
     {
         (ScreenState Screen, long At)? have; Task<ScreenState?>? running;
         lock (gate) { have = newest; running = reading; }
-        if (have is { } h && time.GetElapsedTime(h.At) <= Fresh) { stop.Cancel(); return h.Screen; }
+        if (have is { } h && time.GetElapsedTime(h.At) <= Fresh) return h.Screen;
         if (running is null || running.IsCompleted) running = Read();
         var screen = await running.WaitAsync(ct).ConfigureAwait(false);
-        stop.Cancel();
         return screen ?? Latest ?? ScreenState.None;
     }
 

@@ -96,6 +96,9 @@ public sealed partial class Conductor : IRunHost, IDisposable
         public readonly HashSet<Tier> Warmed = [];
         /// <summary>A process that can search is on its way.</summary>
         public bool Searcher;
+        /// <summary>How many head starts this take had, and the newest of them (Conductor.Ahead.cs).</summary>
+        public int Starts;
+        public Run? Tried;
     }
 
     private sealed class Question(string what, string detail, bool yesNo)
@@ -106,12 +109,13 @@ public sealed partial class Conductor : IRunHost, IDisposable
         public TaskCompletionSource<string?> Answer { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    private sealed class Active(Run run)
+    /// <param name="stop">A head start has one already.</param>
+    private sealed class Active(Run run, CancellationTokenSource? stop = null)
     {
         public Run Run { get; } = run;
         /// <summary>When it began.</summary>
         public DateTime At;
-        public CancellationTokenSource Stop { get; } = new();
+        public CancellationTokenSource Stop { get; } = stop ?? new();
         public Question? Question;
         /// <summary>The owner is being shown where to click, and has the PC.</summary>
         public volatile Guide? Guide;
@@ -137,11 +141,13 @@ public sealed partial class Conductor : IRunHost, IDisposable
         Recent.Cleared += Lines.Clear;
         Facts = new FactBook(folders, clock);
         Timers = new Timers(folders, clock, time);
+        Schedules = new Timers(folders, clock, time, "schedules.json", Timers.Rings);
         Names = new NameBook(folders, clock);
-        router = new Router(() => shell.Apps, scenes, Recent, clock, Names, () => (shell as IKnowsBrowser)?.Browser) { ForgotAt = () => Facts.Forgot, Routines = Routines = new RoutineBook(folders, clock), Timers = Timers, Old = old = new OldText(time) };
+        router = new Router(() => shell.Apps, scenes, Recent, clock, Names, () => (shell as IKnowsBrowser)?.Browser) { ForgotAt = () => Facts.Forgot, Routines = Routines = new RoutineBook(folders, clock), Timers = Timers, Schedules = Schedules, Old = old = new OldText(time) };
         if (safety is Language.Safety asks) asks.Known = () => Facts.All.Count;
         runner = new Runner(new Tools(eyes, hands, shell, brain, prompt, reader, safety, policy, scenes, clock, settings, router, Timers, Facts, Recent, time, Names) { Old = old }, this);
         dictation = new Dictation(hands, shell, time);
+        Recent.Cleared += dictation.Last.Clear;
 
         keys.TalkDown += OnTalkDown; keys.TalkUp += OnTalkUp; keys.TalkTapped += OnTapped; keys.TalkAborted += OnAborted;
         keys.TypeBox += OnTypeBox; keys.Escape += OnEscape; keys.TookOver += OnTookOver;
@@ -149,10 +155,14 @@ public sealed partial class Conductor : IRunHost, IDisposable
         ears.Partial += OnPartial; ears.Level += OnLevel; ears.Finished += OnFinished;
         if (ears is IOpenEars open) open.Voiced += OnVoiced;
         if (ears is IKeyEars key) key.Broke += OnBroke;
+        if (ears is IEarlyEars early) early.Settled += OnSettled;
+        WakeUp();
         Timers.Rang += OnRang; Timers.Rings.Changed += OnRings; Timers.Rings.Chime += OnChime; keys.Escape += OnRingEscape;
         if (voice is ISpeaks speaks) speaks.Speaking += OnSpeaking;
+        Schedules.Rang += OnDue; Routines.Moved += OnRoutineMoved;
         // Late timers ring once the windows are up.
         Timers.Start(TimeSpan.FromSeconds(3));
+        Schedules.Start(TimeSpan.FromSeconds(5));
     }
 
     private readonly IShell shell;
@@ -216,6 +226,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     public void Typing(bool on) => box.Post(() =>
     {
         typing = on;
+        if (on) DropAhead();
         if (on) active?.Run.Gate.Pause(); else if (listen is null) active?.Run.Gate.Resume();
         if (!on) NextStep();
     });
@@ -248,20 +259,25 @@ public sealed partial class Conductor : IRunHost, IDisposable
         ears.Partial -= OnPartial; ears.Level -= OnLevel; ears.Finished -= OnFinished;
         if (ears is IOpenEars open) open.Voiced -= OnVoiced;
         if (ears is IKeyEars key) key.Broke -= OnBroke;
+        if (ears is IEarlyEars early) early.Settled -= OnSettled;
+        WakeDown();
         Timers.Rang -= OnRang; Timers.Rings.Changed -= OnRings; Timers.Rings.Chime -= OnChime; keys.Escape -= OnRingEscape;
         if (voice is ISpeaks speaks) speaks.Speaking -= OnSpeaking;
+        Schedules.Rang -= OnDue; Routines.Moved -= OnRoutineMoved;
         box.Post(() =>
         {
             closed = true;
             StopWriting();
             EndReading();
+            EndNumbers("Cue was closed");
             if (listen is not null) DropListening();
             if (active is { } a) Close(a, "Cue was closed");
             EndRoutine();
-            hide?.Dispose(); margin?.Dispose();
+            hide?.Dispose(); margin?.Dispose(); looks?.Dispose(); grace?.Dispose();
             Recent.Clear();
             Fade();
         });
+        Schedules.Dispose();
         Timers.Dispose();
     }
 
@@ -377,6 +393,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         if (listen is not null) DropListening();
         StopWriting();
+        EndNumbers("Esc");
         parked = null; reply = false;
         Hush();
         // Also what a locked screen and sleep call.
@@ -385,6 +402,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         EndReading();
         if (active is { } a) { Close(a, "the owner stopped it"); Rest(new Show { Mode = Mode.Answer, Heard = a.Run.Request, Line = "Stopped.", Trail = a.Run.Trail }); }
         else if (EndRoutine() is { } r) Rest(new Show { Mode = Mode.Answer, Heard = r.Routine.Name, Line = "Stopped." });
+        else if (CallOff() is { } off) Rest(off);
         else if (kept is not null) Rest(new Show { Mode = Mode.Answer, Line = kept });
         else Hide();
     });
@@ -412,6 +430,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         if (closed) return;
         if (listen is not null) DropListening();
+        if (dictates) EndNumbers("the owner dictates");
         parked = null; reply = false;
         Hush();
         if (!ears.Ready)
@@ -420,7 +439,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
             if (active is null) Rest(new Show { Mode = Mode.Error, Line = why }); else stage.Toast("Cue", why);
             return;
         }
-        active?.Run.Gate.Pause();
+        // A number that was said right before chooses the field that is dictated into, so its press does not wait for the words.
+        if (!dictates || active?.Run.Press is null) active?.Run.Gate.Pause();
         // Right Ctrl may only have been a part of Ctrl+C: then the answer that was being read comes back.
         if (active is null) parked = resting;
         var l = listen = new Listen(false, new Glance(eyes, time)) { Asked = active?.Question, About = about ?? "", Dictates = dictates, Rang = Timers.Rings.Loud };
@@ -465,6 +485,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         if (listen is not { } l) return;
         listen = null;
+        DropAhead();
         l.Cap?.Dispose(); l.Glance.Dispose();
         mic.Run(ears.Cancel);
     }
@@ -479,6 +500,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
             a.Run.Gate.Resume();
         }
         else if (NextStep()) { }
+        else if (announced is { } soon) Render(Announced(soon));
         else if (parked is { } p) Rest(p, answer: true);
         else Hide();
         parked = null;
@@ -487,14 +509,16 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private void OnPartial(string words) => box.Post(() =>
     {
         if (listen is not { } l || words == l.Heard) return;
+        GoesOn(words);
         if (l.HandsFree && l.Heard.Length == 0 && words.Length > 0) Cap(l, LongestTap);
         l.Heard = words;
         ShowListening(l);
         if (l.Dictates) return;
         if (!l.Searcher && brain is IWebSearch web && LooksUp().IsMatch(words)) { l.Searcher = true; _ = Task.Run(web.WarmSearch); }
-        // An involved request can start its stronger model while the owner still talks.
+        // An involved request can start its stronger model while the owner still talks, and "delete" says so in its first word. A wrong guess
+        // only loads a process for nothing.
         var way = Language.ShowMe.Of(words, Recent.Way) != Way.None;
-        if (l.Guess.IsCompleted && (way || words.Count(c => c == ' ') >= 3))
+        if (l.Guess.IsCompleted && words.Length > 0)
             l.Guess = Task.Run(() =>
             {
                 try { Warm(l, policy.Start(words, l.Glance.Latest ?? ScreenState.None, way)); }
@@ -543,6 +567,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         if (listen != l) return;
         Take(l, words);
+        // Not what was begun in the pause, or no request at all.
+        DropAhead();
         // The key is down again: what the owner says now is added. A tap adds nothing.
         if (!l.Next || listen is not null) return;
         if (l.NextDictates) StartDictating(); else StartListening();
@@ -583,9 +609,13 @@ public sealed partial class Conductor : IRunHost, IDisposable
             return null;
         }
         if (kept is not null) stage.Toast("Cue", kept);
+        if (ToSchedule(words)) { glance?.Dispose(); return null; }
+        if (StopsScheduled(words)) words = "stop";
         if (ToRing(words)) { glance?.Dispose(); return null; }
         // It fell silent while the owner said "okay" to it. That is no yes to what else is asked.
         if (spoken is { Rang: true } && Router.IsNod(words) && (active?.Question is not null || Recent.JustAsked)) { glance?.Dispose(); Back(false); return null; }
+        if (ByNumber(words, handsFree, glance, spoken is not null, out var pressed)) return pressed;
+        if (TakesBack(words)) { glance?.Dispose(); Write(words, (_, stop) => dictation.TakeBackAsync(stop)); return null; }
         if (active is null && going is null && runner.Undo(words) is { } undo) words = undo;
         parked = null;
         if (active is { } a)
@@ -683,35 +713,50 @@ public sealed partial class Conductor : IRunHost, IDisposable
 
     // ---- requests --------------------------------------------------------------------------------------------------
 
-    private Active Begin(string words, bool handsFree, Glance? glance, Run? unfinished = null, string added = "", Work? left = null, string more = "", string routine = "", bool goAhead = false)
+    private Active Begin(string words, bool handsFree, Glance? glance, Run? unfinished = null, string added = "", Work? left = null, string more = "", string routine = "", bool goAhead = false, NumberPress? press = null, bool scheduled = false)
     {
-        var speak = settings().Speak;
-        var run = new Run(++count, words, speak == "always" || (speak == "tapped" && handsFree), handsFree) { Era = unfinished?.Era ?? Recent.Era, Routine = routine, GoAhead = goAhead };
-        run.Way = unfinished is null ? Language.ShowMe.Of(words, Recent.Way) : Language.ShowMe.Of(added, unfinished.Left, goesOn: true);
+        EndNumbers(press is null ? "a new request" : "one was said");
+        if (unfinished is null && left is null && more.Length + routine.Length == 0 && !goAhead && !scheduled && press is null && Adopt(words, handsFree, glance) is { } begun) return begun;
+        DropAhead();
+        var run = new Run(++count, words, Speaks(handsFree || scheduled), handsFree) { Era = unfinished?.Era ?? Recent.Era, Routine = routine, GoAhead = goAhead, Press = press, Scheduled = scheduled };
+        run.Way = press is not null ? Way.None : unfinished is null ? Language.ShowMe.Of(words, Recent.Way) : Language.ShowMe.Of(added, unfinished.Left, goesOn: true);
         if (unfinished is not null) run.Continue(unfinished, added);
         if (left is not null) run.MayGoOn(left, more);
         var a = active = new Active(run) { At = clock.Now, Long = routine.Length > 0 && unfinished is null };
-        Pointer?.Begin();
-        staging = null;
         if (glance is null) { glance = new Glance(eyes, time); glance.Start(again: false); }
-        Render(run.Show());
-        if (Began is { } began) _ = Task.Run(() => began(words));
+        Shown(a, words);
         var last = work;
-        work = Task.Run(() => WorkAsync(a, glance, last));
+        work = Task.Run(() => WorkAsync(a, glance, DoAsync(run, glance, last, a.Stop.Token)));
         return a;
     }
 
-    private async Task WorkAsync(Active a, Glance glance, Task before)
+    /// <summary>These answers are spoken.</summary>
+    private bool Speaks(bool handsFree) => settings().Speak is var speak && (speak == "always" || (speak == "tapped" && handsFree));
+
+    /// <summary>The stage and Cue's pointer are the new request's.</summary>
+    private void Shown(Active a, string words)
     {
-        RunEnd end;
+        Pointer?.Begin();
+        staging = null;
+        Render(a.Run.Show());
+        if (Began is { } began) _ = Task.Run(() => began(words));
+    }
+
+    private async Task<RunEnd> DoAsync(Run run, Glance glance, Task before, CancellationToken stop)
+    {
         try
         {
             // The request before this one was told to stop. It gets a moment to let go of the mouse and keyboard.
-            if (!before.IsCompleted) await Task.WhenAny(before, Task.Delay(TimeSpan.FromSeconds(1.5), time, a.Stop.Token)).ConfigureAwait(false);
-            end = await runner.RunAsync(a.Run, glance, a.Stop.Token).ConfigureAwait(false);
+            if (!before.IsCompleted) await Task.WhenAny(before, Task.Delay(TimeSpan.FromSeconds(1.5), time, stop)).ConfigureAwait(false);
+            return await runner.RunAsync(run, glance, stop).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (a.Stop.IsCancellationRequested) { end = new(EndKind.Stopped, ""); }
-        catch (Exception e) { Log.Error("run", e); end = RunEnd.Fail(Runner.TookWrong); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return new(EndKind.Stopped, ""); }
+        catch (Exception e) { Log.Error("run", e); return RunEnd.Fail(Runner.TookWrong); }
+    }
+
+    private async Task WorkAsync(Active a, Glance glance, Task<RunEnd> doing)
+    {
+        var end = await doing.ConfigureAwait(false);
         glance.Dispose();
         box.Post(() => Ended(a, end));
         // For whoever waits, a routine is one request: it is finished with its last step.
@@ -729,6 +774,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
             EndKind.Declined => (Ending.Declined, "the owner said no"), EndKind.Stopped => (Ending.Stopped, "stopped"), _ => (Ending.Done, ""),
         };
         Record(a.Run, ending, why);
+        NobodyThere(a.Run);
+        if (a.Run.Press is not null) NumbersAgain(a.Run, end);
         if (going is { } g && g.Now == a) { StepOver(g, a, end); return; }
         if (end.Kind == EndKind.Quiet) { if (listen is null) { newest = null; Hide(); } return; }
         var failed = end.Kind == EndKind.Failed;
@@ -836,11 +883,11 @@ public sealed partial class Conductor : IRunHost, IDisposable
             a.Question = q;
             reply = !yesNo && run is { HandsFree: true, Aloud: true };
             if (listen is null) Render(Current(a));
-            _ = Task.Run(() => OnStage(q, token));
+            _ = Task.Run(() => OnStage(run, q, token));
         });
         Speak(run, what);
-        try { return await q.Answer.Task.WaitAsync(LongestQuestion, time, ct).ConfigureAwait(false); }
-        catch (TimeoutException) { run.Unanswered = true; return null; }
+        try { return await q.Answer.Task.WaitAsync(run.Scheduled ? LongestAlone : LongestQuestion, time, ct).ConfigureAwait(false); }
+        catch (TimeoutException) { run.Unanswered = run.Abandoned = true; return null; }
         finally
         {
             // Closes the question on screen when it was answered by voice.
@@ -854,10 +901,17 @@ public sealed partial class Conductor : IRunHost, IDisposable
         }
     }
 
-    private async Task OnStage(Question q, CancellationToken ct)
+    private async Task OnStage(Run run, Question q, CancellationToken ct)
     {
         try
         {
+            // It came up by itself. The Enter of somebody who types is no yes to it, and no answer is no "no".
+            if (q.YesNo && run.Scheduled && asker is IAsksAlone alone)
+            {
+                if (await alone.ConfirmAloneAsync(q.What, q.Detail.Length > 0 ? q.Detail : null, LongestAlone, ct).ConfigureAwait(false) is { } said) q.Answer.TrySetResult(said ? "yes" : "no");
+                else { run.Unanswered = run.Abandoned = true; q.Answer.TrySetResult(null); }
+                return;
+            }
             q.Answer.TrySetResult(q.YesNo
                 ? await asker.ConfirmAsync(q.What, q.Detail.Length > 0 ? q.Detail : null, ct).ConfigureAwait(false) ? "yes" : "no"
                 : await asker.AskAsync(q.What, ct).ConfigureAwait(false) is { } words && words.Trim().Length > 0 ? words.Trim() : null);
@@ -869,7 +923,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     // ---- showing ---------------------------------------------------------------------------------------------------
 
     private Show Current(Active a) => a.Question is { } q
-        ? a.Run.Show() with { Mode = Mode.Asking, Line = q.What, Detail = q.Detail, YesNo = q.YesNo }
+        ? a.Run.Show() with { Mode = Mode.Asking, Line = q.What, Detail = q.Detail, YesNo = q.YesNo, Alone = q.YesNo && a.Run.Scheduled }
         : Staged(a.Run.Show() with { More = true });
 
     /// <summary>
@@ -886,6 +940,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         hide?.Dispose(); hide = null; resting = null;
         visible = show.Mode != Mode.Hidden;
+        onStage = show;
         stage.Render(show);
     }
 
@@ -911,7 +966,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         mine = hide = time.CreateTimer(_ => box.Post(() => { if (hide is not null && hide == mine) Hide(); }), null, stay, Timeout.InfiniteTimeSpan);
     }
 
-    private void Hide() { if (GoesOnReading()) return; if (visible) Render(new Show { Mode = Mode.Hidden }); }
+    private void Hide() { if (GoesOnReading() || GoesOnNumbers()) return; if (visible) Render(new Show { Mode = Mode.Hidden }); }
 
     /// <summary>Whatever silences Cue also means that the owner does something else now: the microphone does not open after that.</summary>
     private void Hush() { reading?.Hold(); follow = null; saying = false; ringLine = ""; mouth.Run(voice.Stop); }

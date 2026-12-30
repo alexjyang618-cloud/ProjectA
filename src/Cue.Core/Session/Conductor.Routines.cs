@@ -27,6 +27,8 @@ public sealed partial class Conductor
         public int Begun;
         /// <summary>The owner has said yes to the whole routine, where they want to be asked before anything is done.</summary>
         public bool GoAhead;
+        /// <summary>It began by itself, at a set time.</summary>
+        public bool Scheduled { get; init; }
         /// <summary>The step that runs, or null between two.</summary>
         public Active? Now;
         /// <summary>The first one, which a typing box may wait for.</summary>
@@ -54,7 +56,7 @@ public sealed partial class Conductor
         g.Patience?.Dispose();
         g.Patience = null;
         var step = g.Routine.Steps[g.Begun++];
-        var a = Begin(step, g.HandsFree, glance, routine: g.At, goAhead: g.GoAhead);
+        var a = Begin(step, g.HandsFree, glance, routine: g.At, goAhead: g.GoAhead, scheduled: g.Scheduled);
         a.Spoken = g.Spoken;
         return g.Now = a;
     }
@@ -156,7 +158,7 @@ public sealed partial class Conductor
             return true;
         }
         if (!open || Router.Replaces(words) || a.Run.Settled && going is null || a.Guide is { Over: false }) return false;
-        if (Named(words) is null && RoutineWords.Read(words, Routines) is null) return false;
+        if (Named(words) is null && RoutineWords.Read(words, Routines) is null && router.Match(words, null, ahead: true)?.Act != InstantAct.Schedule) return false;
         stage.Toast("Cue", "I am still busy with something. Say that again when it is done.");
         return true;
     }

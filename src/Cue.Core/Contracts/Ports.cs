@@ -7,6 +7,8 @@ public sealed record StepResult(bool Ok, string Fact, string? Data = null, bool 
 {
     /// <summary>The text that a Type or Write took the place of, when it is known and can be written back.</summary>
     public Replaced? Was { get; init; }
+    /// <summary>What a dictation left at the cursor, when the hands could find it there again. Null: nobody can see what stands there.</summary>
+    public Written? Wrote { get; init; }
     public static StepResult Did(string fact, string? data = null) => new(true, fact, data);
     public static StepResult Miss(string why) => new(false, why);
 }
@@ -19,6 +21,10 @@ public sealed record Replaced(string Old, string Wrote, object? Place = null, bo
     // A result ends up in messages and in logs of tests.
     public override string ToString() => "Replaced";
 }
+
+/// <summary>A dictated piece as it stands in its field, so that it can be taken back. Only in memory, never in the log and never told to Claude.</summary>
+/// <param name="Place">The hands know with this where it was, and nobody else looks into it.</param>
+public sealed record Written(string Text, object? Place = null) { public override string ToString() => "Written"; }
 
 /// <summary>Reads the screen. Calls are safe from any thread and never throw for a missing or hung window: they return what they have.</summary>
 public interface IEyes
@@ -146,6 +152,13 @@ public interface IAsker
     /// <summary>Yes or no before something risky. The words say exactly what will happen. False on timeout, Esc or no.</summary>
     Task<bool> ConfirmAsync(string what, string? detail, CancellationToken ct);
     Task<string?> AskAsync(string question, CancellationToken ct);
+}
+
+/// <summary>An asker that knows questions which come up by themselves, at a set time, while the owner may be typing in another app or away.</summary>
+public interface IAsksAlone
+{
+    /// <summary>As ConfirmAsync, but Enter is no yes, only a click is. Null: nobody answered within the limit.</summary>
+    Task<bool?> ConfirmAloneAsync(string what, string? detail, TimeSpan limit, CancellationToken ct);
 }
 
 public interface IClock

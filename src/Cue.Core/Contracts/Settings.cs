@@ -18,6 +18,8 @@ public sealed record Settings
     public string TypeKey { get; init; } = "ctrl+alt+space";
     /// <summary>Dictation keys, named as the talk keys are: hold one, speak, and the words are written at the cursor. Claude is not asked. Empty: none.</summary>
     public IReadOnlyList<string> DictateKeys { get; init; } = ["alt+win"];
+    /// <summary>One quick turn of Claude takes false starts out of a dictation and puts its punctuation right before it is written. Off: Claude never sees dictated words.</summary>
+    public bool DictateTidy { get; init; }
     public string? Microphone { get; init; }
     /// <summary>After a tap: this much silence ends the request.</summary>
     [Within(200, 10_000)]
@@ -38,13 +40,21 @@ public sealed record Settings
     /// <summary>After an answer Cue listens for a few seconds more, so that a follow-up needs no key.</summary>
     public bool OpenMic { get; init; }
     /// <summary>
-    /// And then only the owner's own voice counts, not any that is as loud. Needs a small model, and learns the voice from the requests the
-    /// talk key is held for. Off, or while <see cref="OpenMic"/> is off: no model, and nothing is known about the voice.
+    /// And then, and for the wake word, only the owner's own voice counts, not any that is as loud. Needs a small model, and learns the voice from the requests the
+    /// talk key is held for. Off, or while <see cref="OpenMic"/> and <see cref="WakeWord"/> are off: no model, and nothing is known about the voice.
     /// </summary>
     public bool OnlyMyVoice { get; init; }
+    /// <summary>
+    /// "Hey Cue" begins a request without a key. The microphone is open for that all the time; the sound is checked on this PC and is not kept.
+    /// Needs a small model. Off: no such model and no open microphone.
+    /// </summary>
+    public bool WakeWord { get; init; }
 
     /// <summary>The key came up in the middle of a word: listen until that word is over, 0.6 s at most.</summary>
     public bool RunOn { get; init; }
+
+    /// <summary>Claude is asked as soon as the owner pauses. When they go on talking, that answer is thrown away.</summary>
+    public bool HeadStart { get; init; } = true;
 
     /// <summary>Spoken answers: "always", "tapped" (only after hands-free) or "never".</summary>
     [OneOf("always", "tapped", "never")]
@@ -93,6 +103,12 @@ public sealed record Settings
     public bool Pictures { get; init; } = true;
     public bool WebSearch { get; init; } = true;
 
+    /// <summary>How Claude is reached: "claude-code" is the signed-in Claude Code and its plan, "api" the owner's own API key, billed per request. The key is not in here.</summary>
+    [OneOf("claude-code", "api")]
+    public string Brain { get; init; } = "claude-code";
+    [JsonIgnore]
+    public bool ThroughApi => Brain == "api";
+
     /// <summary>"auto" picks per request. "saver" stays on the quick model. "best" starts on the smart one.</summary>
     [OneOf("auto", "saver", "best")]
     public string Power { get; init; } = "auto";
@@ -103,7 +119,7 @@ public sealed record Settings
     public string SmartModel { get; init; } = "sonnet";
     [Needed]
     public string DeepModel { get; init; } = "opus";
-    /// <summary>When a day's usage passes this (in API-price dollars; a plan is not billed this), Cue stays on the quick model until midnight. 0: no limit.</summary>
+    /// <summary>When a day's usage passes this (in API-price dollars; a plan is not billed this, an API key is), Cue stays on the quick model until midnight. 0: no limit.</summary>
     [Within(0, 1_000_000)]
     public double DailySoftLimit { get; init; } = 3;
 

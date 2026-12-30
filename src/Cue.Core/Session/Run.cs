@@ -71,9 +71,13 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
 
     /// <summary>The owner's own words: the request and the answers to Cue's questions. The only text safety rules trust.</summary>
     public string OwnersWords => Named(answers.Count == 0 ? Request : Request + "\n" + string.Join('\n', answers.Select(a => a.Answer)));
-    private string Named(string words) => Routine.Length == 0 ? words : RoutineWords.NoYes(words);
+    private string Named(string words) => Routine.Length == 0 && !Scheduled ? words : RoutineWords.NoYes(words);
     /// <summary>"Focus time, 2 of 3" when this is a step of a routine: the words are the owner's, but they were said when it was made. Else empty.</summary>
     public string Routine { get; init; } = "";
+    /// <summary>Cue has begun it by itself, at the time the owner had set. The words are as old as those of a routine, and perhaps nobody is there.</summary>
+    public bool Scheduled { get; init; }
+    /// <summary>With <see cref="Scheduled"/>: a question of it was left without an answer.</summary>
+    public bool Abandoned { get; set; }
     /// <summary>
     /// The owner was asked about all of this request and said yes (<see cref="Kinds.Rest"/>). It stays with the request: when words are added,
     /// when it goes on after a stop, and through the steps of a routine.
@@ -96,6 +100,42 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     private volatile string since = "";
     /// <summary>A question of Cue's was open for minutes and nobody came. That is no "no".</summary>
     public bool Unanswered { get; set; }
+
+    // ---- a head start ----
+
+    private readonly object early = new();
+    private List<Action>? waiting;
+
+    /// <summary>
+    /// The owner has paused and may still go on talking, so nobody knows yet whether this is their request. It may read the screen and ask
+    /// Claude. Whatever could be seen, heard or felt waits at <see cref="Gate"/>. See Conductor.Ahead.cs.
+    /// </summary>
+    public bool Ahead => Volatile.Read(ref waiting) is not null;
+    /// <summary>So long before the owner's last word was certain it had begun, in milliseconds.</summary>
+    public double By { get; private set; }
+
+    /// <summary>Before it runs: from here on it is a head start.</summary>
+    public void BeginAhead() { waiting = []; Gate.Pause(); }
+
+    /// <summary>During a head start: does this once it is confirmed, and never otherwise. False: it is none, so whoever asks does it now.</summary>
+    public bool Later(Action act)
+    {
+        lock (early)
+        {
+            waiting?.Add(act);
+            return waiting is not null;
+        }
+    }
+
+    /// <summary>These were the owner's last words, so from here on it is a request like any other. The gate is the conductor's to open.</summary>
+    public void Confirm(double by)
+    {
+        List<Action> acts;
+        lock (early) (acts, waiting, By) = (waiting ?? [], null, by);
+        foreach (var act in acts)
+            try { act(); }
+            catch (Exception e) { Log.Error("run", e); }
+    }
 
     // ---- what a later request may want to know ----
 
@@ -266,6 +306,9 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         return rows.Count < 4 || page.Controls.Any(c => c.Role == "popup") ? "" : string.Join('\n', rows.Select(c => c.Value is { Length: > 0 } value && value != c.Label ? $"{c.Label}: {value}" : c.Label));
     }
 
+    /// <summary>The owner said one of the numbers on the screen, and this request is that press. Set before it begins.</summary>
+    public NumberPress? Press { get; init; }
+
     /// <summary>All is done that Claude had to do; only its last word is missing.</summary>
     public bool Settled { get; set; }
 
@@ -276,6 +319,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         since = before.since + "\n" + words;
         if (before.Maybe is { } left) MayGoOn(left, Request);
         GoAhead = before.GoAhead;
+        DidSomething = before.DidSomething;
         trail = before.trail;
         facts = before.facts; hints = before.hints;
         answers = before.answers;
@@ -341,6 +385,8 @@ internal interface IRunHost
     /// <summary>Puts up the ring and waits with it for the owner. It goes when this is disposed of. Null: it cannot be shown here, or the request is over.</summary>
     /// <param name="sight">The ring can be seen, or not any more.</param>
     Guide? Guide(Run run, Mark mark, Action<bool> sight) => null;
+    /// <summary>Puts a number on everything in this window that can be pressed, once the request is over. False: numbers cannot be shown here.</summary>
+    bool Numbers(Run run, ScreenState on) => false;
     /// <summary>Begins to read this aloud once the request is over. False: there is no voice for it here.</summary>
     bool ReadAloud(Run run, Voice.ReadingText text) => false;
     /// <summary>Shows a question and waits for a click, typed words or the owner's voice. "yes" or "no" when yesNo; null: dismissed.</summary>

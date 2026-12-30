@@ -196,7 +196,7 @@ public sealed class SceneStore(DataFolders folders)
                 if (!file.Extension.Equals(".json", StringComparison.OrdinalIgnoreCase) || file.Length > LargestFile) continue;
                 seen.Add(file.FullName);
                 if (entries.TryGetValue(file.FullName, out var known) && known.Stamp == file.LastWriteTimeUtc && known.Size == file.Length) continue;
-                if (Load(file) is { } entry) { entries[file.FullName] = entry; changed = true; }
+                if (Load(file, known is not null) is { } entry) { entries[file.FullName] = entry; changed = true; }
                 // Half-written by an editor right now: keep what was there and look again next time.
                 else if (known is null) Log.Info("scenes", "a scene file could not be read");
             }
@@ -206,16 +206,22 @@ public sealed class SceneStore(DataFolders folders)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error("scenes read", e); snapshot ??= []; }
     }
 
-    private static Entry? Load(FileInfo file)
+    /// <param name="known">There is an entry for this file already.</param>
+    private static Entry? Load(FileInfo file, bool known)
     {
         var name = Path.GetFileNameWithoutExtension(file.Name);
+        var held = false;
         Scene? Try(string path)
         {
             try { return File.Exists(path) ? SceneJson.Read(File.ReadAllText(path), name) : null; }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { held = true; return null; }
         }
         if (Try(file.FullName) is { } good) return new(file.FullName, file.LastWriteTimeUtc, file.Length, good, false);
-        return Try(Backup(file.FullName)) is { } before ? new(file.FullName, file.LastWriteTimeUtc, file.Length, before, true) : null;
+        // Held by a virus scanner or a sync program is not the same as broken: what is known stays, or the version before stands in
+        // without the file's time, so that the file is read again at the next look.
+        if (held && known) return null;
+        var stamp = held ? default : file.LastWriteTimeUtc;
+        return Try(Backup(file.FullName)) is { } before ? new(file.FullName, stamp, file.Length, before, true) : null;
     }
 
     private void Publish()

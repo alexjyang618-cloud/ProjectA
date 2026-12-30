@@ -11,7 +11,7 @@
     <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.4" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="../../src/Cue.App/Voice/Engines.cs;../../src/Cue.App/Voice/ReplayTool.cs" LinkBase="Voice" />
+    <Compile Include="../../src/Cue.App/Voice/Engines.cs;../../src/Cue.App/Voice/FastCores.cs;../../src/Cue.App/Voice/ReplayTool.cs" LinkBase="Voice" />
     <ProjectReference Include="../../src/Cue.Core/Cue.Core.csproj" />
   </ItemGroup>
 </Project>

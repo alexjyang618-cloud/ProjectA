@@ -23,8 +23,27 @@ public interface IMicrophoneModel
     event Action<double>? Level;
 }
 
-/// <summary>One day of use. Dollars are what the same use would cost at API prices; a plan is not billed them.</summary>
-public sealed record DayUse(DateOnly Day, int Requests, double Dollars);
+/// <summary>One day of use. Dollars are what the same use costs at API prices; a plan is not billed them. Billed is the part that the owner's API account is.</summary>
+public sealed record DayUse(DateOnly Day, int Requests, double Dollars, double Billed = 0);
+
+/// <summary>Where the API key comes from: a file of Cue's own, or the variable ANTHROPIC_API_KEY.</summary>
+public enum ApiKeyFrom { Nowhere, Here, Environment }
+
+/// <summary>How Claude is reached and how that stands. Both windows use it.</summary>
+public interface IClaudeModel
+{
+    /// <summary>Of the way that is chosen.</summary>
+    BrainHealth Claude { get; }
+    /// <summary>Looks at it again; Changed follows.</summary>
+    Task CheckClaudeAsync();
+    /// <summary>With the owner's API key, not through Claude Code.</summary>
+    bool ThroughApi => false;
+    void ThinkThroughApi(bool on) { }
+    ApiKeyFrom ApiKey => ApiKeyFrom.Nowhere;
+    /// <summary>Tries the key, which costs nothing, and keeps it when it is not refused. Null when it was kept, else why not.</summary>
+    Task<string?> UseApiKeyAsync(string key) => Task.FromResult<string?>(null);
+    Task RemoveApiKeyAsync() => Task.CompletedTask;
+}
 
 /// <summary>A scene as the list shows it. About is one short line, such as "5 things, opened 12 times, last on Friday".</summary>
 /// <param name="Mood">What it does to sound and dark mode, in a line, or empty when it does nothing.</param>
@@ -41,7 +60,10 @@ public sealed record NameRow(string Id, string Heard, string Meant, bool Sure);
 /// <summary>A routine: its name, and its steps with their numbers, one on each line.</summary>
 public sealed record RoutineRow(string Name, string Steps);
 
-public interface ISettingsModel : IMicrophoneModel
+/// <summary>What Cue does by itself: the routine or the command, and when, in plain words.</summary>
+public sealed record ScheduleRow(int Id, string Name, string When);
+
+public interface ISettingsModel : IMicrophoneModel, IClaudeModel
 {
     /// <summary>The settings in force.</summary>
     Settings Settings { get; }
@@ -68,6 +90,8 @@ public interface ISettingsModel : IMicrophoneModel
 
     /// <summary>How far Cue is with "Only my voice", as a sentence. Empty while that is off.</summary>
     string OwnVoice => "";
+    /// <summary>Why the wake word does not work yet, or not with this microphone. Empty while it does, or is off.</summary>
+    string WakeWord => "";
 
     /// <summary>Voices of this PC, best first. Id is what goes into Settings.Voice.</summary>
     Task<IReadOnlyList<Choice>> VoicesAsync();
@@ -99,14 +123,15 @@ public interface ISettingsModel : IMicrophoneModel
     Task<IReadOnlyList<RoutineRow>> RoutinesAsync();
     Task<string?> DeleteRoutineAsync(string name);
 
+    /// <summary>What Cue does by itself, the next one first.</summary>
+    Task<IReadOnlyList<ScheduleRow>> SchedulesAsync() => Task.FromResult<IReadOnlyList<ScheduleRow>>([]);
+    Task RemoveScheduleAsync(int id) => Task.CompletedTask;
+
     /// <summary>Turns starting with Windows on or off in Windows itself, and in the settings. Null when it worked, else why not.</summary>
     Task<string?> StartWithWindowsAsync(bool on);
     /// <summary>Whether Windows starts Cue now, as Windows itself says it. Null: not known.</summary>
     Task<bool?> StartsWithWindowsAsync() => Task.FromResult<bool?>(null);
 
-    BrainHealth Claude { get; }
-    /// <summary>Looks at Claude Code again; <see cref="Changed"/> follows.</summary>
-    Task CheckClaudeAsync();
     void OpenLogs();
     string Version { get; }
 }
@@ -114,13 +139,11 @@ public interface ISettingsModel : IMicrophoneModel
 /// <summary>How far the speech model is. Fraction is 0 to 1 while Busy, or null when only "working" is known.</summary>
 public sealed record SpeechSetup(bool Ready, bool Busy = false, double? Fraction = null, string Doing = "", string? Problem = null);
 
-public interface IWelcomeModel : IMicrophoneModel
+public interface IWelcomeModel : IMicrophoneModel, IClaudeModel
 {
     /// <summary>Claude, speech or the microphone changed; the window reads what it shows again. From any thread.</summary>
     event Action? Changed;
 
-    BrainHealth Claude { get; }
-    Task CheckClaudeAsync();
     /// <summary>The line to paste into PowerShell to install Claude Code.</summary>
     string InstallCommand { get; }
     /// <summary>Opens a terminal in which the owner signs in to Claude Code. Null when it opened, else what to do instead.</summary>
@@ -153,4 +176,4 @@ public interface IWelcomeModel : IMicrophoneModel
 }
 
 /// <summary>What the tray menu shows. OpenNow is the name of the scene that is open. Problem is a sentence such as "Claude Code is signed out", or null. Waiting: the keys do nothing before the last page of the welcome window.</summary>
-public sealed record TrayState(IReadOnlyList<string> Scenes, string UsageToday, bool Paused = false, string? Problem = null, string TalkKey = "right Ctrl", string TypeKey = "Ctrl+Alt+Space", bool Waiting = false, string? OpenNow = null);
+public sealed record TrayState(IReadOnlyList<string> Scenes, string UsageToday, bool Paused = false, string? Problem = null, string TalkKey = "right Ctrl", string TypeKey = "Ctrl+Alt+Space", bool Waiting = false, string? OpenNow = null, bool Waking = false);

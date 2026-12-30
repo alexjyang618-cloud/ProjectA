@@ -66,6 +66,31 @@ public class SceneStoreTests
         Assert.Null(s.Opened);
     }
 
+    /// <summary>Half an emoji in one title made every scene unreadable, and with it the start of Cue.</summary>
+    [Fact]
+    public void HalfAnEmojiInATitleCostsOnlyItself()
+    {
+        using var t = new Temp();
+        var store = t.Empty();
+        store.Save(new Scene { Name = "Thesis" });
+        File.WriteAllText(Path.Combine(t.Scenes, "Cats.json"), """{ "name": "Cats", "leftOff": "a \\ud83d b \ud83d\ude00 c \ud83d", "items": [{ "what": "Slack", "title": "\ude00 Slack" }] }""");
+        var s = store.Get("Cats")!;
+        Assert.Equal((@"a \ud83d b 😀 c " + '\ufffd', "\ufffd Slack"), (s.LeftOff, Assert.Single(s.Items).Title));
+        Assert.Equal(["Cats", "Thesis"], store.Names);
+    }
+
+    /// <summary>It read as a scene without any windows, and the next opening of the scene wrote that over the file.</summary>
+    [Fact]
+    public void AFileWithAKeyTwiceIsBrokenAndNotEmpty()
+    {
+        using var t = new Temp();
+        var store = t.Empty();
+        store.Save(new Scene { Name = "Taxes", Items = [Make.App("Slack")] });
+        store.Save(new Scene { Name = "Taxes", Items = [Make.App("Slack"), Make.App("Clock")] });
+        File.WriteAllText(Path.Combine(t.Scenes, "Taxes.json"), """{ "name": "Taxes", "items": [], "items": [{ "what": "Slack" }] }""");
+        Assert.Single(t.Store().Get("Taxes")!.Items);
+    }
+
     [Fact]
     public void ABrokenFileFallsBackToTheVersionBefore()
     {
@@ -82,6 +107,26 @@ public class SceneStoreTests
         store.Save(store.Get("Taxes")! with { LeftOff = "three" });
         Assert.Equal("three", t.Store().Get("Taxes")?.LeftOff);
         Assert.Contains("one", File.ReadAllText(Path.Combine(t.Scenes, "Taxes.bak")));
+    }
+
+    /// <summary>The version before was taken for good, although the file was only held for a moment, and the next save wrote it over the newer one.</summary>
+    [Fact]
+    public void AFileThatIsHeldForAMomentIsReadAgain()
+    {
+        using var t = new Temp();
+        var store = t.Empty();
+        store.Save(new Scene { Name = "Taxes", LeftOff = "one" });
+        store.Save(new Scene { Name = "Taxes", LeftOff = "two" });
+        FileStream Hold() => new(Path.Combine(t.Scenes, "Taxes.json"), FileMode.Open, FileAccess.Read, FileShare.None);
+
+        var next = t.Store();
+        using (Hold()) Assert.Equal("one", next.Get("Taxes")?.LeftOff);
+        Assert.Equal("two", next.Get("Taxes")?.LeftOff);
+
+        // Changed by another program that still holds it: what is known does not go back to the version before.
+        File.WriteAllText(Path.Combine(t.Scenes, "Taxes.json"), SceneJson.Write(new Scene { Name = "Taxes", LeftOff = "three" }));
+        using (Hold()) Assert.Equal("two", next.Get("Taxes")?.LeftOff);
+        Assert.Equal("three", next.Get("Taxes")?.LeftOff);
     }
 
     [Fact]

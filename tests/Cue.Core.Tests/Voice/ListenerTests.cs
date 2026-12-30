@@ -48,6 +48,8 @@ public class ListenerTests
     {
         foreach (var x in sounds)
             for (var i = 0; i < x.Length; i += 320) { l.Hear(x.AsSpan(i, Math.Min(320, x.Length - i))); if (i % 3200 == 0) Thread.Sleep(2); }
+        // After a tap, sound behind a silence waits for the words before it, and on a slow machine those come after the last sound.
+        l.CaughtUp();
     }
 
     private static async Task<string> End(Listener l)
@@ -80,6 +82,201 @@ public class ListenerTests
         var before = p.Clips.Count;
         Assert.Equal("W w w", await End(l));
         Assert.Equal(before, p.Clips.Count);
+    }
+
+    // ---- several seconds at once, as after "Hey Cue" on a slow computer ----
+
+    /// <summary>The end follows from the sound and the words, and not from whether the words were there in time.</summary>
+    [Theory]
+    [InlineData("what's the weather in Berlin", 4, "What's the weather in Berlin")]       // "in" wants more, so the pause is not the end
+    [InlineData("open Spotify please", 2, "Open Spotify")]                               // this one is, and what comes after it is not taken along
+    public async Task Whether_a_silence_ends_the_take_does_not_depend_on_how_fast_the_words_come(string said, int before, string heard)
+    {
+        var names = said.Split(' ');
+        float[] all = [.. Quiet(0.3), .. Words(before), .. Quiet(0.6), .. Words(names.Length - before), .. Quiet(2)];
+        foreach (var delay in new[] { 0, 50, 300 })
+            foreach (var atOnce in new[] { all.Length, 320 })
+            {
+                var p = new Pretend { DelayMs = delay };
+                using var l = new Listener(x => string.Join(' ', names.Take(p.Decode(x).Split(' ', StringSplitOptions.RemoveEmptyEntries).Length)), new EnergyGate(), 600, true);
+                var ended = 0;
+                l.Ended += _ => Interlocked.Increment(ref ended);
+                for (var i = 0; i < all.Length; i += atOnce) l.Hear(all.AsSpan(i, Math.Min(atOnce, all.Length - i)));
+                Assert.True(SpinWait.SpinUntil(() => { l.Hear(new float[160]); return Volatile.Read(ref ended) > 0; }, Speed.Enough));
+                l.Hear(all);        // before anybody has called FinishAsync
+                Assert.Equal(heard, await End(l));
+                Assert.Equal(1, ended);
+            }
+    }
+
+    [Fact]
+    public async Task A_key_that_ends_the_take_while_sound_waits_loses_nothing_of_it()
+    {
+        using var go = new ManualResetEventSlim();
+        var p = new Pretend();
+        using var l = new Listener(x => { go.Wait(Speed.Enough); return p.Decode(x); }, new EnergyGate(), 600, true);
+        l.Hear([.. Quiet(0.3), .. Words(2), .. Quiet(0.8), .. Words(2), .. Quiet(0.3)]);
+        var done = l.FinishAsync();
+        go.Set();
+        Assert.Equal("W w w w", await done.WaitAsync(Speed.Enough));
+    }
+
+    [Fact]
+    public async Task Sound_does_not_wait_for_ever_for_a_recogniser_that_hangs()
+    {
+        using var go = new ManualResetEventSlim();
+        using var l = new Listener(_ => { go.Wait(Speed.Enough); return "w"; }, new EnergyGate(), 600, true);
+        var ended = 0;
+        l.Ended += _ => ended++;
+        l.Hear([.. Quiet(0.3), .. Words(2), .. Quiet(9)]);
+        Assert.Equal(0, ended);
+        l.Hear(Quiet(3));
+        Assert.Equal(1, ended);
+        go.Set();
+        await End(l);
+    }
+
+    // ---- a pause that may be the end ----
+
+    [Fact]
+    public async Task A_pause_tells_the_words_that_the_take_would_end_with_and_only_once()
+    {
+        var p = new Pretend();
+        using var l = new Listener(p.Decode, new EnergyGate());
+        var pauses = new ConcurrentQueue<string>();
+        l.Settled += pauses.Enqueue;
+        Play(l, Quiet(0.3), Fluent(3), Quiet(0.4));
+        Assert.True(SpinWait.SpinUntil(() => !pauses.IsEmpty, Speed.Enough));
+        Play(l, Quiet(1.5));
+        await Task.Delay(100);
+        var said = Assert.Single(pauses);
+        Assert.Equal(said, await End(l));
+        Assert.Single(pauses);
+    }
+
+    [Fact]
+    public async Task Each_pause_with_more_words_is_told_and_nothing_while_the_owner_talks()
+    {
+        var p = new Pretend();
+        using var l = new Listener(p.Decode, new EnergyGate());
+        var pauses = new ConcurrentQueue<string>();
+        l.Settled += pauses.Enqueue;
+        // The gaps of Words are pauses already, once the gate has taken its two frames to begin again. Fluent talk has shorter ones.
+        float[] fluent = [.. Enumerable.Range(0, 12).SelectMany(_ => Words(1)[..(Rate / 4)])];
+        Play(l, Quiet(0.3), fluent);
+        await Task.Delay(100);
+        Assert.Empty(pauses);
+        Play(l, Quiet(0.4));
+        Assert.True(SpinWait.SpinUntil(() => pauses.Count == 1, Speed.Enough));
+        Play(l, Fluent(2), Quiet(0.4));
+        Assert.True(SpinWait.SpinUntil(() => pauses.Count == 2, Speed.Enough));
+        Assert.Equal(12, pauses.First().Split(' ').Length);
+        Assert.Equal(pauses.Last(), await End(l));
+        Assert.Equal(14, pauses.Last().Split(' ').Length);
+    }
+
+    // ---- a pause that begins while the live words are being decoded ----
+
+    /// <summary>A recogniser whose first decode, one for the live words, only ends when the test says so.</summary>
+    private sealed class Held
+    {
+        public readonly Pretend Inner = new();
+        public readonly ManualResetEventSlim First = new(), Go = new();
+        public Exception? Fail;
+        public int Most;
+        private int now, calls;
+
+        public string Decode(float[] x)
+        {
+            var most = Interlocked.Increment(ref now);
+            for (var seen = Most; most > seen && Interlocked.CompareExchange(ref Most, most, seen) != seen; seen = Most) { }
+            try
+            {
+                if (Interlocked.Increment(ref calls) > 1) return Inner.Decode(x);
+                First.Set();
+                Assert.True(Go.Wait(Speed.Enough));
+                return Fail is null ? Inner.Decode(x) : throw Fail;
+            }
+            finally { Interlocked.Decrement(ref now); }
+        }
+    }
+
+    /// <summary>Words with gaps too short for a pause.</summary>
+    private static float[] Fluent(int count) => [.. Enumerable.Range(0, count).SelectMany(_ => Words(1)[..(Rate / 4)])];
+
+    [Fact]
+    public async Task A_pause_is_decoded_at_once_while_a_decode_for_the_live_words_still_runs()
+    {
+        var p = new Held();
+        using var l = new Listener(p.Decode, new EnergyGate());
+        var (shown, pauses) = (new ConcurrentQueue<string>(), new ConcurrentQueue<string>());
+        l.Partial += shown.Enqueue;
+        l.Settled += pauses.Enqueue;
+        Play(l, Quiet(0.3), Fluent(6));
+        Assert.True(p.First.Wait(Speed.Enough));
+        Play(l, Fluent(6), Quiet(0.4));
+        Assert.True(SpinWait.SpinUntil(() => !pauses.IsEmpty, Speed.Enough), "the pause waited");
+        Assert.False(p.Go.IsSet);
+        Assert.Equal(12, pauses.Single().Split(' ').Length);
+        // What comes back now is older than what is shown.
+        p.Go.Set();
+        await Task.Delay(100);
+        Assert.Equal(12, Assert.Single(shown).Split(' ').Length);
+        Assert.Equal(pauses.Single(), await End(l));
+        Assert.Equal(2, p.Most);
+    }
+
+    [Fact]
+    public async Task The_end_of_a_take_does_not_wait_for_the_live_words_either()
+    {
+        var p = new Held();
+        using var l = new Listener(p.Decode, new EnergyGate());
+        Play(l, Quiet(0.3), Fluent(6));
+        Assert.True(p.First.Wait(Speed.Enough));
+        Play(l, Fluent(3));
+        Assert.Equal(9, (await End(l)).Split(' ').Length);
+        Assert.False(p.Go.IsSet);
+        p.Go.Set();
+    }
+
+    [Fact]
+    public async Task Never_more_than_one_decode_for_the_live_words()
+    {
+        var p = new Held();
+        using var l = new Listener(p.Decode, new EnergyGate());
+        Play(l, Quiet(0.3), Fluent(20));            // five seconds of talk: more than ten would have begun
+        await Task.Delay(50);
+        Assert.Equal(1, p.Most);
+        Assert.Empty(p.Inner.Clips);
+        p.Go.Set();
+        Assert.Equal(20, (await End(l)).Split(' ').Length);
+    }
+
+    [Fact]
+    public async Task A_recogniser_that_breaks_on_the_live_words_ends_the_take()
+    {
+        var p = new Held { Fail = new InvalidOperationException() };
+        p.Go.Set();
+        using var l = new Listener(p.Decode, new EnergyGate(), 900, true);
+        var end = new TaskCompletionSource<ListenEnd>();
+        l.Ended += e => end.TrySetResult(e);
+        Play(l, Quiet(0.3), Fluent(6));
+        Assert.Equal(ListenEnd.Failed, await end.Task.WaitAsync(Speed.Enough));
+        Assert.Equal("", await l.FinishAsync().WaitAsync(Speed.Enough));
+    }
+
+    [Fact]
+    public async Task No_pause_is_told_for_silence_or_once_the_take_is_ending()
+    {
+        var p = new Pretend();
+        using var l = new Listener(p.Decode, new EnergyGate());
+        var pauses = new ConcurrentQueue<string>();
+        l.Settled += pauses.Enqueue;
+        Play(l, Quiet(1));
+        Play(l, Fluent(3));            // the gaps of Words can be pauses for one frame, and then it depends on the clock
+        Assert.Equal("W w w", await End(l));
+        await Task.Delay(50);
+        Assert.Empty(pauses);
     }
 
     [Fact]

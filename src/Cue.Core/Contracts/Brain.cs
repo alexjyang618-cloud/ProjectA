@@ -5,7 +5,11 @@ public enum Tier { Quick, Smart, Deep }
 
 public sealed record BrainTurn(string Text, Picture? Picture = null);
 
-public sealed record TurnUsage(string Model, int Input, int CacheRead, int CacheWrite, int Output, double ApiDollars, double FirstTextMs, double TotalMs);
+public sealed record TurnUsage(string Model, int Input, int CacheRead, int CacheWrite, int Output, double ApiDollars, double FirstTextMs, double TotalMs)
+{
+    /// <summary>The owner pays these dollars: it went through the API with their key. Otherwise a plan covers it, and they only say how much it was.</summary>
+    public bool Billed { get; init; }
+}
 
 /// <summary>One conversation with Claude, for one request. Lines arrive as Claude writes them.</summary>
 public interface IBrainTalk : IAsyncDisposable
@@ -14,6 +18,13 @@ public interface IBrainTalk : IAsyncDisposable
     /// <summary>Whole lines, without the line break, as soon as each is complete. Cancelling stops Claude too.</summary>
     IAsyncEnumerable<string> SendAsync(BrainTurn turn, CancellationToken ct);
     TurnUsage? LastUsage { get; }
+}
+
+/// <summary>An optional extra of IBrainTalk: a conversation that is begun while the owner may still go on talking.</summary>
+public interface IEarlyTalk
+{
+    /// <summary>True: nobody knows yet whether this is a request at all. One that is given back like that is used up, but counts as no request.</summary>
+    bool Ahead { get; set; }
 }
 
 /// <summary>Hands out warm conversations. A talk is ready at once when one is warm.</summary>

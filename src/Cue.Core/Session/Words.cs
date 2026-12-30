@@ -58,7 +58,7 @@ internal static class Words
         Step.Look or Step.Read or Step.See or Step.Clipboard => Core.Doing.Reading,
         Step.Find or Step.Search or Step.Web or Step.Weather => Core.Doing.Searching,
         Step.Click or Step.Pick or Step.Check or Step.Point or Step.Drag or Step.Hover => Core.Doing.Clicking,
-        Step.Type or Step.Write or Step.Key or Step.PutBack => Core.Doing.Typing,
+        Step.Type or Step.Write or Step.Key or Step.PutBack or Step.TakeBack => Core.Doing.Typing,
         Step.Run => Core.Doing.Command,
         Step.Scene or Step.Stage or Step.Put or Step.Curtain => Core.Doing.Scene,
         Step.Wait => Core.Doing.Slow,

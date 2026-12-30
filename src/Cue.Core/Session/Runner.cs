@@ -47,7 +47,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
     /// <param name="began">When the running request began. Null: none runs just now.</param>
     public Func<IRunHost, CancellationToken, Task<RunEnd?>>? Beside(string words, DateTime? began = null)
     {
-        if (tools.Router.Match(words, null) is not { Act: not InstantAct.ReadAloud } instant || instant.Act == InstantAct.Routine || instant.Steps.Any(s => s is not (Step.Volume or Step.Media or Step.Brightness or Step.Timer or Step.Remind or Step.Say or Step.System { What: Pc.SystemWord.CallOffShutdown }))) return null;
+        if (tools.Router.Match(words, null) is not { Act: not (InstantAct.ReadAloud or InstantAct.Weather) } instant || instant.Act is InstantAct.Routine or InstantAct.Schedule || instant.Steps.Any(s => s is not (Step.Volume or Step.Media or Step.Brightness or Step.Timer or Step.Remind or Step.Say or Step.System { What: Pc.SystemWord.CallOffShutdown }))) return null;
         if (began is { } since && tools.Router.Loose(instant, words, since)) return null;
         return async (quiet, ct) =>
         {
@@ -129,22 +129,22 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             t.Safety.Begin();
             try
             {
+                if (run.Press is { } press) return end = await PressAsync(press).ConfigureAwait(false);
                 if (run.Maybe is not null && await GoOnAsync().ConfigureAwait(false) is { } no) return end = no;
                 Carry();
-                var latest = glance.Latest;
-                // What Claude had begun is no plain command, also when its first words sound like one.
-                var instant = run.From is null ? t.Router.Match(run.Request, latest) : null;
-                if (instant is null && latest is null && run.From is null) { latest = await glance.TakeAsync(Token).ConfigureAwait(false); instant = t.Router.Match(run.Request, latest); }
+                var (instant, latest) = run.Ahead ? await PlainAheadAsync().ConfigureAwait(false) : await PlainAsync(false).ConfigureAwait(false);
+                if (Alone && (instant is null || !Still(instant))) return end = NothingToDo();
                 if (instant is null && run.From is null && await MisheardAsync(latest).ConfigureAwait(false) is { } put)
                 {
                     if (put.End is { } left) return end = left;
                     (instant, latest) = (put.Instant, put.Screen);
                 }
                 if (instant is not null && await InstantAsync(instant, latest).ConfigureAwait(false) is { } quick) return end = quick;
+                if (Alone) return end = lastMiss.Length > 0 ? RunEnd.Fail(lastMiss) : NothingToDo();
                 lane = "claude"; instantly = false; run.Claude = true;
                 // "And open my calendar", while the owner is in another window by now: the job goes on where it was.
                 Stay(run.GoesOnIn);
-                now = instant is null && !asked && !run.Stays ? await glance.TakeAsync(Token).ConfigureAwait(false) : await ReadAsync(() => t.Eyes.LookAsync(false, Token), TimeSpan.FromSeconds(4)).ConfigureAwait(false);
+                now = instant is null && !asked && !run.Stays ? await ScreenAsync().ConfigureAwait(false) : await ReadAsync(() => t.Eyes.LookAsync(false, Token), TimeSpan.FromSeconds(4)).ConfigureAwait(false);
                 planned = run.Screen = now;
                 Stay(now.Handle);
                 changed = false;
@@ -159,9 +159,21 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             {
                 if (staging) Quietly(() => t.Scenes?.Abandon());
                 Retire();
+                // Nobody asked for it after all. The real request may come at once, and has to find the process back in its place, or it loads another one.
+                if (run.Ahead) await Task.WhenAny(gaveBack, Task.Delay(TimeSpan.FromMilliseconds(200), t.Time)).ConfigureAwait(false);
                 budget.Dispose();
-                Log.Info("run", $"{end?.Kind.ToString() ?? "Stopped"} in {clock.ElapsedMilliseconds} ms; {lane}; {(lane == "claude" ? tier + "; " : "")}{turns} turns; {rounds} rounds; {steps} steps; first after {(int)firstStep} ms; {pictures} pictures");
+                if (!run.Ahead) Log.Info("run", $"{end?.Kind.ToString() ?? "Stopped"} in {clock.ElapsedMilliseconds} ms; {lane}; {(lane == "claude" ? tier + "; " : "")}{turns} turns; {rounds} rounds; {steps} steps; first after {(int)firstStep} ms; {pictures} pictures{(run.By > 0 ? $"; ahead by {run.By:0} ms" : "")}");
             }
+        }
+
+        /// <summary>What the router makes of the words, on the newest read of the screen, or on the first one when there is none yet.</summary>
+        private async Task<(Instant? Instant, ScreenState? Latest)> PlainAsync(bool ahead)
+        {
+            var latest = glance.Latest;
+            // What Claude had begun is no plain command, also when its first words sound like one.
+            var instant = run.From is null ? t.Router.Match(run.Request, latest, ahead) : null;
+            if (instant is null && latest is null && run.From is null) { latest = await ScreenAsync().ConfigureAwait(false); instant = t.Router.Match(run.Request, latest, ahead); }
+            return (instant, latest);
         }
 
         /// <summary>
@@ -171,6 +183,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         private void Stay(long window)
         {
             if (run.Stays || Theirs || run.Walk || window == 0) return;
+            if (run.Later(() => Stay(window))) return;
             run.Stays = true;
             host.Stay(run, window);
         }
@@ -194,17 +207,26 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 case InstantAct.ForgetName when instant.Pair is { } pair: t.Names?.Remove(pair); return Say($"Okay. When I hear “{pair.Heard}”, I no longer take it for {pair.Meant}.");
                 case InstantAct.Note or InstantAct.ReadNotes or InstantAct.UndoNote: return await NotesAsync(instant.Act).ConfigureAwait(false);
                 case InstantAct.Routine: return await RoutineAsync(instant.Routine!).ConfigureAwait(false);
+                case InstantAct.Schedule: return await ScheduleAsync(instant.Schedule!).ConfigureAwait(false);
                 case InstantAct.CancelTimers: return Say(t.Timers.Desk.Cancel(instant.Timers ?? new TimerPick("timer", "", false)));
                 case InstantAct.Timers: return instant.Ask is { } ask && t.Timers.Desk.Do(ask) is { } told ? Say(told) : null;
                 case InstantAct.TimersLeft when instant.Timers is { } which: return Say(t.Timers.Desk.LeftOf(which));
                 // "How much time is left?" with no timer running may be about the film, the battery or the meeting.
                 case InstantAct.TimersLeft when t.Timers.All.Count == 0 && !AboutTimers().IsMatch(run.Request): return null;
+                case InstantAct.Weather: return await WeatherAsync(instant.Weather).ConfigureAwait(false);
                 case InstantAct.ReadAloud: return await ReadAloudAsync(instant.Read!).ConfigureAwait(false);
+                case InstantAct.Numbers: return await NumbersAsync().ConfigureAwait(false);
                 case InstantAct.TimersLeft: return Say(t.Timers.All.Count == 0 ? "No timer is running." : t.Timers.Desk.Left(t.Timers.All));
             }
             // Only steps in the front window need to know the screen. The rest does not wait for it.
-            var touches = instant.Steps.Any(s => s is Step.PutBack or Step.Key or Step.Scroll or Step.Focus or Step.Close or Step.Snap or Step.Minimize || s is Step.System { What: var ends } && Pc.SystemWord.Parse(ends) is { Ends: true });
+            var touches = instant.Steps.Any(s => s is Step.PutBack or Step.Click or Step.Check or Step.Key or Step.Scroll or Step.Focus or Step.Close or Step.Snap or Step.Minimize || s is Step.System { What: var ends } && Pc.SystemWord.Parse(ends) is { Ends: true });
             planned = now = run.Screen = touches && !asked ? await glance.TakeAsync(Token).ConfigureAwait(false) : latest ?? ScreenState.None;
+            if (instant.Steps is [Step.Click or Step.Check] && !ReferenceEquals(latest, now))
+            {
+                // A control is found by its name, and on this newer screen the name may be gone or stand twice. So the words are read again.
+                if (t.Router.Match(run.Request, now) is not { Steps: [Step.Click or Step.Check] } again) return null;
+                (instant, latest) = (again, now);
+            }
             instantly = true;
             if (touches) Stay(now.Handle);
             foreach (var step in instant.Steps)
@@ -240,6 +262,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         private async Task<RunEnd> PlanAsync()
         {
             tier = home = Began(t.Policy.Start(run.Request, planned, run.Way != Way.None));
+            // Too dear to be thrown away.
+            if (tier == Tier.Deep) await SureAsync().ConfigureAwait(false);
             while (true)
             {
                 if (Spent() is { } spent) return spent;
@@ -259,6 +283,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 {
                     // What was done so far is known, so a new conversation can go on from here.
                     feed?.Cancel(); Retire();
+                    // Whether it is asked again, or told, depends on whether it was a request.
+                    await SureAsync().ConfigureAwait(false);
                     if ((run.Rounds.Count >= Limits.Job ? await PatientAsync(e).ConfigureAwait(false) : Recover(e)) is { } failed) return failed;
                     await LookAgainAsync().ConfigureAwait(false);
                     continue;
@@ -280,6 +306,11 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
         private IBrainTalk Begin()
         {
             var made = t.Brain.Begin(tier);
+            if (run.Ahead && made is IEarlyTalk early)
+            {
+                early.Ahead = true;
+                if (!run.Later(() => early.Ahead = false)) early.Ahead = false;
+            }
             if (made is IBrainActivity busy) busy.Activity += what =>
             {
                 // Only while nothing else is shown: a search can take five seconds, and silence looks like a fault.
@@ -377,6 +408,8 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 var flow = await StepAsync(step).ConfigureAwait(false);
                 if (flow != Flow.Next) return flow;
             }
+            // Without a step nothing has waited yet.
+            await SureAsync().ConfigureAwait(false);
             if (any && looked && lastStep is Step.Look)
             {
                 wantLook = wantText = true;
@@ -476,7 +509,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             var last = feed;
             talk = null; feed = null;
             var patience = TimeSpan.FromSeconds(owner.IsCancellationRequested ? 0.1 : 5);
-            _ = Task.Run(async () =>
+            gaveBack = Task.Run(async () =>
             {
                 try
                 {
@@ -680,6 +713,14 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 step = new Step.Write(step is Step.Type type ? type.Text : ((Step.Write)step).Text);
             }
             var aim = await AimAsync(step).ConfigureAwait(false);
+            // A window takes up to four seconds to come up, and the owner began to talk meanwhile. What is on the screen afterwards is looked at anew.
+            while (run.Gate.Closed)
+            {
+                await run.Gate.WhenOpen(Token).ConfigureAwait(false);
+                Halt();
+                changed = true;
+                aim = await AimAsync(step).ConfigureAwait(false);
+            }
             // The next item in the same answer, and the form has not let go of the last one.
             if (aim.Step is not null && sentTurn == turns && run.Rounds.Overwrites(aim.Step, aim.On))
             {
@@ -695,7 +736,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             if (IsThatForm(aimed, on)) return Flow.Again;
             if (t.Safety.NeedsText(aimed, on)) on = await WithTextAsync(on).ConfigureAwait(false);
 
-            var verdict = Judged(aimed, on);
+            var verdict = NotByItself(aimed, on) ?? Judged(aimed, on);
             // The rules do not know the scenes. A name that is taken may be a slip of the tongue, and the old windows would be gone.
             if (verdict.Ruling == Ruling.Allow && aimed is Step.Scene { Act: SceneAct.Save } save && t.Scenes?.Replaces(save.Name) is { } taken)
                 verdict = Verdict.Ask(Kinds.Delete, $"Replace the scene “{Words.Cut(taken, 60)}”?", "It gets the windows that are open now.");

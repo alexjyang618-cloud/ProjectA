@@ -33,7 +33,7 @@ public sealed class SettingsWindow : Window
         Deactivated += (_, _) => StopRecording();
         Closed += (_, _) => { model.Changed -= OnChanged; Theme.Changed -= OnTheme; StopRecording(); scroll.Content = null; };
         // Esc closes the window, but first what is open in it: a text being typed, a list that is unfolded.
-        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && recorder is null && !e.Handled && Keyboard.FocusedElement is not (TextBox or ComboBoxItem or ComboBox { IsDropDownOpen: true })) { e.Handled = true; Close(); } };
+        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && recorder is null && !e.Handled && Keyboard.FocusedElement is not (TextBox or PasswordBox or ComboBoxItem or ComboBox { IsDropDownOpen: true })) { e.Handled = true; Close(); } };
         scroll.SizeChanged += (_, _) => Fit();
     }
 
@@ -219,11 +219,15 @@ public sealed class SettingsWindow : Window
         var (takes, count) = Takes();
         var names = new MisheardBox(model);
         var (mine, know) = OnlyMine();
-        refresh = () => { if (recorder is null) Problem(); count(); names.Fill(); know(); };
+        var own = OwnWordsBox.Make(() => Now, Change, out var words);
+        var (wake, look) = Waking(know);
+        refresh = () => { if (recorder is null) Problem(); count(); names.Fill(); know(); words(); look(); };
         return Page("Talking", "Hold a talk key while you speak. Or tap it, speak, and stop.",
             Parts.Heading("Keys"),
             Parts.Tall("Talk keys", Parts.Note("Each of these works. A key you add here stops doing its usual job."), keys, hint, test),
-            Parts.Tall("Dictation keys", Parts.Note("Hold one and speak: Cue types your words where the cursor is. It uses nothing of your Claude plan. Say \"new line\" or \"new paragraph\" for a break."), dictate, dictateHint),
+            Parts.Tall("Dictation keys", Parts.Note($"Hold one and speak: Cue types your words where the cursor is. {(Now.ThroughApi ? "It costs nothing" : "It uses nothing of your Claude plan")} unless you switch on tidying below. Say “new line” or “new paragraph” for a break."), dictate, dictateHint),
+            Parts.Row("Tidy what I dictate", Parts.Note("Claude takes out false starts and puts punctuation right before the words are typed. That uses a little of your plan, or costs a little with an API key, and takes about half a second longer."),
+                Switch(Now.DictateTidy, on => Change(s => s with { DictateTidy = on }))),
             Parts.Row("Key for typing instead", Parts.Note("Opens a box for a request in writing. Right after you spoke, it holds what Cue heard, so you can fix a word. The up arrow goes through your last requests."), type),
             Parts.Heading("Sound"),
             Parts.Tall("Microphone", null, meter),
@@ -233,13 +237,16 @@ public sealed class SettingsWindow : Window
             Parts.Heading("Listening"),
             Parts.Tall("After a tap, send when it is quiet for", Parts.Note("Longer if Cue cuts you off, shorter if it waits too long."),
                 Parts.Slider("Quiet before sending", 0.4, 3, 0.1, Now.SilenceMs / 1000.0, v => v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " seconds", v => Change(s => s with { SilenceMs = (int)Math.Round(v * 1000) }))),
+            wake,
             Parts.Row("Keep listening after an answer", Parts.Note("For about six seconds a follow-up needs no key. Windows shows its microphone sign meanwhile, and Cue may take words from the room for a request."),
                 Switch(Now.OpenMic, on => { Change(s => s with { OpenMic = on }); know(); })),
             mine,
             Parts.Row("Finish my word when I let go early", Parts.Note("Cue listens up to half a second longer when the key comes up in the middle of a word. A television in the room can then add a word."),
                 Switch(Now.RunOn, on => Change(s => s with { RunOn = on }))),
+            Parts.Row("Start before I finish", Parts.Note($"Cue asks Claude as soon as you pause. If you go on talking, that answer is thrown away, which {(Now.ThroughApi ? "costs a little more" : "uses a little more of your plan")}."),
+                Switch(Now.HeadStart, on => Change(s => s with { HeadStart = on }))),
             Parts.Heading("Words"),
-            OwnWordsBox.Make(() => Now, Change),
+            own,
             names.Row);
     }
 
@@ -293,7 +300,7 @@ public sealed class SettingsWindow : Window
         return (row, Count);
     }
 
-    /// <summary>The switch under "Keep listening after an answer", there while that is on, and how far Cue is with it.</summary>
+    /// <summary>The switch under "Keep listening after an answer", there while that or the wake word is on, and how far Cue is with it.</summary>
     private (Border Row, Action Know) OnlyMine()
     {
         var state = Parts.Note("");
@@ -302,20 +309,43 @@ public sealed class SettingsWindow : Window
         Border row = null!;
         void Know()
         {
-            row.Visibility = Now.OpenMic ? Visibility.Visible : Visibility.Collapsed;
+            row.Visibility = Now.OpenMic || Now.WakeWord ? Visibility.Visible : Visibility.Collapsed;
             var words = Now.OnlyMyVoice ? model.OwnVoice : "";
             state.Visibility = words.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             if (state.Text == words) return;
             state.Text = words;
             if (words.Length > 0) Parts.Announce(state);
         }
-        row = Parts.Row("Only my voice", Parts.Note($"After an answer, a voice also has to sound like yours. For that Cue downloads a small model ({Core.Voice.ModelFiles.Speaker.SizeText}) and learns from the requests you hold the talk key for. It keeps numbers that describe your voice, no sound and no words, on this PC and nowhere else. Switching this off, or the switch above, deletes them."),
+        row = Parts.Row("Only my voice", Parts.Note($"After an answer, and for the wake word, a voice also has to sound like yours. For that Cue downloads a small model ({Core.Voice.ModelFiles.Speaker.SizeText}) and learns from the requests you hold the talk key for. It keeps numbers that describe your voice, no sound and no words, on this PC and nowhere else. Switching this off, or both switches above, deletes them."),
             Switch(Now.OnlyMyVoice, on => { Change(s => s with { OnlyMyVoice = on }); Know(); }));
         var beside = row.Child;
         row.Child = null;
         row.Child = new StackPanel { Children = { beside, state } };
         Know();
         return (row, Know);
+    }
+
+    /// <summary>The switch for "Hey Cue", and under it what still keeps that from working.</summary>
+    private (Border Row, Action Look) Waking(Action changed)
+    {
+        var state = Parts.Note("");
+        AutomationProperties.SetLiveSetting(state, AutomationLiveSetting.Polite);
+        state.Margin = new(0, 10, 0, 0);
+        void Look()
+        {
+            var words = Now.WakeWord ? model.WakeWord : "";
+            state.Visibility = words.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (state.Text == words) return;
+            state.Text = words;
+            if (words.Length > 0) Parts.Announce(state);
+        }
+        var row = Parts.Row("Wake word", Parts.Note($"Say “Hey Cue” and then what you want, with no key. The microphone stays on for that, so Windows shows its microphone sign all the time, and it uses a little of the battery. The sound is checked on this PC and is not kept. Anybody in the room can say it. For this Cue downloads a small model ({Core.Voice.ModelFiles.Wake.SizeText}). Switching it off deletes that."),
+            Switch(Now.WakeWord, on => { Change(s => s with { WakeWord = on }); Look(); changed(); }));
+        var beside = row.Child;
+        row.Child = null;
+        row.Child = new StackPanel { Children = { beside, state } };
+        Look();
+        return (row, Look);
     }
 
     private CheckBox Switch(bool on, Action<bool> changed) => Parts.Switch(on, () => !Calm, changed);
@@ -473,8 +503,8 @@ public sealed class SettingsWindow : Window
             Parts.Heading("Ask me before"),
             ask,
             never,
-            Parts.Row("Pictures of the screen", Parts.Note("Cue reads names and text. When that is not enough, such as in a photo or a map, it may send Claude one picture of the window. A picture uses more of your plan."), Switch(Now.Pictures, on => Change(s => s with { Pictures = on }))),
-            Parts.Row("Search the web", Parts.Note("For questions about today. A search takes about 6 seconds. Weather works without it."), Switch(Now.WebSearch, on => Change(s => s with { WebSearch = on }))));
+            Parts.Row("Pictures of the screen", Parts.Note($"Cue reads names and text. When that is not enough, such as in a photo or a map, it may send Claude one picture of the window. A picture {(Now.ThroughApi ? "costs a little more" : "uses more of your plan")}."), Switch(Now.Pictures, on => Change(s => s with { Pictures = on }))),
+            Parts.Row("Search the web", Parts.Note($"For questions about today. A search {(Now.ThroughApi ? "costs about a cent" : "takes about 6 seconds")}. Weather works without it."), Switch(Now.WebSearch, on => Change(s => s with { WebSearch = on }))));
     }
 
     // ---- Power ----
@@ -482,12 +512,13 @@ public sealed class SettingsWindow : Window
     private StackPanel Power()
     {
         var picks = new StackPanel { Margin = new(0, 0, 0, 16) };
+        var api = Now.ThroughApi;
         Parts.ArrowsInside(picks);
         foreach (var (id, name, words) in new[]
         {
-            ("saver", "Saver", "Always the quick model. Good for commands, apps, windows and short answers. Uses the least of your plan."),
+            ("saver", "Saver", "Always the quick model. Good for commands, apps, windows and short answers. " + (api ? "Costs the least." : "Uses the least of your plan.")),
             ("auto", "Auto", "The quick model first, a stronger one when a request needs it. Right for most days."),
-            ("best", "Best", "Starts on the stronger model. Better with long or subtle requests, and each one uses about 20 times as much of your plan as on Saver."),
+            ("best", "Best", "Starts on the stronger model. Better with long or subtle requests, and each one " + (api ? "costs" : "uses") + " about 20 times as much" + (api ? "" : " of your plan") + " as on Saver."),
         })
         {
             var note = Parts.Note(words);
@@ -510,18 +541,27 @@ public sealed class SettingsWindow : Window
             if (Same(days, ref drawn)) return;
             var now = days.Where(d => d.Day == day).ToList();
             today.Text = WeekChart.Count(now.Sum(d => d.Requests)) + " today";
-            price.Text = $"{WeekChart.Money(now.Sum(d => d.Dollars))} at API prices. Your plan is not billed this. It shows how fast Cue uses up the plan's limits.";
+            price.Text = Price(now.Sum(d => d.Dollars), now.Sum(d => d.Billed), api);
             chart.Child = new WeekChart(days, day);
         });
         Load();
         refresh = Load;
-        return Page("Power", "Cue runs on your Claude plan. A stronger model thinks better and uses the plan faster.",
+        return Page("Power", api ? "Cue runs on your API account. A stronger model thinks better and costs more." : "Cue runs on your Claude plan. A stronger model thinks better and uses the plan faster.",
             picks,
             Parts.Heading("Use"),
             Parts.Tall("This week", null, today, price, chart),
-            Parts.Tall("Daily limit", Parts.Note("When a day passes this, Cue stays on the quick model until midnight. $3 is about 280 requests on the stronger model."),
+            Parts.Tall("Daily limit", Parts.Note("When a day passes this, Cue stays on the quick model until midnight. $3 is about 280 requests on the stronger model." + (api ? " It does not stop the bill: a limit that does is at platform.claude.com." : "")),
                 Parts.Slider("Daily limit", 0, 20, 0.5, Now.DailySoftLimit, v => v <= 0 ? "No limit" : v.ToString("$0.00", System.Globalization.CultureInfo.InvariantCulture) + " a day", v => Change(s => s with { DailySoftLimit = v }))));
     }
+
+    /// <summary>What a day's use means for the owner's money. Whoever changed over during the day has both kinds.</summary>
+    private static string Price(double all, double billed, bool api) =>
+        billed <= 0 && api ? $"Nothing billed to your API account yet today.{(all > 0 ? " Your plan covered what was used." : "")}"
+        : billed <= 0 ? $"{WeekChart.Money(all)} at API prices. Your plan is not billed this. It shows how fast Cue uses up the plan's limits."
+        : billed >= all ? $"{Capital(WeekChart.Money(billed))}, billed to your API account."
+        : $"{Capital(WeekChart.Money(all))} at API prices. Of this, {WeekChart.Money(billed)} is billed to your API account. Your plan covers the rest.";
+
+    private static string Capital(string text) => char.ToUpperInvariant(text[0]) + text[1..];
 
     // ---- Scenes ----
 
@@ -657,13 +697,15 @@ public sealed class SettingsWindow : Window
         Load();
         var notes = NotesBox.Make(() => Now, Change, model.VaultsAsync);
         var (routines, again) = RoutinesList.Make(model);
-        refresh = () => { Load(); notes.Update(); again(); };
+        var (schedules, soon) = SchedulesList.Make(model);
+        refresh = () => { Load(); notes.Update(); again(); soon(); };
         return Page("Memory", "Kept on this PC in a file of its own. Claude sees it with your requests.",
             Parts.Row("Your name", null, Parts.Field("Your name", Now.OwnerName, "Used when Cue writes for you.", v => Change(s => s with { OwnerName = v }))),
             Parts.Row("Home place", Parts.Note("For the weather and for \u201Cnear me\u201D."), Parts.Field("Home place", Now.HomePlace, "A city, such as Boston.", v => Change(s => s with { HomePlace = v }))),
             notes.Row,
             Parts.Heading("Things you told Cue"), list,
             Parts.Heading("Routines"), routines,
+            Parts.Heading("On a schedule"), schedules,
             Parts.Heading("Lately"),
             Parts.Ruled(Parts.Note("Cue also keeps your last three jobs for an hour, in memory only, so you can add to them. Say \u201Cforget what you did\u201D to clear them.")));
     }
@@ -673,13 +715,22 @@ public sealed class SettingsWindow : Window
     private StackPanel ThisPc()
     {
         var claude = new Border();
+        var key = new ApiKeyBox(model);
+        Border code = null!, api = null!;
         var trouble = Parts.Note("");
         trouble.Foreground = Theme.Now.Trouble;
         trouble.Visibility = Visibility.Collapsed;
-        void Fill() => claude.Child = Parts.Marked(ClaudeWords(model.Claude), model.Claude.State switch { BrainState.Ready => model.Claude.Message.Length == 0, BrainState.Starting => null, _ => false });
+        void Fill()
+        {
+            (code.Visibility, api.Visibility) = model.ThroughApi ? (Visibility.Collapsed, Visibility.Visible) : (Visibility.Visible, Visibility.Collapsed);
+            if (model.ThroughApi) key.Fill();
+            else claude.Child = Parts.Marked(ClaudeWords(model.Claude), model.Claude.State switch { BrainState.Ready => model.Claude.Message.Length == 0, BrainState.Starting => null, _ => false });
+        }
+        var way = Parts.Segments("Think with", [new("claude-code", "Claude Code"), new("api", "An API key")], model.ThroughApi ? "api" : "claude-code", id => { model.ThinkThroughApi(id == "api"); Fill(); });
+        code = Parts.Tall("Claude Code", null, claude, Parts.Button("Check again", () => Parts.Run(model.CheckClaudeAsync)));
+        api = Parts.Tall("API key", Parts.Note(ApiKeyBox.Cost + " You get a key at platform.claude.com. It stays on this PC, locked to your Windows account."), key);
         Fill();
         refresh = Fill;
-        var check = Parts.Button("Check again", () => Parts.Run(model.CheckClaudeAsync));
         CheckBox start = null!;
         bool undo = false, touched = false;
         start = Switch(Now.StartWithWindows, on =>
@@ -702,7 +753,9 @@ public sealed class SettingsWindow : Window
             undo = true; start.IsChecked = on; undo = false;
         });
         return Page("This PC", "How Cue behaves on this computer.",
-            Parts.Tall("Claude Code", null, claude, check),
+            Parts.Tall("Think with", Parts.Note("Claude Code uses your Claude plan. With an API key you need no plan and pay for each request."), way),
+            code,
+            api,
             Parts.Heading("Windows"),
             Parts.Row("Start with Windows", trouble, start),
             Parts.Row("Reduced motion", Parts.Note("Nothing glides or fades. Cue also does this when Windows has animations switched off."), Switch(Now.ReducedMotion, on => Change(s => s with { ReducedMotion = on }))),
@@ -710,8 +763,13 @@ public sealed class SettingsWindow : Window
             Parts.Row("Logs", Parts.Note("What happened and how long it took. Never your words or what is on your screen."), Parts.Button("Open the folder", model.OpenLogs)));
     }
 
-    internal static string ClaudeWords(BrainHealth h) => h.Message.Length > 0 ? h.Message : h.State switch
+    internal static string ClaudeWords(BrainHealth h, bool api = false) => h.Message.Length > 0 ? h.Message : h.State switch
     {
+        BrainState.Ready when api => "The API key works.",
+        BrainState.Starting when api => "Checking the key.",
+        BrainState.SignedOut when api => "Cue has no API key yet.",
+        BrainState.LimitReached when api => "Your API account takes no more requests right now.",
+        not BrainState.Offline when api => "The API does not answer. Try again in a moment.",
         BrainState.Ready => "Claude Code is ready.",
         BrainState.Starting => "Looking for Claude Code.",
         BrainState.NotInstalled => "Claude Code is not installed on this PC yet.",

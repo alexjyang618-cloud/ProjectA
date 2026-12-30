@@ -170,4 +170,74 @@ public class StepReaderTests
         Assert.Empty((await Read("check 9 boxes on this page")).Steps);
         Assert.Equal<Step>([new Step.Say("Check the page for the exact opening hours.")], (await Read("Check the page for the exact opening hours.")).Steps);
     }
+
+    /// <summary>A mail in quotes over several lines has empty lines in it. The first one is not its end.</summary>
+    [Fact]
+    public async Task AQuotedBlockGoesOnAfterAnEmptyLine()
+    {
+        var (steps, dropped) = await Read("write \"Dear Dana,", "", "I'm in.", "", "Sam\"", "click 5 \"Send\"", "done");
+        Assert.Equal<Step>([new Step.Write("Dear Dana,\n\nI'm in.\n\nSam"), new Step.Click(5, "Send"), new Step.Done()], steps);
+        Assert.Empty(dropped);
+        // The quote was only forgotten.
+        Assert.Equal<Step>([new Step.Write("One.\nTwo."), new Step.Key(["enter"]), new Step.Done()], (await Read("write \"One.\\nTwo.", "key enter", "done")).Steps);
+    }
+
+    /// <summary>What stands under the title of a card is read, and never carried out.</summary>
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public async Task AListUnderATitleIsTheCard(bool blank)
+    {
+        string[] gap = blank ? [""] : [];
+        var (steps, dropped) = await Read(["card \"How to print\"", .. gap, "1. Open Settings", "2. Click Print", "end card", "done"]);
+        Assert.Equal<Step>([new Step.Card("How to print\n" + (blank ? "\n" : "") + "1. Open Settings\n2. Click Print"), new Step.Done()], steps);
+        Assert.Empty(dropped);
+        Assert.Equal<Step>([new Step.Card("Short."), new Step.Open("Spotify"), new Step.Done()], (await Read(["card \"Short.\"", .. gap, "open \"Spotify\"", "done"])).Steps);
+        Assert.Equal<Step>([new Step.Write("Short.")], (await Read(["write \"Short.\"", .. gap])).Steps);
+    }
+
+    /// <summary>The backslash at the end of a folder does not keep the quote open, or the next step is typed as text.</summary>
+    [Theory]
+    [InlineData(@"C:\Users\sam\Reports\")] [InlineData(@"~\Documents\")] [InlineData(@"\\nas\photos\")] [InlineData(@"%USERPROFILE%\Documents\")]
+    public async Task AFolderEndsItsQuote(string folder)
+    {
+        var (steps, dropped) = await Read($"type 4 \"{folder}\"", "go \"example.com\"", "done");
+        Assert.Equal<Step>([new Step.Type(4, folder), new Step.Go("example.com"), new Step.Done()], steps);
+        Assert.Empty(dropped);
+        // A quoted word at the end of a line that goes on is still that.
+        Assert.Equal<Step>([new Step.Say("She said \"hi\"\nand left.")], (await Read("say \"She said \\\"hi\\\"", "and left.\"")).Steps);
+    }
+
+    /// <summary>A mail with a quoted word at the end of a line goes in whole. Half of it was typed, and then sent.</summary>
+    [Fact]
+    public async Task AQuotedWordAtTheEndOfALineDoesNotEndTheText()
+    {
+        var (steps, dropped) = await Read("type 7 \"Hi Leo,", "the file is called \"Budget\"", "and it is done.", "Sam\"", "key enter", "done");
+        Assert.Equal<Step>([new Step.Type(7, "Hi Leo,\nthe file is called \"Budget\"\nand it is done.\nSam"), new Step.Key(["enter"]), new Step.Done()], steps);
+        Assert.Empty(dropped);
+        Assert.Equal<Step>([new Step.Say("It is called\n\"Budget\"."), new Step.Done()], (await Read("say \"It is called", "\"Budget\".\"", "done")).Steps);
+        Assert.Equal<Step>([new Step.Copy("The shelf is\n30\" by 15\" wide"), new Step.Done()], (await Read("copy \"The shelf is", "30\" by 15\" wide\"", "done")).Steps);
+    }
+
+    /// <summary>Every step that Claude is taught ends a text whose quote or whose "end write" was forgotten, or it is typed.</summary>
+    [Theory]
+    [InlineData("scroll down 9")] [InlineData("scroll down page")] [InlineData("wait 3")] [InlineData("focus 2")] [InlineData("go \"example.com\"")] [InlineData("point 640 210 \"Send\"")]
+    [InlineData("click 5 \"b.pdf\" shift")] [InlineData("snap 2 left")] [InlineData("media pause")] [InlineData("calc \"1 + 2\"")] [InlineData("hover 5 \"Send\"")]
+    public async Task NoStepIsTypedAfterAForgottenEnd(string line)
+    {
+        var step = StepParser.Parse(line)!;
+        Assert.Equal<Step>([new Step.Type(4, "hello"), step, new Step.Done()], (await Read("type 4 \"hello", line, "done")).Steps);
+        Assert.Equal<Step>([new Step.Write("Hello there."), step, new Step.Done()], (await Read("write", "Hello there.", line, "done")).Steps);
+    }
+
+    /// <summary>An answer that explains how, against the rules: it is said, and its first line opens nothing.</summary>
+    [Fact]
+    public async Task AnExplanationInAListIsNotCarriedOut()
+    {
+        Assert.Equal<Step>([new Step.Say("To print it: 1. Open Settings 2. Choose the printer")], (await Read("To print it:", "1. Open Settings", "2. Choose the printer")).Steps);
+        // Steps with a mark in front are steps.
+        Assert.Equal<Step>([new Step.Open("Spotify"), new Step.Click(4, "Play"), new Step.Done()], (await Read("Here you go:", "1. Open \"Spotify\"", "2. Click 4 \"Play\"", "3. done")).Steps);
+        Assert.Equal<Step>([new Step.Open("Spotify"), new Step.Done()], (await Read("Here you go:", "1. Open Spotify", "2. done")).Steps);
+        Assert.Equal<Step>([new Step.Open("Spotify")], (await Read("Here you go:", "1. Open Spotify")).Steps);
+        Assert.Equal<Step>([new Step.Open("Spotify"), new Step.Done()], (await Read("- open Spotify", "- done")).Steps);
+    }
 }

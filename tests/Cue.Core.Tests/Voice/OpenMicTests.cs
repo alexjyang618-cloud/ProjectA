@@ -138,7 +138,8 @@ public class OpenMicTests
         Assert.Equal("Make it shorter", await words.WaitAsync(Speed.Enough));
         Assert.InRange(l.Length.TotalSeconds, 1.8, 2.7);
         // All of the word is in what is recognised, with silence before it.
-        var last = clips.Last();
+        // The longest clip is the one of the end. The live words are decoded on a thread of their own, and on a slow machine that one can begin later.
+        var last = clips.MaxBy(c => c.Length)!;
         Assert.InRange(last.Count(v => Math.Abs(v) > Owner * 0.3), word.Count(v => Math.Abs(v) > Owner * 0.3) - 20, word.Length);
         Assert.True(Sound.Rms(last.AsSpan(0, Sound.Rate / 5)) < 0.001f);
     }

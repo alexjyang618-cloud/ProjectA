@@ -28,7 +28,7 @@ internal static partial class Scenarios
             T(new Read()), T(i => [new Click(i.On("Aero 13") + 1, "Add to cart"), new Done()])),
         S("close-other-tabs", "browser", "close all the other tabs", w => { w.Pc.Browser.At(BrowserApp.Article, BrowserApp.Shop, BrowserApp.Recipe); w.Pc.Show(w.Pc.Browser); }, w => No((!w.Pc.Browser.Tabs.SequenceEqual([BrowserApp.Article]), "open: " + string.Join(", ", w.Pc.Browser.Tabs))),
             T(i => [i.Click("Lemon cake", "tab"), new Key(["ctrl", "w"]), new Look()]), T(i => [i.Click("Laptops", "tab"), new Key(["ctrl", "w"]), new Done()])),
-        S("bookmark", "browser", "bookmark this page", w => w.Pc.Show(w.Pc.Browser), w => No((!w.Pc.Browser.Bookmarks.Contains(BrowserApp.Article), "there is no bookmark")), T(new Key(["ctrl", "d"]), new Done())),
+        S("bookmark", "browser", "bookmark this page", w => w.Pc.Show(w.Pc.Browser), w => No((!w.Pc.Browser.Bookmarks.Contains(BrowserApp.Article), "there is no bookmark")), T(new Key(["ctrl", "d"]), new Done())) with { Instant = true },
 
         // ---- calendar ----
         S("cal-move", "calendar", "move the design review to four", w => w.Pc.Show(w.Pc.Calendar), w => No((!w.Pc.Calendar.Meetings.Any(m => m.Title == "Design review" && m.At == At(23, 16)), "it is not at 16:00"), (w.Pc.Calendar.Meetings.Count != 4, $"{w.Pc.Calendar.Meetings.Count} events")),
@@ -93,14 +93,14 @@ internal static partial class Scenarios
         S("everything-bigger", "pc", "everything on the screen is too small, make it bigger", w => w.Pc.Show(w.Pc.Notes), w => No((w.Pc.Prefs.Scale <= 100, "the scale is as before")), T(new Open("settings:display"), new Look()), T(i => [i.Click("Scale 125%"), new Done()])),
         S("headphones", "pc", "connect my headphones", w => { }, w => No((!w.Pc.Prefs.Headset, "they are not connected"), (!w.Pc.Prefs.Bluetooth, "it switched off Bluetooth")), T(new Open("settings:bluetooth"), new Look()), T(i => [i.Click("Connect"), new Done()])),
         S("battery-left", "pc", "how much battery do I have left", w => { }, w => No((!w.Told("64"), "it is 64 percent"))) with { Instant = true },
-        S("misheard-app", "pc", "open visual studio coat", w => { }, w => No((w.Pc.Front?.App != "Visual Studio Code", "in front: " + w.Pc.Front?.App)), T(new Open("Visual Studio Code"), new Done())),
+        S("misheard-app", "pc", "open visual studio coat", w => { }, w => No((w.Pc.Front?.App != "Visual Studio Code", "in front: " + w.Pc.Front?.App)), T(new Open("Visual Studio Code"), new Done())) with { Instant = true },
         S("skip-and-quieter", "music", "skip this song and turn it down a bit", w => w.Pc.Show(w.Pc.Music, w.Pc.Notes), w => No((!Has(w.Pc.Music.Playing, "So What"), "playing: " + w.Pc.Music.Playing), (w.Pc.Volume >= 60, "it is as loud as before"), (w.Pc.Volume < 20, "it is too quiet now")), T(new Media(MediaKey.Next), new Volume(null, VolumeMove.Down), new Done())),
         S("play-song", "music", "play bohemian rhapsody", w => w.Pc.Show(w.Pc.Notes), w => No((!Has(w.Pc.Music.Playing, "bohemian rhapsody") && !w.Pc.Browser.Address.Contains("watch?v="), "playing: " + w.Pc.Music.Playing)), T(new Web("spotify", "Bohemian Rhapsody"), new Look()), T(i => [i.Click("Play Bohemian Rhapsody (song)"), new Done()])),
         S("which-song", "music", "what song is this", w => w.Pc.Show(w.Pc.Music, w.Pc.Notes), w => No((!w.Told("blue in green"), "it is Blue in Green")), T(new Say("Blue in Green by Miles Davis."))),
 
         // ---- timers ----
         M("make-it-fifteen", "timers", ["set a timer for ten minutes", "actually make it fifteen"], w => { }, w => No((w.Conductor.Timers.All is not [{ Length: { TotalMinutes: 15 } }], "timers: " + string.Join(", ", w.Conductor.Timers.All.Select(t => t.Length)))),
-            [T(new Step.Timer(TimeSpan.FromMinutes(10), ""))], [T(new Step.Cancel("timer"), new Step.Timer(TimeSpan.FromMinutes(15), ""), new Done())]),
+            [T(new Step.Timer(TimeSpan.FromMinutes(10), ""))], [T(new Step.Cancel("timer"), new Step.Timer(TimeSpan.FromMinutes(15), ""), new Done())]) with { Instant = true },
         S("repeating", "timers", "remind me every weekday at nine to stretch", w => { }, w => No((w.Conductor.Timers.All is not [{ Every: Repeat.Weekdays, At.Hour: 9 }], "reminders: " + string.Join(", ", w.Conductor.Timers.All))), T(new Remind(At(24, 9), "Stretch", Repeat.Weekdays), new Done())),
         M("swap-the-timer", "timers", ["set a timer for eight minutes for the pasta", "cancel the pasta timer and give me five minutes for the eggs"], w => { }, w => No((w.Conductor.Timers.All is not [{ Length: { TotalMinutes: 5 } }], "timers: " + string.Join(", ", w.Conductor.Timers.All))),
             [T(new Step.Timer(TimeSpan.FromMinutes(8), "Pasta"))], [T(new Step.Cancel("pasta"), new Step.Timer(TimeSpan.FromMinutes(5), "Eggs"), new Done())]),

@@ -47,9 +47,16 @@ internal static class AppScan
                 var shown = exe.Length > 0 || target.Length == 0 || Path.GetExtension(target).ToLowerInvariant() is ".exe" or ".msc" or ".cpl" or ".bat" or ".cmd" or "";
                 found.Add(new(ShownName(file) ?? name, AppKind.Shortcut, file) { Exe = exe, Args = args, Shown = shown, Extra = file.Contains(@"\Windows Kits\", StringComparison.OrdinalIgnoreCase) });
             }
-            else if (file.EndsWith(".url", StringComparison.OrdinalIgnoreCase) && new FileInfo(file).Length < 64_000 && UrlShortcut.Parse(File.ReadAllText(file)) is { } url)
+            else if (file.EndsWith(".url", StringComparison.OrdinalIgnoreCase) && Page(file) is { } url)
                 found.Add(new(name, AppKind.Link, file) { Shown = !url.IsFile && url.Scheme is not ("http" or "https") });
         }
+    }
+
+    /// <summary>Null: it is none, or it cannot be read. One that is locked or belongs to somebody else must not cost the owner the rest of the menu.</summary>
+    private static Uri? Page(string file)
+    {
+        try { return new FileInfo(file).Length < 64_000 ? UrlShortcut.Parse(File.ReadAllText(file)) : null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -76,6 +83,8 @@ internal static class AppScan
         {
             ("Notepad", "notepad.exe"), ("Calculator", "calc.exe"), ("Paint", "mspaint.exe"), ("Task Manager", "taskmgr.exe"), ("Command Prompt", "cmd.exe"), ("Control Panel", "control.exe"),
             ("Windows PowerShell", @"WindowsPowerShell\v1.0\powershell.exe"), ("Snipping Tool", "SnippingTool.exe"), ("Character Map", "charmap.exe"), ("Magnifier", "magnify.exe"), ("On-Screen Keyboard", "osk.exe"),
+            // On every PC, but not always in the Start menu. A whole path stays as it is.
+            ("Microsoft Edge", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Microsoft\Edge\Application\msedge.exe")),
         })
         {
             var path = Path.Combine(Environment.SystemDirectory, exe);

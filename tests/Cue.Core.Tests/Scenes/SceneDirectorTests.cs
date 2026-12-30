@@ -242,6 +242,24 @@ public sealed class SceneDirectorTests : IDisposable
         Assert.Equal(["https://a.example/", @"C:\Users\me\Thesis\Chapter 2.docx"], store.Get("Thesis")!.Items.Select(i => i.What));
     }
 
+    /// <summary>One part had failed to open. When the desktop then cannot be read, or nothing is open any more, that part alone was saved as the whole scene.</summary>
+    [Theory]
+    [InlineData("wrap, cannot be read")]
+    [InlineData("wrap, nothing is open")]
+    [InlineData("another scene, cannot be read")]
+    public async Task APartThatDidNotOpenIsNeverAllThatIsLeftOfTheScene(string how)
+    {
+        Thesis(Make.Word(), Make.Page("https://a.example/", "A"), Make.App("Notion"));
+        store.Save(new Scene { Name = "Taxes", Items = [Make.App("Calculator")] });
+        host.OnPlace = (i, _) => Task.FromResult(i.What == "Notion" ? StepResult.Miss("Notion is not installed") : StepResult.Did("ok"));
+        using var d = Director();
+        await d.OpenAsync("thesis", None);
+        clock.Now = clock.Now.AddMinutes(3);
+        if (how.EndsWith("read", StringComparison.Ordinal)) host.OnCapture = _ => throw new InvalidOperationException("the desktop does not answer");
+        if (how.StartsWith("wrap", StringComparison.Ordinal)) await d.WrapAsync("", None); else await d.OpenAsync("taxes", None);
+        Assert.Equal(3, store.Get("Thesis")!.Items.Count);
+    }
+
     [Fact]
     public async Task AnEmptyOrMinimisedDesktopDoesNotRuinTheScene()
     {

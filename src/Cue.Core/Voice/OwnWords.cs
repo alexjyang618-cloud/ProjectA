@@ -87,7 +87,7 @@ public static partial class OwnWords
     {
         if (run.Length < 3) return null;
         var ordinary = 0;
-        foreach (var p in parts) if (p.Length < 2 || Ordinary.Value.Contains(p)) ordinary++;
+        foreach (var p in parts) if (p.Length < 2 || Ordinary.Value.Contains(p) || p is "san" or "los" or "las") ordinary++;     // San Francisco is not Sean's
         var all = ordinary == parts.Length;
         if (all && parts.Length == 1) return null;
         // "Mark us as done" is not Marcus, "to bias" is not Tobias, and "any NA" is not Anna.

@@ -12,7 +12,30 @@ public static class FieldText
     public static bool Same(string a, string b) => a == b || Plain(a) == Plain(b);
 
     /// <summary>One kind of line break and of space, and no empty lines at the end: many editors keep one there. Everything else counts, a single letter too.</summary>
-    public static string Plain(string text)
+    public static string Plain(string text) => Even(text).TrimEnd('\n', ' ');
+
+    /// <summary>
+    /// How many characters before the cursor are exactly what was written, as the program counts them: a line break may be one or two for it, an
+    /// emoji too. Null: something else stands there. Here a space at the end counts as well, because all of it is going to be deleted.
+    /// </summary>
+    /// <param name="before">The text of so many characters before the cursor, or of fewer where the text begins. Null: the program does not say.</param>
+    public static int? Reach(string wrote, Func<int, string?> before)
+    {
+        var want = Even(wrote);
+        if (want.Length == 0) return null;
+        var tried = new HashSet<int>();
+        for (var count = want.Length; count > 0 && tried.Count < 12 && tried.Add(count);)
+        {
+            if (before(count) is not { } text) return null;
+            var now = Even(text);
+            if (now == want) return count;
+            if (now.Length == want.Length) return null;
+            count += want.Length - now.Length;
+        }
+        return null;
+    }
+
+    private static string Even(string text)
     {
         var sb = new StringBuilder(text.Length);
         for (var i = 0; i < text.Length; i++)
@@ -24,7 +47,7 @@ public static class FieldText
                 case '\u200b' or '\ufeff': break;
                 default: sb.Append(text[i]); break;
             }
-        return sb.ToString().TrimEnd('\n', ' ');
+        return sb.ToString();
     }
 
     /// <summary>

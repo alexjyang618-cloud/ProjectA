@@ -32,14 +32,20 @@ public sealed partial class Eyes : IEyes, IDisposable
     /// allows on top (three seconds), or the runner goes on with an empty screen.
     /// </summary>
     private const int OpeningMs = 2500;
-    /// <summary>When the one question for a whole window takes longer than this, the level-by-level walk starts beside it.</summary>
+    /// <summary>When the one question for a whole window takes longer than this, reading in parts starts beside it. Not sooner: an app answers both from one thread, so that together they only get slower.</summary>
     private const int AskMs = 420;
+    /// <summary>
+    /// A window of Windows' own kind that took longer than this over the one question is read in parts for a minute, also when the answer came in time. The
+    /// parts take as long there, and when the PC is busy the next time, some of them are better than an answer that comes too late. A web page of ordinary
+    /// length takes half as long again in parts, so there only an answer that was late counts.
+    /// </summary>
+    private const int LongMs = 300;
 
     private readonly Watch watch = new();
     private readonly Helper helper = new("Cue eyes extent");
     private readonly Lazy<Uia> uia = new(() => new Uia(), LazyThreadSafetyMode.ExecutionAndPublication);
     private readonly ConditionalWeakTable<IReadOnlyList<Control>, Reading> readings = [];
-    /// <summary>Windows where the one question took too long lately, with the time to try it again.</summary>
+    /// <summary>Windows where the one question took long lately, with the time to try it again.</summary>
     private readonly ConcurrentDictionary<nint, long> slow = new();
     /// <summary>Windows that were looked at before.</summary>
     private readonly ConcurrentDictionary<nint, bool> known = new();
@@ -61,6 +67,8 @@ public sealed partial class Eyes : IEyes, IDisposable
         {
             try { await ReadAsync(true, 5000, CancellationToken.None).ConfigureAwait(false); }
             catch (Exception e) { Log.Error("eyes start", e); }
+            // Behind that, so that it holds nobody up. Without pictures it is never needed.
+            if (Settings.Pictures) await Worker.Run("Cue eyes recogniser", () => { Recogniser.Warm(); return true; }).ConfigureAwait(false);
         });
     }
 
@@ -93,6 +101,10 @@ public sealed partial class Eyes : IEyes, IDisposable
         public volatile Under? Under;
         public volatile IReadOnlyList<Box> Vaults = [];
         public readonly List<Node> Nodes = [];
+        /// <summary>What is written in the window, when the read is for text and it came with the controls.</summary>
+        public IReadOnlyList<(string Text, Box Box, object Element)>? Written;
+        /// <summary>The small parts of a web page that show, when it was read in parts.</summary>
+        public volatile IReadOnlyList<object>? Parts;
         public Box Frame;
         public double Scale = 1;
         public string Way = "none";
@@ -154,7 +166,7 @@ public sealed partial class Eyes : IEyes, IDisposable
         if (known.Count > 500) known.Clear();
         var isNew = state.Handle != 0 && known.TryAdd((nint)state.Handle, true);
         // The buttons of the frame come from Windows and not from the app.
-        var busy = state is { Partial: true, Blocked: false } && (draft.Way is "none" or "walked" or "no root" or "hung") && state.Controls.Count(c => c.Role != "window button") < 5;
+        var busy = state is { Partial: true, Blocked: false } && (draft.Way is "none" or "in parts" or "no root" or "hung") && state.Controls.Count(c => c.Role != "window button") < 5;
         return (state, busy, isNew);
     }
 
@@ -289,11 +301,12 @@ public sealed partial class Eyes : IEyes, IDisposable
         if (Stop()) return;
 
         var pointer = AskPointer(d, ui, front);
-        var web = views.Any(v => Choose.Area(Choose.Meet(Bounds(v), d.Frame)) > 0.5 * Choose.Area(d.Frame));
+        var view = views.OrderByDescending(v => Choose.Area(Choose.Meet(Bounds(v), d.Frame))).FirstOrDefault();
+        var web = view != 0 && Choose.Area(Choose.Meet(Bounds(view), d.Frame)) > 0.5 * Choose.Area(d.Frame);
         // Never all of the time: the text comes after.
         var most = withText ? limitMs - 700 : limitMs;
-        var whole = Controls(d, ui, front, root, web, popups, most);
-        whole &= WakePage(d, ui, front, views, () => Controls(d, ui, front, root, web, popups, most), most);
+        var whole = Controls(d, ui, front, root, web ? view : 0, popups, most, withText);
+        whole &= WakePage(d, ui, front, views, () => Controls(d, ui, front, root, web ? view : 0, popups, most, withText), most);
         d.Partial = !whole;
         // It opened with the keyboard in it.
         if (d.Vaults.Count > 0) { d.Focus = null; d.Selection = null; }
@@ -320,7 +333,7 @@ public sealed partial class Eyes : IEyes, IDisposable
             d.Selection = Paster.Copy(front, (int)Math.Min(600, limitMs - 400 - d.Clock.ElapsedMilliseconds)) is { } copied && Choose.Tidy(copied, PageText.SelectionMost) is { Length: > 0 } tidy ? tidy : null;
         if (withText && !AppNames.IsSecret(front.Exe) && !Stop())
         {
-            var words = PageText.Read(ui, root, popups, nodes, page, d.Focus, d.Frame, Stop, out var reach);
+            var words = PageText.Read(ui, root, popups, nodes, page, d.Focus, d.Frame, Stop, out var reach, d.Written, d.Parts);
             // A drawn page has hardly any words, so they never are all of it.
             d.Reach = drawn ? null : reach;
             d.Text = (drawn && d.Selection is null ? PageText.OnlyDrawn : "") + words;
@@ -339,8 +352,10 @@ public sealed partial class Eyes : IEyes, IDisposable
     }
 
     /// <summary>Fills in the controls. False when it could not see all of the window.</summary>
-    private bool Controls(Draft d, Uia ui, AppWindow front, IUIAutomationElement root, bool web, List<IUIAutomationElement> popups, int limitMs)
+    /// <param name="view">The part of a browser with the page in it. 0: this is no browser.</param>
+    private bool Controls(Draft d, Uia ui, AppWindow front, IUIAutomationElement root, nint view, List<IUIAutomationElement> popups, int limitMs, bool withText)
     {
+        var web = view != 0;
         var over = new List<Node>();
         foreach (var popup in popups.ToList())
         {
@@ -353,32 +368,48 @@ public sealed partial class Eyes : IEyes, IDisposable
         d.Replace(Ordered([]));
 
         Task<List<Node>?>? ask = null;
-        if (!slow.TryGetValue(front.Hwnd, out var until) || Environment.TickCount64 > until)
+        List<(string, Box, object)>? words = withText && !web && !AppNames.IsSecret(front.Exe) ? [] : null;
+        d.Written = null;
+        d.Parts = null;
+        var known = slow.TryGetValue(front.Hwnd, out var until) && Environment.TickCount64 < until;
+        if (!known && !(web && ui.Screens(view) >= Uia.LongPage))
         {
-            ask = Worker.Run("Cue eyes ask", () => ui.Ask(root, false, web));
-            if (Task.WhenAny(ask).Wait(AskMs) && ask is { IsCompletedSuccessfully: true, Result: { } quick })
+            var asked = Stopwatch.StartNew();
+            ask = Worker.Run("Cue eyes ask", () => ui.Ask(root, false, web, front.Hwnd, words));
+            var back = Task.WhenAny(ask).Wait(AskMs);
+            // One that failed at once, as while a page changes, says nothing about how fast the window is.
+            if (!back || !web && asked.ElapsedMilliseconds > LongMs)
+            {
+                if (slow.Count > 200) slow.Clear();
+                slow[front.Hwnd] = Environment.TickCount64 + 60_000;
+            }
+            if (back && ask is { IsCompletedSuccessfully: true, Result: { } quick })
             {
                 d.Way = "asked";
+                d.Written = words;
                 d.Replace(Ordered(quick));
                 return true;
             }
-            if (slow.Count > 200) slow.Clear();
-            slow[front.Hwnd] = Environment.TickCount64 + 60_000;
         }
-        // Too big or too slow for one answer: walk, and take the answer after all if it comes first.
-        d.Way = "walked";
+        // Too big or too slow for one answer: part by part, and take the answer after all if it comes first.
+        d.Way = "in parts";
         bool Answered() => ask is { IsCompletedSuccessfully: true, Result: not null };
-        var walked = new List<Node>();
+        var seen = new List<Node>();
         var clock = Stopwatch.StartNew();
-        var whole = ui.Walk(root, web, d.Frame, walked, () => d.Stop || Answered() || d.Clock.ElapsedMilliseconds > limitMs - 120 || Share());
-        if (Answered() && ask!.Result!.Count >= walked.Count / 2) { d.Way = "asked late"; d.Replace(Ordered(ask.Result)); return true; }
-        d.Replace(Ordered(walked));
+        List<object> parts = [];
+        List<(string, Box, object)>? written = words is null ? null : [];
+        var whole = ui.AskInParts(root, web, front.Hwnd, web ? Bounds(view) : d.Frame, d.Frame, seen, parts, written,
+            () => d.Stop || Answered() || d.Clock.ElapsedMilliseconds > limitMs - 120 || Share());
+        if (Answered() && ask!.Result!.Count >= seen.Count / 2) { d.Way = "asked late"; d.Written = words; d.Replace(Ordered(ask.Result)); return true; }
+        d.Replace(Ordered(seen));
+        if (whole && web) d.Parts = parts;
+        else if (whole) d.Written = written;
         return whole;
 
         // Every now and then, so the time limit finds something in the draft.
         bool Share()
         {
-            if (clock.ElapsedMilliseconds > 60) { clock.Restart(); d.Replace(Ordered([.. walked])); }
+            if (clock.ElapsedMilliseconds > 60) { clock.Restart(); d.Replace(Ordered([.. seen])); }
             return false;
         }
     }

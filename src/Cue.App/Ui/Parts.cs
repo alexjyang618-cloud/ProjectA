@@ -521,12 +521,14 @@ internal static class Parts
         var name = at is null ? "" : AutomationProperties.GetName(at) is { Length: > 0 } n ? n : (at as Button)?.Content as string ?? "";
         if (at is null || name.Length == 0) return () => { };
         var kind = at.GetType();
+        var secret = (at as PasswordBox)?.Password;
         var (text, from, length) = at is TextBox { IsReadOnly: false } was ? (was.Text, was.SelectionStart, was.SelectionLength) : (null, 0, 0);
         return () => w.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => Safely(() =>
         {
             var twin = Inside(w).OfType<FrameworkElement>().FirstOrDefault(e => e.GetType() == kind && (AutomationProperties.GetName(e) == name || e is Button { Content: string c } && c == name));
             if (twin is null) return;
             if (twin is TextBox box && text is not null) { box.Text = text; box.Select(from, length); }
+            if (twin is PasswordBox hidden && secret is not null) hidden.Password = secret;
             // Only the front window may ask for the keyboard.
             if (w.IsActive) twin.Focus(); else FocusManager.SetFocusedElement(w, twin);
         }));

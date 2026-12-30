@@ -62,6 +62,15 @@ public class TurnReaderTests
         Assert.False(reader.Over);
     }
 
+    /// <summary>The whole piece was thrown away, and with it the end of its line.</summary>
+    [Fact]
+    public void Half_an_emoji_costs_only_itself()
+    {
+        var piece = Text("say \"a X\"\ndone").Replace("X", @"\ud83d", StringComparison.Ordinal);
+        var (lines, _, _) = Streams.Read([Start(), piece, Stop("end_turn"), Good]);
+        Assert.Equal(["say \"a \ufffd\"", "done"], lines);
+    }
+
     [Fact]
     public void A_second_text_block_starts_a_new_line()
     {

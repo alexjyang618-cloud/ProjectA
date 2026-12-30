@@ -28,6 +28,9 @@ public class ReadingTextTests
     }
 
     [Fact]
+    public void One_foreign_digit_does_not_end_the_reading() => Assert.Equal("¶Call room twelve.", Words(ReadingText.Of("Call room １２.")));
+
+    [Fact]
     public void Nothing_to_say()
     {
         Assert.Empty(ReadingText.Of("").Pieces);

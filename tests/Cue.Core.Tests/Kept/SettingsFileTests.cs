@@ -29,8 +29,8 @@ public sealed class SettingsFileTests : IDisposable
     {
         var all = new Settings
         {
-            TalkKeys = ["f13", "ctrl+alt+m"], TypeKey = "ctrl+alt+t", Microphone = "{0.0.1}", SilenceMs = 1500, MicMode = "raw", KeepTakes = true, Words = ["Anki", "Zoë"], OpenMic = true, Speak = "tapped",
-            Voice = "natural-3", VoiceSpeed = 1.4, Sounds = false, QuietOthers = false, AskSending = false, AskAnything = true, Pictures = false, WebSearch = false, Power = "best", QuickModel = "a", SmartModel = "b", DeepModel = "c",
+            TalkKeys = ["f13", "ctrl+alt+m"], TypeKey = "ctrl+alt+t", Microphone = "{0.0.1}", SilenceMs = 1500, MicMode = "raw", KeepTakes = true, Words = ["Anki", "Zoë"], OpenMic = true, WakeWord = true, Speak = "tapped",
+            Voice = "natural-3", VoiceSpeed = 1.4, Sounds = false, QuietOthers = false, AskSending = false, AskAnything = true, Pictures = false, WebSearch = false, Brain = "api", Power = "best", QuickModel = "a", SmartModel = "b", DeepModel = "c",
             DailySoftLimit = 0, HomePlace = "Boston", OwnerName = "Sam", StartWithWindows = true, ReducedMotion = true, Onboarded = true, SpeechWanted = true,
         };
         all.Save(folder);
@@ -48,6 +48,16 @@ public sealed class SettingsFileTests : IDisposable
         var read = Settings.Read(folder);
         Assert.Equal((SettingsState.Fine, 0), (read.State, read.PutBack.Count));
         Assert.Equal(JsonSerializer.Serialize(new Settings()), JsonSerializer.Serialize(read.Settings));
+    }
+
+    /// <summary>It threw while Cue started, so Cue did not start at all.</summary>
+    [Fact]
+    public void Half_an_emoji_in_a_name_costs_only_itself()
+    {
+        var read = Read("""{ "ownerName": "Zoë \ud83d", "words": ["Anki", "\ude00"], "speak": "never", "onboarded": true }""");
+        Assert.Equal(("Zoë \ufffd", "never", true), (read.Settings.OwnerName, read.Settings.Speak, read.Settings.Onboarded));
+        Assert.Equal(["Anki", "\ufffd"], read.Settings.Words);
+        Assert.Equal(SettingsState.Lost, Read("""{ "\ud83d": 1, "onboarded": true }""").State);
     }
 
     [Fact]
@@ -76,6 +86,8 @@ public sealed class SettingsFileTests : IDisposable
     [InlineData("micMode", "\"loud\"", "default", "sound of the microphone")]
     [InlineData("power", "\"turbo\"", "auto", "power")]
     [InlineData("power", "\"BEST\"", "best", null)]
+    [InlineData("brain", "\"other\"", "claude-code", "what Cue thinks with")]
+    [InlineData("brain", "\"API\"", "api", null)]
     [InlineData("quickModel", "\" \"", "haiku", "quick model")]
     [InlineData("smartModel", "\"\"", "sonnet", "smart model")]
     [InlineData("deepModel", "false", "opus", "deep model")]
@@ -97,6 +109,7 @@ public sealed class SettingsFileTests : IDisposable
     [InlineData("pictures", "\"false\"", false, null)]
     [InlineData("askFirst", "0", true, "asking first")]
     [InlineData("keepTakes", "\"yes\"", false, "keeping requests with their sound")]
+    [InlineData("headStart", "\"yes\"", true, "starting before you finish")]
     // Free text, and nothing chosen.
     [InlineData("ownerName", "5", "", "your name")]
     [InlineData("homePlace", "null", "", null)]

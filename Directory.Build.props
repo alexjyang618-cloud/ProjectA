@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <!-- The last number is the run that built it: see .github/workflows/windows.yml. -->
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

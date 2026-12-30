@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using Cue.Core;
 using Cue.Core.Voice;
 using SherpaOnnx;
 
@@ -30,6 +31,28 @@ internal static class Native
         }
     }
 
+    /// <summary>
+    /// ONNX Runtime's threads look for more work in a busy loop before they sleep. As installed they do so for so long that a decode of 3 s of
+    /// speech took 4.3 s of processor time; with 0.2 ms it is 1.1 to 1.6 s with as many threads, and on a busy PC it is done sooner, because fewer threads are in
+    /// the way. See docs/MEASUREMENTS.md. A model with one thread, as the gate and the speaker model have, has none that could wait.
+    /// </summary>
+    private static readonly string[] Patience = ["SessionConfig.session.intra_op.spin_duration_us=200", "SessionConfig.session.intra_op.spin_backoff_max=4"];
+
+    /// <summary>Makes a model whose threads soon sleep. sherpa-onnx takes such settings only from a file, which it reads while the model is made.</summary>
+    public static T Patient<T>(Func<string, T> make)
+    {
+        string? file = null;
+        try
+        {
+            // For a file that it cannot open the library ends the whole program, and it cannot open one with other than ASCII letters in its path
+            // (measured), as in the folder of an owner named Jürgen. Without the setting it is only slower.
+            try { File.WriteAllLines(file = Path.GetTempFileName(), Patience); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return make("cpu"); }
+            return make(Ascii.IsValid(file) ? "cpu:" + file : "cpu");
+        }
+        finally { try { if (file is not null) File.Delete(file); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
+    }
+
     /// <summary>The library itself will not load on this PC: another download of a model does not help.</summary>
     public static bool Missing(Exception e) => e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException
         || e is TypeInitializationException { InnerException: { } inner } && Missing(inner);
@@ -41,11 +64,17 @@ internal sealed class Parakeet : IDisposable
     public static readonly string[] Files = ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"];
 
     private readonly OfflineRecognizer recognizer;
-    private readonly Lock busy = new();
+    private readonly ReaderWriterLockSlim busy = new();     // read: a decode; write: the end of the recogniser
+    private readonly uint[] cores;                          // where it runs
+    private HashSet<int>? others;                           // the threads of other models, until its own have been put there
     private bool disposed;
 
-    /// <summary>Four threads: more hardly help this model, and the rest of the PC stays quick while the owner talks.</summary>
-    public static int Threads(int processors) => Math.Clamp(processors / 2, 2, 4);
+    /// <summary>
+    /// Eight threads on a chip that has fast cores to spare for them: 0.74 of the time that four take there on a busy PC, 0.90 on a quiet one
+    /// (measured, 6 fast and 10 slow cores).
+    /// Elsewhere four, as before: more was not measured there, and the rest of the PC stays quick while the owner talks.
+    /// </summary>
+    public static int Threads(int processors) => FastCores.For(8).Length > 0 ? 8 : Math.Clamp(processors / 2, 2, 4);
 
     /// <param name="hotScore">Not null for a beam search, which is slower but can be given hotwords, each token of which then counts for
     /// this much more. Only the replay asks for it.</param>
@@ -64,13 +93,13 @@ internal sealed class Parakeet : IDisposable
         c.ModelConfig.Tokens = Path.Combine(folder, Files[3]);
         c.ModelConfig.ModelType = "nemo_transducer";
         c.ModelConfig.NumThreads = threads;
-        c.ModelConfig.Provider = "cpu";
         c.ModelConfig.Debug = 0;
+        (cores, others) = (FastCores.For(threads), FastCores.Threads());
         // Hotwords work here with modified_beam_search, but each decode then takes 1.5 times as long: see docs/MEASUREMENTS.md.
         c.DecodingMethod = "greedy_search";
         if (hotScore is not { } score)
         {
-            recognizer = new OfflineRecognizer(c);
+            recognizer = Make(c);
             return;
         }
         // To cut hotwords into tokens it wants a list with a score for each token. It is read once, while the recogniser is made.
@@ -82,35 +111,68 @@ internal sealed class Parakeet : IDisposable
             c.HotwordsScore = score;
             c.ModelConfig.ModelingUnit = "bpe";
             c.ModelConfig.BpeVocab = vocabulary;
-            recognizer = new OfflineRecognizer(c);
+            recognizer = Make(c);
         }
         finally { File.Delete(vocabulary); }
     }
 
-    /// <summary>16 kHz mono sound to words. One call at a time; cannot be stopped halfway.</summary>
+    private static OfflineRecognizer Make(OfflineRecognizerConfig c) => Native.Patient(provider =>
+    {
+        c.ModelConfig.Provider = provider;
+        return new OfflineRecognizer(c);
+    });
+
+    /// <summary>16 kHz mono sound to words. Also for two calls at once; cannot be stopped halfway.</summary>
     public string Decode(float[] sound) => Decode(sound, null);
 
     /// <param name="hotwords">Names to listen for in this sound, with "/" between them. Greedy search takes no notice of them.</param>
     public string Decode(float[] sound, string? hotwords)
     {
-        lock (busy)
+        busy.EnterReadLock();
+        try
         {
             if (disposed) return "";
+            // The thread that calls does a share of the work, so it goes where the others are, and back.
+            FastCores.Here(cores);
             using var stream = hotwords is null ? recognizer.CreateStream() : Hot.Stream(recognizer, hotwords);
             stream.AcceptWaveform(Sound.Rate, sound);
             recognizer.Decode(stream);
+            // Its threads have their names once they have run.
+            if (Interlocked.Exchange(ref others, null) is { } before) Log.Info("ears", $"{FastCores.Lift(before, cores)} threads for the recogniser, {(cores.Length > 0 ? $"on {cores.Length} fast processors" : "wherever Windows puts them")}");
             return stream.Result.Text ?? "";
+        }
+        finally
+        {
+            FastCores.Here([]);
+            busy.ExitReadLock();
+        }
+    }
+
+    /// <summary>The same, piece by piece with the time of each in the sound: the wake word has to know where it ends.</summary>
+    public IReadOnlyList<HeardPiece> Pieces(float[] sound)
+    {
+        lock (busy)
+        {
+            if (disposed) return [];
+            using var stream = recognizer.CreateStream();
+            stream.AcceptWaveform(Sound.Rate, sound);
+            recognizer.Decode(stream);
+            var r = stream.Result;
+            var (pieces, at, length) = (r.Tokens ?? [], r.Timestamps ?? [], r.Durations ?? []);
+            return [.. pieces.Take(at.Length).Select((p, i) => new HeardPiece(p, at[i], i < length.Length ? length[i] : 0))];
         }
     }
 
     public void Dispose()
     {
-        lock (busy)
+        busy.EnterWriteLock();
+        try
         {
             if (disposed) return;
             disposed = true;
             recognizer.Dispose();
         }
+        finally { busy.ExitWriteLock(); }
     }
 
     /// <summary>A stream with hotwords. The library can make one, but its C# package leaves the call out.</summary>
@@ -217,11 +279,14 @@ internal sealed class NaturalVoice : IDisposable
         c.Model.Supertonic.UnicodeIndexer = File("unicode_indexer.bin");
         c.Model.Supertonic.VoiceStyle = File("voice.bin");
         c.Model.NumThreads = threads;
-        c.Model.Provider = "cpu";
         c.Model.Debug = 0;
         c.MaxNumSentences = 1;
         Native.Load();
-        tts = new OfflineTts(c);
+        tts = Native.Patient(provider =>
+        {
+            c.Model.Provider = provider;
+            return new OfflineTts(c);
+        });
         Rate = tts.SampleRate;
     }
 

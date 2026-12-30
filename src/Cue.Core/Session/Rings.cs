@@ -3,7 +3,11 @@ namespace Cue.Core.Session;
 /// <summary>One time that something rang.</summary>
 /// <param name="Utc">When.</param>
 /// <param name="Heard">Somebody answered it, or was told of it.</param>
-public sealed record Rung(int N, TimerItem Item, DateTime Utc, bool Late, bool Heard = false);
+public sealed record Rung(int N, TimerItem Item, DateTime Utc, bool Late, bool Heard = false)
+{
+    /// <summary>With <see cref="TimerItem.Runs"/>: why it was not done at its time.</summary>
+    public WhyNot Not { get; init; }
+}
 
 /// <summary>
 /// What rang, and what still does. It sounds every ten seconds for a minute, then once a minute, and after ten minutes it only stands on
@@ -43,11 +47,15 @@ public sealed class Rings : IDisposable
         this.clock = clock; this.time = time;
         path = Path.Combine(folders.Roaming, "rings.json");
         // The numbers start again, so that a file somebody has edited cannot have two of one.
-        all = [.. SmallFile.Read<Kept>(path).Where(k => k.Label is not null).TakeLast(Most).Select(k => new Rung(++count, new TimerItem(0, k.At, k.Label!, k.Reminder, k.Length, k.Every), k.Utc.ToUniversalTime(), k.Late, k.Heard))];
+        all = [.. SmallFile.Read<Kept>(path).Where(k => k.Label is not null).TakeLast(Most).Select(k => new Rung(++count, new TimerItem(0, k.At, k.Label!, k.Reminder, k.Length, k.Every) { Runs = k.Not != WhyNot.None, Routine = k.Routine }, k.Utc.ToUniversalTime(), k.Late, k.Heard) { Not = k.Not })];
         next = time.CreateTimer(_ => Due(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
-    internal sealed record Kept(DateTime Utc, DateTime At, string? Label, bool Reminder, TimeSpan? Length, Repeat Every, bool Late, bool Heard);
+    internal sealed record Kept(DateTime Utc, DateTime At, string? Label, bool Reminder, TimeSpan? Length, Repeat Every, bool Late, bool Heard)
+    {
+        public WhyNot Not { get; init; }
+        public bool Routine { get; init; }
+    }
 
     /// <summary>On the screen now, oldest first.</summary>
     public IReadOnlyList<Rung> Up { get { lock (gate) return [.. all.Where(r => up.Contains(r.N))]; } }
@@ -83,6 +91,17 @@ public sealed class Rings : IDisposable
         return rung;
     }
 
+    /// <summary>Something that should have been done by itself was not. It makes no sound and is not on the screen, but "what did I miss?" names it.</summary>
+    internal void Missing(TimerItem item, WhyNot why)
+    {
+        lock (gate)
+        {
+            all = [.. Fresh().TakeLast(Most - 1), new Rung(++count, item, clock.UtcNow, false) { Not = why }];
+            Save();
+        }
+        Changed?.Invoke();
+    }
+
     /// <summary>Takes these from the screen. The sound ends with the last one.</summary>
     /// <param name="heard">False: it only goes, and "what did I miss?" still names it.</param>
     internal void End(IEnumerable<Rung> which, bool heard = true)
@@ -116,7 +135,7 @@ public sealed class Rings : IDisposable
         catch (Exception e) { Log.Error("rings", e); }
     }
 
-    private void Save() => SmallFile.Write(path, [.. all.Select(r => new Kept(DateTime.SpecifyKind(r.Utc, DateTimeKind.Utc), r.Item.At, r.Item.Label, r.Item.Reminder, r.Item.Length, r.Item.Every, r.Late, r.Heard))]);
+    private void Save() => SmallFile.Write(path, [.. all.Select(r => new Kept(DateTime.SpecifyKind(r.Utc, DateTimeKind.Utc), r.Item.At, r.Item.Label, r.Item.Reminder, r.Item.Length, r.Item.Every, r.Late, r.Heard) { Not = r.Not, Routine = r.Item.Routine })]);
 
     public void Dispose() { lock (gate) { closed = true; loud = false; next.Dispose(); } }
 }

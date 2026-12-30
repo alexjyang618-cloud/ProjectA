@@ -14,6 +14,7 @@ internal sealed class AnswerKeys : IDisposable
 {
     private const int Enter = 0x0D, Esc = 0x1B;
     private readonly Action<bool> answer;
+    private readonly bool enter;
     private readonly UiNative.HookProc proc;        // kept in a field, or it would be collected while Windows still calls it
     private readonly Stopwatch up = Stopwatch.StartNew();
     private readonly nint hook;
@@ -21,9 +22,10 @@ internal sealed class AnswerKeys : IDisposable
     private bool enterWasDown = UiNative.Down(Enter), swallowed, done;
 
     /// <summary>Call on the UI thread, which must keep running its message loop.</summary>
-    public AnswerKeys(Action<bool> answer)
+    /// <param name="enter">False for a question that came up by itself: the owner may be typing, and their Enter is for the app below.</param>
+    public AnswerKeys(Action<bool> answer, bool enter = true)
     {
-        this.answer = answer;
+        (this.answer, this.enter) = (answer, enter);
         proc = OnKey;
         hook = UiNative.SetWindowsHookExW(UiNative.WH_KEYBOARD_LL, proc, UiNative.GetModuleHandleW(null), 0);
         if (hook == 0) Log.Info("ask", $"no keyboard for the question ({Marshal.GetLastWin32Error()}), the buttons still work");
@@ -50,6 +52,7 @@ internal sealed class AnswerKeys : IDisposable
         if ((key.flags & UiNative.LLKHF_INJECTED) != 0) return false;
         var down = message is UiNative.WM_KEYDOWN or UiNative.WM_SYSKEYDOWN;
         var now = up.Elapsed.TotalMilliseconds;
+        if (key.vkCode == Enter && !enter) return false;
         if (key.vkCode is not (Enter or Esc))
         {
             if (down && key.vkCode is not (>= 0x10 and <= 0x12 or >= 0xA0 and <= 0xA5 or 0x5B or 0x5C or 0x14)) lastTyped = now;

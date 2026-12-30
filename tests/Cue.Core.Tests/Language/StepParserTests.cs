@@ -244,4 +244,14 @@ public class StepParserTests
             StepParser.Parse(line);
         }
     }
+
+    /// <summary>A folder in the middle of a sentence keeps its backslashes, also when its name begins with n, t or r and one before it has a space.</summary>
+    [Theory]
+    [InlineData(@"It is in C:\Program Files\nodejs now.")] [InlineData(@"It is in C:\Users\Sam Ortiz\Documents\taxes\returns")] [InlineData(@"I moved it to ~\Documents\taxes")] [InlineData(@"See C:\Program Files (x86)\tools")]
+    public void AFolderInASentenceHasNoLineBreaks(string text) => Assert.Equal(new Step.Say(text), StepParser.Parse($"say \"{text}\""));
+
+    [Theory]
+    [InlineData(@"It is in C:\Program Files\nThanks", "It is in C:\\Program Files\nThanks")] [InlineData(@"Put it in C:\Reports please\nthanks", "Put it in C:\\Reports please\nthanks")]
+    [InlineData(@"Open C:\a.txt and\nthen save", "Open C:\\a.txt and\nthen save")] [InlineData(@"milk\neggs\tbread", "milk\neggs\tbread")]
+    public void ALineBreakBehindAFolderIsOne(string text, string typed) => Assert.Equal(new Step.Type(4, typed), StepParser.Parse($"type 4 \"{text}\""));
 }

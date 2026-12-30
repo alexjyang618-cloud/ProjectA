@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Windows.Threading;
 using Cue.App.Input;
@@ -8,6 +9,7 @@ using Cue.App.Staging;
 using Cue.App.Ui;
 using Cue.App.Voice;
 using Cue.Core;
+using Cue.Core.Api;
 using Cue.Core.Claude;
 using Cue.Core.Language;
 using Cue.Core.Scenes;
@@ -28,7 +30,11 @@ internal sealed class CueApp : IDisposable
     private readonly SettingsHome home;
     private readonly UsageLedger ledger;
     private readonly Shell shell;
-    private readonly ClaudeBrain brain;
+    /// <summary>The two ways to reach Claude, and the one that the settings choose.</summary>
+    private readonly ClaudeBrain claude;
+    private readonly ApiBrain api;
+    private readonly BrainSwitch brain;
+    internal const string KeyVariable = "ANTHROPIC_API_KEY";
     private readonly Eyes eyes;
     private readonly SpeechModels models;
     private readonly OtherSound others;
@@ -38,6 +44,7 @@ internal sealed class CueApp : IDisposable
     private readonly Stage stage;
     private readonly Ring ring;
     private readonly CuePointer pointer;
+    private readonly Numbers numbers;
     private readonly SceneStore scenes;
     private readonly SceneHost host;
     private readonly SceneDirector director;
@@ -71,13 +78,18 @@ internal sealed class CueApp : IDisposable
         Power.Failed = words => stage.Toast("Cue", words);
         var prompt = new Prompt();
         string Rules() => prompt.System(home.Now, shell.Apps);
-        brain = pretend?.Brain(Now, folders, Rules, ledger) ?? new ClaudeBrain(Now, folders, Rules, ledger);
+        claude = pretend?.Brain(Now, folders, Rules, ledger) ?? new ClaudeBrain(Now, folders, Rules, ledger);
+        // Only this Windows user can read the file. The variable is for whoever has set it up for other programs, and only when Cue has no key of its own.
+        var key = new ApiKeyFile(Path.Combine(folders.Local, "api.key"), b => ProtectedData.Protect(b, null, DataProtectionScope.CurrentUser), b => ProtectedData.Unprotect(b, null, DataProtectionScope.CurrentUser));
+        api = new ApiBrain(Now, () => key.Exists ? key.Read() : home.Now.ThroughApi ? Environment.GetEnvironmentVariable(KeyVariable) : null, Rules, ledger);
+        brain = new BrainSwitch(Now, claude, api);
         eyes = new Eyes(home.Now);
         models = new SpeechModels(folders);
         others = new OtherSound(folders.Local, () => home.Now.QuietOthers);
         scenes = new SceneStore(folders);
         ears = new Ears(Now, models, others, pretend?.Mic) { Apps = () => shell.Apps, Scenes = () => scenes.Names, Takes = new TakeStore(Path.Combine(folders.Local, "takes"), () => home.Now.KeepTakes, Version),
-            Own = new OwnVoice(Path.Combine(folders.Local, "voice.bin"), () => home.Now is { OpenMic: true, OnlyMyVoice: true }, new SpeakerSource(models)) };
+            Own = new OwnVoice(Path.Combine(folders.Local, "voice.bin"), () => OwnVoice.Wanted(home.Now), new SpeakerSource(models)),
+            Phrase = new WakeWord(() => home.Now.WakeWord, new WakeSource(models)), Resting = () => paused || waiting, Calling = CallWatch.InCall };
         _ = ears.Own.Settle();
         _ = Task.Run(ears.Takes.Tidy);
         mouth = new Mouth(Now, models, others);
@@ -85,8 +97,9 @@ internal sealed class CueApp : IDisposable
         director = new SceneDirector(scenes, host, new Backstage(this), clock, Now, BriefAsync);
         pointer = new CuePointer(ui, Now, () => stage.Where);
         conductor = new Conductor(keys, ears, eyes, new Hands(eyes) { Pointer = pointer }, shell, brain, prompt, new StepReader(), new Safety { Hours24 = () => clock.Hours24 }, new TierPolicy(Now, ledger),
-            director, mouth, stage, stage, clock, Now, folders) { Ring = ring = new Ring(ui, eyes, Now), Pointer = pointer, InCall = CallWatch.InCall };
+            director, mouth, stage, stage, clock, Now, folders) { Ring = ring = new Ring(ui, eyes, Now), Numbers = numbers = new Numbers(ui, Now, () => stage.Floor), Pointer = pointer, InCall = CallWatch.InCall, Locked = LockWatch.Locked };
         ring.Placed += stage.MakeRoom;
+        conductor.ChangeSettings = home.Change;
         conductor.Notes = new Cue.Core.Notes.NoteBook(Now, folder => home.Change(s => s with { NotesFolder = folder }), Cue.Core.Notes.NotePlaces.Default, folders, clock);
         // A note that could not be written when Cue was last open.
         _ = conductor.Notes.PourAsync();
@@ -119,19 +132,21 @@ internal sealed class CueApp : IDisposable
         tray.Fix += Fix;
         tray.Quit += () => Quit?.Invoke();
 
-        model = new OwnerModel(this, ui, home, brain, ledger, models, ears, mouth, keys, scenes, conductor, meter, log.Folder) { Director = director };
+        model = new OwnerModel(this, ui, home, brain, claude, api, key, ledger, models, ears, mouth, keys, scenes, conductor, meter, log.Folder) { Director = director };
         home.Changed += OnSettings;
         ledger.Changed += Show; brain.HealthChanged += _ => Show(); ears.Changed += Show; models.Changed += Show; keys.HealthChanged += Show; scenes.Changed += Show; director.Changed += Show;
         models.Progress += OnProgress;
         // At the very first start the list comes a second after Claude's first process, which was told of no apps.
         shell.AppsChanged += () => brain.Warm(Tier.Quick);
-        brain.Doubted += words => stage.Toast("Claude Code", words);
+        claude.Doubted += words => { if (!home.Now.ThroughApi) stage.Toast("Claude Code", words); };
         Input.Paster.Lost += words => stage.Toast("Clipboard", words);
         SystemEvents.SessionSwitch += OnSession;
         SystemEvents.PowerModeChanged += OnPower;
+        ears.StartWaking();
+        conductor.WakeWordChanged();
 
         Show();
-        brain.WatchVersions();
+        claude.WatchVersions();
         brain.Warm(Tier.Quick);
         if (home.Now.StartWithWindows) _ = Task.Run(Autostart.Refresh);
         if (!home.Now.Onboarded) ShowWelcome();
@@ -198,8 +213,8 @@ internal sealed class CueApp : IDisposable
     /// <summary>The line in the menu about something that does not work: opens the page where that is put right. In the order of <see cref="Problem"/>.</summary>
     private void Fix()
     {
-        const int claude = 0, microphone = 1, speech = 2, talking = 0, thisPc = 6;
-        if (brain.Health.State is BrainState.NotInstalled or BrainState.SignedOut) ShowWelcome(claude);
+        const int first = 0, microphone = 1, speech = 2, talking = 0, thisPc = 6;
+        if (brain.Health.State is BrainState.NotInstalled or BrainState.SignedOut && !home.Now.ThroughApi) ShowWelcome(first);
         else if (brain.Health.State is not (BrainState.Ready or BrainState.Starting)) ShowSettings(thisPc);
         else if (keys.Problem is not null) ShowSettings(talking);
         else if (!models.Installed || ears.Damaged) ShowWelcome(speech);
@@ -225,7 +240,7 @@ internal sealed class CueApp : IDisposable
     public void Recording(bool on) { recording = on; keys.Reload(); }
 
     /// <summary>The welcome window reached its last page, or was closed: the talk key works from now on.</summary>
-    public void Ready() { waiting = false; keys.Reload(); Show(); }
+    public void Ready() { waiting = false; keys.Reload(); ears.Settle(); Show(); }
 
     /// <summary>The welcome window was closed before its end. Without a word it would look as if Cue were gone.</summary>
     public void Later()
@@ -246,9 +261,10 @@ internal sealed class CueApp : IDisposable
 
     internal void Pause(bool on)
     {
-        paused = on;
+        paused = conductor.Paused = on;
         if (on) conductor.Cancel();
         keys.Reload();
+        ears.Settle();
         Show();
     }
 
@@ -262,7 +278,8 @@ internal sealed class CueApp : IDisposable
         if (before.Microphone != after.Microphone || before.MicMode != after.MicMode) ears.Reload();
         if (before.KeepTakes && !after.KeepTakes && ears.Takes is { } takes) _ = Task.Run(takes.Clear);
         if (before.NotesFolder != after.NotesFolder) _ = conductor.Notes?.PourAsync();
-        if ((before.OpenMic, before.OnlyMyVoice) != (after.OpenMic, after.OnlyMyVoice)) _ = ears.Own?.Settle();
+        if (OwnVoice.Wanted(before) != OwnVoice.Wanted(after)) _ = ears.Own?.Settle();
+        if (before.WakeWord != after.WakeWord) { _ = ears.Phrase?.Settle(); conductor.WakeWordChanged(); }
         if (before.Voice != after.Voice)
         {
             mouth.Reload();
@@ -270,7 +287,12 @@ internal sealed class CueApp : IDisposable
             if (after.Voice.StartsWith("natural", StringComparison.OrdinalIgnoreCase) && !models.VoiceInstalled) _ = GetVoiceAsync();
         }
         // What Claude is told and which model it is follow from the settings. Loaded now, the next request has them.
-        if (!waiting) brain.Warm(Tier.Quick);
+        if (before.Brain != after.Brain)
+        {
+            brain.SettingsChanged();
+            if (after.ThroughApi) claude.Rest();
+        }
+        else if (!waiting) brain.Warm(Tier.Quick);
         Show();
     }
 
@@ -294,17 +316,18 @@ internal sealed class CueApp : IDisposable
     private void OnSession(object sender, SessionSwitchEventArgs e)
     {
         // Nobody can see or stop what happens behind the lock screen.
-        if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteDisconnect) conductor.Cancel();
+        if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteDisconnect) { LockWatch.Told = true; conductor.Away(); }
+        else if (e.Reason is SessionSwitchReason.SessionUnlock or SessionSwitchReason.ConsoleConnect or SessionSwitchReason.RemoteConnect) LockWatch.Told = false;
     }
 
     /// <summary>The lid was closed. A request must not go on clicking when the PC wakes up, perhaps the next morning.</summary>
-    private void OnPower(object sender, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Suspend) conductor.Cancel(); else if (e.Mode == PowerModes.Resume) conductor.Woke(); }
+    private void OnPower(object sender, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Suspend) conductor.Away(); else if (e.Mode == PowerModes.Resume) conductor.Woke(); }
 
     private void Show()
     {
         if (closed) return;
         var s = home.Now;
-        tray.Update(new TrayState(scenes.Names, UsageToday(), paused, Problem(), KeyWords.Either(s.TalkKeys), KeyWords.Say(s.TypeKey), waiting, director.Current));
+        tray.Update(new TrayState(scenes.Names, UsageToday(), paused, Problem(), KeyWords.Either(s.TalkKeys), KeyWords.Say(s.TypeKey), waiting, director.Current, ears.Waiting));
         model?.Tell();
     }
 
@@ -313,6 +336,7 @@ internal sealed class CueApp : IDisposable
         var today = ledger.Today;
         if (today.Requests == 0) return "";
         var said = $"Today: {today.Requests} request{(today.Requests == 1 ? "" : "s")}";
+        if (home.Now.ThroughApi) return today.Billed > 0 ? $"{said}, {WeekChart.Money(today.Billed)}" : said;
         return ledger.Plan.FirstOrDefault(p => p.Kind == "five_hour") is { } plan ? $"{said}, {plan.Used * 100:0}% of the 5-hour limit used" : said;
     }
 
@@ -320,7 +344,7 @@ internal sealed class CueApp : IDisposable
     private string? Problem()
     {
         if (waiting) return null;
-        if (brain.Health is { State: not (BrainState.Ready or BrainState.Starting) } h) return SettingsWindow.ClaudeWords(h);
+        if (brain.Health is { State: not (BrainState.Ready or BrainState.Starting) } h) return SettingsWindow.ClaudeWords(h, home.Now.ThroughApi);
         if (keys.Problem is { } k) return k;
         if (!models.Installed && (models.Running(ModelKind.Hearing)?.Text ?? models.Problem(ModelKind.Hearing)) is { } r) return r;
         // Loading takes two seconds at every start and is no problem.
@@ -332,7 +356,8 @@ internal sealed class CueApp : IDisposable
     /// <summary>Asks the quick model for the "where you left off" note of a scene.</summary>
     private async Task<string> BriefAsync(SceneBrief brief, CancellationToken ct)
     {
-        await using var talk = brain.Begin(Tier.Quick);
+        // Nobody waits for it, but the owner may well ask for something right behind the scene.
+        await using var talk = home.Now.ThroughApi ? brain.Begin(Tier.Quick) : claude.BeginAside(Tier.Quick);
         var note = new StringBuilder();
         await foreach (var line in talk.SendAsync(new BrainTurn(brief.ToPrompt()), ct)) note.AppendLine(line);
         return note.ToString();
@@ -351,10 +376,10 @@ internal sealed class CueApp : IDisposable
         SystemEvents.PowerModeChanged -= OnPower;
         void Try(Action a) { try { a(); } catch (Exception e) { Log.Error("close", e); } }
         // What the owner notices first: keys, sound and windows.
-        Try(() => conductor.Notes?.Dispose()); Try(tray.Dispose); Try(conductor.Dispose); Try(keys.Dispose); Try(mouth.Dispose); Try(ring.Dispose); Try(pointer.Dispose); Try(stage.Dispose); Try(others.Dispose);
+        Try(() => conductor.Notes?.Dispose()); Try(tray.Dispose); Try(conductor.Dispose); Try(keys.Dispose); Try(mouth.Dispose); Try(ring.Dispose); Try(numbers.Dispose); Try(pointer.Dispose); Try(stage.Dispose); Try(others.Dispose);
         Try(Flush);
         // A driver or a hung program must not keep Cue from leaving.
-        var rest = Task.Run(() => { Try(meter.Dispose); Try(ears.Dispose); Try(models.Dispose); Try(brain.Dispose); Try(director.Dispose); Try(host.Dispose); Try(shell.Dispose); Try(eyes.Dispose); });
+        var rest = Task.Run(() => { Try(meter.Dispose); Try(ears.Dispose); Try(models.Dispose); Try(claude.Dispose); Try(api.Dispose); Try(director.Dispose); Try(host.Dispose); Try(shell.Dispose); Try(eyes.Dispose); });
         rest.Wait(TimeSpan.FromSeconds(4));
         Log.Info("start", "closed");
     }

@@ -205,6 +205,31 @@ public interface IKeyEars
     event Action? Broke;
 }
 
+/// <summary>Ears that say in every pause of the owner's what the request would be if it ended here.</summary>
+public interface IEarlyEars
+{
+    /// <summary>
+    /// The owner is silent, and these are exactly the words that <see cref="IEars.StopAsync"/> or <see cref="IEars.Finished"/> gives if nothing
+    /// more is said. The take goes on, so they are no request yet. Never empty. Partial has shown the same moment before.
+    /// </summary>
+    event Action<string>? Settled;
+}
+
+/// <summary>Ears that can wait for the wake word, "Hey Cue", with the microphone open and the words staying on this PC.</summary>
+public interface IWakeEars
+{
+    /// <summary>
+    /// From now on the phrase begins a hands-free take, or from now on it does not. Whether the ears really listen is their business: a call, a
+    /// locked screen or a missing model keeps them from it. A take that runs is not touched.
+    /// </summary>
+    void Arm(bool on);
+    /// <summary>
+    /// The phrase was said, and such a take has begun: with the sound right after it, and as if <see cref="IEars.Start"/> had been called. The ears are
+    /// not armed any more. Partial and Level only come after this.
+    /// </summary>
+    event Action? Woke;
+}
+
 /// <summary>The microphone and speech recognition, on this PC.</summary>
 public interface IEars
 {

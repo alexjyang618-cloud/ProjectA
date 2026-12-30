@@ -1,7 +1,7 @@
 // Adapted from OsmoDive (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
 namespace Cue.Core.Voice;
 
-public enum ModelKind { Hearing, Voice, Speaker }
+public enum ModelKind { Hearing, Voice, Speaker, Wake }
 
 /// <summary>One file of a model, pinned by size and SHA-256. Any of the addresses gives the same bytes.</summary>
 public sealed record ModelFile(string Name, long Size, string Sha256, params string[] Urls);
@@ -27,9 +27,9 @@ public static class ModelFiles
     public const string Gate = "silero_vad.onnx";
 
     /// <summary>
-    /// NVIDIA Parakeet TDT 0.6B v2 (English), int8, and the small Silero voice model. The single files are 180 MB more to
-    /// download than the archive, but there is nothing to unpack: that takes 70 seconds (measured) and twice the disk space,
-    /// so from about 20 Mbit/s on the single files are ready first. All hashes were computed from the real files.
+    /// NVIDIA Parakeet TDT 0.6B v2 (English), int8, and the small Silero voice model. All hashes were computed from the real files.
+    /// There is no second source: the archive on GitHub was replaced on 2026-12-25 with one whose encoder is cut up in another way,
+    /// and no other place was found that has these files. So a download that breaks off goes on later, from where it stopped.
     /// </summary>
     public static readonly ModelPack Hearing = new(ModelKind.Hearing, "parakeet-tdt-0.6b-v2-int8", "Speech recognition",
     [
@@ -38,9 +38,7 @@ public static class ModelFiles
         new("joiner.int8.onnx", 1_739_080, "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428", Parakeet + "joiner.int8.onnx"),
         new("tokens.txt", 9_384, "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d", Parakeet + "tokens.txt"),
         new(Gate, 643_854, "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6", Releases + "asr-models/silero_vad.onnx"),
-    ],
-    new(Releases + "asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2", 482_440_461, "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
-        "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"));
+    ]);
 
     /// <summary>Supertonic (English, ten voices), int8: the natural voice.</summary>
     public static readonly ModelPack Voice = new(ModelKind.Voice, "supertonic-en-int8", "Natural voice",
@@ -63,7 +61,25 @@ public static class ModelFiles
             Releases + "speaker-recongition-models/wespeaker_en_voxceleb_CAM++.onnx", Speakers + "wespeaker_en_voxceleb_CAM++.onnx"),
     ]);
 
-    public static ModelPack For(ModelKind kind) => kind switch { ModelKind.Hearing => Hearing, ModelKind.Speaker => Speaker, _ => Voice };
+    private const string Wakes = "https://huggingface.co/mwalikokelvo/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20/resolve/c2bcb01bdac46ff111a9302205e5a2f8f337c9f5/kevo-wake-model/";
+    public const string WakeEncoder = "encoder-epoch-13-avg-2-chunk-16-left-64.int8.onnx", WakeDecoder = "decoder-epoch-13-avg-2-chunk-16-left-64.onnx", WakeJoiner = "joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx";
+
+    /// <summary>
+    /// The keyword model of the sherpa-onnx project (English and Chinese, by sounds and not by letters): listens for "Hey Cue". Only fetched while the owner
+    /// wants the wake word. The single files are a copy that somebody else keeps, so the project's own archive, six times as large, stands behind them; the
+    /// hashes were computed from the archive, and the copy has the same.
+    /// </summary>
+    public static readonly ModelPack Wake = new(ModelKind.Wake, "kws-zipformer-zh-en-3m", "The wake word",
+    [
+        new(WakeEncoder, 4_599_656, "408bbd740838c42d5bf6d1c5b80b3c88b616c7860b92d980328b5b068c76ae48", Wakes + WakeEncoder),
+        new(WakeDecoder, 759_829, "63a22dd60f40fff082ac3e09afa507f6787da36df76ded2fbe145fa233e22c21", Wakes + WakeDecoder),
+        new(WakeJoiner, 86_629, "190d4067b4cc20b72a42a1916e69d92052000fb7051a427ebb1bc72a69207dc1", Wakes + WakeJoiner),
+        new("tokens.txt", 1_928, "2d3f32311f9b692b964da3c90e830258d3e78e013cb0c992dbfb15cd5a1a71b0", Wakes + "tokens.txt"),
+    ],
+    new(Releases + "kws-models/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2", 32_885_699, "68447f4fbc67e70eee3a93961f36e81e98f47aef73ce7e7ca00885c6cd3616a6",
+        "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"));
+
+    public static ModelPack For(ModelKind kind) => kind switch { ModelKind.Hearing => Hearing, ModelKind.Speaker => Speaker, ModelKind.Wake => Wake, _ => Voice };
 
     /// <summary>Written last into a finished folder, with this text in it. A half-made folder never counts.</summary>
     public const string Marker = "installed.txt";

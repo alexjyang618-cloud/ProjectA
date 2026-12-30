@@ -98,6 +98,18 @@ only while Cue acts or shows something.
 
 `PointerSpot` works out the places, `Flight` the way, `PointerMotion` when it comes and goes; `CuePointerView` draws, `CuePointer` is the window.
 
+## The numbers
+
+After "show numbers" everything that can be pressed has a badge: 20 units high, corners of 32 % of that, `Palette.Light.Accent` with white Inter SemiBold in both sets of colours, because the page under it is
+nobody's theme (5.1 to 1 for the figures). A white line of one pixel keeps it apart from dark and blue pages, and a breath of shade outside that from white ones. In high contrast it is Ink and Paper.
+
+- All figures have the same room, so 11 is as wide as 88. They are centred by their ink. Lines and feet lie on whole pixels.
+- It stands on the upper edge of a button or an icon, at the left, 6 units into it. Not out over the corner: between two icons nobody could tell whose it is. Under it at the top of the screen. At a field, a row or
+  a link it stands at the left end, so that the label above a field and the first letter of a link can be read. Two never touch. Small things choose their place before large ones.
+- They come together in 0.12 s, without movement, and go at once, because something is pressed there in the next moment. With reduced motion there is no fade. The stage looks as when a ring is up: "Say a number".
+
+`NumberChoice` says what gets one, `NumberSpots` where it stands, `NumbersView` draws, `Numbers` is the window. Not seen on real programs yet.
+
 ## Colour
 
 Cue follows Windows' light or dark mode for apps, while it runs too. In high contrast every colour comes from Windows, and there is no glass and no
@@ -260,8 +272,10 @@ What has a row of its own, and why it looks as it does:
 - **Talking.** "Dictation keys" stands below the talk keys and works like them. "Find the best sound" opens a small window over the settings: the orb follows the
   voice, the sentence stands under it in 18 / 25 SemiBold, and the result is a row for each sound. It has one main button, and only when another sound is really
   better. Its sentences are not announced to a screen reader, which would talk into the microphone. "Only my voice" is there only while "Keep listening after
-  an answer" is on, and says how far Cue is with learning. "Names Cue mishears" is a row of chips below the owner's own words, hidden while it is empty.
-  "Finish my word when I let go early" stands after "Keep listening after an answer" and is off at first.
+  an answer" or "Wake word" is on, and says how far Cue is with learning. The text of "Wake word" says what it costs: the microphone sign of Windows all day, and some battery.
+  While its model comes, and when it cannot work, a line under the text says so, as with "Only my voice". The stage shows nothing while Cue waits for the phrase. "Names Cue mishears" is a row of chips below the owner's own words, hidden while it is empty.
+  "Finish my word when I let go early" stands after "Keep listening after an answer" and is off at first. "Start before I finish" follows it and is on: its text says
+  what it costs.
 - **Permission.** Four cards as on Power, from the freest to the strictest, each with one sentence that says what Cue asks before. Below them, under "Ask me before", a switch for each kind of action,
   nearer together than other rows. A card sets the switches, and a switch moves the choice to the card that fits. "Custom" is a fifth card, there only while none does; when it comes or goes above
   the switches, the page scrolls by as much, so they stay under the hand. The card for Full access says what it costs. What Cue refuses in any case stands once, below the switches.

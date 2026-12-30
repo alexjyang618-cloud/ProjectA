@@ -17,15 +17,23 @@ internal sealed record BrainTimes
 {
     /// <summary>Unused for this long, the stronger models' processes end (150 MB each).</summary>
     public TimeSpan StrongIdle { get; init; } = TimeSpan.FromMinutes(20);
-    /// <summary>Unused for this long, the quick one ends too. Waiting costs 150 MB and no turns; Warm(), on the hotkey, starts it again.</summary>
-    public TimeSpan QuickIdle { get; init; } = TimeSpan.FromHours(2);
+    /// <summary>
+    /// Unused for this long, the quick one ends too. Waiting costs 150 MB and no turns. Warm(), on the hotkey, starts it again, but after a
+    /// long rest that has taken up to 4 s, and most requests are said in 2. So it stays for the whole day, and only a night ends it.
+    /// </summary>
+    public TimeSpan QuickIdle { get; init; } = TimeSpan.FromHours(12);
     public TimeSpan MaxAge { get; init; } = TimeSpan.FromMinutes(50);
     public int MaxRequests { get; init; } = 25;
     public int MaxContext { get; init; } = 30_000;
     public TimeSpan Tick { get; init; } = TimeSpan.FromSeconds(30);
-    /// <summary>The smart process starts after the quick one, not beside it: the owner may be about to speak.</summary>
+    /// <summary>
+    /// The smart process starts after the quick one, not beside it. When Cue starts it is held back for this long, because the speech model
+    /// loads then and nobody can talk yet. Later it starts as soon as the quick one is loaded, and after this at the latest.
+    /// </summary>
     public TimeSpan SmartDelay { get; init; } = TimeSpan.FromSeconds(3);
     public TimeSpan Clean { get; init; } = TimeSpan.FromSeconds(2);
+    /// <summary>Stopping and cleaning take about 12 ms. One that needs longer than this may never be done, so another one is loaded beside it.</summary>
+    public TimeSpan Stuck { get; init; } = TimeSpan.FromMilliseconds(150);
     /// <summary>Unused for this long, there is time for the self-test.</summary>
     public TimeSpan Quiet { get; init; } = TimeSpan.FromSeconds(45);
     /// <summary>A self-test that could not run is tried again after this, then after twice as long, and so on.</summary>
@@ -72,7 +80,7 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
     private volatile string? version;
     private (string Text, string Path, string Rules, string Search) files = ("", "", "", "");
     private int falls;
-    private bool canClear = true, asked, ticking, disposed;
+    private bool canClear = true, asked, warmed, ticking, disposed;
     private volatile bool watching;
 
     public ClaudeBrain(Func<Settings> settings, DataFolders folders, Func<string> systemPrompt, UsageLedger ledger)
@@ -98,6 +106,9 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
     /// <summary>For tests: nobody used Cue for this long, and the clock ticks.</summary>
     internal void PretendUnused(TimeSpan time) { Volatile.Write(ref lastUse, Environment.TickCount64 - (long)time.TotalMilliseconds); _ = Tick(); }
     internal void PretendSleep() { lock (gate) lastTick = DateTime.UtcNow - Times.Tick * 10; }
+
+    /// <summary>The owner chose another way to Claude: what waits here for a request holds 150 MB for nothing.</summary>
+    public void Rest() => LetIdleGo();
 
     // ---- The self-test ----
 
@@ -129,16 +140,26 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
         return new ClaudeTalk(this, tier, Task.Run(() => TakeAsync(tier)), Times.Limits(tier, false).Start);
     }
 
+    /// <summary>For a question that nobody waits for. It gets a process of its own, so that the warm one stays free for the owner.</summary>
+    public IBrainTalk BeginAside(Tier tier)
+    {
+        Touch();
+        return new ClaudeTalk(this, tier, Task.Run(() => TakeNewAsync(tier)), Times.Limits(tier, false).Start);
+    }
+
     public void Warm(Tier tier)
     {
         Touch();
+        bool first;
+        lock (gate) (first, warmed) = (!warmed, true);
         _ = Task.Run(() => Safely(async () =>
         {
             await RecoverAsync().ConfigureAwait(false);
             KeepWarm(tier);
             var power = settings().Power;
             if (tier != Tier.Quick || power == "saver") return;
-            if (power != "best") await Task.Delay(Times.SmartDelay).ConfigureAwait(false);
+            // Only behind a quick one that loads. Where that is there already, a wait only makes "delete this" start on a cold process.
+            if (power != "best" && Loads(tier)) await (first ? Task.Delay(Times.SmartDelay) : LoadedAsync(tier, Times.SmartDelay)).ConfigureAwait(false);
             KeepWarm(Tier.Smart);
         }));
     }
@@ -209,6 +230,12 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
             }
             try
             {
+                if (found is not null && !await FreeAsync(lane, found).ConfigureAwait(false))
+                {
+                    Unlend(lane);
+                    BackWhenClean(lane, found);
+                    continue;
+                }
                 found ??= await (soon ?? StartAsync(spec)).ConfigureAwait(false);
                 if (found.Alive && found.Spec.Kind == spec.Kind && await found.Clean.ConfigureAwait(false) && found.Alive) return found;
             }
@@ -218,6 +245,42 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
             // Each round uses up one process, and a new one is always clean, so this ends.
         }
     }
+
+    private async Task<ClaudeProcess> TakeNewAsync(Lane lane)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        await RecoverAsync().ConfigureAwait(false);
+        var spec = Spec(lane);
+        lock (gate) lent[lane]++;
+        try { return await StartAsync(spec).ConfigureAwait(false); }
+        catch { Unlend(lane); throw; }
+    }
+
+    /// <summary>
+    /// Whether to wait for this process, which may still be busy with the request before. False: it did not get done, and another one has
+    /// loaded meanwhile. Waiting for it alone took 1.5 s and then the time of loading.
+    /// </summary>
+    private async Task<bool> FreeAsync(Lane lane, ClaudeProcess p)
+    {
+        if (p.Clean.IsCompleted || await Task.WhenAny(p.Clean, Task.Delay(Times.Stuck)).ConfigureAwait(false) == p.Clean) return true;
+        Log.Info("claude", $"{lane}: still busy with the request before, so another one is loaded");
+        KeepWarm(lane, spare: true);
+        var spare = LoadedAsync(lane, Times.Limits(lane.Tier, false).Start);
+        await Task.WhenAny(p.Clean, spare).ConfigureAwait(false);
+        return p.Clean.IsCompleted || !await spare.ConfigureAwait(false);
+    }
+
+    /// <summary>It may still get done. One that does not is ended by whoever gave it back (TakeBack).</summary>
+    private void BackWhenClean(Lane lane, ClaudeProcess p) => _ = Task.Run(() => Safely(async () =>
+    {
+        if (!await p.Clean.ConfigureAwait(false)) return;
+        lock (gate)
+        {
+            if (disposed || !p.Alive) return;
+            pool[lane].Add(p);
+            TrimLocked(lane);
+        }
+    }));
 
     /// <summary>For a talk whose process failed before it said anything.</summary>
     internal Task<ClaudeProcess> Instead(Lane lane, ClaudeProcess? failed)
@@ -281,7 +344,8 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
     // ---- Keeping one ready ----
 
     /// <summary>Makes sure one good process of this tier is idle, lent or on its way. An old one stays in use until the new one is ready.</summary>
-    private void KeepWarm(Lane lane)
+    /// <param name="spare">Also when one is lent.</param>
+    private void KeepWarm(Lane lane, bool spare = false)
     {
         LaunchSpec spec;
         try { spec = Spec(lane); }
@@ -289,7 +353,7 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
         Task<ClaudeProcess> start;
         lock (gate)
         {
-            if (disposed || coming.ContainsKey(lane) || lent[lane] > 0) return;
+            if (disposed || coming.ContainsKey(lane) || lent[lane] > 0 && !spare) return;
             if (pool[lane].Any(p => p.Alive && p.Spec == spec && !p.Retiring && !Worn(p))) { TrimLocked(lane); return; }
             // A program that dies as soon as it starts is not started over and over.
             if (falls >= 2 && Environment.TickCount64 - lastFall < Math.Min(60_000, 5_000 * falls)) return;
@@ -317,6 +381,17 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
             // The prompt may have changed while it loaded: at the very first start the list of apps comes a second later.
             KeepWarm(lane);
         }));
+    }
+
+    private bool Loads(Lane lane) { lock (gate) return coming.ContainsKey(lane); }
+
+    /// <summary>Waits until the process on its way is loaded. False: there is none, or not within this time.</summary>
+    private async Task<bool> LoadedAsync(Lane lane, TimeSpan most)
+    {
+        Task<ClaudeProcess>? start;
+        lock (gate) if (!coming.TryGetValue(lane, out start)) return pool[lane].Any(p => p.Alive);
+        try { return await (await start.WaitAsync(most).ConfigureAwait(false)).Ready.WaitAsync(most).ConfigureAwait(false) is null; }
+        catch (Exception e) when (e is TurnFailed or TimeoutException or ObjectDisposedException) { return false; }
     }
 
     private void Trim(Lane lane) { lock (gate) TrimLocked(lane); }

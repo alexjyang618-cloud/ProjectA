@@ -25,6 +25,10 @@ public class DictatedTextTests
     [InlineData("New paragraph", "\n\n")]
     [InlineData("That is all. New line.", "That is all.\n")]
     [InlineData("New line. And one more.", "\nAnd one more.")]
+    // The sign of a number is not the mark's.
+    [InlineData("Low tonight, new line, -3 degrees.", "Low tonight\n-3 degrees.")]
+    [InlineData("Add salt. New line. .5 cups of milk", "Add salt.\n.5 cups of milk")]
+    [InlineData("Milk, new line - 5 eggs", "Milk\n5 eggs")]
     // Part of a sentence.
     [InlineData("They opened a new line of shoes.", "They opened a new line of shoes.")]
     [InlineData("They opened a new line.", "They opened a new line.")]

@@ -370,7 +370,7 @@ public sealed partial class Prompt : IPrompt
     };
 
     /// <summary>A link inside a row inside a list item, all with one name, is one thing to click.</summary>
-    private static bool Same(Control a, string la, Control b, string lb)
+    internal static bool Same(Control a, string la, Control b, string lb)
     {
         if (b.IsField || a.IsField || b.On is not null && a.On != b.On || b.Focused || b.Value is { Length: > 0 }) return false;
         if (!a.Box.Empty && !b.Box.Empty && !a.Box.Hits(b.Box)) return false;

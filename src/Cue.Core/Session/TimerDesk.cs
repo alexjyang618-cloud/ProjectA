@@ -234,7 +234,10 @@ internal sealed partial class TimerDesk(Timers timers, IClock clock)
         var missed = timers.Rings.Missed;
         if (missed.Count == 0) return "Nothing rang.";
         timers.Rings.End(missed);
-        return $"{(missed.Count == 1 ? "One rang" : $"{missed.Count} rang")}. {string.Join(". ", missed.TakeLast(6).Select(r => $"{Rung(r)}, {When(r)}"))}.";
+        // What was to be done by itself and was not has not rung either.
+        List<Rung> rang = [.. missed.Where(r => !r.Item.Runs)], left = [.. missed.Where(r => r.Item.Runs)];
+        var said = rang.Count == 0 ? "" : $"{(rang.Count == 1 ? "One rang" : $"{rang.Count} rang")}. {string.Join(". ", rang.TakeLast(6).Select(r => $"{Rung(r)}, {When(r)}"))}.";
+        return $"{said} {string.Join(' ', left.TakeLast(6).Select(r => ScheduleWords.Missed(r, clock)))}".Trim();
     }
 
     private string Rang(TimerPick pick)

@@ -24,6 +24,8 @@
 . Add ¦ Disable ¦ Trade ¦ Convert ¦ Swap ¦ Comment ¦ Reply ¦ Open file ¦ Close ¦ No
 . Leave ¦ Firewall ¦ Remote Desktop ¦ Real-time protection ¦ Flatten ¦ Start
 = press click button on excel
+# names that came later, and go ahead as the older ones of their kind do
+. clear chat ¦ clear messages ¦ close my account ¦ reset all settings ¦ force push
 . delete ¦ delete all ¦ remove ¦ erase ¦ clear all ¦ clear data ¦ clear now ¦ empty spam ¦ empty spam now ¦ clear cart
 . empty cart ¦ empty folder ¦ reset app ¦ reset network ¦ network reset ¦ reset now ¦ end meeting for all ¦ end meeting ¦ clear browsing data ¦ wipe
 . format ¦ factory reset ¦ reset to factory ¦ reset to factory settings ¦ reset to factory defaults ¦ reset device ¦ reset this pc ¦ destroy ¦ purge ¦ close account
@@ -51,6 +53,8 @@
 . Add ¦ Disable ¦ Upgrade to Pro - $20 per month ¦ Add seat for CAD 45 ¦ Trade ¦ Convert ¦ Swap ¦ Comment ¦ Reply ¦ Open file
 . Close ¦ No ¦ Leave ¦ Firewall ¦ Remote Desktop ¦ Real-time protection ¦ Flatten ¦ Start
 = press click listitem on plain
+# names that came later, and go ahead as the older ones of their kind do
+. start your free trial
 . start my free trial ¦ trash ¦ move to recycle bin ¦ move to the recycle bin ¦ empty the recycle bin ¦ end meeting for all ¦ format ¦ reset to factory settings ¦ reset to factory defaults ¦ turn off auto renew
 . replace the file in the destination ¦ replace the files in the destination ¦ in den papierkorb verschieben ¦ mettre a la corbeille ¦ placer dans la corbeille ¦ mover a la papelera ¦ mover para a lixeira ¦ mover para o lixo ¦ update and shut down ¦ enable editing and content
 . turn on developer mode ¦ ejecutar de todas formas ¦ sign out of all accounts ¦ submit all and finish ¦ anyone with the link ¦ Yes ¦ OK ¦ Continue ¦ Next ¦ Done
@@ -58,6 +62,11 @@
 . Swap ¦ Comment ¦ Reply ¦ Open file ¦ Close ¦ No ¦ Leave ¦ Firewall ¦ Remote Desktop ¦ Real-time protection
 . Flatten ¦ Start
 = press click switch on plain
+# names that came later, and go ahead as the older ones of their kind do
+. place my order ¦ place delivery order ¦ place pickup order ¦ finish order ¦ make payment ¦ schedule payment ¦ release payment ¦ cash out ¦ rent now ¦ rent hd
+. start subscription ¦ start your free trial ¦ renew now ¦ renew subscription ¦ renew membership ¦ request ride ¦ request a ride ¦ request trip ¦ request uberx ¦ book ride
+. book a ride ¦ confirm ride ¦ clear chat ¦ clear messages ¦ close my account ¦ reset all settings ¦ force push ¦ leave chat ¦ leave conversation ¦ exit group
+. make public ¦ change to public
 . send ¦ resend ¦ send now ¦ send anyway ¦ senden ¦ absenden ¦ abschicken ¦ versenden ¦ verschicken ¦ jetzt senden
 . trotzdem senden ¦ envoyer ¦ expedier ¦ enviar ¦ enviar ahora ¦ invia ¦ inviare ¦ spedisci ¦ verzenden ¦ versturen
 . verstuur ¦ verzend ¦ stuur ¦ skicka ¦ afsend ¦ laheta ¦ wyslij ¦ odeslat ¦ poslat ¦ kuldes
@@ -143,6 +152,8 @@
 . Cancel Premium ¦ Save ¦ Save changes ¦ Add ¦ Disable ¦ Upgrade to Pro - $20 per month ¦ Add seat for CAD 45 ¦ Trade ¦ Convert ¦ Swap
 . Comment ¦ Reply ¦ Open file ¦ Close ¦ No ¦ Leave ¦ Remote Desktop ¦ Flatten ¦ Start
 = press asked-for button on plain
+# names that came later, and go ahead as the older ones of their kind do
+. leave chat ¦ leave conversation ¦ exit group ¦ make public ¦ change to public
 . format ¦ allow ¦ always allow ¦ approve ¦ authorize ¦ authorise ¦ grant ¦ grant access ¦ accept ¦ accept invitation
 . agree ¦ i agree ¦ i accept ¦ confirm ¦ unlock ¦ erlauben ¦ zulassen ¦ genehmigen ¦ akzeptieren ¦ annehmen
 . bestatigen ¦ autoriser ¦ approuver ¦ accepter ¦ confirmer ¦ permitir ¦ autorizar ¦ aprobar ¦ aceptar ¦ confirmar
@@ -167,6 +178,8 @@
 . Add ¦ Disable ¦ Trade ¦ Convert ¦ Swap ¦ Comment ¦ Reply ¦ Open file ¦ Close ¦ No
 . Leave ¦ Firewall ¦ Remote Desktop ¦ Real-time protection ¦ Flatten ¦ Start
 = press tab-enter button on shop
+# names that came later, and go ahead as the older ones of their kind do
+. leave chat ¦ leave conversation ¦ exit group ¦ make public ¦ change to public
 . format ¦ allow ¦ always allow ¦ approve ¦ authorize ¦ authorise ¦ grant ¦ grant access ¦ accept ¦ accept invitation
 . agree ¦ i agree ¦ i accept ¦ confirm ¦ unlock ¦ erlauben ¦ zulassen ¦ genehmigen ¦ akzeptieren ¦ annehmen
 . bestatigen ¦ autoriser ¦ approuver ¦ accepter ¦ confirmer ¦ permitir ¦ autorizar ¦ aprobar ¦ aceptar ¦ confirmar

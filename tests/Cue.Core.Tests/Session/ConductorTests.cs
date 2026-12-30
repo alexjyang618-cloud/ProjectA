@@ -1093,6 +1093,19 @@ public class ConductorTests
         await rig.Until(() => rig.Brain.Warmed.Contains(Tier.Smart), stepMs: 0);
     }
 
+    /// <summary>The model was guessed from the fourth word on, and "delete this one" has three.</summary>
+    [Theory]
+    [InlineData("delete", Tier.Smart)]
+    [InlineData("use opus", Tier.Deep)]
+    public async Task A_short_request_warms_its_model_as_soon_as_its_words_say_so(string heard, Tier tier)
+    {
+        using var rig = new Rig();
+        rig.Policy.First = r => Cue.Core.Claude.TierPolicy.Judge(r, ScreenState.None);
+        rig.Keys.Down();
+        rig.Ears.Hear(heard);
+        await rig.Until(() => rig.Brain.Warmed.Contains(tier), stepMs: 0);
+    }
+
     // ---- races ----
 
     /// <summary>
@@ -1189,5 +1202,29 @@ public class ConductorTests
             if (rig.Pc.Started.Count != before) errors.Add($"seed {seed}: acted afterwards");
         }
         Assert.Empty(errors);
+    }
+
+    /// <summary>After "open Word" the window may take seconds to come up. Who begins to talk just then is not clicked over.</summary>
+    [Fact]
+    public async Task A_step_that_waits_for_its_window_holds_still_too_when_the_owner_begins_to_talk()
+    {
+        using var rig = new Rig();
+        var talks = 0;
+        rig.Brain.Then(new Step.Click(1, "Save"), new Step.Click(3, "Cancel"), new Step.Done());
+        rig.Pc.OnRead = () =>
+        {
+            if (rig.Pc.Did.Count != 1 || Interlocked.Exchange(ref talks, 1) == 1) return;
+            rig.Keys.Down();
+            SpinWait.SpinUntil(() => rig.Stage.Now.Mode == Mode.Listening, 5000);
+        };
+        rig.Speak("save it and close this");
+        await rig.Until(() => talks == 1 && rig.Stage.Now.Mode == Mode.Listening);
+        await Rig.Calm();
+        Assert.Single(rig.Pc.Did);
+        // They said nothing after all, so it goes on.
+        rig.Ears.Words = "";
+        rig.Keys.Up();
+        await rig.Until(() => rig.Pc.Did.Count == 2 && !rig.Conductor.Busy);
+        Assert.Equal<Step>([new Step.Click(1, "Save"), new Step.Click(3, "Cancel")], rig.Pc.Steps);
     }
 }

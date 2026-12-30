@@ -117,7 +117,8 @@ internal static partial class SettingsFile
             if (held.Remove("askFirst", out var first)) settings = settings with { Asks = WithFirst(settings.Asks, kinds, first, putBack) };
             return held.Count == 0 ? settings : settings with { Unknown = held.ToDictionary(p => p.Key, p => p.Value.Clone()) };
         }
-        catch (JsonException) { return null; }
+        // A name with half an emoji in it cannot be read at all.
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { return null; }
     }
 
     private static bool Cautious(PropertyInfo field) => field.IsDefined(typeof(CautiousAttribute));
@@ -142,8 +143,8 @@ internal static partial class SettingsFile
     /// <summary>Null when the value is of another kind. A number or a yes in quotation marks is meant as one.</summary>
     private static object? Value(JsonElement e, Type type)
     {
-        var said = e.ValueKind == JsonValueKind.String ? e.GetString()!.Trim() : null;
-        if (type == typeof(string)) return e.ValueKind == JsonValueKind.String ? e.GetString() : null;
+        var said = e.ValueKind == JsonValueKind.String ? Claude.Json.Text(e).Trim() : null;
+        if (type == typeof(string)) return e.ValueKind == JsonValueKind.String ? Claude.Json.Text(e) : null;
         if (type == typeof(bool)) return e.ValueKind is JsonValueKind.True or JsonValueKind.False ? e.GetBoolean() : bool.TryParse(said, out var yes) ? yes : null;
         if (type == typeof(int) || type == typeof(double))
         {
@@ -154,7 +155,7 @@ internal static partial class SettingsFile
             return type == typeof(double) ? number : Math.Abs(number) <= int.MaxValue ? (int)Math.Round(number) : null;
         }
         if (type == typeof(IReadOnlyList<string>))
-            return e.ValueKind == JsonValueKind.Array ? e.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).Where(x => !string.IsNullOrWhiteSpace(x)).ToList() : null;
+            return e.ValueKind == JsonValueKind.Array ? e.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(Claude.Json.Text).Where(x => !string.IsNullOrWhiteSpace(x)).ToList() : null;
         try { return e.Deserialize(type, Settings.Options); }
         catch (Exception x) when (x is JsonException or NotSupportedException or ArgumentException or InvalidOperationException) { return null; }
     }
@@ -184,11 +185,11 @@ internal static partial class SettingsFile
     private static string Label(string field) => field switch
     {
         nameof(Settings.TalkKeys) => "the talk keys", nameof(Settings.TypeKey) => "the key for typing", nameof(Settings.SilenceMs) => "quiet before sending", nameof(Settings.MicMode) => "sound of the microphone",
-        nameof(Settings.KeepTakes) => "keeping requests with their sound", nameof(Settings.Words) => "your own words", nameof(Settings.OpenMic) => "listening after an answer", nameof(Settings.Speak) => "speak answers",
+        nameof(Settings.DictateTidy) => "tidying what you dictate", nameof(Settings.KeepTakes) => "keeping requests with their sound", nameof(Settings.Words) => "your own words", nameof(Settings.OpenMic) => "listening after an answer", nameof(Settings.WakeWord) => "the wake word", nameof(Settings.HeadStart) => "starting before you finish", nameof(Settings.Speak) => "speak answers",
         nameof(Settings.VoiceSpeed) => "speed of the voice", nameof(Settings.QuietOthers) => "turning other programs down", nameof(Settings.Pictures) => "pictures of the screen",
         nameof(Settings.AskFirst) => "asking first", nameof(Settings.AskPayments) => "asking before payments", nameof(Settings.AskSending) => "asking before sending", nameof(Settings.AskDeleting) => "asking before deleting", nameof(Settings.AskInstalling) => "asking before installing and running", nameof(Settings.AskSecurity) => "asking before security and accounts",
         nameof(Settings.AskAnything) => "asking before everything else (on now)",
-        nameof(Settings.WebSearch) => "searching the web", nameof(Settings.DailySoftLimit) => "daily limit", nameof(Settings.OwnerName) => "your name",
+        nameof(Settings.WebSearch) => "searching the web", nameof(Settings.Brain) => "what Cue thinks with", nameof(Settings.DailySoftLimit) => "daily limit", nameof(Settings.OwnerName) => "your name",
         _ => Capital().Replace(field, m => (m.Index > 0 ? " " : "") + m.Value.ToLowerInvariant()),
     };
 

@@ -1040,6 +1040,130 @@ public static class UiChecks
         return Task.FromResult((true, $"{made} pictures"));
     }
 
+    /// <summary>
+    /// The numbers over a white page with a toolbar and a form, a dark one with a list, and a photo, and on plain grounds: 1, 12 and 140 of them, at 100
+    /// and 150 %, in both sets of colours. Which controls get one and where it stands is worked out as for a real window.
+    /// </summary>
+    public static Task<(bool Ok, string Note)> NumbersPictures(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var wrong = new List<string>();
+        var made = 0;
+        void Over(string name, FrameworkElement page, List<Cue.Core.Control> controls, double w, double h, double scale)
+        {
+            var seen = new ScreenState
+            {
+                App = "Page", Exe = "page.exe", Handle = 1, Bounds = new(0, 0, w * scale, h * scale),
+                Controls = [.. controls.Select((c, i) => c with { N = i + 1, Box = new(Math.Round(c.Box.X * scale), Math.Round(c.Box.Y * scale), Math.Round(c.Box.W * scale), Math.Round(c.Box.H * scale)) })],
+            };
+            var marks = NumberSpots.Marks(seen, [new(seen.Bounds, scale)]);
+            if (marks.Count < controls.Count * 0.9) wrong.Add($"{name}: {marks.Count} numbers for {controls.Count} controls");
+            var view = new NumbersView { Width = w, Height = h };
+            var cell = new Grid { Width = w, Height = h, ClipToBounds = true };
+            cell.Children.Add(page);
+            cell.Children.Add(view);
+            Draw(System.IO.Path.Combine(outDir, $"numbers-{name}-{scale * 100:0}.png"), cell, w, h, scale, () => { view.Draw([.. marks.Select(m => (m.N, m.Badge))], (0, 0), scale); view.Come(true); });
+            made++;
+        }
+        // The figures are read on the pill. The pill is told from the page by itself or by its white edge, whichever is stronger there.
+        static (double, double, double) Part(Color c) => (c.R / 255.0, c.G / 255.0, c.B / 255.0);
+        var (pill, white) = (Part(Palette.Light.Accent.Color), (1.0, 1.0, 1.0));
+        var figures = GlassTone.Contrast(white, pill);
+        if (figures < 4.5) wrong.Add($"the figures have only {figures:0.0} to 1");
+        foreach (var (name, page) in new[] { ("white", white), ("black", (0.0, 0.0, 0.0)), ("grey", (0.5, 0.5, 0.5)) })
+            if (Math.Max(GlassTone.Contrast(page, pill), GlassTone.Contrast(page, white)) is < 3 and var low) wrong.Add($"on {name} the pill has only {low:0.0} to 1");
+        try
+        {
+            foreach (var night in new[] { false, true })
+                foreach (var scale in new[] { 1.0, 1.5 })
+                {
+                    Theme.Force(night ? Palette.Night : Palette.Light);
+                    var how = night ? "dark" : "light";
+                    foreach (var count in new[] { 1, 12, 140 })
+                        foreach (var kind in new[] { "form", "list", "photo" })
+                        {
+                            var (page, controls) = Pressable(kind, count, 900, 620);
+                            Over($"{kind}-{count}-{how}", page, controls, 900, 620, scale);
+                        }
+                    // One, two and three figures beside each other on what makes it hardest to see them.
+                    foreach (var ground in new[] { "white", "black", "#808080", "#1068D8" })
+                    {
+                        var page = Desktop(330, 60, ground);
+                        List<(int N, Box Badge)> marks = [];
+                        double x = 12;
+                        foreach (var n in new[] { 1, 4, 7, 8, 11, 12, 48, 100, 111, 188 }) { var (bw, bh) = NumberSpots.Size(n, scale); marks.Add((n, new(Math.Round(x * scale), Math.Round(20 * scale), bw, bh))); x += bw / scale + 6; }
+                        var view = new NumbersView { Width = 330, Height = 60 };
+                        var cell = new Grid { Width = 330, Height = 60 };
+                        cell.Children.Add(page); cell.Children.Add(view);
+                        Draw(System.IO.Path.Combine(outDir, $"numbers-on-{ground.TrimStart('#')}-{how}-{scale * 100:0}.png"), cell, 330, 60, scale, () => { view.Draw(marks, (0, 0), scale); view.Come(true); });
+                        made++;
+                    }
+                }
+        }
+        finally { Theme.Force(null); }
+        return Task.FromResult((wrong.Count == 0, string.Join("; ", wrong.Append($"{made} pictures"))));
+    }
+
+    /// <summary>A page that is made up, and what can be pressed on it, in units. The first so many controls only; the page is always whole.</summary>
+    private static (FrameworkElement Page, List<Cue.Core.Control> Controls) Pressable(string kind, int count, double width, double height)
+    {
+        var all = new Canvas { Width = width, Height = height, ClipToBounds = true };
+        var found = new List<Cue.Core.Control>();
+        var dark = kind == "list";
+        SolidColorBrush Of(string c) => new((Color)ColorConverter.ConvertFromString(c));
+        var (ground, bar, ink, soft, edge) = dark ? ("#1B1D22", "#25282F", "#E8EAEE", "#9AA1AD", "#3A3F49") : ("#FFFFFF", "#F3F4F6", "#1D2027", "#697180", "#C9CED8");
+        void Put(FrameworkElement e, double x, double y) { Canvas.SetLeft(e, x); Canvas.SetTop(e, y); all.Children.Add(e); }
+        void Text(string t, double x, double y, double size = 13, string? colour = null) => Put(new TextBlock { Text = t, FontSize = size, FontFamily = new("Segoe UI"), Foreground = Of(colour ?? ink) }, x, y);
+        void Block(double x, double y, double w, double h, string? fill, string? line, double round = 4) => Put(new Border { Width = w, Height = h, CornerRadius = new(round), Background = fill is null ? null : Of(fill), BorderBrush = line is null ? null : Of(line), BorderThickness = new(line is null ? 0 : 1) }, x, y);
+        void Press(string role, string label, double x, double y, double w, double h) => found.Add(new(0, role, label, new(x, y, w, h)));
+        void Sign(int i, double x, double y, double side) => Put(new TextBlock { Text = ((char)(0xE700 + new[] { 0x10, 0x4D, 0x74, 0x8B, 0xA7, 0xA6, 0x16, 0x21, 0x13, 0x22, 0x28, 0x2D }[i % 12])).ToString(), FontFamily = new("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 16, Width = side, TextAlignment = TextAlignment.Center, Foreground = Of(ink) }, x, y + (side - 16) / 2);
+        void Icon(int i, double x, double y, double side) { Sign(i, x, y, side); Press("button", "", x, y, side, side); }
+        void Button(string t, double x, double y, double w, bool main = false) { Block(x, y, w, 32, main ? "#1068D8" : bar, main ? null : edge); Put(new TextBlock { Text = t, Width = w, TextAlignment = TextAlignment.Center, FontSize = 13, FontFamily = new("Segoe UI"), Foreground = Of(main ? "#FFFFFF" : ink) }, x, y + 7); Press("button", t, x, y, w, 32); }
+
+        if (kind == "photo") all.Children.Add(Desktop(width, height, "photo")); else Block(0, 0, width, height, ground, null, 0);
+        if (kind == "photo")
+        {
+            Block(300, 556, 300, 48, "#D0202226", null, 10);
+            ink = "#FFFFFF";
+            Button("Share", 780, 14, 100, true);
+            for (var i = 0; i < 6; i++) Icon(i, 312 + i * 46, 560, 40);
+            Icon(6, 840, 290, 40); Icon(7, 20, 290, 40);
+            for (var i = 0; i < 16 * 9; i++) { double x = 90 + i % 16 * 45, y = 60 + i / 16 * 52; if (count > 20) Block(x, y, 40, 46, "#50FFFFFF", "#90FFFFFF"); Press("listitem", $"Photo {i + 1}", x, y, 40, 46); }
+        }
+        else if (kind == "list")
+        {
+            Block(0, 0, 200, height, bar, null, 0);
+            Button("New message", 14, 12, 172, true);
+            foreach (var (t, i) in new[] { "Inbox", "Starred", "Sent mail", "Drafts", "Archive", "Junk", "Bin" }.Select((t, i) => (t, i))) { Sign(i, 14, 56 + i * 34, 32); Text(t, 52, 63 + i * 34); Press("listitem", t, 6, 56 + i * 34, 188, 32); }
+            string[] who = ["Maya Okafor", "The library", "Jonas Berg", "Rail tickets", "Ines Duarte", "Team lunch", "Book club"];
+            string[] what = ["The second chapter, with my notes", "Two books are due on Friday", "Pictures from the lake", "Your seat is 41, coach B", "Can we move it to Tuesday?", "Who brings the bread this time", "Next: a very long novel"];
+            for (var i = 0; i < 17; i++)
+            {
+                double y = 12 + i * 35;
+                if (i % 2 == 0) Block(208, y, 684, 34, "#20232A", null);
+                Text(who[i % 7], 250, y + 8); Text(what[i % 7], 390, y + 8, 13, soft);
+                Press("row", $"{who[i % 7]} {i}", 208, y, 684, 34);
+                Block(220, y + 9, 16, 16, null, soft, 3); Press("checkbox", "", 220, y + 9, 16, 16);
+                for (var k = 0; k < 6; k++) Icon(i + k, 700 + k * 31, y + 2, 30);
+            }
+        }
+        else
+        {
+            Block(0, 0, width, 44, bar, null, 0);
+            for (var i = 0; i < 6; i++) Icon(i, 8 + i * 36, 6, 32);
+            Button("Save", 330, 6, 72, true); Button("Share", 410, 6, 72);
+            Text("Name", 24, 74, 13, soft); Block(24, 94, 320, 34, ground, edge); Text("Maya Okafor", 34, 102); Press("field", "Name", 24, 94, 320, 34);
+            Text("Street", 24, 142, 13, soft); Block(24, 162, 320, 34, ground, edge); Press("field", "Street", 24, 162, 320, 34);
+            Block(24, 216, 18, 18, ground, "#697180", 3); Text("Send me the letter as well", 50, 215); Press("checkbox", "Send me the letter as well", 24, 214, 210, 22);
+            Text("Read the terms", 24, 254, 13, "#0F62C9"); Press("link", "Read the terms", 24, 253, 88, 19);
+            Button("Cancel", 24, 292, 96); Button("Continue", 130, 292, 110, true);
+            for (var i = 6; i < 18; i++) Icon(i, 488 + (i - 6) * 34, 6, 32);
+            for (var i = 0; i < 23; i++) for (var k = 0; k < 4; k++) { double x = 380 + k * 128, y = 70 + i * 23; Text($"{new[] { "Chapter", "Figure", "Table", "Note" }[k]} {i + 1}", x, y, 13, "#0F62C9"); Press("link", $"{k}-{i}", x, y, 62, 18); }
+            for (var i = 0; i < 24; i++) { double x = 24 + i % 8 * 40, y = 350 + i / 8 * 40; Block(x, y, 36, 34, bar, edge); Text($"{i + 1}", x + 10, y + 8); Press("button", $"{i + 1}", x, y, 36, 34); }
+        }
+        return (all, [.. found.Take(count)]);
+    }
+
     /// <summary>The line around a heart, on what is white, black, blue and a pattern: half way round, done, and while it takes the place of the box.</summary>
     public static Task<(bool Ok, string Note)> TracedPictures(string outDir)
     {
@@ -1977,12 +2101,60 @@ public static class UiChecks
                     if (level == Level.Custom) Window(File("3-permission-custom-as-it-opens"), window, 1);
                 }
                 model.Change(c => c with { Asks = Levels.Careful });
+                // With an API key: how the page about this PC and the ones that speak of the plan look then.
+                window.Go(6);
+                await Task.Delay(100);
+                Segment(window, "An API key").IsChecked = true;
+                await KeyShot("7-key-none", ApiKeyFrom.Nowhere, new(BrainState.SignedOut, "Cue has no API key yet. Paste one in Settings, This PC."));
+                Inside<PasswordBox>(window).First().Password = "sk-ant-this-is-no-key-at-all-0123456789";
+                Inside<PasswordBox>(window).First().Focus();
+                await KeyShot("7-key-pasted", ApiKeyFrom.Nowhere, model.Claude);
+                model.Refuses = "The API key was refused. Check it in Settings, This PC.";
+                Click(window, "Check");
+                await KeyShot("7-key-refused", ApiKeyFrom.Nowhere, model.Claude);
+                model.Refuses = null;
+                Click(window, "Check");
+                await KeyShot("7-key-works", ApiKeyFrom.Here, new(BrainState.Ready));
+                await KeyShot("7-key-no-credit", ApiKeyFrom.Here, new(BrainState.Broken, "Your API account cannot pay for this. Add credit at platform.claude.com, and try again."));
+                await KeyShot("7-key-from-the-environment", ApiKeyFrom.Environment, new(BrainState.Starting));
+                window.Go(3);
+                await Task.Delay(200);
+                Long(File("4-power-key"), window, 1);
+                window.Go(2);
+                await Task.Delay(150);
+                Long(File("3-permission-key"), window, 1);
+                window.Width = 560; window.Height = 480;
+                window.Go(6);
+                await KeyShot("small-7-key", ApiKeyFrom.Here, new(BrainState.Ready));
+                window.Width = 940; window.Height = 680;
+                Segment(window, "Claude Code").IsChecked = true;
+                if (model.Settings.Brain != "claude-code" || !Inside<TextBlock>(window).Any(t => t.IsVisible && t.Text == "Claude Code is ready.")) return (false, "the way back to Claude Code does not show it");
+                async Task KeyShot(string name, ApiKeyFrom from, BrainHealth health)
+                {
+                    (model.ApiKey, model.Claude) = (from, health);
+                    model.Tell();
+                    await Task.Delay(200);
+                    Long(File(name), window, 1);
+                }
                 window.Go(0);
                 await Task.Delay(200);
                 model.Press(true);
                 await Task.Delay(100);
                 Window(File("1-key-down"), window, 1);
                 model.Press(false);
+                // The wake word: off is on every other picture of this page.
+                foreach (var (name, state) in new[] { ("getting", "Cue is getting what it needs for this (5 MB). Until then use the talk key."), ("on", ""),
+                    ("headset", Cue.App.Voice.Ears.Headset), ("failed", "Cue could not get what it needs for this. Check the internet connection. Cue tries again by itself. Until then use the talk key.") })
+                {
+                    model.Change(c => c with { WakeWord = true, OnlyMyVoice = name == "on" });
+                    model.WakeWord = state;
+                    window.Go(1); window.Go(0);
+                    await Task.Delay(150);
+                    Long(File("1-wake-" + name), window, 1);
+                }
+                model.Change(c => c with { WakeWord = false, OnlyMyVoice = false });
+                window.Go(1); window.Go(0);
+                await Task.Delay(150);
                 foreach (var (button, name) in new[] { ("Add a key", "1-new-talk-key"), ("Change", "1-new-typing-key") })
                 {
                     Click(window, button);
@@ -2222,6 +2394,12 @@ public static class UiChecks
                 await Shot("1-claude-missing", 0, () => model.Claude = new(BrainState.NotInstalled, "Claude Code is not installed. Open PowerShell, run \"irm https://claude.ai/install.ps1 | iex\", sign in, and try again."));
                 await Shot("1-claude-signed-out", 0, () => model.Claude = new(BrainState.SignedOut, "Claude Code is signed out. Open a terminal, run \"claude auth login\", and try again."), 1.5);
                 await Shot("1-claude-ready", 0, () => model.Claude = new(BrainState.Ready));
+                model.ThinkThroughApi(true);
+                await Shot("1-key-none", 0, () => model.Claude = new(BrainState.SignedOut, "Cue has no API key yet. Paste one in Settings, This PC."));
+                await Shot("1-key-refused", 0, () => { model.ApiKey = ApiKeyFrom.Here; model.Claude = new(BrainState.SignedOut, "The API key was refused. Check it in Settings, This PC."); });
+                await Shot("1-key-ready", 0, () => model.Claude = new(BrainState.Ready));
+                if (!Inside<Button>(window).Any(b => System.Windows.Automation.AutomationProperties.GetName(b).StartsWith("Step 1, Claude, done", StringComparison.Ordinal))) wrong = "; a key that works did not count as done";
+                model.ThinkThroughApi(false);
                 await Shot("2-microphone", 1, () => { }, 1.5);
                 await Shot("2-microphone-blocked", 1, () => model.Trouble = "Windows does not let desktop apps use the microphone. Switch that on in Windows' microphone settings.");
                 await Shot("3-speech", 2, () => { });
@@ -2447,6 +2625,7 @@ public static class UiChecks
         return (wrong.Count == 0, wrong.Count == 0 ? "arrows, Tab, Space and Esc do what they should" : string.Join("; ", wrong));
     }
 
+    private static RadioButton Segment(Window w, string name) => Inside<RadioButton>(w).First(b => b.Content as string == name);
     private static void Click(Window w, string name) => Inside<Button>(w).First(b => b.Content as string == name || System.Windows.Automation.AutomationProperties.GetName(b) == name).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
 
     /// <summary>The tray icon in the sizes Windows asks for, on a light and a dark taskbar, large enough to judge; and the real icon and menu, light and dark.</summary>
@@ -2628,6 +2807,8 @@ public static class UiChecks
         public event Action<bool>? TalkKey;
         public void Press(bool down) => TalkKey?.Invoke(down);
         public string? KeyProblem => null;
+        public string WakeWord { get; set; } = "";
+        public string OwnVoice => "Cue knows your voice.";
         public bool KeysPaused { get; set; }
         public PretendCheckMicrophone Sounds { get; set; } = new() { Best = "speech" };
         public Task<(Cue.Core.Voice.SoundCheck? Check, string? Problem)> SoundCheckAsync() => Task.FromResult<(Cue.Core.Voice.SoundCheck?, string?)>((Sounds.Check(Settings.MicMode), null));
@@ -2638,7 +2819,7 @@ public static class UiChecks
         public void Preview(string voice, double speed, string text) { }
         public Task<IReadOnlyList<DayUse>> UsageAsync() => Task.FromResult<IReadOnlyList<DayUse>>(Empty ? [] :
         [
-            new(today.AddDays(-6), 21, 0.09), new(today.AddDays(-5), 64, 0.62), new(today.AddDays(-4), 0, 0), new(today.AddDays(-3), 12, 0.03), new(today.AddDays(-2), 118, 1.34), new(today.AddDays(-1), 40, 0.35), new(today, 34, 0.21),
+            new(today.AddDays(-6), 21, 0.09), new(today.AddDays(-5), 64, 0.62), new(today.AddDays(-4), 0, 0), new(today.AddDays(-3), 12, 0.03), new(today.AddDays(-2), 118, 1.34), new(today.AddDays(-1), 40, 0.35), new(today, 34, 0.21, Settings.ThroughApi ? 0.14 : 0),
         ]);
         public Task<IReadOnlyList<SceneRow>> ScenesAsync() => Task.FromResult<IReadOnlyList<SceneRow>>(Empty ? [] :
         [
@@ -2659,9 +2840,15 @@ public static class UiChecks
         public Task<IReadOnlyList<RoutineRow>> RoutinesAsync() => Task.FromResult<IReadOnlyList<RoutineRow>>(Empty ? [] : [new("Focus time", "1. open my thesis scene\n2. volume 20\n3. turn on do not disturb"), new("Good night", "1. pause the music\n2. lock the PC")]);
         public int RoutinesDeleted { get; private set; }
         public Task<string?> DeleteRoutineAsync(string name) { RoutinesDeleted++; return Task.FromResult<string?>(null); }
+        public Task<IReadOnlyList<ScheduleRow>> SchedulesAsync() => Task.FromResult<IReadOnlyList<ScheduleRow>>(Empty ? [] : [new(1, "Focus time", "Every weekday at 9:00 AM, but not tomorrow"), new(2, "Pause the music", "Tomorrow at 10:30 PM"), new(3, "Open my quarterly planning scene for Berlin and Boston", "On the last day of every month at 9:00 AM")]);
         public Task<string?> StartWithWindowsAsync(bool on) => Task.FromResult<string?>(null);
-        public BrainHealth Claude => new(BrainState.Ready);
+        public BrainHealth Claude { get; set; } = new(BrainState.Ready);
         public Task CheckClaudeAsync() => Task.CompletedTask;
+        public bool ThroughApi => Settings.ThroughApi;
+        public void ThinkThroughApi(bool on) { Change(s => s with { Brain = on ? "api" : "claude-code" }); if (!on) Claude = new(BrainState.Ready); }
+        public ApiKeyFrom ApiKey { get; set; }
+        public string? Refuses { get; set; }
+        public Task<string?> UseApiKeyAsync(string key) => Task.FromResult(Refuses);
         public void OpenLogs() { }
         public string Version => "0.1.0";
     }
@@ -2671,6 +2858,9 @@ public static class UiChecks
         public event Action? Changed;
         public event Action<string>? Heard;
         public BrainHealth Claude { get; set; } = new(BrainState.NotInstalled);
+        public bool ThroughApi { get; private set; }
+        public void ThinkThroughApi(bool on) => ThroughApi = on;
+        public ApiKeyFrom ApiKey { get; set; }
         public SpeechSetup Speech { get; set; } = new(false);
         public bool? Finished { get; private set; }
         public void Tell() => Changed?.Invoke();
