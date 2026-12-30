@@ -203,8 +203,14 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 case InstantAct.TimersLeft: return Say(t.Timers.All.Count == 0 ? "No timer is running." : t.Timers.Desk.Left(t.Timers.All));
             }
             // Only steps in the front window need to know the screen. The rest does not wait for it.
-            var touches = instant.Steps.Any(s => s is Step.PutBack or Step.Key or Step.Scroll or Step.Focus or Step.Close or Step.Snap or Step.Minimize || s is Step.System { What: var ends } && Pc.SystemWord.Parse(ends) is { Ends: true });
+            var touches = instant.Steps.Any(s => s is Step.PutBack or Step.Click or Step.Check or Step.Key or Step.Scroll or Step.Focus or Step.Close or Step.Snap or Step.Minimize || s is Step.System { What: var ends } && Pc.SystemWord.Parse(ends) is { Ends: true });
             planned = now = run.Screen = touches && !asked ? await glance.TakeAsync(Token).ConfigureAwait(false) : latest ?? ScreenState.None;
+            if (instant.Steps is [Step.Click or Step.Check] && !ReferenceEquals(latest, now))
+            {
+                // A control is found by its name, and on this newer screen the name may be gone or stand twice. So the words are read again.
+                if (t.Router.Match(run.Request, now) is not { Steps: [Step.Click or Step.Check] } again) return null;
+                (instant, latest) = (again, now);
+            }
             instantly = true;
             if (touches) Stay(now.Handle);
             foreach (var step in instant.Steps)
