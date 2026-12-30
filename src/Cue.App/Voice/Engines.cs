@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using Cue.Core;
 using Cue.Core.Voice;
 using SherpaOnnx;
 
@@ -137,7 +138,7 @@ internal sealed class Parakeet : IDisposable
             stream.AcceptWaveform(Sound.Rate, sound);
             recognizer.Decode(stream);
             // Its threads have their names once they have run.
-            if (Interlocked.Exchange(ref others, null) is { } before) FastCores.Lift(before, cores);
+            if (Interlocked.Exchange(ref others, null) is { } before) Log.Info("ears", $"{FastCores.Lift(before, cores)} threads for the recogniser, {(cores.Length > 0 ? $"on {cores.Length} fast processors" : "wherever Windows puts them")}");
             return stream.Result.Text ?? "";
         }
         finally
