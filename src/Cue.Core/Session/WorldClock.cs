@@ -63,7 +63,7 @@ internal static partial class WorldClock
         Europe/Zagreb|Zagreb|Croatia
         Europe/Belgrade|Belgrade|Serbia
         Europe/Ljubljana|Ljubljana|Slovenia
-        Europe/Kiev|Kyiv|Ukraine|Kiev
+        Europe/Kyiv|Kyiv|Ukraine|Kiev
         Europe/Tallinn|Tallinn|Estonia
         Europe/Riga|Riga|Latvia
         Europe/Vilnius|Vilnius|Lithuania
@@ -84,7 +84,6 @@ internal static partial class WorldClock
         America/Toronto|Toronto|Ottawa|Montreal|Quebec City
         America/Winnipeg|Winnipeg|Manitoba
         America/Edmonton|Calgary|Edmonton|Alberta
-        America/Vancouver|Vancouver
         America/Halifax|Halifax|Nova Scotia
         America/St_Johns|Newfoundland
         America/Mexico_City|Mexico City|Guadalajara|Monterrey
@@ -143,7 +142,15 @@ internal static partial class WorldClock
         return null;
     }
 
-    private static TimeZoneInfo? Zone(string id) => TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone) ? zone : null;
+    /// <summary>
+    /// Not every PC knows a zone by its newest name: Kyiv was Kiev until 2022, and one list has the one and another the other. Vancouver is not in the table at
+    /// all: British Columbia has given up changing its clocks, and Windows and other systems do not agree yet on what time it is there.
+    /// </summary>
+    private static TimeZoneInfo? Zone(string id) => TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone) ? zone
+        : id == "Europe/Kyiv" && TimeZoneInfo.TryFindSystemTimeZoneById("Europe/Kiev", out var old) ? old : null;
+
+    /// <summary>This PC can tell the time there.</summary>
+    internal static bool Finds(string id) => Zone(id) is not null;
 
     private static string Key(string name)
     {

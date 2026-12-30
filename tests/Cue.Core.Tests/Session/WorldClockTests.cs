@@ -57,6 +57,8 @@ public class WorldClockTests
     // Two places of that name, or one that the table does not know.
     [InlineData("what time is it in Georgia")] [InlineData("what time is it in Washington")] [InlineData("what time is it in Birmingham")] [InlineData("what time is it in Portland")] [InlineData("what time is it in Springfield")] [InlineData("what time is it in San Jose")]
     [InlineData("what time is it in London Ontario")] [InlineData("what time is it in Paris, Texas")] [InlineData("what time is it in Melbourne Florida")] [InlineData("what time is it in Perth Scotland")] [InlineData("what time is it in Athens Georgia")] [InlineData("what time is it in Atlantis")] [InlineData("what time is it in Smallville")]
+    // British Columbia has given up changing its clocks, and not every system knows it yet: Claude looks it up.
+    [InlineData("what time is it in Vancouver")]
     // Not a place on the map.
     [InlineData("what time is it in the meeting")] [InlineData("what time is it in the video")] [InlineData("what time is it there")] [InlineData("what time is it in the kitchen")] [InlineData("what time is it in Sam's city")] [InlineData("what time is it in my calendar")] [InlineData("what time is it in space")]
     // More than one thing, or another moment.
@@ -67,7 +69,7 @@ public class WorldClockTests
     [Fact]
     public void Windows_knows_every_zone_of_the_table()
     {
-        Assert.All(WorldClock.Zones, z => Assert.True(TimeZoneInfo.TryFindSystemTimeZoneById(z, out _), z));
+        Assert.All(WorldClock.Zones, z => Assert.True(WorldClock.Finds(z), z));
         Assert.InRange(WorldClock.Count, 200, 400);
     }
 
@@ -75,7 +77,7 @@ public class WorldClockTests
     [Theory]
     [InlineData("Seoul", 540)] [InlineData("Beijing", 480)] [InlineData("Bangkok", 420)] [InlineData("Bali", 480)] [InlineData("Jakarta", 420)] [InlineData("Nepal", 345)] [InlineData("Karachi", 300)] [InlineData("Dubai", 240)] [InlineData("Istanbul", 180)] [InlineData("Moscow", 180)] [InlineData("Nairobi", 180)]
     [InlineData("Cairo", 120)] [InlineData("Athens", 120)] [InlineData("Kyiv", 120)] [InlineData("Johannesburg", 120)] [InlineData("Lagos", 60)] [InlineData("Zurich", 60)] [InlineData("Iceland", 0)] [InlineData("Lisbon", 0)] [InlineData("Buenos Aires", -180)] [InlineData("Newfoundland", -210)] [InlineData("Halifax", -240)] [InlineData("Puerto Rico", -240)]
-    [InlineData("Lima", -300)] [InlineData("Cancun", -300)] [InlineData("Mexico City", -360)] [InlineData("Chicago", -360)] [InlineData("Boise", -420)] [InlineData("Phoenix", -420)] [InlineData("Vancouver", -480)] [InlineData("Anchorage", -540)] [InlineData("Brisbane", 600)] [InlineData("Adelaide", 630)] [InlineData("Perth", 480)] [InlineData("Santiago", -180)]
+    [InlineData("Lima", -300)] [InlineData("Cancun", -300)] [InlineData("Mexico City", -360)] [InlineData("Chicago", -360)] [InlineData("Boise", -420)] [InlineData("Phoenix", -420)] [InlineData("Anchorage", -540)] [InlineData("Brisbane", 600)] [InlineData("Adelaide", 630)] [InlineData("Perth", 480)] [InlineData("Santiago", -180)]
     public void Offsets(string place, int minutes)
     {
         var there = Winter.AddMinutes(minutes);
