@@ -448,6 +448,11 @@ So the quick tier has effort medium, and a request that deletes starts on the st
 the pairs; 13 everyday requests, three times each, had it 0.14 s later and were done 0.4 s later. The price for all was the same, $1.65 against $1.63. What
 is still wrong in both: "what does this button do?" is hovered over before it is answered, and "what time is it in" another place.
 
+Since 2026-12-30 more words start on the stronger model: what clears or drops a table or a calendar, a sum of money, one form, "all except", and answers
+that have to be found in several mails. Fewer do whose words only sound like it: "open the trash", "how do I delete a page", "remove the bold",
+"reply to all", "open the organize tab". These were judged by reading, against lists in `UsageAndTierTests`, and not measured with the real Claude yet.
+"Delete the last word", "remove the filter" (a rule in some mail programs) and "discard changes" stay on the stronger one.
+
 ## Routines, timers and the ring (2026-12-25)
 
 | | Passed |
