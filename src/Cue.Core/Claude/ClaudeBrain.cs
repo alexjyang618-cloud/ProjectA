@@ -32,6 +32,8 @@ internal sealed record BrainTimes
     /// </summary>
     public TimeSpan SmartDelay { get; init; } = TimeSpan.FromSeconds(3);
     public TimeSpan Clean { get; init; } = TimeSpan.FromSeconds(2);
+    /// <summary>Stopping and cleaning take about 12 ms. One that needs longer than this may never be done, so another one is loaded beside it.</summary>
+    public TimeSpan Stuck { get; init; } = TimeSpan.FromMilliseconds(150);
     /// <summary>Unused for this long, there is time for the self-test.</summary>
     public TimeSpan Quiet { get; init; } = TimeSpan.FromSeconds(45);
     /// <summary>A self-test that could not run is tried again after this, then after twice as long, and so on.</summary>
@@ -228,6 +230,12 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
             }
             try
             {
+                if (found is not null && !await FreeAsync(lane, found).ConfigureAwait(false))
+                {
+                    Unlend(lane);
+                    BackWhenClean(lane, found);
+                    continue;
+                }
                 found ??= await (soon ?? StartAsync(spec)).ConfigureAwait(false);
                 if (found.Alive && found.Spec.Kind == spec.Kind && await found.Clean.ConfigureAwait(false) && found.Alive) return found;
             }
@@ -247,6 +255,32 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
         try { return await StartAsync(spec).ConfigureAwait(false); }
         catch { Unlend(lane); throw; }
     }
+
+    /// <summary>
+    /// Whether to wait for this process, which may still be busy with the request before. False: it did not get done, and another one has
+    /// loaded meanwhile. Waiting for it alone took 1.5 s and then the time of loading.
+    /// </summary>
+    private async Task<bool> FreeAsync(Lane lane, ClaudeProcess p)
+    {
+        if (p.Clean.IsCompleted || await Task.WhenAny(p.Clean, Task.Delay(Times.Stuck)).ConfigureAwait(false) == p.Clean) return true;
+        Log.Info("claude", $"{lane}: still busy with the request before, so another one is loaded");
+        KeepWarm(lane, spare: true);
+        var spare = LoadedAsync(lane, Times.Limits(lane.Tier, false).Start);
+        await Task.WhenAny(p.Clean, spare).ConfigureAwait(false);
+        return p.Clean.IsCompleted || !await spare.ConfigureAwait(false);
+    }
+
+    /// <summary>It may still get done. One that does not is ended by whoever gave it back (TakeBack).</summary>
+    private void BackWhenClean(Lane lane, ClaudeProcess p) => _ = Task.Run(() => Safely(async () =>
+    {
+        if (!await p.Clean.ConfigureAwait(false)) return;
+        lock (gate)
+        {
+            if (disposed || !p.Alive) return;
+            pool[lane].Add(p);
+            TrimLocked(lane);
+        }
+    }));
 
     /// <summary>For a talk whose process failed before it said anything.</summary>
     internal Task<ClaudeProcess> Instead(Lane lane, ClaudeProcess? failed)
@@ -310,7 +344,8 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
     // ---- Keeping one ready ----
 
     /// <summary>Makes sure one good process of this tier is idle, lent or on its way. An old one stays in use until the new one is ready.</summary>
-    private void KeepWarm(Lane lane)
+    /// <param name="spare">Also when one is lent.</param>
+    private void KeepWarm(Lane lane, bool spare = false)
     {
         LaunchSpec spec;
         try { spec = Spec(lane); }
@@ -318,7 +353,7 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
         Task<ClaudeProcess> start;
         lock (gate)
         {
-            if (disposed || coming.ContainsKey(lane) || lent[lane] > 0) return;
+            if (disposed || coming.ContainsKey(lane) || lent[lane] > 0 && !spare) return;
             if (pool[lane].Any(p => p.Alive && p.Spec == spec && !p.Retiring && !Worn(p))) { TrimLocked(lane); return; }
             // A program that dies as soon as it starts is not started over and over.
             if (falls >= 2 && Environment.TickCount64 - lastFall < Math.Min(60_000, 5_000 * falls)) return;

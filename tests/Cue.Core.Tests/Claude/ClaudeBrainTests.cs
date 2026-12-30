@@ -357,6 +357,39 @@ public sealed class ClaudeBrainTests : IDisposable
         await Until(() => world.Alive == 1, "the stuck one ended");
     }
 
+    /// <summary>The one that will not stop is ended after 1.5 s. The next request waited for that, and then for a new one to load.</summary>
+    [Fact]
+    public async Task Another_one_loads_while_the_last_one_will_not_stop()
+    {
+        world.IgnoresInterrupt = true;
+        var b = Brain();
+        await Once(b, "warm");
+        world.LoadMs = 300;
+        world.Turns.Enqueue(async f => { await f.Start(); await f.Text("say \"stuck\"\n"); });
+        using var stop = new CancellationTokenSource();
+        await using (var talk = b.Begin(Tier.Quick))
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => { await foreach (var _ in talk.SendAsync(new("x"), stop.Token)) await stop.CancelAsync(); });
+        var stuck = world.Started.Single();
+        Assert.Equal(["say \"ok\""], await Once(b, "next"));
+        // Nobody waited until it was ended, so it is still there.
+        Assert.False(stuck.HasExited);
+        Assert.Equal(1, world.Started.Last().Turns);
+        await Until(() => world.Alive == 1 && stuck.HasExited, "the stuck one ended");
+        Assert.Equal(2, world.Started.Count);
+    }
+
+    /// <summary>It was only slow. The request went on without it, and nothing is lost or left over.</summary>
+    [Fact]
+    public async Task One_that_gets_done_late_after_all_is_no_trouble()
+    {
+        var b = Brain(new() { Stuck = TimeSpan.Zero });
+        for (var i = 0; i < 20; i++) Assert.Equal(["say \"ok\""], await Once(b, $"request {i}"));
+        await Until(() => world.Alive == 1, "one stays");
+        Assert.Equal(20, world.Started.Sum(f => f.Turns));
+        Assert.Equal(["say \"ok\""], await Once(b, "one more"));
+        Assert.Equal(BrainState.Ready, b.Health.State);
+    }
+
     [Fact]
     public async Task Reading_only_the_start_of_an_answer_stops_the_rest()
     {
