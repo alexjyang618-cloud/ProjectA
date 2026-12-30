@@ -13,6 +13,8 @@ public static partial class SpokenText
     public static string For(string text)
     {
         var s = text.Replace('\u00A0', ' ').Replace('\u202F', ' ').Replace('’', '\'').Replace('‘', '\'').Replace("\r", "");
+        // What follows counts with 0 to 9. In a Japanese address "１２" is a number too.
+        s = OtherDigit().Replace(s, m => ((char)('0' + CharUnicodeInfo.GetDecimalDigitValue(m.Value[0]))).ToString());
         s = CodeBlock().Replace(s, " ");
         s = MdLink().Replace(s, "$1");
         s = Email().Replace(s, m => Address(m.Groups[1].Value) + " at " + Address(m.Groups[2].Value));
@@ -107,7 +109,7 @@ public static partial class SpokenText
     /// <summary>12/24 is a day, 3/4 of a cup a part and 8/10 a score.</summary>
     private static string Slashes(string s)
     {
-        s = s.Replace("24/7", "around the clock").Replace("50/50", "fifty fifty").Replace("9/11", "nine eleven");
+        s = Fixed().Replace(s, m => m.Value switch { "24/7" => "around the clock", "50/50" => "fifty fifty", _ => "nine eleven" });
         s = Season().Replace(s, "$1 $2");
         return Slashed().Replace(s, m =>
         {
@@ -265,6 +267,7 @@ public static partial class SpokenText
     private const string Num = @"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?";
     private const string Months = "January|February|March|April|May|June|July|August|September|October|November|December";
 
+    [GeneratedRegex(@"[\d-[0-9]]")] private static partial Regex OtherDigit();
     [GeneratedRegex(@"```.*?(?:```|$)", RegexOptions.Singleline)] private static partial Regex CodeBlock();
     [GeneratedRegex(@"!?\[([^\]]*)\]\([^)]*\)")] private static partial Regex MdLink();
     [GeneratedRegex(@"(?m)^\s*(?:[-*•+]|\d+[.)])\s+|^\s*#{1,6}\s+|^\s*>\s?")] private static partial Regex Bullet();
@@ -300,6 +303,8 @@ public static partial class SpokenText
     [GeneratedRegex(@"(\d|\bx)\s[-−–]\s(\d[\d.,]*)(?=\s*(?:=|is\b|equals\b))|(?<=\bx\s)(?<1>)[-−–]\s(?<2>\d+)")] private static partial Regex Minus();
     [GeneratedRegex(@"(?<![\w.])(\d+(?:\.\d+)?)\s?[x×]\s?(\d+(?:\.\d+)?)(?![\w.]*\d)(\s*(?:=|is\b|equals\b))?")] private static partial Regex Across();
     [GeneratedRegex(@"\b((?:19|20)\d\d)/(\d\d)\b(?!/)")] private static partial Regex Season();
+    // Not in 9/11/2026.
+    [GeneratedRegex(@"(?<![\d/])(?:24/7|50/50|9/11)(?![\d/])")] private static partial Regex Fixed();
     [GeneratedRegex(@"(?<![\w./])(?:(?<whole>\d+) )?(\d{1,2})/(\d{1,2})(?:/(?<year>(?:19|20)\d\d|\d\d))?(?![\w/])")] private static partial Regex Slashed();
     [GeneratedRegex(@"^\s?(?:of|off|full|empty|done|finished|complete|the|cups?|inch(?:es)?|in\b|tsp|tbsp|teaspoons?|tablespoons?|miles?|way|pounds?|lbs?|oz|hours?|price)\b")] private static partial Regex PartOf();
     // Words before a day: "due 12/24", "the exam is on 5/6".

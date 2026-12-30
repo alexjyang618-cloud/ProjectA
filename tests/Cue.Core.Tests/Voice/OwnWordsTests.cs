@@ -48,6 +48,11 @@ public class OwnWordsTests
     [Fact]
     public void Two_words_that_fit_equally_well_are_no_answer() => Assert.Equal("Tell Anky", NameRepair.Fix("Tell Anky", [], [], ["Anki", "Anke"]));
 
+    [Theory]
+    [InlineData("Search for flights to San Francisco", "Sean")]
+    [InlineData("How is the weather in Los Angeles", "Lois")]
+    public void The_beginning_of_a_city_is_nobodys_name(string heard, string own) => Assert.Equal(heard, NameRepair.Fix(heard, [], [], [own]));
+
     [Fact]
     public void Without_words_nothing_changes() => Assert.Equal("Tell Ankie", NameRepair.Fix("Tell Ankie", [], []));
 
