@@ -66,6 +66,8 @@ public sealed partial class Eyes : IEyes, IDisposable
         {
             try { await ReadAsync(true, 5000, CancellationToken.None).ConfigureAwait(false); }
             catch (Exception e) { Log.Error("eyes start", e); }
+            // Behind that, so that it holds nobody up. Without pictures it is never needed.
+            if (Settings.Pictures) await Worker.Run("Cue eyes recogniser", () => { Recogniser.Warm(); return true; }).ConfigureAwait(false);
         });
     }
 
