@@ -20,6 +20,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Cue.Core.Tests/Claude/FakeClaude.cs" Link="FakeClaude.cs" />
+    <EmbeddedResource Include="Sounds/*.wav" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Cue.App/Cue.App.csproj" />
