@@ -58,6 +58,9 @@ public static class SceneJson
         try { o = JsonNode.Parse(json, new JsonNodeOptions { PropertyNameCaseInsensitive = true }, Reading) as JsonObject; }
         catch (Exception e) when (e is JsonException or ArgumentException) { return null; }
         if (o is null) return null;
+        // An edited file may hold a key twice, and then none can be read. That is a broken file and not an empty scene.
+        try { _ = o.Count; }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return null; }
         var name = Text(o, "name").Trim();
         var mood = Child(o, "mood") as JsonObject;
         var volume = mood is null ? null : Number(mood, "volume");
@@ -121,7 +124,7 @@ public static class SceneJson
 
     private static JsonNode? Child(JsonObject o, string key)
     {
-        // An edited file may hold a key twice; reading any key then throws.
+        // The same in one of its parts costs only that part.
         try { return o.TryGetPropertyValue(key, out var n) ? n : null; }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return null; }
     }

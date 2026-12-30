@@ -79,6 +79,18 @@ public class SceneStoreTests
         Assert.Equal(["Cats", "Thesis"], store.Names);
     }
 
+    /// <summary>It read as a scene without any windows, and the next opening of the scene wrote that over the file.</summary>
+    [Fact]
+    public void AFileWithAKeyTwiceIsBrokenAndNotEmpty()
+    {
+        using var t = new Temp();
+        var store = t.Empty();
+        store.Save(new Scene { Name = "Taxes", Items = [Make.App("Slack")] });
+        store.Save(new Scene { Name = "Taxes", Items = [Make.App("Slack"), Make.App("Clock")] });
+        File.WriteAllText(Path.Combine(t.Scenes, "Taxes.json"), """{ "name": "Taxes", "items": [], "items": [{ "what": "Slack" }] }""");
+        Assert.Single(t.Store().Get("Taxes")!.Items);
+    }
+
     [Fact]
     public void ABrokenFileFallsBackToTheVersionBefore()
     {
