@@ -66,6 +66,9 @@ public class SpokenTextTests
     [InlineData("C# and C++ on Disney+", "C sharp and C plus plus on Disney plus.")]
     [InlineData("| App | Size |\n|---|---:|\n| Word | 2 GB |", "App, Size, Word, two gigabytes,")]
     [InlineData("🎉", "")]
+    // Digits of other scripts, as in a Japanese address.
+    [InlineData("Room １２ at ３:30", "Room twelve at three thirty.")]
+    [InlineData("The number ٣ in Arabic", "The number three in Arabic.")]
     [InlineData("", "")]
     public void Reads_naturally(string written, string spoken) => Assert.Equal(spoken, SpokenText.For(written));
 

@@ -13,6 +13,8 @@ public static partial class SpokenText
     public static string For(string text)
     {
         var s = text.Replace('\u00A0', ' ').Replace('\u202F', ' ').Replace('’', '\'').Replace('‘', '\'').Replace("\r", "");
+        // What follows counts with 0 to 9. In a Japanese address "１２" is a number too.
+        s = OtherDigit().Replace(s, m => ((char)('0' + CharUnicodeInfo.GetDecimalDigitValue(m.Value[0]))).ToString());
         s = CodeBlock().Replace(s, " ");
         s = MdLink().Replace(s, "$1");
         s = Email().Replace(s, m => Address(m.Groups[1].Value) + " at " + Address(m.Groups[2].Value));
@@ -265,6 +267,7 @@ public static partial class SpokenText
     private const string Num = @"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?";
     private const string Months = "January|February|March|April|May|June|July|August|September|October|November|December";
 
+    [GeneratedRegex(@"[\d-[0-9]]")] private static partial Regex OtherDigit();
     [GeneratedRegex(@"```.*?(?:```|$)", RegexOptions.Singleline)] private static partial Regex CodeBlock();
     [GeneratedRegex(@"!?\[([^\]]*)\]\([^)]*\)")] private static partial Regex MdLink();
     [GeneratedRegex(@"(?m)^\s*(?:[-*•+]|\d+[.)])\s+|^\s*#{1,6}\s+|^\s*>\s?")] private static partial Regex Bullet();
