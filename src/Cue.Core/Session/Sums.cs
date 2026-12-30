@@ -28,13 +28,13 @@ internal static class Sums
     private static decimal? Expression(string[] w, ref int at, ref bool signs)
     {
         if (Special(w, ref at) is { } special) return special;
-        if (Spoken.Number(w, ref at) is not { } first) return null;
-        decimal sum = 0, term = first;
         var any = false;
+        if (Raised(w, ref at, ref any) is not { } first) return null;
+        decimal sum = 0, term = first;
         while (at < w.Length)
         {
             var op = Operator(w, ref at, ref signs);
-            if (op == ' ' || Spoken.Number(w, ref at) is not { } next) return null;
+            if (op == ' ' || Raised(w, ref at, ref any) is not { } next) return null;
             any = true;
             switch (op)
             {
@@ -42,10 +42,19 @@ internal static class Sums
                 case '-': sum += term; term = -next; break;
                 case '*': term *= next; break;
                 case '/': term /= next; break;
-                case '^': if (Power(term, next) is not { } p) return null; term = p; break;
             }
         }
         return any ? sum + term : null;
+    }
+
+    /// <summary>A number with its power, which binds tighter than all else: "10 minus 3 to the power of 2" is 1.</summary>
+    private static decimal? Raised(string[] w, ref int at, ref bool any)
+    {
+        if (Spoken.Number(w, ref at) is not { } value) return null;
+        if (at + 3 >= w.Length || (w[at], w[at + 1], w[at + 2], w[at + 3]) is not ("to", "the", "power", "of")) return value;
+        at += 4;
+        any = true;
+        return Raised(w, ref at, ref any) is { } power ? Power(value, power) : null;
     }
 
     private static decimal? Special(string[] w, ref int at)
@@ -94,7 +103,6 @@ internal static class Sums
             case "divided" when Next(1, "by", at): at += 2; return '/';
             case "/": signs = true; at++; return '/';
             case "over": signs = true; at++; return '/';
-            case "to" when Next(1, "the", at) && Next(2, "power", at) && Next(3, "of", at): at += 4; return '^';
             default: return ' ';
         }
     }
