@@ -20,6 +20,9 @@ internal sealed class MoodKeeper(IMoodHost host, string file)
         {
             if (still?.Invoke() == false) return;
             var kept = Read();
+            for (int n = 0; kept is null && n < 5; n++) { await Task.Delay(40, ct).ConfigureAwait(false); kept = Read(); }
+            // Somebody holds the file. Changing anything now would write over what was there before; the next change puts it back.
+            if (kept is null) return;
             if (kept.Nothing && mood.Volume is null && mood.Dark is null) return;
             var now = await host.ReadMoodAsync(null, ct).ConfigureAwait(false);
             MoodKept? waits = null;
@@ -43,10 +46,12 @@ internal sealed class MoodKeeper(IMoodHost host, string file)
         finally { one.Release(); }
     }
 
-    private MoodKept Read()
+    /// <summary>Null when the file is there and cannot be read just now.</summary>
+    private MoodKept? Read()
     {
         try { return File.Exists(file) ? JsonSerializer.Deserialize<MoodKept>(File.ReadAllText(file), Options) ?? new() : new(); }
-        catch (Exception e) when (e is JsonException or NotSupportedException or IOException or UnauthorizedAccessException) { Log.Error("scenes mood", e); return new(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error("scenes mood", e); return null; }
+        catch (Exception e) when (e is JsonException or NotSupportedException) { Log.Error("scenes mood", e); return new(); }
     }
 
     private bool Write(MoodKept keep)
