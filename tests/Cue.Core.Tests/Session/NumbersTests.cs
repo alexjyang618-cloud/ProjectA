@@ -478,6 +478,26 @@ public class NumbersTests
         await rig.Until(() => up.Up is null, "nothing");
     }
 
+    /// <summary>The press is still under way when the owner begins to dictate into the field that it chose.</summary>
+    [Fact]
+    public async Task None_come_back_over_what_is_being_dictated()
+    {
+        var (rig, up) = With();
+        using var _ = rig;
+        await Show(rig, up);
+        rig.Pc.Hold = new();
+        rig.Speak("two");
+        await rig.Until(() => !rig.Pc.Started.IsEmpty, "the press");
+        rig.Ears.Slow = new();
+        rig.Keys.DownToDictate();
+        await rig.Until(() => rig.Conductor.Listening, "the dictation");
+        rig.Pc.Hold.SetResult();
+        await rig.Until(() => !rig.Conductor.Busy, "the end of the press");
+        for (var i = 0; i < 20; i++) { rig.Time.Advance(TimeSpan.FromMilliseconds(200)); await Task.Delay(1); }
+        Assert.Null(up.Up);
+        Assert.Single(up.Shown);
+    }
+
     [Fact]
     public async Task Esc_during_a_press_brings_none_back()
     {
