@@ -97,7 +97,7 @@ public static class SceneJson
             Place = Place(Child(o, "place")),
             Monitor = (int)Math.Clamp(Number(o, "monitor") ?? 0, 0, 15),
             Minimized = Flag(o, "minimized") ?? false,
-            Tabs = Child(o, "tabs") is JsonArray tabs ? [.. tabs.OfType<JsonValue>().Select(t => t.TryGetValue<string>(out var x) ? x.Trim() : "").Where(t => t.Length > 0).Take(60)] : [],
+            Tabs = Child(o, "tabs") is JsonArray tabs ? [.. tabs.OfType<JsonValue>().Select(t => Said(t)?.Trim() ?? "").Where(t => t.Length > 0).Take(60)] : [],
         };
     }
 
@@ -123,23 +123,26 @@ public static class SceneJson
     {
         // An edited file may hold a key twice; reading any key then throws.
         try { return o.TryGetPropertyValue(key, out var n) ? n : null; }
-        catch (ArgumentException) { return null; }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return null; }
     }
 
-    private static string Text(JsonObject o, string key) => Child(o, key) is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
+    private static string Text(JsonObject o, string key) => Child(o, key) is JsonValue v ? Said(v) ?? "" : "";
+
+    /// <summary>Not TryGetValue with a string: a title with half an emoji in it would throw.</summary>
+    private static string? Said(JsonValue v) => v.TryGetValue<JsonElement>(out var e) && e.ValueKind == JsonValueKind.String ? Claude.Json.Text(e) : null;
 
     private static double? Number(JsonObject o, string key)
     {
         if (Child(o, key) is not JsonValue v) return null;
         if (v.TryGetValue<double>(out var d) && double.IsFinite(d)) return d;
-        return v.TryGetValue<string>(out var s) && double.TryParse(s.TrimEnd('%', ' '), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && double.IsFinite(d) ? d : null;
+        return Said(v) is { } s && double.TryParse(s.TrimEnd('%', ' '), NumberStyles.Float, CultureInfo.InvariantCulture, out d) && double.IsFinite(d) ? d : null;
     }
 
     private static bool? Flag(JsonObject o, string key)
     {
         if (Child(o, key) is not JsonValue v) return null;
         if (v.TryGetValue<bool>(out var b)) return b;
-        return v.TryGetValue<string>(out var s) && bool.TryParse(s, out b) ? b : null;
+        return Said(v) is { } s && bool.TryParse(s, out b) ? b : null;
     }
 
     private static DateTime? Time(JsonObject o, string key) =>

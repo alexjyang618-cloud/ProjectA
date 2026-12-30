@@ -50,6 +50,16 @@ public sealed class SettingsFileTests : IDisposable
         Assert.Equal(JsonSerializer.Serialize(new Settings()), JsonSerializer.Serialize(read.Settings));
     }
 
+    /// <summary>It threw while Cue started, so Cue did not start at all.</summary>
+    [Fact]
+    public void Half_an_emoji_in_a_name_costs_only_itself()
+    {
+        var read = Read("""{ "ownerName": "Zoë \ud83d", "words": ["Anki", "\ude00"], "speak": "never", "onboarded": true }""");
+        Assert.Equal(("Zoë \ufffd", "never", true), (read.Settings.OwnerName, read.Settings.Speak, read.Settings.Onboarded));
+        Assert.Equal(["Anki", "\ufffd"], read.Settings.Words);
+        Assert.Equal(SettingsState.Lost, Read("""{ "\ud83d": 1, "onboarded": true }""").State);
+    }
+
     [Fact]
     public void What_a_newer_Cue_wrote_survives_an_older_one()
     {

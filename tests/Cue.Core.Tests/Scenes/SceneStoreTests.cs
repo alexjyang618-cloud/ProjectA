@@ -66,6 +66,19 @@ public class SceneStoreTests
         Assert.Null(s.Opened);
     }
 
+    /// <summary>Half an emoji in one title made every scene unreadable, and with it the start of Cue.</summary>
+    [Fact]
+    public void HalfAnEmojiInATitleCostsOnlyItself()
+    {
+        using var t = new Temp();
+        var store = t.Empty();
+        store.Save(new Scene { Name = "Thesis" });
+        File.WriteAllText(Path.Combine(t.Scenes, "Cats.json"), """{ "name": "Cats", "leftOff": "a \\ud83d b \ud83d\ude00 c \ud83d", "items": [{ "what": "Slack", "title": "\ude00 Slack" }] }""");
+        var s = store.Get("Cats")!;
+        Assert.Equal((@"a \ud83d b 😀 c " + '\ufffd', "\ufffd Slack"), (s.LeftOff, Assert.Single(s.Items).Title));
+        Assert.Equal(["Cats", "Thesis"], store.Names);
+    }
+
     [Fact]
     public void ABrokenFileFallsBackToTheVersionBefore()
     {
