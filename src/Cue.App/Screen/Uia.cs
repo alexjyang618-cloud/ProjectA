@@ -154,7 +154,8 @@ internal sealed partial class Uia
 
     // ---- elements --------------------------------------------------------------------------------------------------
 
-    public IUIAutomationElement? Root(nint hwnd) => Try(() => uia.ElementFromHandleBuildCache(hwnd, full), "uia root");
+    /// <summary>The window itself, without its children: with them it takes 18 ms and not 2, on every read.</summary>
+    public IUIAutomationElement? Root(nint hwnd) => Try(() => uia.ElementFromHandleBuildCache(hwnd, alone), "uia root");
 
     public Node? Focus()
     {
