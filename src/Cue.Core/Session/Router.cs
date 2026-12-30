@@ -5,7 +5,7 @@ using Cue.Core.Scenes;
 
 namespace Cue.Core.Session;
 
-public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs, UndoForget, ForgetName, Note, ReadNotes, UndoNote, Routine, Timers, ReadAloud }
+public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs, UndoForget, ForgetName, Note, ReadNotes, UndoNote, Routine, Timers, ReadAloud, Weather }
 
 /// <summary>Which timers a request means. Kind is "timer", "reminder" or "alarm"; Label is a word of its name, or empty.</summary>
 /// <param name="Length">"The ten minute timer".</param>
@@ -19,6 +19,8 @@ public sealed record Instant(IReadOnlyList<Step> Steps, InstantAct Act = Instant
     internal TimerAsk? Ask { get; init; }
     /// <summary>For <see cref="InstantAct.ReadAloud"/>.</summary>
     public Voice.ReadWish? Read { get; init; }
+    /// <summary>For <see cref="InstantAct.Weather"/>.</summary>
+    public Pc.WeatherWish Weather { get; init; }
 }
 
 /// <summary>
@@ -131,7 +133,7 @@ public sealed partial class Router
     private void Rules()
     {
         TimerTalks(); Clicks(); Sound(); Switches(); Tabs(); Scrolling(); Editing(); Scenes(); Windows(); Machine(); Clocks(); Talk(); Places();
-        Reading(); Keys(); Phrases(); Facts(); Shortcuts();
+        Reading(); Keys(); Phrases(); Facts(); Shortcuts(); AtHome();
     }
 
     // Letters used below: (?<n>...) is a number in words or digits.
