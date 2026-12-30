@@ -9,7 +9,7 @@ namespace Cue.Core.Tests.Voice;
 public class WakeDoorTests
 {
     private const int Rate = Sound.Rate;
-    private static readonly string[] Known = ["Hey", "Q", "Thank", "you.", "open", "Spotify", "please"];
+    private static readonly string[] Known = ["Hey", "Q", "They", "go.", "open", "Spotify", "please"];
 
     private static float[] Say(string words, double rms = 0.1) => [.. words.Split(' ').SelectMany(w => w == "-" ? new float[Rate / 5] : Tone(Array.IndexOf(Known, w), rms))];
     private static float[] Tone(int word, double rms) => [.. Enumerable.Range(0, Rate / 5).Select(i => (float)(rms * Math.Sqrt(2) * Math.Sin(2 * Math.PI * (300 + 150 * word) * i / Rate)))];
@@ -68,7 +68,7 @@ public class WakeDoorTests
         public ListenEnd? Ended;
         public bool Wanted = true;
 
-        public Rig(Func<float[], Task<float?>>? near = null, Func<bool>? calm = null) => Door = new(Small, s => { Reads++; return Read(s); }, d =>
+        public Rig(Func<float[], Task<float?>>? near = null, Func<bool>? calm = null, Func<float[], IReadOnlyList<HeardPiece>>? read = null) => Door = new(Small, s => { Reads++; return (read ?? Read)(s); }, d =>
         {
             Opened++;
             if (!Wanted) return null;
@@ -129,11 +129,32 @@ public class WakeDoorTests
     [Fact]
     public void What_the_second_check_refuses_does_nothing()
     {
-        using var rig = new Rig().Play(Room(2), Say("Thank you."), Room(2), Say("open Spotify please"), Room(2));
+        using var rig = new Rig().Play(Room(2), Say("They go."), Room(2), Say("open Spotify please"), Room(2));
         Assert.Equal((0, 2, 2), (rig.Opened, rig.Door.Hits, rig.Door.Refused));
         // And the phrase still counts after it.
         rig.Play(Say("Hey Q open"), Room(1.5));
         Assert.Equal("Open", rig.Words());
+    }
+
+    [Theory]
+    [InlineData("Hey Q", 1)] [InlineData("Hey Q open", 0)] [InlineData("They go.", 0)]
+    public void Of_the_phrase_alone_the_recogniser_may_make_nothing_until_it_hears_it_twice(string said, int opened)
+    {
+        static IReadOnlyList<HeardPiece> Slow(float[] s) { var p = Read(s); return p.Count(w => w.Text is " Hey" or " They") < 2 ? [] : p; }
+        using var rig = new Rig(read: Slow).Play(Room(2), Say(said), Room(3));
+        Assert.Equal(opened, rig.Opened);
+        Assert.Equal(1 - opened, rig.Door.Hits > 0 && rig.Door.Refused > 0 ? 1 : 0);
+    }
+
+    [Theory]
+    [InlineData("Thank you", "Thank you", 1)] [InlineData("Thank you", "They cue the music", 0)] [InlineData("Thank you", "Hey Q open", 1)]
+    public void Words_that_are_ordinary_English_count_only_when_a_second_look_says_them_again(string first, string then, int opened)
+    {
+        var reads = 0;
+        IReadOnlyList<HeardPiece> Next(float[] _) => [.. (reads++ == 0 ? first : then).Split(' ').Select((w, i) => new HeardPiece(" " + w, 0.6f + 0.2f * i, 0.2f))];
+        using var rig = new Rig(read: Next).Play(Room(2), Say("Hey Q"), Room(3));
+        Assert.Equal(opened, rig.Opened);
+        Assert.True(reads >= 2);
     }
 
     [Fact]

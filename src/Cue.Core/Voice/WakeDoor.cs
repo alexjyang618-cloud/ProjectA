@@ -43,10 +43,14 @@ public sealed class WakeDoor(IPhraseModel model, Func<float[], IReadOnlyList<Hea
     internal const int LookMs = 1800;
     /// <summary>When the big recogniser says no, it is asked once more, with this much more sound.</summary>
     internal const int AgainMs = 400;
+    /// <summary>The phrase is not longer than this.</summary>
+    internal const int AloneMs = 1300;
     /// <summary>The first moment does not count: it may be the end of a sound of Cue's own.</summary>
     internal const int EarlyMs = 300;
     /// <summary>In a silent room the small model sleeps. When something sounds it gets this much from before it.</summary>
-    internal const int LeadMs = 600;
+    internal const int LeadMs = 1000;
+    /// <summary>What the voice gate of the take and the recogniser get from before the phrase.</summary>
+    internal const int RunInMs = 600;
     /// <summary>So long after the last sound it goes on listening: it says what it heard a little later.</summary>
     internal const int AfterMs = 1200;
     /// <summary>Whose voice it is: the phrase alone is short, so whoever is refused is asked about again when they go on talking.</summary>
@@ -69,8 +73,8 @@ public sealed class WakeDoor(IPhraseModel model, Func<float[], IReadOnlyList<Hea
     private (long Hit, long Again, Found? Phrase)? unsure;
     private volatile float[] phrase = [], opening = [];
 
-    /// <summary>In samples. Settled: the end is known.</summary>
-    private readonly record struct Found(long From, long To, bool Settled);
+    /// <summary>In samples. Settled: the end is known. Doubt: see <see cref="PhraseAt"/>; it counts only when a second look says it again.</summary>
+    private readonly record struct Found(long From, long To, bool Settled, bool Doubt = false);
 
     /// <summary>There is new sound for <see cref="Work"/>.</summary>
     public AutoResetEvent News { get; } = new(false);
@@ -155,7 +159,7 @@ public sealed class WakeDoor(IPhraseModel model, Func<float[], IReadOnlyList<Hea
             if (unsure is { } u && fed >= u.Again)
             {
                 unsure = null;
-                if (Take(Check(u.Hit) ?? u.Phrase)) return;
+                if (Take(Check(u.Hit) ?? u.Phrase ?? Twice(u.Hit))) return;
                 if (over) return;
                 Refused++;
             }
@@ -169,9 +173,9 @@ public sealed class WakeDoor(IPhraseModel model, Func<float[], IReadOnlyList<Hea
             if (!ear.Hear(piece)) continue;
             Hits++;
             var found = Check(fed);
-            if (found is { Settled: true } && Take(found) || over) return;
+            if (found is { Settled: true, Doubt: false } && Take(found) || over) return;
             // It often speaks up before the name is quite over, and with a little more of it the big one knows better.
-            if (found is not { Settled: true }) unsure ??= (fed, fed + Ms(AgainMs), found);
+            if (found is not { Settled: true, Doubt: false }) unsure ??= (fed, fed + Ms(AgainMs), found is { Doubt: true } ? null : found);
             else Refused++;
         }
     }
@@ -180,7 +184,7 @@ public sealed class WakeDoor(IPhraseModel model, Func<float[], IReadOnlyList<Hea
     private bool Take(Found? found)
     {
         if (found is not { } f || calm?.Invoke() == false || !Owners(f)) return false;
-        var before = Copy(f.From - Ms(LeadMs), f.To);
+        var before = Copy(f.From - Ms(RunInMs), f.To);
         (Loudness, phrase) = (Loudest(Copy(f.From, f.To)), before);
         lock (gate) from = f.To;
         return true;
@@ -236,10 +240,35 @@ public sealed class WakeDoor(IPhraseModel model, Func<float[], IReadOnlyList<Hea
         if (WakePhrase.Find(read(Between(look))) is not { } at) return null;
         int In(float seconds) => Math.Clamp((int)(seconds * Sound.Rate) - Ms(FrontMs), 0, look.Length);
         var (from, name, to) = (In(at.From - 0.1f), In(at.Name), In(at.To));
-        if (at.Followed) return new(first + from, first + to, true);
+        if (at.Followed) return new(first + from, first + to, true, at.Doubt);
         // Nothing came after it, or not yet. Then it ends where the voice falls silent, and the rest of a long "Cuuue" is no request.
         var quiet = Quiet(look, from, name + Ms(WakePhrase.ShortestName * 1000));
-        return new(first + from, first + (quiet ?? to), quiet is not null);
+        return new(first + from, first + (quiet ?? to), quiet is not null, at.Doubt);
+    }
+
+    /// <summary>
+    /// The last word on a phrase that was said alone. The recogniser is made for sentences, and of these two short words it often makes nothing, or "Thank
+    /// you". The same sound twice, one after the other, is more to go by.
+    /// </summary>
+    private Found? Twice(long hit)
+    {
+        var first = Math.Max(Math.Max(0, hit - Ms(LookMs)), Ms(EarlyMs));
+        var look = Copy(first, Heard);
+        const int step = VoiceGate.Frame / 2;
+        // A voice is what stands out of the room, and the room is not always silent.
+        var levels = new float[look.Length / step];
+        for (var i = 0; i < levels.Length; i++) levels[i] = Sound.Rms(look.AsSpan(i * step, step));
+        if (levels.Length == 0) return null;
+        var (most, room) = (Loudest(look), levels.Order().ElementAt(levels.Length / 5));
+        var line = Math.Max(most * 0.12f, Math.Min(room * 2, most * 0.4f));
+        int from = -1, to = 0;
+        for (var i = 0; i < levels.Length; i++) if (levels[i] > line) { if (from < 0) from = i * step; to = (i + 1) * step; }
+        // More than the phrase was said, or it goes on.
+        if (from < 0 || to - from > Ms(AloneMs) || look.Length - to < Ms(100)) return null;
+        var said = look[Math.Max(0, from - Ms(50))..Math.Min(look.Length, to + Ms(100))];
+        float[] twice = [.. said, .. new float[Ms(250)], .. said];
+        // Only the phrase and nothing behind it: "hey, cute dog" said twice can read like "hake you dog".
+        return WakePhrase.After(read(Between(twice))) is { } rest && WakePhrase.Echo(rest) ? new(first + from, first + to, true) : null;
     }
 
     /// <summary>Where a voice falls silent, or null when it does not.</summary>

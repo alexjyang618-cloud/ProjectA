@@ -15,11 +15,11 @@ public class WakePhraseTests
 
     [Theory]
     [InlineData("Hey Q")] [InlineData("Hey Q.")] [InlineData("Hey, Q")] [InlineData("Hey Cue.")] [InlineData("HQ.")] [InlineData("AQ")] [InlineData("Hey queue")] [InlineData("Hiq")] [InlineData("Hey Kyo.")] [InlineData("Hake you.")]
-    [InlineData("Hey you.")] [InlineData("Hate you.")] [InlineData("Hey, cute,")]
+    [InlineData("Hey you.")] [InlineData("Hate you.")] [InlineData("Hey, cute,")] [InlineData("Thank you.")] [InlineData("Hugh.")]
     public void It_is_the_phrase(string words) => Assert.NotNull(WakePhrase.Find(Words(words)));
 
     [Theory]
-    [InlineData("")] [InlineData("Thank you.")] [InlineData("Hey")] [InlineData("Okay, cool.")] [InlineData("Hey Hugh.")] [InlineData("Hey, cute dog!")] [InlineData("Hey Kate, are you there?")] [InlineData("They queued for hours.")]
+    [InlineData("")] [InlineData("Hey, thank you.")] [InlineData("Okay, thank you so much.")] [InlineData("Hey")] [InlineData("Okay, cool.")] [InlineData("Hey Hugh.")] [InlineData("Hey, cute dog!")] [InlineData("Hey Kate, are you there?")] [InlineData("They queued for hours.")]
     [InlineData("I hate you.")] [InlineData("I'll take you there.")] [InlineData("She wrote a haiku.")] [InlineData("They accuse him.")] [InlineData("The rescue came in time.")] [InlineData("Say it to you again.")]
     public void It_is_not(string words) => Assert.Null(WakePhrase.Find(words.Length == 0 ? [] : Words(words)));
 
@@ -54,6 +54,7 @@ public class WakePhraseTests
     [InlineData("Hey Cue open Spotify.", "Open Spotify.")]
     [InlineData("Hake you remind me at five.", "Remind me at five.")]
     [InlineData("Hey Q", "")]
+    [InlineData("Hey Q, thank you.", "Thank you.")]
     [InlineData("What time is it?", null)]
     public void The_request_is_what_comes_after_it(string words, string? request) => Assert.Equal(request, WakePhrase.After(Words(words)));
 

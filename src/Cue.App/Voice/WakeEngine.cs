@@ -16,10 +16,16 @@ internal sealed class PhraseSpotter : IPhraseModel
     /// <summary>"Hey Cue" in the sounds of the CMU dictionary, as the model's own word list has them.</summary>
     internal const string Phrase = "HH EY1 K Y UW1";
     /// <summary>
+    /// "Thank you" ends in the same sounds and is said all day. The model listens for it too, so that the two compete, and nothing comes of it.
+    /// <see cref="WakePhrase"/> relies on that.
+    /// </summary>
+    private const string Decoy = "TH AE1 NG K Y UW1";
+    private const string Name = "cue";
+    /// <summary>
     /// Loose on purpose: how much a step along the phrase counts for, and how sure the model has to be. The big recogniser is asked afterwards.
     /// Measured (docs/MEASUREMENTS.md).
     /// </summary>
-    internal const float Boost = 2, Sure = 0.1f;
+    internal const float Boost = 2, Sure = 0.05f;
 
     private readonly KeywordSpotter spotter;
     private readonly Lock busy = new();
@@ -40,11 +46,12 @@ internal sealed class PhraseSpotter : IPhraseModel
         c.ModelConfig.NumThreads = 1;
         c.ModelConfig.Provider = "cpu";
         c.ModelConfig.Debug = 0;
-        c.MaxActivePaths = 4;
+        // Four, as is usual, lose the phrase in a room that is not silent.
+        c.MaxActivePaths = 8;
         c.NumTrailingBlanks = 1;
         c.KeywordsScore = boost;
         c.KeywordsThreshold = sure;
-        c.KeywordsBuf = Phrase + " @cue\n";
+        c.KeywordsBuf = $"{Phrase} @{Name}\n{Decoy} @thanks\n";
         c.KeywordsBufSize = Encoding.UTF8.GetByteCount(c.KeywordsBuf);
         Native.Load();
         spotter = new KeywordSpotter(c);
@@ -67,8 +74,9 @@ internal sealed class PhraseSpotter : IPhraseModel
                 while (model.spotter.IsReady(stream))
                 {
                     model.spotter.Decode(stream);
-                    if (model.spotter.GetResult(stream).Keyword.Length == 0) continue;
-                    said = true;
+                    var heard = model.spotter.GetResult(stream).Keyword;
+                    if (heard.Length == 0) continue;
+                    said |= heard == Name;
                     // Or it says the same thing at every step from here on.
                     model.spotter.Reset(stream);
                 }

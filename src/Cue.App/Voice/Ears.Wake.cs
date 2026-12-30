@@ -14,7 +14,7 @@ namespace Cue.App.Voice;
 /// </remarks>
 public sealed partial class Ears
 {
-    private const string Headset = "The microphone is a Bluetooth headset's. If it were open all day, music in the headset would sound like a phone call, so Cue does not listen for “Hey Cue” through it. Choose another microphone above, or use the talk key.";
+    internal const string Headset = "The microphone is a Bluetooth headset's. If it were open all day, music in the headset would sound like a phone call, so Cue does not listen for “Hey Cue” through it. Choose another microphone above, or use the talk key.";
     private const string NoSpeech = "This works as soon as speech is set up.";
     private static readonly TimeSpan LookAgain = TimeSpan.FromSeconds(5), CallLimit = TimeSpan.FromSeconds(2);
 

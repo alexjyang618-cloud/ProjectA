@@ -434,6 +434,7 @@ public sealed partial class Ears : IEars, IOpenEars, IKeyEars, IEarlyEars, IWake
                 lingering = null;
                 if (current is null) StopMic();
             }
+            Settle();
             Write(take);
         }, TaskScheduler.Default);
     }
