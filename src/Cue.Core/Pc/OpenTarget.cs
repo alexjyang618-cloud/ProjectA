@@ -17,6 +17,9 @@ public sealed partial record OpenTarget(OpenKind Kind, string What, bool NewWind
     [GeneratedRegex(@"\b(?:in )?(?:an? )?(?:incognito|in ?private|private)(?: mode| window| browsing| tab)?\b(?: of| in)?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PrivateWords();
 
+    [GeneratedRegex(@"^(?:(?:a|an|the|new|another|second|window|tab) ?)+$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NoName();
+
     public static OpenTarget Parse(string what)
     {
         var text = what.Trim().Trim('"', '\u201C', '\u201D').Trim();
@@ -26,7 +29,12 @@ public sealed partial record OpenTarget(OpenKind Kind, string What, bool NewWind
         if (Sites.IsAddress(text)) return new(OpenKind.Web, Sites.Address(text)!);
 
         bool fresh = false, closed = false;
-        if (PrivateWords().Match(text) is { Success: true } p && p.Length < text.Length) { closed = fresh = true; text = Cut(text, p); }
+        if (PrivateWords().Match(text) is { Success: true } p && p.Length < text.Length)
+        {
+            closed = fresh = true;
+            // "A new incognito window" names no app, and what is left of it must not be looked for: "Sticky Notes (new)" is one.
+            text = Cut(text, p) is var rest && NoName().IsMatch(rest) ? "private window" : rest;
+        }
         if (NewAppWindow().Match(text) is { Success: true } a) { fresh = true; text = a.Groups[1].Value; }
         else if (NewWindowWords().Match(text) is { Success: true } w && w.Length < text.Length) { fresh = true; text = Cut(text, w); }
         return new(OpenKind.Name, text, fresh, closed);
@@ -38,7 +46,7 @@ public sealed partial record OpenTarget(OpenKind Kind, string What, bool NewWind
         var words = Words.Split(name);
         words.RemoveAll(w => w is "the" or "my" or "a" or "an" or "default");
         isPrivate = words.Count > 0 && PrivateWords().Match(string.Join(' ', words)) is { Success: true } p && p.Length == string.Join(' ', words).Length;
-        return isPrivate || string.Concat(words) is "browser" or "webbrowser" or "internetbrowser" or "internet";
+        return isPrivate || string.Concat(words) is "browser" or "browserwindow" or "webbrowser" or "internetbrowser" or "internet";
     }
 
     private static string Cut(string text, Match m) =>

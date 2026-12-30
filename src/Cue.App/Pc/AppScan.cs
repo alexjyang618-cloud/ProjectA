@@ -76,6 +76,8 @@ internal static class AppScan
         {
             ("Notepad", "notepad.exe"), ("Calculator", "calc.exe"), ("Paint", "mspaint.exe"), ("Task Manager", "taskmgr.exe"), ("Command Prompt", "cmd.exe"), ("Control Panel", "control.exe"),
             ("Windows PowerShell", @"WindowsPowerShell\v1.0\powershell.exe"), ("Snipping Tool", "SnippingTool.exe"), ("Character Map", "charmap.exe"), ("Magnifier", "magnify.exe"), ("On-Screen Keyboard", "osk.exe"),
+            // On every PC, but not always in the Start menu. A whole path stays as it is.
+            ("Microsoft Edge", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Microsoft\Edge\Application\msedge.exe")),
         })
         {
             var path = Path.Combine(Environment.SystemDirectory, exe);

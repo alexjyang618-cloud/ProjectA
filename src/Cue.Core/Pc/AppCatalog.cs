@@ -136,6 +136,8 @@ public sealed partial class AppCatalog
         ["cloud"] = ["Claude"], ["clawed"] = ["Claude"], ["claud"] = ["Claude"], ["clod"] = ["Claude"], ["claudecode"] = ["Claude Code"],
         ["chatgbt"] = ["ChatGPT"], ["chadgpt"] = ["ChatGPT"], ["gpt"] = ["ChatGPT"], ["spotifi"] = ["Spotify"],
         ["steamapp"] = ["Steam"], ["obs"] = ["OBS Studio"], ["photoshop"] = ["Adobe Photoshop"], ["illustrator"] = ["Adobe Illustrator"], ["premiere"] = ["Adobe Premiere Pro"],
+        // It lost its number, and people still say it.
+        ["fusion360"] = ["Autodesk Fusion"], ["autodeskfusion360"] = ["Autodesk Fusion"],
     };
 
     /// <summary>The app a spoken name means. Two apps that fit alike give none, and Close names them.</summary>

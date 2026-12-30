@@ -33,8 +33,9 @@ public static class SettingsPages
         ("nightlight", "Night light", ["blue light", "night mode", "warm screen"]),
         ("sound", "Sound", ["audio", "volume", "speakers", "speaker", "output device", "microphone volume", "sound output", "audio output"]),
         ("apps-volume", "Volume mixer", ["app volume", "sound mixer", "mixer"]),
-        ("notifications", "Notifications", ["alerts", "notification", "banners"]),
-        ("quiethours", "Do not disturb", ["focus assist", "quiet hours", "focus", "dnd"]),
+        // The switch for do not disturb is on this page. The address "quiethours" opens the page Focus since Windows 11, which has none.
+        ("notifications", "Notifications", ["alerts", "notification", "banners", "do not disturb", "dnd"]),
+        ("quiethours", "Focus", ["focus assist", "quiet hours", "focus sessions"]),
         ("powersleep", "Power and battery", ["power", "battery", "sleep", "screen timeout", "power mode", "battery saver", "battery usage", "energy saver", "power saver", "power and sleep"]),
         ("storagesense", "Storage", ["disk space", "disk", "hard drive", "free space", "storage sense", "clean up", "drive space", "disc space"]),
         ("multitasking", "Multitasking", ["snap windows", "snapping", "virtual desktops", "alt tab", "snap"]),

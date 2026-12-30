@@ -356,14 +356,19 @@ public sealed partial class Eyes : IEyes, IDisposable
         if (!slow.TryGetValue(front.Hwnd, out var until) || Environment.TickCount64 > until)
         {
             ask = Worker.Run("Cue eyes ask", () => ui.Ask(root, false, web));
-            if (Task.WhenAny(ask).Wait(AskMs) && ask is { IsCompletedSuccessfully: true, Result: { } quick })
+            var back = Task.WhenAny(ask).Wait(AskMs);
+            if (back && ask is { IsCompletedSuccessfully: true, Result: { } quick })
             {
                 d.Way = "asked";
                 d.Replace(Ordered(quick));
                 return true;
             }
-            if (slow.Count > 200) slow.Clear();
-            slow[front.Hwnd] = Environment.TickCount64 + 60_000;
+            // One that failed at once, as while a page changes, says nothing about how fast the window is.
+            if (!back)
+            {
+                if (slow.Count > 200) slow.Clear();
+                slow[front.Hwnd] = Environment.TickCount64 + 60_000;
+            }
         }
         // Too big or too slow for one answer: walk, and take the answer after all if it comes first.
         d.Way = "walked";
