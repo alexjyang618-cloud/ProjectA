@@ -274,7 +274,8 @@ internal sealed class Uia
             for (int i = 0, n = Math.Min(kids?.Length ?? 0, MostKids); i < n; i++)
                 if (Try(() => kids!.GetElement(i)) is { } kid) queue.Enqueue((kid, false));
         }
-        return !cut;
+        // A part that did not answer in time may have held anything, up to the whole window.
+        return !cut && failed == 0;
     }
 
     /// <summary>The properties that came with the element. No call to the app.</summary>
