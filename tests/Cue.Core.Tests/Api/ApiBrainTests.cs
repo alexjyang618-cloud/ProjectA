@@ -113,6 +113,32 @@ public sealed class ApiBrainTests : IDisposable
         Assert.Equal([BrainActivity.Writing], doing);
     }
 
+    /// <summary>The same as through Claude Code (Conductor.Ahead.cs).</summary>
+    [Fact]
+    public async Task A_head_start_counts_as_a_request_only_when_it_becomes_one()
+    {
+        api.Then(Says("one")).Then(Says("two")).Then(Says("three"));
+        var b = Brain();
+        await using (var kept = b.Begin(Tier.Quick))
+        {
+            ((IEarlyTalk)kept).Ahead = true;
+            await Ask(kept, "kept");
+            Assert.Equal((0, 0), (ledger.Today.Requests, ledger.Today.Turns));
+            ((IEarlyTalk)kept).Ahead = false;
+            Assert.Equal((1, 1), (ledger.Today.Requests, ledger.Today.Turns));
+            await Ask(kept, "its second turn");
+        }
+        Assert.Equal((1, 2), (ledger.Today.Requests, ledger.Today.Turns));
+        await using (var dropped = b.Begin(Tier.Quick))
+        {
+            ((IEarlyTalk)dropped).Ahead = true;
+            await Ask(dropped, "dropped");
+        }
+        // It was no request, but it is on the bill.
+        Assert.Equal((1, 3), (ledger.Today.Requests, ledger.Today.Turns));
+        Assert.Equal(ledger.Today.Dollars, ledger.Today.Billed);
+    }
+
     [Fact]
     public async Task A_line_is_given_out_before_the_next_one_is_there()
     {
