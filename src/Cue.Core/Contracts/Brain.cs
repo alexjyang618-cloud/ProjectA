@@ -16,6 +16,13 @@ public interface IBrainTalk : IAsyncDisposable
     TurnUsage? LastUsage { get; }
 }
 
+/// <summary>An optional extra of IBrainTalk: a conversation that is begun while the owner may still go on talking.</summary>
+public interface IEarlyTalk
+{
+    /// <summary>True: nobody knows yet whether this is a request at all. One that is given back like that is used up, but counts as no request.</summary>
+    bool Ahead { get; set; }
+}
+
 /// <summary>Hands out warm conversations. A talk is ready at once when one is warm.</summary>
 public interface IBrain
 {

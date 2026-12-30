@@ -238,6 +238,8 @@ public sealed class SettingsWindow : Window
             mine,
             Parts.Row("Finish my word when I let go early", Parts.Note("Cue listens up to half a second longer when the key comes up in the middle of a word. A television in the room can then add a word."),
                 Switch(Now.RunOn, on => Change(s => s with { RunOn = on }))),
+            Parts.Row("Start before I finish", Parts.Note("Cue asks Claude as soon as you pause. If you go on talking, that answer is thrown away, which uses a little more of your plan."),
+                Switch(Now.HeadStart, on => Change(s => s with { HeadStart = on }))),
             Parts.Heading("Words"),
             OwnWordsBox.Make(() => Now, Change),
             names.Row);

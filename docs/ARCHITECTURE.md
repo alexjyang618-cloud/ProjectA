@@ -282,7 +282,7 @@ Sound lives in memory for the length of a request. Only with `Settings.KeepTakes
 | key down | screen read finished (runs while the owner talks) | 500 ms |
 | key up | final words | 300 ms; with `Settings.RunOn` a word that is still being said comes on top |
 | final words | instant command done | 100 ms |
-| final words | first Claude step runs | 900 ms |
+| final words | first Claude step runs | 900 ms; with a head start less by the time between the pause and the end of the take |
 
 ## How a take begins and ends
 
@@ -298,6 +298,18 @@ Sound lives in memory for the length of a request. Only with `Settings.KeepTakes
 - While a Bluetooth headset's microphone is open, Windows plays everything in it as a phone call. So Cue listens through the PC's own microphone, also when the chosen one is unplugged, and opens a headset's only to record, when it was chosen or is the only one. `MicLabels` knows a headset by its bus or by the name of its driver: with Intel's Bluetooth audio driver, AirPods stand on the same bus as the laptop's own microphone. The log names the microphone and says where it is.
 - A microphone that was slow to open once stays prepared: opened, not recording. Only one that is built into the PC (`MicLabels.BuiltIn`). It is prepared anew after sleep. Whether Windows would show it as in use is not judged while the level meter of the settings records, because Windows keeps one entry for the whole program.
 - While takes are kept, the tape and the microphone stop 1.2 s after the listener has all its sound, also when the recogniser is not done by then.
+
+## A head start
+
+`Settings.HeadStart` ("Start before I finish", on at first). In a pause the words are known before it is certain that they were the last ones: after a tap about 0.6 s before the take ends, with the key held as long before as the owner waits to let go. Claude is asked then.
+
+- `Listener.Settled` tells the words of a pause: exactly what the take would end with. `Ears` repairs the names in them as it does at the end (`IEarlyEars`). It is a pause from 128 ms of silence on, so a breath in the middle of a sentence is one too.
+- `Conductor.Ahead.cs` begins a `Run` with them as it would at the end, but this one is not the active request. It looks at the screen, chooses the model and reads Claude's lines. Its gate is closed, so no step runs, and what does not come to the gate waits in `Run.Later` or `Job.SureAsync` (`Runner.Ahead.cs`).
+- It becomes the request only when the take ends with the same words, within 5 s, and what is in front is still what Claude was told about: `Aim.Same`, and for "this" and "here" also what lies under the pointer. From then on nothing tells it from any other request but its earlier first step.
+- Everything else drops it: more words, Esc, a second tap, the typing box, a changed screen, a "stop" or a "yes". The next request waits until it has given its Claude process back, so that it finds that one and loads no other.
+- Nothing is begun beside a request, a routine or an open question, in a dictation, in an open microphone before the owner was let in, or for words that are no new request. A plain command and a misheard name wait for the end, and so does Opus.
+- Two in one take at most, and none after one that went to Sonnet: that one costs 13 times as much. A dropped one counts in the ledger as what was used, not as a request (`IEarlyTalk`).
+- The log says "head start dropped after N ms", or "ahead by N ms" at the end of a request's line. In the tests, with a Claude that needs 600 ms, the first step comes 0 ms after the end of a tapped take instead of 600, and 300 ms after a held one whose key comes up 300 ms after the words are known. How often a head start is of use with a real voice and a real Claude has not been measured yet.
 
 ## Dictation
 

@@ -205,6 +205,16 @@ public interface IKeyEars
     event Action? Broke;
 }
 
+/// <summary>Ears that say in every pause of the owner's what the request would be if it ended here.</summary>
+public interface IEarlyEars
+{
+    /// <summary>
+    /// The owner is silent, and these are exactly the words that <see cref="IEars.StopAsync"/> or <see cref="IEars.Finished"/> gives if nothing
+    /// more is said. The take goes on, so they are no request yet. Never empty. Partial has shown the same moment before.
+    /// </summary>
+    event Action<string>? Settled;
+}
+
 /// <summary>The microphone and speech recognition, on this PC.</summary>
 public interface IEars
 {

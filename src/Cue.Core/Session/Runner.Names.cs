@@ -10,7 +10,7 @@ internal sealed partial class Runner
         /// </summary>
         private async Task<(RunEnd? End, Instant? Instant, ScreenState Screen)?> MisheardAsync(ScreenState? latest)
         {
-            if (t.Names is not { } names || latest is null || run.Way != Way.None || t.Router.Misheard(run.Request, latest) is not { } slip) return null;
+            if (t.Names is not { } names || latest is null || Slip(latest) is not { } slip) return null;
             Log.Info("names", slip.Sure ? "put right" : "asked");
             if (!slip.Sure)
             {
@@ -31,5 +31,7 @@ internal sealed partial class Runner
             host.Changed(run);
             return (null, t.Router.Match(run.Request, latest), latest);
         }
+
+        private Mistaken? Slip(ScreenState? latest) => t.Names is null || latest is null || run.Way != Way.None ? null : t.Router.Misheard(run.Request, latest);
     }
 }

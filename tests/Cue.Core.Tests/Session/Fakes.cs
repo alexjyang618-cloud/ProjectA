@@ -41,7 +41,7 @@ internal sealed class FakeRing : IRing
     public void See(bool on) { Now = on ? Marks.Last().Place : null; Sight?.Invoke(on); }
 }
 
-internal sealed class FakeEars : IEars, IOpenEars, IKeyEars
+internal sealed class FakeEars : IEars, IOpenEars, IKeyEars, IEarlyEars
 {
     public bool Ready { get; set; } = true;
     public string? Problem { get; set; }
@@ -63,6 +63,9 @@ internal sealed class FakeEars : IEars, IOpenEars, IKeyEars
     public void Break(string why) { Problem = why; Broke?.Invoke(); }
     public event Action? Voiced;
     public void Voice() => Voiced?.Invoke();
+    public event Action<string>? Settled;
+    /// <summary>The owner pauses, and these are the words so far.</summary>
+    public void Settle(string words) { Hear(words.TrimEnd('.')); Settled?.Invoke(words); }
     public event Action<string>? Partial; public event Action<double>? Level; public event Action<string>? Finished;
     public void Hear(string words) => Partial?.Invoke(words);
     public void Loud(double level) => Level?.Invoke(level);

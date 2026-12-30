@@ -27,7 +27,7 @@ internal sealed partial class Runner
             if (at.N is { } n) at = at with { N = on.Find(n) is { } was ? Aim.Again(was, on, planned)?.N : null };
             // Words of a page that no read may have brought: whoever sends them on is asked like for any others.
             if (at.Name.Length > 0) t.Safety.Told(at.Name, line: false, owners: false);
-            Log.Info("run", $"told where the pointer is: {(at.N is not null ? "a control" : at.Kind.Length > 0 ? at.Kind : "a place")}");
+            Written($"told where the pointer is: {(at.N is not null ? "a control" : at.Kind.Length > 0 ? at.Kind : "a place")}");
             return at;
         }
     }

@@ -82,6 +82,7 @@ public sealed class Listener : IDisposable
     private int decodedTo;                  // the last decode covered the sound up to here
     private double decodeMs = 150;          // how long the last decode took
     private string shown = "";
+    private string settled = "";            // the words of the last pause that was told
     private bool finishing, over, cancelled, closed, handsFree, ended;
     private int patientFrom;                // hands-free: from here the owner has GiveUpMs to begin
     private int releasedAt;
@@ -93,6 +94,11 @@ public sealed class Listener : IDisposable
 
     /// <summary>The words so far, when they change. On the decoding thread.</summary>
     public event Action<string>? Partial;
+    /// <summary>
+    /// The owner is silent, and a take that ended now would end with exactly these words. Once for each pause that brought other words. On the
+    /// decoding thread, after <see cref="Partial"/>.
+    /// </summary>
+    public event Action<string>? Settled;
     /// <summary>0 to 1, once per 32 ms of sound. On the thread that calls <see cref="Hear"/>.</summary>
     public event Action<double>? Level;
     /// <summary>The take is over by itself: call <see cref="FinishAsync"/> for the words. On the thread that calls <see cref="Hear"/>, or the decoding thread for Failed.</summary>
@@ -271,6 +277,7 @@ public sealed class Listener : IDisposable
                 }
                 var clock = Stopwatch.StartNew();
                 var text = decode(clip);
+                string? pause;
                 lock (key)
                 {
                     if (cancelled) return;
@@ -280,12 +287,14 @@ public sealed class Listener : IDisposable
                     decodedTo = to;
                     ready[to] = text;
                     if (finishing) continue;
+                    pause = Pause();
                     // The model ends every clip like a sentence. The owner is still talking, so no full stop yet.
                     text = HeardText.Join(done, words).TrimEnd('.');
-                    if (text.Length == 0 || text == shown) continue;
-                    shown = text;
+                    if (text == shown) text = "";
+                    if (text.Length > 0) shown = text;
                 }
-                Partial?.Invoke(text);
+                if (text.Length > 0) Partial?.Invoke(text);
+                if (pause is not null) Settled?.Invoke(pause);
             }
         }
         catch (Exception e)
@@ -298,6 +307,14 @@ public sealed class Listener : IDisposable
             Ended?.Invoke(ListenEnd.Failed);
         }
         finally { Close(); }
+    }
+
+    /// <summary>What <see cref="End"/> would give now, when the owner is silent and the last decode covered all of their voice. Else null. Under the lock.</summary>
+    private string? Pause()
+    {
+        if (!spoke || cuts.Count > 0 || decodedTo < lastVoice + Ms(EdgeMs) || heard - lastVoice < Ms(PauseMs)) return null;
+        var now = HeardText.Join(done, words);
+        return now.Length == 0 || now == settled ? null : settled = now;
     }
 
     /// <summary>What to do now. Called under the lock.</summary>
