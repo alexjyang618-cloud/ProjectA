@@ -274,6 +274,16 @@ Sound lives in memory for the length of a request. Only with `Settings.KeepTakes
 - Whatever goes wrong with the microphone in a window is no message: nobody had asked for it.
 - The next request counts as one after a tap (`HandsFree`), because no key was held: "Speak answers: after a tap" speaks its answer, and an open question of Cue's opens the microphone.
 
+## Reading a window
+
+Every read stands between the owner's words and what Cue does, so it is measured (`docs/MEASUREMENTS.md`, "Reading the screen faster"). There are two ways (`Uia.Ask`, `Uia.AskInParts`), and `Eyes.Controls` picks:
+
+- **One question** for the whole window. The app answers it in one go, and for most windows nothing is quicker. But it is all or nothing, and a browser tests every element of the page for it, also those scrolled away.
+- **In parts**: down through what is larger than what shows, and the same question for each part below that. A web page of ten screens or more is always read like this (how long it is costs one question of 5 ms). So is, for a minute, a window whose answer was late, and one of Windows' own kind that needed more than 300 ms.
+- The second way starts beside a question that is 420 ms late, and not sooner: an app answers both from one thread, and together they are slower than either.
+- Both list the controls in the order of the window, parents first. `Choose` needs that: what lies under a banner or a dialog is left out by it.
+- The text comes from the same answer, in a window of Windows' own kind, or from the same parts, on a long page. Only a short page is asked a second time.
+
 ## Latency budget
 
 | From | To | Target |
