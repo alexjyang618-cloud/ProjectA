@@ -229,7 +229,7 @@ public class GoAheadTests
         Answer(rig, true);
         await rig.Until(() => rig.Pc.Steps.Count == 1);
         rig.Speak("and put lunch into the second field");
-        await Over(rig);
+        await rig.Until(() => rig.Pc.Steps.Count == 2 && !rig.Conductor.Busy, "the added words to be done");
         Assert.Equal([new Step.Click(1, "Save"), new Step.Type(2, "Lunch")], rig.Pc.Steps);
         Assert.Single(rig.Stage.Questions);
     }
