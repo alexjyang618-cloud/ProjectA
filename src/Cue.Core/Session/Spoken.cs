@@ -175,7 +175,8 @@ internal static partial class Spoken
     {
         var w = Parts(text); var at = 0;
         if (w.Length == 0) return null;
-        if (w[0] is "in" or "after")
+        // "In the morning at nine" is no length of time.
+        if (w[0] is "in" or "after" && !(w.Length > 1 && w[1] == "the"))
         {
             at = 1;
             return Length(w, ref at) is { } length && at == w.Length ? now + length : null;
@@ -184,6 +185,8 @@ internal static partial class Spoken
         while (at < w.Length)
         {
             var word = w[at];
+            // "This morning at seven" is today, also when it is over.
+            if (word == "this" && at + 1 < w.Length && w[at + 1] is "morning" or "afternoon" or "evening") { day ??= now.Date; at++; continue; }
             if (word is "at" or "on" or "by" or "around" or "this" or "the") { at++; continue; }
             if (word is "in" && at + 1 < w.Length && w[at + 1] == "the") { at += 2; continue; }
             if (day is null && Day(word, now) is { } d) { day = d; if (word == "tonight") part ??= "evening"; at++; continue; }

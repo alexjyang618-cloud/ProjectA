@@ -41,6 +41,9 @@ public class SmallPartsTests
     [InlineData("tonight at eight", "12-23 20:00")]
     [InlineData("at eight in the evening", "12-23 20:00")]
     [InlineData("tomorrow morning at seven", "12-24 07:00")]
+    [InlineData("this evening at seven", "12-23 19:00")]
+    [InlineData("in the morning at nine", "12-24 09:00")]
+    [InlineData("in the evening at 8:30", "12-23 20:30")]
     [InlineData("tomorrow at three", "12-24 15:00")]
     [InlineData("at noon", "12-24 12:00")]
     [InlineData("tomorrow at noon", "12-24 12:00")]
@@ -60,6 +63,10 @@ public class SmallPartsTests
     [InlineData("at half to six")]
     [InlineData("in five")]
     [InlineData("wednesday at 5 pm")]
+    [InlineData("this morning at seven")]
+    [InlineData("this afternoon at 1")]
+    [InlineData("in the park at 5 pm")]
+    [InlineData("in the morning")]
     [InlineData("soon")]
     public void Unsure_moments(string text) => Assert.Null(Spoken.When(text, new DateTime(2026, 12, 23, 14, 0, 0)));
 
