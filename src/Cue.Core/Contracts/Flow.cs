@@ -215,6 +215,21 @@ public interface IEarlyEars
     event Action<string>? Settled;
 }
 
+/// <summary>Ears that can wait for the wake word, "Hey Cue", with the microphone open and the words staying on this PC.</summary>
+public interface IWakeEars
+{
+    /// <summary>
+    /// From now on the phrase begins a hands-free take, or from now on it does not. Whether the ears really listen is their business: a call, a
+    /// locked screen or a missing model keeps them from it. A take that runs is not touched.
+    /// </summary>
+    void Arm(bool on);
+    /// <summary>
+    /// The phrase was said, and such a take has begun: with the sound right after it, and as if <see cref="IEars.Start"/> had been called. The ears are
+    /// not armed any more. Partial and Level only come after this.
+    /// </summary>
+    event Action? Woke;
+}
+
 /// <summary>The microphone and speech recognition, on this PC.</summary>
 public interface IEars
 {

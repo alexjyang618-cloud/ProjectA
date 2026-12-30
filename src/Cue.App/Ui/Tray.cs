@@ -32,7 +32,7 @@ public sealed class Tray : IDisposable
     private readonly Dispatcher ui;
     private Forms.NotifyIcon icon = null!;
     private Forms.ContextMenuStrip menu = null!;
-    private Forms.ToolStripMenuItem talk = null!, type = null!, scenes = null!, usage = null!, pause = null!, problem = null!;
+    private Forms.ToolStripMenuItem talk = null!, type = null!, scenes = null!, usage = null!, pause = null!, problem = null!, waking = null!;
     private Icon? image;
     private TrayState state = new([], "");
     private bool gone;
@@ -57,8 +57,10 @@ public sealed class Tray : IDisposable
         scenes = Item("Scenes", null);
         usage = Item("", null);
         usage.Enabled = false;
+        waking = Item("Listening for “Hey Cue”", null);
+        waking.Enabled = false;
         pause = Item("Pause", () => Pause?.Invoke(!state.Paused));
-        menu.Items.AddRange([problem, talk, type, scenes, new Forms.ToolStripSeparator(), usage, pause, Item("Settings", () => OpenSettings?.Invoke()), new Forms.ToolStripSeparator(), Item("Quit Cue", () => Quit?.Invoke())]);
+        menu.Items.AddRange([problem, talk, type, scenes, new Forms.ToolStripSeparator(), waking, usage, pause, Item("Settings", () => OpenSettings?.Invoke()), new Forms.ToolStripSeparator(), Item("Quit Cue", () => Quit?.Invoke())]);
         menu.Opening += (_, _) => Dress();
         menu.Opened += Round;
         scenes.DropDown.Opened += Round;
@@ -99,6 +101,7 @@ public sealed class Tray : IDisposable
         if (state.Scenes.Count > 20) scenes.DropDownItems.Add(Item($"{state.Scenes.Count - 20} more in Settings", () => OpenSettings?.Invoke()));
         ((Forms.ToolStripDropDownMenu)scenes.DropDown).ShowImageMargin = false;
         usage.Text = state.UsageToday; usage.Visible = state.UsageToday.Length > 0;
+        waking.Visible = state.Waking;
         pause.Text = state.Paused ? "Resume" : "Pause";
         icon.Text = Short(state.Problem is { } p ? "Cue: " + p : state.Paused ? "Cue is paused. Right-click to resume." : state.Waiting ? "Cue: finish the welcome window first" : $"Cue: hold {state.TalkKey} and speak", 120);
         Redraw();

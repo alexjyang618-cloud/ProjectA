@@ -209,6 +209,7 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
     public Task<string?> DeleteTakesAsync() => Task.Run(() => ears.Takes?.Clear() != false ? null : (string?)"Some of them are open in another program. Close it, then delete them again.");
 
     public string OwnVoice => ears.Own?.Status ?? "";
+    public string WakeWord => ears.WakeStatus;
 
     // ---- speech ----
 

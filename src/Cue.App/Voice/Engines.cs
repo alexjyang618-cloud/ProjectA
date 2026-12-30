@@ -103,6 +103,21 @@ internal sealed class Parakeet : IDisposable
         }
     }
 
+    /// <summary>The same, piece by piece with the time of each in the sound: the wake word has to know where it ends.</summary>
+    public IReadOnlyList<HeardPiece> Pieces(float[] sound)
+    {
+        lock (busy)
+        {
+            if (disposed) return [];
+            using var stream = recognizer.CreateStream();
+            stream.AcceptWaveform(Sound.Rate, sound);
+            recognizer.Decode(stream);
+            var r = stream.Result;
+            var (pieces, at, length) = (r.Tokens ?? [], r.Timestamps ?? [], r.Durations ?? []);
+            return [.. pieces.Take(at.Length).Select((p, i) => new HeardPiece(p, at[i], i < length.Length ? length[i] : 0))];
+        }
+    }
+
     public void Dispose()
     {
         lock (busy)

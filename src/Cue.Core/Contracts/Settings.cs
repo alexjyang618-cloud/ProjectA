@@ -38,10 +38,15 @@ public sealed record Settings
     /// <summary>After an answer Cue listens for a few seconds more, so that a follow-up needs no key.</summary>
     public bool OpenMic { get; init; }
     /// <summary>
-    /// And then only the owner's own voice counts, not any that is as loud. Needs a small model, and learns the voice from the requests the
-    /// talk key is held for. Off, or while <see cref="OpenMic"/> is off: no model, and nothing is known about the voice.
+    /// And then, and for the wake word, only the owner's own voice counts, not any that is as loud. Needs a small model, and learns the voice from the requests the
+    /// talk key is held for. Off, or while <see cref="OpenMic"/> and <see cref="WakeWord"/> are off: no model, and nothing is known about the voice.
     /// </summary>
     public bool OnlyMyVoice { get; init; }
+    /// <summary>
+    /// "Hey Cue" begins a request without a key. The microphone is open for that all the time; the sound is checked on this PC and is not kept.
+    /// Needs a small model. Off: no such model and no open microphone.
+    /// </summary>
+    public bool WakeWord { get; init; }
 
     /// <summary>The key came up in the middle of a word: listen until that word is over, 0.6 s at most.</summary>
     public bool RunOn { get; init; }

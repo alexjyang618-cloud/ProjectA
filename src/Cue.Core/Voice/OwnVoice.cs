@@ -36,6 +36,9 @@ public sealed class OwnVoice(string file, Func<bool> on, IVoiceModelSource sourc
     /// <summary>After a download or a start that did not work: not at every request.</summary>
     internal static readonly TimeSpan TryAgain = TimeSpan.FromMinutes(10);
 
+    /// <summary>The switch counts where Cue listens without a key: after an answer, and for the wake word.</summary>
+    public static bool Wanted(Settings s) => s.OnlyMyVoice && (s.OpenMic || s.WakeWord);
+
     private enum State { Off, Getting, Failed, On }
 
     private readonly TimeProvider time = time ?? TimeProvider.System;

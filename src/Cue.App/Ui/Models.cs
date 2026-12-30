@@ -87,6 +87,8 @@ public interface ISettingsModel : IMicrophoneModel, IClaudeModel
 
     /// <summary>How far Cue is with "Only my voice", as a sentence. Empty while that is off.</summary>
     string OwnVoice => "";
+    /// <summary>Why the wake word does not work yet, or not with this microphone. Empty while it does, or is off.</summary>
+    string WakeWord => "";
 
     /// <summary>Voices of this PC, best first. Id is what goes into Settings.Voice.</summary>
     Task<IReadOnlyList<Choice>> VoicesAsync();
@@ -167,4 +169,4 @@ public interface IWelcomeModel : IMicrophoneModel, IClaudeModel
 }
 
 /// <summary>What the tray menu shows. OpenNow is the name of the scene that is open. Problem is a sentence such as "Claude Code is signed out", or null. Waiting: the keys do nothing before the last page of the welcome window.</summary>
-public sealed record TrayState(IReadOnlyList<string> Scenes, string UsageToday, bool Paused = false, string? Problem = null, string TalkKey = "right Ctrl", string TypeKey = "Ctrl+Alt+Space", bool Waiting = false, string? OpenNow = null);
+public sealed record TrayState(IReadOnlyList<string> Scenes, string UsageToday, bool Paused = false, string? Problem = null, string TalkKey = "right Ctrl", string TypeKey = "Ctrl+Alt+Space", bool Waiting = false, string? OpenNow = null, bool Waking = false);
