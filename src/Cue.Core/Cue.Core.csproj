@@ -8,4 +8,7 @@
     <InternalsVisibleTo Include="Cue.Core.Tests" />
     <InternalsVisibleTo Include="Cue.WindowsCheck" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Anthropic" Version="13.25.0" />
+  </ItemGroup>
 </Project>
