@@ -27,9 +27,9 @@ public static class ModelFiles
     public const string Gate = "silero_vad.onnx";
 
     /// <summary>
-    /// NVIDIA Parakeet TDT 0.6B v2 (English), int8, and the small Silero voice model. The single files are 180 MB more to
-    /// download than the archive, but there is nothing to unpack: that takes 70 seconds (measured) and twice the disk space,
-    /// so from about 20 Mbit/s on the single files are ready first. All hashes were computed from the real files.
+    /// NVIDIA Parakeet TDT 0.6B v2 (English), int8, and the small Silero voice model. All hashes were computed from the real files.
+    /// There is no second source: the archive on GitHub was replaced on 2026-12-25 with one whose encoder is cut up in another way,
+    /// and no other place was found that has these files. So a download that breaks off goes on later, from where it stopped.
     /// </summary>
     public static readonly ModelPack Hearing = new(ModelKind.Hearing, "parakeet-tdt-0.6b-v2-int8", "Speech recognition",
     [
@@ -38,9 +38,7 @@ public static class ModelFiles
         new("joiner.int8.onnx", 1_739_080, "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428", Parakeet + "joiner.int8.onnx"),
         new("tokens.txt", 9_384, "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d", Parakeet + "tokens.txt"),
         new(Gate, 643_854, "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6", Releases + "asr-models/silero_vad.onnx"),
-    ],
-    new(Releases + "asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2", 482_440_461, "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
-        "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"));
+    ]);
 
     /// <summary>Supertonic (English, ten voices), int8: the natural voice.</summary>
     public static readonly ModelPack Voice = new(ModelKind.Voice, "supertonic-en-int8", "Natural voice",

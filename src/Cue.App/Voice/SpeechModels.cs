@@ -369,7 +369,7 @@ public sealed class SpeechModels : IDisposable
         // The unpacked files are twice as large and the archive stays until they are done.
         await Task.Run(() => Unpack(m, packed, part, ct), ct);
         File.Delete(packed);
-        // What the archive does not hold (the small voice model) comes on its own; what it does is checked file by file.
+        // Each file is checked; one that the archive did not hold comes on its own.
         long done = 0;
         foreach (var f in m.Files)
         {
