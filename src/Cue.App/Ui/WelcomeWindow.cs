@@ -162,6 +162,7 @@ public sealed class WelcomeWindow : Window
 
     private UIElement Claude()
     {
+        if (model.ThroughApi) return WithKey();
         var body = new StackPanel();
         BrainHealth? shown = null;
         Button again = null!;
@@ -200,12 +201,28 @@ public sealed class WelcomeWindow : Window
             }
             again = Parts.Button("Check again", Check);
             again.MinWidth = 112;
-            if (h.State is not BrainState.Ready) Add(again, 16);
+            if (h.State is BrainState.Ready) return;
+            var other = Parts.Button("Use an API key instead", () => Way(true), "Cue.Quiet");
+            other.Margin = new(8, 0, 0, 0);
+            Add(new WrapPanel { Children = { again, other } }, 16);
         }
         Fill();
         refresh = Fill;
         return Page("First, Claude", "Cue thinks with your own Claude plan, through Claude Code on this PC. There is no extra bill and no key to paste.", Parts.Plain(body));
     }
+
+    /// <summary>The same step for an owner without a plan, or who would rather pay for each request.</summary>
+    private UIElement WithKey()
+    {
+        var key = new ApiKeyBox(model);
+        var other = Parts.Button("Use Claude Code and your plan instead", () => Way(false), "Cue.Quiet");
+        other.HorizontalAlignment = HorizontalAlignment.Left;
+        other.Margin = new(Parts.Inset - 10, 0, 0, 0);
+        refresh = key.Fill;
+        return Page("First, Claude", $"Cue thinks with your own API key. You get one at platform.claude.com. {ApiKeyBox.Cost}", Parts.Plain(key), other);
+    }
+
+    private void Way(bool api) { model.ThinkThroughApi(api); Go(0); }
 
     /// <summary>A line to paste, with a button that copies it.</summary>
     private static Border Command(string text)

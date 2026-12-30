@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Windows.Threading;
 using Cue.App.Input;
@@ -8,6 +9,7 @@ using Cue.App.Staging;
 using Cue.App.Ui;
 using Cue.App.Voice;
 using Cue.Core;
+using Cue.Core.Api;
 using Cue.Core.Claude;
 using Cue.Core.Language;
 using Cue.Core.Scenes;
@@ -28,7 +30,11 @@ internal sealed class CueApp : IDisposable
     private readonly SettingsHome home;
     private readonly UsageLedger ledger;
     private readonly Shell shell;
-    private readonly ClaudeBrain brain;
+    /// <summary>The two ways to reach Claude, and the one that the settings choose.</summary>
+    private readonly ClaudeBrain claude;
+    private readonly ApiBrain api;
+    private readonly BrainSwitch brain;
+    internal const string KeyVariable = "ANTHROPIC_API_KEY";
     private readonly Eyes eyes;
     private readonly SpeechModels models;
     private readonly OtherSound others;
@@ -71,7 +77,11 @@ internal sealed class CueApp : IDisposable
         Power.Failed = words => stage.Toast("Cue", words);
         var prompt = new Prompt();
         string Rules() => prompt.System(home.Now, shell.Apps);
-        brain = pretend?.Brain(Now, folders, Rules, ledger) ?? new ClaudeBrain(Now, folders, Rules, ledger);
+        claude = pretend?.Brain(Now, folders, Rules, ledger) ?? new ClaudeBrain(Now, folders, Rules, ledger);
+        // Only this Windows user can read the file. The variable is for whoever has set it up for other programs, and only when Cue has no key of its own.
+        var key = new ApiKeyFile(Path.Combine(folders.Local, "api.key"), b => ProtectedData.Protect(b, null, DataProtectionScope.CurrentUser), b => ProtectedData.Unprotect(b, null, DataProtectionScope.CurrentUser));
+        api = new ApiBrain(Now, () => key.Exists ? key.Read() : home.Now.ThroughApi ? Environment.GetEnvironmentVariable(KeyVariable) : null, Rules, ledger);
+        brain = new BrainSwitch(Now, claude, api);
         eyes = new Eyes(home.Now);
         models = new SpeechModels(folders);
         others = new OtherSound(folders.Local, () => home.Now.QuietOthers);
@@ -119,19 +129,19 @@ internal sealed class CueApp : IDisposable
         tray.Fix += Fix;
         tray.Quit += () => Quit?.Invoke();
 
-        model = new OwnerModel(this, ui, home, brain, ledger, models, ears, mouth, keys, scenes, conductor, meter, log.Folder) { Director = director };
+        model = new OwnerModel(this, ui, home, brain, claude, api, key, ledger, models, ears, mouth, keys, scenes, conductor, meter, log.Folder) { Director = director };
         home.Changed += OnSettings;
         ledger.Changed += Show; brain.HealthChanged += _ => Show(); ears.Changed += Show; models.Changed += Show; keys.HealthChanged += Show; scenes.Changed += Show; director.Changed += Show;
         models.Progress += OnProgress;
         // At the very first start the list comes a second after Claude's first process, which was told of no apps.
         shell.AppsChanged += () => brain.Warm(Tier.Quick);
-        brain.Doubted += words => stage.Toast("Claude Code", words);
+        claude.Doubted += words => { if (!home.Now.ThroughApi) stage.Toast("Claude Code", words); };
         Input.Paster.Lost += words => stage.Toast("Clipboard", words);
         SystemEvents.SessionSwitch += OnSession;
         SystemEvents.PowerModeChanged += OnPower;
 
         Show();
-        brain.WatchVersions();
+        claude.WatchVersions();
         brain.Warm(Tier.Quick);
         if (home.Now.StartWithWindows) _ = Task.Run(Autostart.Refresh);
         if (!home.Now.Onboarded) ShowWelcome();
@@ -198,8 +208,8 @@ internal sealed class CueApp : IDisposable
     /// <summary>The line in the menu about something that does not work: opens the page where that is put right. In the order of <see cref="Problem"/>.</summary>
     private void Fix()
     {
-        const int claude = 0, microphone = 1, speech = 2, talking = 0, thisPc = 6;
-        if (brain.Health.State is BrainState.NotInstalled or BrainState.SignedOut) ShowWelcome(claude);
+        const int first = 0, microphone = 1, speech = 2, talking = 0, thisPc = 6;
+        if (brain.Health.State is BrainState.NotInstalled or BrainState.SignedOut && !home.Now.ThroughApi) ShowWelcome(first);
         else if (brain.Health.State is not (BrainState.Ready or BrainState.Starting)) ShowSettings(thisPc);
         else if (keys.Problem is not null) ShowSettings(talking);
         else if (!models.Installed || ears.Damaged) ShowWelcome(speech);
@@ -270,7 +280,12 @@ internal sealed class CueApp : IDisposable
             if (after.Voice.StartsWith("natural", StringComparison.OrdinalIgnoreCase) && !models.VoiceInstalled) _ = GetVoiceAsync();
         }
         // What Claude is told and which model it is follow from the settings. Loaded now, the next request has them.
-        if (!waiting) brain.Warm(Tier.Quick);
+        if (before.Brain != after.Brain)
+        {
+            brain.SettingsChanged();
+            if (after.ThroughApi) claude.Rest();
+        }
+        else if (!waiting) brain.Warm(Tier.Quick);
         Show();
     }
 
@@ -313,6 +328,7 @@ internal sealed class CueApp : IDisposable
         var today = ledger.Today;
         if (today.Requests == 0) return "";
         var said = $"Today: {today.Requests} request{(today.Requests == 1 ? "" : "s")}";
+        if (home.Now.ThroughApi) return today.Billed > 0 ? $"{said}, {WeekChart.Money(today.Billed)}" : said;
         return ledger.Plan.FirstOrDefault(p => p.Kind == "five_hour") is { } plan ? $"{said}, {plan.Used * 100:0}% of the 5-hour limit used" : said;
     }
 
@@ -320,7 +336,7 @@ internal sealed class CueApp : IDisposable
     private string? Problem()
     {
         if (waiting) return null;
-        if (brain.Health is { State: not (BrainState.Ready or BrainState.Starting) } h) return SettingsWindow.ClaudeWords(h);
+        if (brain.Health is { State: not (BrainState.Ready or BrainState.Starting) } h) return SettingsWindow.ClaudeWords(h, home.Now.ThroughApi);
         if (keys.Problem is { } k) return k;
         if (!models.Installed && (models.Running(ModelKind.Hearing)?.Text ?? models.Problem(ModelKind.Hearing)) is { } r) return r;
         // Loading takes two seconds at every start and is no problem.
@@ -354,7 +370,7 @@ internal sealed class CueApp : IDisposable
         Try(() => conductor.Notes?.Dispose()); Try(tray.Dispose); Try(conductor.Dispose); Try(keys.Dispose); Try(mouth.Dispose); Try(ring.Dispose); Try(pointer.Dispose); Try(stage.Dispose); Try(others.Dispose);
         Try(Flush);
         // A driver or a hung program must not keep Cue from leaving.
-        var rest = Task.Run(() => { Try(meter.Dispose); Try(ears.Dispose); Try(models.Dispose); Try(brain.Dispose); Try(director.Dispose); Try(host.Dispose); Try(shell.Dispose); Try(eyes.Dispose); });
+        var rest = Task.Run(() => { Try(meter.Dispose); Try(ears.Dispose); Try(models.Dispose); Try(claude.Dispose); Try(api.Dispose); Try(director.Dispose); Try(host.Dispose); Try(shell.Dispose); Try(eyes.Dispose); });
         rest.Wait(TimeSpan.FromSeconds(4));
         Log.Info("start", "closed");
     }
