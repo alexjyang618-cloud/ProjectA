@@ -131,7 +131,7 @@ public sealed partial class Router
     private void Rules()
     {
         TimerTalks(); Clicks(); Sound(); Switches(); Tabs(); Scrolling(); Editing(); Scenes(); Windows(); Machine(); Clocks(); Talk(); Places();
-        Reading(); Keys(); Phrases();
+        Reading(); Keys(); Phrases(); Facts();
     }
 
     // Letters used below: (?<n>...) is a number in words or digits.
