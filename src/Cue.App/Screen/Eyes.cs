@@ -34,13 +34,18 @@ public sealed partial class Eyes : IEyes, IDisposable
     private const int OpeningMs = 2500;
     /// <summary>When the one question for a whole window takes longer than this, the level-by-level walk starts beside it.</summary>
     private const int AskMs = 420;
+    /// <summary>
+    /// The same for a window that is no browser. Its app answers both ways from one thread, so that a walk beside the question only makes both
+    /// slower: begun after 200 ms it took Explorer from 364 to 456 ms, and with 420 ms every fourth read had not all controls.
+    /// </summary>
+    private const int OwnAskMs = 550;
 
     private readonly Watch watch = new();
     private readonly Helper helper = new("Cue eyes extent");
     private readonly Lazy<Uia> uia = new(() => new Uia(), LazyThreadSafetyMode.ExecutionAndPublication);
     private readonly ConditionalWeakTable<IReadOnlyList<Control>, Reading> readings = [];
-    /// <summary>Windows where the one question took too long lately, with the time to try it again.</summary>
-    private readonly ConcurrentDictionary<nint, long> slow = new();
+    /// <summary>Windows where the one question took too long lately.</summary>
+    private readonly Pace pace = new();
     /// <summary>Windows that were looked at before.</summary>
     private readonly ConcurrentDictionary<nint, bool> known = new();
     private volatile Reading? newest;
@@ -98,6 +103,8 @@ public sealed partial class Eyes : IEyes, IDisposable
         public string Way = "none";
         /// <summary>The window that the owner has in front, also when a job stays in another one.</summary>
         public bool Theirs;
+        /// <summary>A browser, or built like one.</summary>
+        public volatile bool Web;
         public List<Node> Copy() { lock (Nodes) return [.. Nodes]; }
         public void Replace(List<Node> nodes) { lock (Nodes) { Nodes.Clear(); Nodes.AddRange(nodes); } }
     }
@@ -128,7 +135,7 @@ public sealed partial class Eyes : IEyes, IDisposable
             if (!await Worker.Run("Cue eyes wait", () => Answers(hwnd, (uint)left)).WaitAsync(ct).ConfigureAwait(false)) break;
             left = leftMs - (int)clock.ElapsedMilliseconds;
             if (left < 300) break;
-            slow.TryRemove(hwnd, out _);
+            pace.Forget(hwnd);
             (state, busy, _) = await OnceAsync(withText, Math.Min(left, 2500), ct).ConfigureAwait(false);
             if (busy) await Task.Delay(60, ct).ConfigureAwait(false);
         }
@@ -151,6 +158,7 @@ public sealed partial class Eyes : IEyes, IDisposable
         ct.ThrowIfCancellationRequested();
         if (work.IsFaulted) Log.Error("eyes", work.Exception!.InnerException!);
         var state = Finish(draft);
+        TryAgain((nint)state.Handle, draft.Web);
         if (known.Count > 500) known.Clear();
         var isNew = state.Handle != 0 && known.TryAdd((nint)state.Handle, true);
         // The buttons of the frame come from Windows and not from the app.
@@ -290,6 +298,7 @@ public sealed partial class Eyes : IEyes, IDisposable
 
         var pointer = AskPointer(d, ui, front);
         var web = views.Any(v => Choose.Area(Choose.Meet(Bounds(v), d.Frame)) > 0.5 * Choose.Area(d.Frame));
+        d.Web = web;
         // Never all of the time: the text comes after.
         var most = withText ? limitMs - 700 : limitMs;
         var whole = Controls(d, ui, front, root, web, popups, most);
@@ -353,10 +362,10 @@ public sealed partial class Eyes : IEyes, IDisposable
         d.Replace(Ordered([]));
 
         Task<List<Node>?>? ask = null;
-        if (!slow.TryGetValue(front.Hwnd, out var until) || Environment.TickCount64 > until)
+        if (pace.Asks(front.Hwnd, Environment.TickCount64))
         {
             ask = Worker.Run("Cue eyes ask", () => ui.Ask(root, false, web, front.Hwnd));
-            var back = Task.WhenAny(ask).Wait(AskMs);
+            var back = Task.WhenAny(ask).Wait(Patience(web));
             if (back && ask is { IsCompletedSuccessfully: true, Result: { } quick })
             {
                 d.Way = "asked";
@@ -364,11 +373,7 @@ public sealed partial class Eyes : IEyes, IDisposable
                 return true;
             }
             // One that failed at once, as while a page changes, says nothing about how fast the window is.
-            if (!back)
-            {
-                if (slow.Count > 200) slow.Clear();
-                slow[front.Hwnd] = Environment.TickCount64 + 60_000;
-            }
+            if (!back) pace.Slow(front.Hwnd, Environment.TickCount64);
         }
         // Too big or too slow for one answer: walk, and take the answer after all if it comes first.
         d.Way = "walked";
@@ -386,6 +391,32 @@ public sealed partial class Eyes : IEyes, IDisposable
             if (clock.ElapsedMilliseconds > 60) { clock.Restart(); d.Replace(Ordered([.. walked])); }
             return false;
         }
+    }
+
+    /// <summary>So long the read waits for the one answer before it begins to walk.</summary>
+    private static int Patience(bool web) => web ? AskMs : OwnAskMs;
+
+    private int trying;
+
+    /// <summary>After a read of a window that was slow: whether it still is. Nobody waits for this.</summary>
+    private void TryAgain(nint hwnd, bool web)
+    {
+        if (hwnd == 0 || !pace.Due(hwnd, Environment.TickCount64) || Interlocked.CompareExchange(ref trying, 1, 0) != 0) return;
+        _ = Worker.Run("Cue eyes again", () =>
+        {
+            try
+            {
+                var clock = Stopwatch.StartNew();
+                var found = uia.Value.Root(hwnd) is { } root ? uia.Value.Ask(root, false, web, hwnd) : null;
+                // Not only just in time, or the next one is late again.
+                var quick = found is not null && clock.ElapsedMilliseconds < 0.8 * Patience(web);
+                if (quick) pace.Quick(hwnd, Environment.TickCount64); else pace.Slow(hwnd, Environment.TickCount64);
+                Log.Info("eyes", $"asked a slow window again: {(quick ? "quick" : "still slow")}, {clock.ElapsedMilliseconds} ms");
+                Sweep(found?.Count ?? 0);
+            }
+            finally { Volatile.Write(ref trying, 0); }
+            return true;
+        });
     }
 
     /// <summary>A browser part that shows no page yet: asks for the page and waits a little. False when it did not come.</summary>
@@ -414,7 +445,7 @@ public sealed partial class Eyes : IEyes, IDisposable
                 // The page fills in over a few frames.
                 Thread.Sleep(40);
             }
-            slow.TryRemove(front.Hwnd, out _);
+            pace.Forget(front.Hwnd);
             var whole = readAgain();
             if (ui.HasPage(d.Copy())) { Wake.Worked(front.Pid); return whole; }
             awake = false;
