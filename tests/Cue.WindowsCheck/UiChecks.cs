@@ -1977,6 +1977,41 @@ public static class UiChecks
                     if (level == Level.Custom) Window(File("3-permission-custom-as-it-opens"), window, 1);
                 }
                 model.Change(c => c with { Asks = Levels.Careful });
+                // With an API key: how the page about this PC and the ones that speak of the plan look then.
+                window.Go(6);
+                await Task.Delay(100);
+                Segment(window, "An API key").IsChecked = true;
+                await KeyShot("7-key-none", ApiKeyFrom.Nowhere, new(BrainState.SignedOut, "Cue has no API key yet. Paste one in Settings, This PC."));
+                Inside<PasswordBox>(window).First().Password = "sk-ant-this-is-no-key-at-all-0123456789";
+                Inside<PasswordBox>(window).First().Focus();
+                await KeyShot("7-key-pasted", ApiKeyFrom.Nowhere, model.Claude);
+                model.Refuses = "The API key was refused. Check it in Settings, This PC.";
+                Click(window, "Check");
+                await KeyShot("7-key-refused", ApiKeyFrom.Nowhere, model.Claude);
+                model.Refuses = null;
+                Click(window, "Check");
+                await KeyShot("7-key-works", ApiKeyFrom.Here, new(BrainState.Ready));
+                await KeyShot("7-key-no-credit", ApiKeyFrom.Here, new(BrainState.Broken, "Your API account cannot pay for this. Add credit at platform.claude.com, and try again."));
+                await KeyShot("7-key-from-the-environment", ApiKeyFrom.Environment, new(BrainState.Starting));
+                window.Go(3);
+                await Task.Delay(200);
+                Long(File("4-power-key"), window, 1);
+                window.Go(2);
+                await Task.Delay(150);
+                Long(File("3-permission-key"), window, 1);
+                window.Width = 560; window.Height = 480;
+                window.Go(6);
+                await KeyShot("small-7-key", ApiKeyFrom.Here, new(BrainState.Ready));
+                window.Width = 940; window.Height = 680;
+                Segment(window, "Claude Code").IsChecked = true;
+                if (model.Settings.Brain != "claude-code" || !Inside<TextBlock>(window).Any(t => t.IsVisible && t.Text == "Claude Code is ready.")) return (false, "the way back to Claude Code does not show it");
+                async Task KeyShot(string name, ApiKeyFrom from, BrainHealth health)
+                {
+                    (model.ApiKey, model.Claude) = (from, health);
+                    model.Tell();
+                    await Task.Delay(200);
+                    Long(File(name), window, 1);
+                }
                 window.Go(0);
                 await Task.Delay(200);
                 model.Press(true);
@@ -2222,6 +2257,12 @@ public static class UiChecks
                 await Shot("1-claude-missing", 0, () => model.Claude = new(BrainState.NotInstalled, "Claude Code is not installed. Open PowerShell, run \"irm https://claude.ai/install.ps1 | iex\", sign in, and try again."));
                 await Shot("1-claude-signed-out", 0, () => model.Claude = new(BrainState.SignedOut, "Claude Code is signed out. Open a terminal, run \"claude auth login\", and try again."), 1.5);
                 await Shot("1-claude-ready", 0, () => model.Claude = new(BrainState.Ready));
+                model.ThinkThroughApi(true);
+                await Shot("1-key-none", 0, () => model.Claude = new(BrainState.SignedOut, "Cue has no API key yet. Paste one in Settings, This PC."));
+                await Shot("1-key-refused", 0, () => { model.ApiKey = ApiKeyFrom.Here; model.Claude = new(BrainState.SignedOut, "The API key was refused. Check it in Settings, This PC."); });
+                await Shot("1-key-ready", 0, () => model.Claude = new(BrainState.Ready));
+                if (!Inside<Button>(window).Any(b => System.Windows.Automation.AutomationProperties.GetName(b).StartsWith("Step 1, Claude, done", StringComparison.Ordinal))) wrong = "; a key that works did not count as done";
+                model.ThinkThroughApi(false);
                 await Shot("2-microphone", 1, () => { }, 1.5);
                 await Shot("2-microphone-blocked", 1, () => model.Trouble = "Windows does not let desktop apps use the microphone. Switch that on in Windows' microphone settings.");
                 await Shot("3-speech", 2, () => { });
@@ -2447,6 +2488,7 @@ public static class UiChecks
         return (wrong.Count == 0, wrong.Count == 0 ? "arrows, Tab, Space and Esc do what they should" : string.Join("; ", wrong));
     }
 
+    private static RadioButton Segment(Window w, string name) => Inside<RadioButton>(w).First(b => b.Content as string == name);
     private static void Click(Window w, string name) => Inside<Button>(w).First(b => b.Content as string == name || System.Windows.Automation.AutomationProperties.GetName(b) == name).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
 
     /// <summary>The tray icon in the sizes Windows asks for, on a light and a dark taskbar, large enough to judge; and the real icon and menu, light and dark.</summary>
@@ -2638,7 +2680,7 @@ public static class UiChecks
         public void Preview(string voice, double speed, string text) { }
         public Task<IReadOnlyList<DayUse>> UsageAsync() => Task.FromResult<IReadOnlyList<DayUse>>(Empty ? [] :
         [
-            new(today.AddDays(-6), 21, 0.09), new(today.AddDays(-5), 64, 0.62), new(today.AddDays(-4), 0, 0), new(today.AddDays(-3), 12, 0.03), new(today.AddDays(-2), 118, 1.34), new(today.AddDays(-1), 40, 0.35), new(today, 34, 0.21),
+            new(today.AddDays(-6), 21, 0.09), new(today.AddDays(-5), 64, 0.62), new(today.AddDays(-4), 0, 0), new(today.AddDays(-3), 12, 0.03), new(today.AddDays(-2), 118, 1.34), new(today.AddDays(-1), 40, 0.35), new(today, 34, 0.21, Settings.ThroughApi ? 0.14 : 0),
         ]);
         public Task<IReadOnlyList<SceneRow>> ScenesAsync() => Task.FromResult<IReadOnlyList<SceneRow>>(Empty ? [] :
         [
@@ -2660,8 +2702,13 @@ public static class UiChecks
         public int RoutinesDeleted { get; private set; }
         public Task<string?> DeleteRoutineAsync(string name) { RoutinesDeleted++; return Task.FromResult<string?>(null); }
         public Task<string?> StartWithWindowsAsync(bool on) => Task.FromResult<string?>(null);
-        public BrainHealth Claude => new(BrainState.Ready);
+        public BrainHealth Claude { get; set; } = new(BrainState.Ready);
         public Task CheckClaudeAsync() => Task.CompletedTask;
+        public bool ThroughApi => Settings.ThroughApi;
+        public void ThinkThroughApi(bool on) { Change(s => s with { Brain = on ? "api" : "claude-code" }); if (!on) Claude = new(BrainState.Ready); }
+        public ApiKeyFrom ApiKey { get; set; }
+        public string? Refuses { get; set; }
+        public Task<string?> UseApiKeyAsync(string key) => Task.FromResult(Refuses);
         public void OpenLogs() { }
         public string Version => "0.1.0";
     }
@@ -2671,6 +2718,9 @@ public static class UiChecks
         public event Action? Changed;
         public event Action<string>? Heard;
         public BrainHealth Claude { get; set; } = new(BrainState.NotInstalled);
+        public bool ThroughApi { get; private set; }
+        public void ThinkThroughApi(bool on) => ThroughApi = on;
+        public ApiKeyFrom ApiKey { get; set; }
         public SpeechSetup Speech { get; set; } = new(false);
         public bool? Finished { get; private set; }
         public void Tell() => Changed?.Invoke();

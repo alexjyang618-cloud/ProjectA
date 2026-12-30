@@ -188,7 +188,7 @@ internal static partial class SettingsFile
         nameof(Settings.VoiceSpeed) => "speed of the voice", nameof(Settings.QuietOthers) => "turning other programs down", nameof(Settings.Pictures) => "pictures of the screen",
         nameof(Settings.AskFirst) => "asking first", nameof(Settings.AskPayments) => "asking before payments", nameof(Settings.AskSending) => "asking before sending", nameof(Settings.AskDeleting) => "asking before deleting", nameof(Settings.AskInstalling) => "asking before installing and running", nameof(Settings.AskSecurity) => "asking before security and accounts",
         nameof(Settings.AskAnything) => "asking before everything else (on now)",
-        nameof(Settings.WebSearch) => "searching the web", nameof(Settings.DailySoftLimit) => "daily limit", nameof(Settings.OwnerName) => "your name",
+        nameof(Settings.WebSearch) => "searching the web", nameof(Settings.Brain) => "what Cue thinks with", nameof(Settings.DailySoftLimit) => "daily limit", nameof(Settings.OwnerName) => "your name",
         _ => Capital().Replace(field, m => (m.Index > 0 ? " " : "") + m.Value.ToLowerInvariant()),
     };
 

@@ -3,6 +3,7 @@ using System.Windows.Threading;
 using Cue.App.Ui;
 using Cue.App.Voice;
 using Cue.Core;
+using Cue.Core.Api;
 using Cue.Core.Claude;
 using Cue.Core.Scenes;
 using Cue.Core.Session;
@@ -16,7 +17,10 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
     private readonly CueApp app;
     private readonly Dispatcher ui;
     private readonly SettingsHome home;
-    private readonly ClaudeBrain brain;
+    private readonly BrainSwitch brain;
+    private readonly ClaudeBrain claude;
+    private readonly ApiBrain api;
+    private readonly ApiKeyFile key;
     private readonly UsageLedger ledger;
     private readonly SpeechModels models;
     private readonly Ears ears;
@@ -28,10 +32,11 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
     private readonly string logs;
     private long told;
 
-    public OwnerModel(CueApp app, Dispatcher ui, SettingsHome home, ClaudeBrain brain, UsageLedger ledger, SpeechModels models, Ears ears, Mouth mouth, Keys keys,
+    public OwnerModel(CueApp app, Dispatcher ui, SettingsHome home, BrainSwitch brain, ClaudeBrain claude, ApiBrain api, ApiKeyFile key, UsageLedger ledger, SpeechModels models, Ears ears, Mouth mouth, Keys keys,
         SceneStore scenes, Conductor conductor, MicMeter meter, string logs)
     {
         (this.app, this.ui, this.home, this.brain, this.ledger, this.models, this.ears) = (app, ui, home, brain, ledger, models, ears);
+        (this.claude, this.api, this.key) = (claude, api, key);
         (this.mouth, this.keys, this.scenes, this.conductor, this.meter, this.logs) = (mouth, keys, scenes, conductor, meter, logs);
         meter.Level += level => Level?.Invoke(level);
         keys.TalkDown += () => TalkKey?.Invoke(true);
@@ -45,6 +50,7 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
         if (ears.Takes is { } takes) takes.Changed += Tell;
         if (ears.Own is { } own) own.Changed += Tell;
         models.Progress += OnProgress;
+        _ = Task.Run(() => { LookForKey(); Tell(); });
     }
 
     public event Action? Changed;
@@ -74,7 +80,7 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
     public Task<IReadOnlyList<Choice>> VoicesAsync() => Task.Run<IReadOnlyList<Choice>>(() => [.. Mouth.Voices().Select(v => new Choice(v.Id, v.Name))]);
     public void Preview(string voice, double speed, string text) => mouth.Say(text, voice);
 
-    public Task<IReadOnlyList<DayUse>> UsageAsync() => Task.Run<IReadOnlyList<DayUse>>(() => [.. ledger.Days(7).OrderBy(d => d.Day).Select(d => new DayUse(d.Day, d.Requests, d.Dollars))]);
+    public Task<IReadOnlyList<DayUse>> UsageAsync() => Task.Run<IReadOnlyList<DayUse>>(() => [.. ledger.Days(7).OrderBy(d => d.Day).Select(d => new DayUse(d.Day, d.Requests, d.Dollars, d.Billed))]);
 
     public Task<IReadOnlyList<SceneRow>> ScenesAsync() => Task.Run<IReadOnlyList<SceneRow>>(() => [.. scenes.All.Select(s => new SceneRow(s.Name, About(s), s.Mood.Accent, MoodWords.Line(s.Mood), !s.Mood.Off, Director?.Current is { } open && SceneNames.Same(open, s.Name)))]);
 
@@ -138,7 +144,41 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
     // ---- Claude ----
 
     public BrainHealth Claude => brain.Health;
-    public async Task CheckClaudeAsync() { await brain.CheckAsync(); Tell(); }
+    public async Task CheckClaudeAsync()
+    {
+        if (ThroughApi) { await Task.Run(LookForKey); await api.CheckAsync(); } else await claude.CheckAsync();
+        Tell();
+    }
+
+    public bool ThroughApi => home.Now.ThroughApi;
+    public void ThinkThroughApi(bool on) => home.Change(s => s with { Brain = on ? "api" : "claude-code" });
+
+    /// <summary>Kept in memory: the windows ask often, and the disk may be slow.</summary>
+    private volatile ApiKeyFrom from;
+    public ApiKeyFrom ApiKey => from;
+    private void LookForKey() => from = key.Exists ? ApiKeyFrom.Here : string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(CueApp.KeyVariable)) ? ApiKeyFrom.Nowhere : ApiKeyFrom.Environment;
+
+    public async Task<string?> UseApiKeyAsync(string fresh)
+    {
+        var tried = await api.TryKeyAsync(fresh);
+        // Offline, or a limit: nobody knows whether it is good, and it is the one that the owner wants.
+        if (tried.State == BrainState.SignedOut) return tried.Message;
+        try { await Task.Run(() => key.Write(fresh)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+        {
+            Log.Error("api key", e);
+            return "Cue could not write the key to this PC. Check that the disk is not full.";
+        }
+        await CheckClaudeAsync();
+        return null;
+    }
+
+    public async Task RemoveApiKeyAsync()
+    {
+        try { await Task.Run(key.Remove); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error("api key", e); }
+        await CheckClaudeAsync();
+    }
+
     public string InstallCommand => ClaudeLocator.InstallCommand;
 
     public Task<string?> OpenSignInAsync() => Task.Run(() =>

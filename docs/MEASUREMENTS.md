@@ -8,6 +8,8 @@ $env:CUE_LIVE = "1"      # PowerShell; "quick" asks the quick model only
 dotnet test tests/Cue.Core.Tests -c Release --filter Live --logger "console;verbosity=detailed"
 ```
 
+Nothing here was measured through the API with a key yet. `$env:CUE_LIVE = "api"` with a key in `ANTHROPIC_API_KEY` and `--filter LiveApi` does that; it costs some ten cents.
+
 ## One request, on a warm process with a clean conversation (screen of about 2,400 tokens)
 
 | Request | Tier | First line | Finished | Cost |

@@ -19,10 +19,10 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
         // What is left of the plan is saved, but not on a list that goes into a form: there the quick model saved a wrong box in one
         // job of three (measured), and wrong data that is saved in silence costs the owner more than the plan does. Their decision.
         // What is deleted is the same: see Deletes.
-        if (s.Power != "best" && ledger.PlanNearlyUsed(PlanNearlyUsed) && Folded(request) is var said && !ListJob(said) && !Deletes(said)) return Tier.Quick;
+        if (s.Power != "best" && !s.ThroughApi && ledger.PlanNearlyUsed(PlanNearlyUsed) && Folded(request) is var said && !ListJob(said) && !Deletes(said)) return Tier.Quick;
         var want = Judge(request, screen, way);
         if (s.Power == "best" && want == Tier.Quick) want = Tier.Smart;
-        while (want != Tier.Quick && ledger.Limited(want)) want--;
+        while (want != Tier.Quick && Limited(s, want)) want--;
         return want;
     }
 
@@ -31,7 +31,7 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
         var s = settings();
         if (Saving(s)) return null;
         for (var next = from + 1; next <= Tier.Deep; next++)
-            if (!ledger.Limited(next)) return next;
+            if (!Limited(s, next)) return next;
         return null;
     }
 
@@ -43,11 +43,14 @@ public sealed partial class TierPolicy(Func<Settings> settings, UsageLedger ledg
     {
         var s = settings();
         if (Saving(s)) return Tier.Quick;
-        while (from != Tier.Quick && ledger.Limited(from)) from--;
+        while (from != Tier.Quick && Limited(s, from)) from--;
         return from;
     }
 
-    private bool Saving(Settings s) => s.Power == "saver" || ledger.PaysExtra || ledger.OverSoftLimit(s.DailySoftLimit);
+    private bool Saving(Settings s) => s.Power == "saver" || !s.ThroughApi && ledger.PaysExtra || ledger.OverSoftLimit(s.DailySoftLimit);
+
+    /// <summary>What Claude Code said about the plan does not hold for an API key.</summary>
+    private bool Limited(Settings s, Tier tier) => !s.ThroughApi && ledger.Limited(tier);
 
     internal static string Folded(string request) => Spaces().Replace(request.Trim().ToLowerInvariant().Replace('’', '\''), " ");
 

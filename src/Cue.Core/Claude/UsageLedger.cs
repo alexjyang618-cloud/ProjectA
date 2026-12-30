@@ -17,6 +17,8 @@ public sealed record UsageLine
     public long CacheWrite { get; init; }
     public long Output { get; init; }
     public double Dollars { get; init; }
+    /// <summary>Went through the API, so the owner's account is billed these dollars.</summary>
+    public bool Billed { get; init; }
     /// <summary>The middle time from asking to Claude's first word, in milliseconds.</summary>
     public double FirstTextMs { get; init; }
     [JsonIgnore] public long Tokens => Input + CacheRead + CacheWrite + Output;
@@ -25,6 +27,8 @@ public sealed record UsageLine
 public sealed record UsageDay(DateOnly Day, IReadOnlyList<UsageLine> Lines)
 {
     [JsonIgnore] public double Dollars => Lines.Sum(l => l.Dollars);
+    /// <summary>The part of them that the owner's API account is billed.</summary>
+    [JsonIgnore] public double Billed => Lines.Where(l => l.Billed).Sum(l => l.Dollars);
     [JsonIgnore] public int Requests => Lines.Sum(l => l.Requests);
     [JsonIgnore] public int Turns => Lines.Sum(l => l.Turns);
 }
@@ -52,7 +56,7 @@ public sealed class UsageLedger
     private readonly string path;
     private readonly SortedDictionary<DateOnly, List<UsageLine>> days = [];
     /// <summary>Today's first-text times; older days keep only their middle.</summary>
-    private readonly Dictionary<(string, Tier), Queue<double>> times = [];
+    private readonly Dictionary<(string, Tier, bool), Queue<double>> times = [];
     private readonly Dictionary<Tier, DateTimeOffset> limits = [];
     private IReadOnlyList<PlanWindow> plan = [];
     private DateOnly timesDay;
@@ -75,8 +79,8 @@ public sealed class UsageLedger
             var day = DateOnly.FromDateTime(clock.Now);
             if (!days.TryGetValue(day, out var lines)) days[day] = lines = [];
             if (timesDay != day) { times.Clear(); timesDay = day; }
-            var i = lines.FindIndex(l => l.Model == usage.Model && l.Tier == tier);
-            var was = i < 0 ? new UsageLine { Model = usage.Model, Tier = tier } : lines[i];
+            var i = lines.FindIndex(l => l.Model == usage.Model && l.Tier == tier && l.Billed == usage.Billed);
+            var was = i < 0 ? new UsageLine { Model = usage.Model, Tier = tier, Billed = usage.Billed } : lines[i];
             var line = was with
             {
                 Requests = was.Requests + (newRequest ? 1 : 0), Turns = was.Turns + 1,
@@ -93,9 +97,9 @@ public sealed class UsageLedger
     {
         // Stopped before the first word: nothing to measure.
         if (usage.FirstTextMs <= 0) return was;
-        if (!times.TryGetValue((usage.Model, tier), out var list))
+        if (!times.TryGetValue((usage.Model, tier, usage.Billed), out var list))
         {
-            times[(usage.Model, tier)] = list = new();
+            times[(usage.Model, tier, usage.Billed)] = list = new();
             // After a restart the middle so far stands in for the times it came from.
             if (was > 0) list.Enqueue(was);
         }
@@ -134,6 +138,9 @@ public sealed class UsageLedger
         var timed = day.Lines.Where(l => l.FirstTextMs > 0).ToList();
         var first = timed.Count == 0 ? "" : string.Create(CultureInfo.InvariantCulture, $" {timed.Sum(l => l.FirstTextMs * l.Turns) / timed.Sum(l => l.Turns) / 1000:0.0} s to the first word,");
         var money = day.Dollars < 0.01 ? "less than $0.01" : string.Create(CultureInfo.InvariantCulture, $"about ${day.Dollars:0.00}");
+        var api = day.Billed;
+        if (api > 0 && api >= day.Dollars) return $"Today: {day.Requests} request{(day.Requests == 1 ? "" : "s")},{first} {money}. This is billed to your API account.";
+        if (api > 0) return $"Today: {day.Requests} request{(day.Requests == 1 ? "" : "s")},{first} {money} at API prices. {(api < 0.01 ? "Less than $0.01" : string.Create(CultureInfo.InvariantCulture, $"About ${api:0.00}"))} of it is billed to your API account.";
         var billed = PaysExtra ? "Your plan is used up, so Claude bills this as extra usage." : "Your plan is not billed this.";
         return $"Today: {day.Requests} request{(day.Requests == 1 ? "" : "s")},{first} {money} at API prices. {billed}";
     }
@@ -211,7 +218,7 @@ public sealed class UsageLedger
     private void Join(DateOnly day, UsageLine line)
     {
         if (!days.TryGetValue(day, out var lines)) days[day] = lines = [];
-        var i = lines.FindIndex(l => l.Model == line.Model && l.Tier == line.Tier);
+        var i = lines.FindIndex(l => l.Model == line.Model && l.Tier == line.Tier && l.Billed == line.Billed);
         if (i < 0) { lines.Add(line); return; }
         var was = lines[i];
         lines[i] = was with

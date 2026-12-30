@@ -2,19 +2,25 @@
 
 Hold a key, say what you want, and your Windows PC does it.
 
-Cue opens apps, writes and sends mail, clicks through pages, finds files, answers questions, reads what is on the screen, and puts whole sets of windows on stage. It thinks with your own Claude plan through Claude Code, so there is no API key and no extra bill. Your voice is turned into text on the PC and never leaves it.
+Cue opens apps, writes and sends mail, clicks through pages, finds files, answers questions, reads what is on the screen, and puts whole sets of windows on stage. It thinks with your own Claude plan through Claude Code, so there is no extra bill. If you have no plan, it thinks with an API key of yours instead, and you pay for each request. Your voice is turned into text on the PC and never leaves it.
 
 ## Set it up
 
-You need Windows 11 (or 10), about 2 GB of free disk space, and a Claude plan.
+You need Windows 11 (or 10), about 2 GB of free disk space, and a Claude plan **or** an API key for Claude.
 
 1. Download `CueSetup.exe` from the [newest release](../../releases/latest).
 2. Open it and choose **Install**. Windows may warn about an unknown publisher, because the program is not signed: choose **More info**, then **Run anyway**. Cue goes into your own programs folder (`%LOCALAPPDATA%\Programs\Cue`) and the Start menu, and starts.
-3. The welcome window checks Claude Code, your microphone and the speech model (a 760 MB download, once). If Claude Code is missing or signed out, it says what to do.
+3. The welcome window checks Claude Code, your microphone and the speech model (a 760 MB download, once). If Claude Code is missing or signed out, it says what to do. To go without Claude Code, choose **Use an API key instead** there and paste your key.
 
 After that Cue sits by the clock. Settings has a switch to start it with Windows.
 
 To update, open the `CueSetup.exe` of the [new release](../../releases): the running Cue closes, the new one starts, and your scenes, settings and speech model stay. An older `Cue.exe` that is still in Downloads never replaces a newer one. Every change on `main` that passes all checks becomes a release by itself. To remove Cue, use Windows' settings (Apps, Installed apps). It asks whether your scenes and settings should go as well, and keeps them unless you say yes.
+
+### With an API key
+
+You get a key at [platform.claude.com](https://platform.claude.com), where the account needs some credit first. Paste it in the welcome window, or later in Settings, This PC, under **Think with**, and press **Check**: that asks for nothing and costs nothing. Cue keeps a key that works on this PC, encrypted for your Windows account, and sends it to Anthropic only. "Remove the key" deletes it. Without a kept key, Cue takes the one in the variable `ANTHROPIC_API_KEY`, but only while "An API key" is chosen. You can go back to Claude Code at any time, and the next request already uses it.
+
+This way is new. It was tested against a pretend server, **not yet against the real API**, so expect a rough edge there.
 
 ## Use it
 
@@ -106,6 +112,8 @@ The tabs of Dia come back too, as far as their names can be matched to pages you
 
 Plain commands ("volume 30", "open Spotify", "open my thesis scene") are recognised on the PC and cost nothing. Everything else is one or two short questions to Claude, which count toward your plan like any other use of Claude Code. In 465 test requests on a pretend desktop, one came to less than $0.0005 at API prices, so a hundred a day are less than five cents' worth of a plan's limits. Longer or harder work moves to a stronger model, which costs about 13 times as much. A list that goes into a form starts there: the quick model saved a wrong box in about one such job of three. Thirty people came to about 13 cents at API prices. A web search costs about a cent. An answer that was begun in a pause and thrown away because you went on talking counts too, twice per request at most; "Start before I finish" in the settings switches that off. Settings shows what was used each day, and **Saver** never leaves the quick model.
 
+With an API key the same requests are billed to your API account for real, at about those prices: a twentieth of a cent for a short one, about a cent for a web search, more when a stronger model has to help. Settings then shows dollars and cents. Cue reckons them from a price list of its own, so what counts is the bill at platform.claude.com, where you can also set a limit for each month. Getting ready, checking the key and waiting cost nothing.
+
 ## What it will not do without you
 
 Before Cue sends, pays, deletes, installs or runs a command that changes something, it shows exactly what it is about to do and waits for a yes, by voice, click or Enter. That is **Careful**, and you can have more or less of it.
@@ -165,4 +173,4 @@ On Windows, `setup/build.ps1 -Version 0.2.0 -Files out/Cue -Out out/setup` makes
 
 On GitHub, every push that touches code is built and runs the core tests on Linux ([code.yml](.github/workflows/code.yml), a few cheap minutes). The checks on two real Windows desktops, the installer and the release ([windows.yml](.github/workflows/windows.yml)) run when code reaches `main`. To try a branch there before it is merged, open Actions, Windows, **Run workflow** and choose the branch, or run `gh workflow run windows.yml --ref BRANCH`. That does everything except the release.
 
-`tests/Cue.WindowsCheck` drives the real parts on a real desktop, and `tests/Cue.Evals` asks real Claude to use a pretend one. [How it is built](docs/ARCHITECTURE.md), [what was measured](docs/MEASUREMENTS.md), [how it looks and why](docs/DESIGN.md), [credits](NOTICES.md).
+`tests/Cue.WindowsCheck` drives the real parts on a real desktop, and `tests/Cue.Evals` asks real Claude to use a pretend one, through Claude Code or, with `--api` and a key in `ANTHROPIC_API_KEY`, through the API. [How it is built](docs/ARCHITECTURE.md), [what was measured](docs/MEASUREMENTS.md), [how it looks and why](docs/DESIGN.md), [credits](NOTICES.md).

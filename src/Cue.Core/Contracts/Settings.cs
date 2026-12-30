@@ -96,6 +96,12 @@ public sealed record Settings
     public bool Pictures { get; init; } = true;
     public bool WebSearch { get; init; } = true;
 
+    /// <summary>How Claude is reached: "claude-code" is the signed-in Claude Code and its plan, "api" the owner's own API key, billed per request. The key is not in here.</summary>
+    [OneOf("claude-code", "api")]
+    public string Brain { get; init; } = "claude-code";
+    [JsonIgnore]
+    public bool ThroughApi => Brain == "api";
+
     /// <summary>"auto" picks per request. "saver" stays on the quick model. "best" starts on the smart one.</summary>
     [OneOf("auto", "saver", "best")]
     public string Power { get; init; } = "auto";
@@ -106,7 +112,7 @@ public sealed record Settings
     public string SmartModel { get; init; } = "sonnet";
     [Needed]
     public string DeepModel { get; init; } = "opus";
-    /// <summary>When a day's usage passes this (in API-price dollars; a plan is not billed this), Cue stays on the quick model until midnight. 0: no limit.</summary>
+    /// <summary>When a day's usage passes this (in API-price dollars; a plan is not billed this, an API key is), Cue stays on the quick model until midnight. 0: no limit.</summary>
     [Within(0, 1_000_000)]
     public double DailySoftLimit { get; init; } = 3;
 

@@ -30,7 +30,7 @@ public sealed class SettingsFileTests : IDisposable
         var all = new Settings
         {
             TalkKeys = ["f13", "ctrl+alt+m"], TypeKey = "ctrl+alt+t", Microphone = "{0.0.1}", SilenceMs = 1500, MicMode = "raw", KeepTakes = true, Words = ["Anki", "Zoë"], OpenMic = true, Speak = "tapped",
-            Voice = "natural-3", VoiceSpeed = 1.4, Sounds = false, QuietOthers = false, AskSending = false, AskAnything = true, Pictures = false, WebSearch = false, Power = "best", QuickModel = "a", SmartModel = "b", DeepModel = "c",
+            Voice = "natural-3", VoiceSpeed = 1.4, Sounds = false, QuietOthers = false, AskSending = false, AskAnything = true, Pictures = false, WebSearch = false, Brain = "api", Power = "best", QuickModel = "a", SmartModel = "b", DeepModel = "c",
             DailySoftLimit = 0, HomePlace = "Boston", OwnerName = "Sam", StartWithWindows = true, ReducedMotion = true, Onboarded = true, SpeechWanted = true,
         };
         all.Save(folder);
@@ -76,6 +76,8 @@ public sealed class SettingsFileTests : IDisposable
     [InlineData("micMode", "\"loud\"", "default", "sound of the microphone")]
     [InlineData("power", "\"turbo\"", "auto", "power")]
     [InlineData("power", "\"BEST\"", "best", null)]
+    [InlineData("brain", "\"other\"", "claude-code", "what Cue thinks with")]
+    [InlineData("brain", "\"API\"", "api", null)]
     [InlineData("quickModel", "\" \"", "haiku", "quick model")]
     [InlineData("smartModel", "\"\"", "sonnet", "smart model")]
     [InlineData("deepModel", "false", "opus", "deep model")]

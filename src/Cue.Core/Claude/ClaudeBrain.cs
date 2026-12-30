@@ -99,6 +99,9 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
     internal void PretendUnused(TimeSpan time) { Volatile.Write(ref lastUse, Environment.TickCount64 - (long)time.TotalMilliseconds); _ = Tick(); }
     internal void PretendSleep() { lock (gate) lastTick = DateTime.UtcNow - Times.Tick * 10; }
 
+    /// <summary>The owner chose another way to Claude: what waits here for a request holds 150 MB for nothing.</summary>
+    public void Rest() => LetIdleGo();
+
     // ---- The self-test ----
 
     /// <summary>From now on each new version of Claude Code is tried once, when nobody needs Claude. Not for the evals, which count their turns.</summary>
