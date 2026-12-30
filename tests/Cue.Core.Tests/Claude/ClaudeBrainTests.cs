@@ -326,6 +326,22 @@ public sealed class ClaudeBrainTests : IDisposable
         Assert.Single(world.Started);
     }
 
+    /// <summary>The interrupt could get to Claude before the request that it was meant for. Then nothing stopped, and the warm process was ended after 1.5 s.</summary>
+    [Fact]
+    public async Task A_stop_right_behind_the_request_does_not_overtake_it()
+    {
+        world.Otherwise = (f, _) => f.Hang();
+        var spec = new LaunchSpec("claude", Tier.Quick, "haiku", "low", false, "p.txt", "r.txt", "f");
+        for (var i = 0; i < 25; i++)
+        {
+            var p = new ClaudeProcess(new FakeClaude(world, spec), spec);
+            await p.Ready;
+            var live = p.Send(new("x"), TurnLimits.For(Tier.Quick, false), null, null);
+            Assert.True(await p.SettleAsync(live), $"try {i}");
+            p.Close();
+        }
+    }
+
     [Fact]
     public async Task A_process_that_will_not_stop_is_replaced()
     {
@@ -438,6 +454,23 @@ public sealed class ClaudeBrainTests : IDisposable
         Assert.Contains("did not answer", e.Message);
         Assert.InRange(t.ElapsedMilliseconds, 500, 20_000);
         Assert.Equal(["say \"ok\""], await Once(b, "z"));
+    }
+
+    /// <summary>The fresh process was judged by the turn of the one before and thrown away, so the next request waited for a third.</summary>
+    [Fact]
+    public async Task Cancelled_while_the_second_try_loads_leaves_its_process_to_the_next_request()
+    {
+        var b = Brain(new() { Limits = (_, _) => Fast });
+        world.Turns.Enqueue(f => { world.LoadMs = 700; return f.Hang(); });
+        using var stop = new CancellationTokenSource();
+        var talk = b.Begin(Tier.Quick);
+        var asked = Ask(talk, "x", stop.Token);
+        await Until(() => world.Started.Count == 2, "the second try began");
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asked);
+        await talk.DisposeAsync();
+        Assert.Equal(["say \"ok\""], await Once(b, "y"));
+        Assert.Equal(2, world.Started.Count);
     }
 
     [Fact]
@@ -626,6 +659,22 @@ public sealed class ClaudeBrainTests : IDisposable
         Assert.Equal(["haiku", "sonnet"], world.Started.Select(f => f.Spec.Model));
         Assert.Equal(0, world.Started.Sum(f => f.Turns));
         Assert.Equal(0, ledger.Today.Turns);
+    }
+
+    /// <summary>After 20 unused minutes only the quick one is left. "Delete this" is said in less than the three seconds that the smart one was held back for.</summary>
+    [Fact]
+    public async Task The_smart_one_waits_only_for_a_quick_one_that_loads()
+    {
+        settings = settings with { Power = "auto" };
+        var b = Brain(new() { SmartDelay = TimeSpan.FromHours(1) });
+        world.LoadMs = 200;
+        b.Warm(Tier.Quick);
+        await Until(() => b.Health.State == BrainState.Ready, "ready");
+        await Once(b, "x");
+        Assert.Equal("haiku", Assert.Single(world.Started).Spec.Model);
+        b.Warm(Tier.Quick);
+        await Until(() => world.Started.Count == 2, "smart came at once");
+        Assert.Equal("sonnet", world.Started.Last().Spec.Model);
     }
 
     [Fact]

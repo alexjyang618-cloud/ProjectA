@@ -141,7 +141,8 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
             KeepWarm(tier);
             var power = settings().Power;
             if (tier != Tier.Quick || power == "saver") return;
-            if (power != "best") await Task.Delay(Times.SmartDelay).ConfigureAwait(false);
+            // Only behind a quick one that loads. Where that is there already, a wait only makes "delete this" start on a cold process.
+            if (power != "best" && Loads(tier)) await Task.Delay(Times.SmartDelay).ConfigureAwait(false);
             KeepWarm(Tier.Smart);
         }));
     }
@@ -321,6 +322,8 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
             KeepWarm(lane);
         }));
     }
+
+    private bool Loads(Lane lane) { lock (gate) return coming.ContainsKey(lane); }
 
     private void Trim(Lane lane) { lock (gate) TrimLocked(lane); }
 

@@ -71,6 +71,8 @@ internal sealed class ClaudeTalk(ClaudeBrain brain, Lane lane, Task<ClaudeProces
             {
                 Log.Info("claude", $"{lane}: {why.State}, trying a fresh process");
                 process = brain.Instead(lane, process.IsCompletedSuccessfully ? process.Result : null);
+                // That turn was on the process that is gone. The new one has nothing to settle, and is not to be judged by it.
+                last = null;
                 continue;
             }
             brain.Failed(Tier, why);

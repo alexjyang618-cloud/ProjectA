@@ -419,13 +419,15 @@ public sealed partial class SceneDirector(SceneStore store, ISceneHost host, ISt
         var items = SceneItems.Tidy(part).ToList();
         // Everything was minimised first (Win+D) and then wrapped: that says nothing about how the scene should look.
         if (items.Count > 0 && items.All(i => i.Minimized)) items = [.. items.Select(i => i with { Minimized = false })];
+        // Counted before the parts that did not open are put back: they alone are not what the scene looks like now.
+        var none = items.Count == 0;
         items.AddRange(here.Missed.Where(m => !items.Any(i => SceneItems.Same(i, m))));
         // Among many other windows a part that is not there was more likely lost in them than given up.
         if (!asked && whose == Whose.Crowded) items.AddRange(missing.Where(m => !items.Any(i => SceneItems.Same(i, m))).Take(Math.Max(0, scene.Items.Count - items.Count)).ToList());
         // Nothing open, or after a restart nothing that Cue knows, or stopped a moment after it began, with the windows of
         // the scene before still there: keep the scene as it was.
         var strange = !here.Sure && known == 0 && scene.Items.Count > 0;
-        var keep = items.Count == 0 || strange || leave || (!here.Up && here.Spent < TimeSpan.FromMinutes(2));
+        var keep = none || strange || leave || (!here.Up && here.Spent < TimeSpan.FromMinutes(2));
         if (keep) others = [.. seen ?? []];
         // A look from the evening before says nothing about this morning.
         if (known > 0 && (look is null || look.Night == here.Slept)) here.Sure = true;
