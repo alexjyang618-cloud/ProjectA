@@ -33,6 +33,9 @@ public sealed class Pace
     public bool Due(long window, long now) =>
         marks.TryGetValue(window, out var m) && now < m.Until && now >= m.Next && marks.TryUpdate(window, m with { Next = now + ForgetMs }, m);
 
+    /// <summary>The try did not come about, because the window is being read again. The end of that read is the next chance.</summary>
+    public void Postpone(long window, long now) { if (marks.TryGetValue(window, out var m)) marks.TryUpdate(window, m with { Next = now }, m); }
+
     /// <summary>The try was answered in good time. How often it was slow is remembered, so that one that is quick only in between is not believed for ever.</summary>
     public void Quick(long window, long now) { if (marks.TryGetValue(window, out var m)) marks.TryUpdate(window, m with { Until = now, Next = now }, m); }
 

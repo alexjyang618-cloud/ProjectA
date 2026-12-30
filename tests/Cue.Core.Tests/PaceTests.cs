@@ -29,6 +29,16 @@ public class PaceTests
     }
 
     [Fact]
+    public void A_try_that_would_be_in_the_way_of_a_read_comes_after_it()
+    {
+        pace.Slow(1, 1000);
+        Assert.True(pace.Due(1, 1100));
+        pace.Postpone(1, 1400);
+        Assert.False(pace.Asks(1, 1400));
+        Assert.True(pace.Due(1, 2000));
+    }
+
+    [Fact]
     public void One_that_stays_slow_is_tried_less_and_less_often()
     {
         long now = 0;

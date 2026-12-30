@@ -154,6 +154,7 @@ public sealed partial class Eyes : IEyes, IDisposable
     {
         ct.ThrowIfCancellationRequested();
         var draft = new Draft { Theirs = theirs };
+        Interlocked.Increment(ref reads);
         var work = Worker.Run("Cue eyes", () => { Fill(draft, withText, limitMs); return true; });
         using (var timer = CancellationTokenSource.CreateLinkedTokenSource(ct))
         {
@@ -413,7 +414,9 @@ public sealed partial class Eyes : IEyes, IDisposable
     /// <summary>So long the read waits for the one answer before it begins to walk.</summary>
     private static int Patience(bool withWords) => withWords ? WordsMs : AskMs;
 
-    private int trying;
+    private int trying, reads;
+    /// <summary>So long after a read nothing else is asked, because one read is often followed by another, and the app would answer the two in turn.</summary>
+    private const int RestMs = 300;
 
     /// <summary>After a read of a window that was slow: whether it still is. Nobody waits for this.</summary>
     private void TryAgain(nint hwnd, bool web)
@@ -423,6 +426,9 @@ public sealed partial class Eyes : IEyes, IDisposable
         {
             try
             {
+                var read = Volatile.Read(ref reads);
+                Thread.Sleep(RestMs);
+                if (Volatile.Read(ref reads) != read) { pace.Postpone(hwnd, Environment.TickCount64); return false; }
                 var clock = Stopwatch.StartNew();
                 var found = uia.Value.Root(hwnd) is { } root ? uia.Value.Ask(root, false, web, hwnd) : null;
                 // Not only just in time, or the next one is late again.
