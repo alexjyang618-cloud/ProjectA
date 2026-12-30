@@ -560,3 +560,58 @@ What a step needs of the owner, with them in another window:
 | One character in a packet, every 8 ms | "a ord" |
 | One character every 20 ms | "a word", and umlauts, Japanese and an emoji as well |
 
+## The wake word (2026-12-30)
+
+"Hey Cue" through the real `WakeDoor`, with the real small model (`kws-zipformer-zh-en-3M`) and Parakeet, on the owner's laptop (Core Ultra 7 155H) while it was busy. No microphone and no room was in it, and **a synthetic voice is not the owner's**: these numbers chose the settings. What the owner's own "Hey Cue" does, only the owner can find out.
+
+The sounds: "Hey Cue" alone, and with "what time is it", "open Spotify" and "remind me at five to call the bank" right behind it. 40 voices of Piper (LibriTTS) and the 11 of Kokoro got the name spelled as its sounds. The ten Supertonic voices got it as a word, at three speeds; three of those clips came out silent and are left out.
+
+| | Clips | The small model spoke up | Cue woke |
+|---|---|---|---|
+| Piper and Kokoro, the phrase alone | 51 | 51 | 49 (96%) |
+| the same, a request right behind it | 153 | 149 | 148 (97%) |
+| Supertonic, alone | 27 | 17 | 15 (56%) |
+| the same, a request behind it | 90 | 74 | 64 (71%) |
+| all of Supertonic, slow / usual / fast | 39 each | 26 / 31 / 34 | 24 / 26 / 29 |
+
+With noise, and softer. Piper and Kokoro, the phrase alone and with "what time is it", 102 clips a row:
+
+| | The small model spoke up | Cue woke |
+|---|---|---|
+| Noise 20 dB below the voice | 94 | 86 (84%) |
+| Noise 10 dB below | 70 | 66 (65%) |
+| 20 dB softer, no noise | 101 | 99 (97%) |
+| 30 dB softer, no noise | 92 | 84 (82%) |
+
+Woken by something else:
+
+| | The small model spoke up | Cue woke |
+|---|---|---|
+| LibriSpeech, 73 people reading, 10.75 hours | 23 times, 2.1 an hour | 0 |
+| "Thank you" and "Oh, thank you", 100 voices, clean | 0 of 200 | 0 |
+| the same, noise 20 dB below | 1 of 200 | 1 |
+| "Hey, queue up over there", "Hey Kyu, did you see that" | 31 of 40 | 28 |
+| "Hey Hugh", two sentences | 6 of 40 | 3 |
+| 32 other sentences that sound a little like it ("hey you", "okay, cool", "I hate you", "a haiku", "hey, cute dog", "they cue the music") | 115 of 640 | 2 |
+
+- **The aim was 9 of 10 caught, clean and in mild noise, and less than one false wake in ten hours.** False wakes: reached, on people who read books aloud. Caught: reached with Piper and Kokoro in silence, not in noise (84%), and not with Supertonic (68% of all). There the recogniser writes "Hey Curie", "Hey Kuru" or "Hey Keuer" for many of the clips that were refused, so part of it is how that voice says the name.
+- **These numbers flatter a little.** The list of ways in which the recogniser writes the name (`WakePhrase`) was made from the same clips that are counted here. The hours of LibriSpeech ran before the last rule, that ordinary words need a second look; it can only refuse more.
+- **What was not tried**: conversation, television, several people at once, music, a real room. Read books hold few short sentences that stand alone, and those are the harder ones here: the phrase alone counts even when the recogniser writes "Thank you" for it.
+- **"Okay Cue" is no better**: the small model spoke up for 156 of 160 with Piper and 31 of 40 with Supertonic, against 157 and 34 for "Hey Cue" (with 4 paths).
+- **The small model is set loose on purpose** (boost 2, threshold 0.05, 8 paths), because the second check is strict. With 4 paths, which is usual, it caught 92 of 102 at 20 dB, with 8 it caught 100, and it spoke up falsely 2 times in the 10.75 hours instead of 22. "Thank you" as a second phrase brought its false ones at 20 dB from 8 of 200 to 2. (These are of the model alone on the whole sound; in the door it sleeps between sounds and catches a little less.)
+- **The phrase alone, given to the recogniser twice in a row**, is what makes it work when said alone. Before that Cue woke for 38 of these 51 clips, after it for 48.
+- **The request behind the phrase** has as many wrong words as when the recogniser reads the whole recording at once: 117 against 116, of 676. Nothing of the phrase was left in any of 212 requests; one came out empty.
+- **Only my voice** on the phrase alone, Supertonic, each voice known from its longer clips: 21 of 27 of the owner's let in, 8 of 243 of the others'. Whoever is refused is asked about again when they go on talking.
+
+What it costs:
+
+| | |
+|---|---|
+| Processor, in silence or steady noise | 0.02% of one core, because the small model sleeps |
+| Processor, while somebody talks without a pause | 2% of one core; 3 to 5% on a busy PC |
+| One look of the big recogniser | 0.14 s; 0.36 s on a busy PC |
+| Memory | about 50 MB |
+| The microphone's thread, for each 10 ms of sound | 0.3 µs on average, 2.6 ms at most: it only copies |
+| From the end of the phrase until Cue shows that it listens | about 0.4 to 1 s, added up from the parts. The sound of that time is kept, so nobody has to wait for it |
+
+The battery was not measured. The microphone itself, which is on all day, is not in these numbers.

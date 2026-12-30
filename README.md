@@ -28,6 +28,7 @@ This way is new. It was tested against a pretend server, **not yet against the r
 |---|---|
 | **Hold right Ctrl** (or the Copilot key, or Ctrl+Win), speak, let go | does what you said |
 | **Tap** the same key, then speak | stops listening by itself when you do |
+| **Say "Hey Cue"** and go on speaking | the same with no key, once you have switched it on (Settings, Talking, "Wake word") |
 | **Hold Alt+Win**, speak, let go | types your words where the cursor is, without Claude |
 | **Ctrl+Alt+Space** | type instead of talking, or put right what Cue has just heard |
 | **Esc**, or a click or a key in the window Cue works in | stops Cue at once |
@@ -52,6 +53,8 @@ Things to say:
 If Cue misheard a word, press **Ctrl+Alt+Space** right after you spoke: the box holds what it heard, so fix the word and press Enter. Up and Down go through your last requests. When the name of an app sounds wrong, Cue asks "Did you mean Dia?", and after your second yes it knows. Settings, Talking lists these names, and you can remove them.
 
 If you switch on **Keep listening after an answer** (Settings, Talking), Cue listens for about six seconds after it has answered, and a follow-up such as "and send it to Mia too" or "make it shorter" needs no key. The answer stays, the orb swells slowly, and "Still listening" stands under it. If you say nothing, the microphone closes without a word. It listens for a voice that begins in those seconds and is about as loud as yours was just before, so a television across the room or quiet music does not count. But it knows how loud you are, not who you are: somebody who sits beside you, or a loud video, can be taken for you. **Only my voice**, the switch below it, is for that: a follow-up then also has to sound like you. Cue downloads a small model (29 MB) and learns from the requests you hold the key for. Very short follow-ups are then refused more often. Cue still asks before anything risky. It does not listen after a plain command such as "volume 30", after a typed request, or after you stopped it. Esc closes it, and Windows shows its microphone sign as long as it is open.
+
+If you switch on **Wake word** (Settings, Talking), "Hey Cue" does what a tap on the key does: "Hey Cue, what time is it?" in one breath, or "Hey Cue", a pause, and then what you want. If nothing comes after it, Cue goes away without a word. The first time, Cue downloads a small model (5 MB). From then on the microphone is open while Cue waits, so Windows shows its microphone sign all day, and it takes a little of the battery. Cue does not wait for the phrase while it works, speaks or rings, while the typing box is open, in a call, while the PC is locked, or when the microphone is a Bluetooth headset's; Settings says so then. When Cue has asked you something, "Hey Cue, yes" answers it; the phrase itself is never a yes. Anybody's "Hey Cue" wakes it, also one from a video. With **Only my voice**, two switches below it, the voice has to sound like yours, as far as Cue can tell from two short words. "Hey, queue ..." sounds the same as its name, so it wakes Cue too.
 
 While you talk, Cue turns the sound of other programs down, and back up when you are done. With a Bluetooth headset it listens through the laptop's own microphone, which is ready at once; to use the headset's, choose it in Settings. If Cue often mishears you, press **Try them** beside "Find the best sound" (Settings, Talking) and read a few sentences aloud: Cue tells you which of the microphone's three sounds it understood best, and changes nothing until you press the button for it.
 
@@ -139,11 +142,13 @@ What Cue learns is kept on this PC, in files of its own: the facts you told it, 
 
 The log (Settings, This PC) holds what happened and how long it took. It never holds your words or what was on the screen. There is no telemetry.
 
+With **Wake word** on, the microphone is open all day, so here is what happens to the sound. It stays on this PC. The last ten seconds are in memory, where new sound writes over them, and they are never on the disk, in the log or sent anywhere. A small model listens for "Hey Cue" in them. When it thinks that it heard it, Cue's own speech recognition reads the last two seconds again; if that says no, its words are thrown away on the spot, and the log only counts that it happened. Claude gets words only after "Hey Cue", as it would after a tap. Off, which it is until you switch it on, nothing listens, and the small model is deleted.
+
 Cue keeps no sound of you. One switch changes that, for finding out why it mishears: **Keep the last 20 requests** (Settings, Talking), off unless you turn it on. Then the sound of each request, dictations too, and the words Cue heard stay in a folder on this PC, and nowhere else. The oldest go by themselves, "Delete now" deletes them all, and so does switching it off. `Cue.exe --replay` with that folder plays them through the speech recognition again and writes what it hears now into `replay.txt` beside them.
 
 ## Known limits
 
-- The newest parts were built and tested without a Windows PC at hand: dictation, reading aloud, quick notes, the switches, Dia's tabs, "Only my voice", and the blue line among them. Expect a rough edge there.
+- The newest parts were built and tested without a Windows PC at hand: dictation, reading aloud, quick notes, the switches, Dia's tabs, "Only my voice", "Hey Cue", and the blue line among them. Expect a rough edge there.
 - Speech recognition is English only.
 - A job that only clicks through many things, with nothing typed or chosen, still stops after forty turns.
 - A list in a spreadsheet that is wider or longer than its window is read through the clipboard: what you had copied is replaced by the list, and the list stays selected in the sheet. An empty row in the list is noticed; an empty column, or several empty rows together, can still cut it short, so compare the number Cue says at the end with your list.

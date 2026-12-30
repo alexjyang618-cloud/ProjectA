@@ -260,7 +260,8 @@ What has a row of its own, and why it looks as it does:
 - **Talking.** "Dictation keys" stands below the talk keys and works like them. "Find the best sound" opens a small window over the settings: the orb follows the
   voice, the sentence stands under it in 18 / 25 SemiBold, and the result is a row for each sound. It has one main button, and only when another sound is really
   better. Its sentences are not announced to a screen reader, which would talk into the microphone. "Only my voice" is there only while "Keep listening after
-  an answer" is on, and says how far Cue is with learning. "Names Cue mishears" is a row of chips below the owner's own words, hidden while it is empty.
+  an answer" or "Wake word" is on, and says how far Cue is with learning. The text of "Wake word" says what it costs: the microphone sign of Windows all day, and some battery.
+  While its model comes, and when it cannot work, a line under the text says so, as with "Only my voice". The stage shows nothing while Cue waits for the phrase. "Names Cue mishears" is a row of chips below the owner's own words, hidden while it is empty.
   "Finish my word when I let go early" stands after "Keep listening after an answer" and is off at first. "Start before I finish" follows it and is on: its text says
   what it costs.
 - **Permission.** Four cards as on Power, from the freest to the strictest, each with one sentence that says what Cue asks before. Below them, under "Ask me before", a switch for each kind of action,
