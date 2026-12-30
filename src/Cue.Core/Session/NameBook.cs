@@ -78,7 +78,14 @@ public sealed class NameBook
         return All.FirstOrDefault(p => Is(p, one, other) || Is(p, other, one));
     }
 
-    private void Keep(NamePair[] now) { all = now; SmallFile.Write(path, now); }
+    private void Keep(NamePair[] now)
+    {
+        all = now;
+        if (!SmallFile.Write(path, now, out var whole) || whole is null) return;
+        // The file could not be read at the start. What it holds besides counts too; of two pairs for one word, the newer.
+        all = [.. whole.OfType<NamePair>().Where(p => Key(p.Heard).Length > 0).OrderBy(p => p.At).Reverse().DistinctBy(p => Key(p.Heard)).Take(Most).Reverse()];
+        SmallFile.Write(path, all);
+    }
     private static bool Same(string a, string b) => AppMatch.Core(a) == AppMatch.Core(b);
     private static string Key(string? s) => s is null ? "" : Spoken.Compact(s);
 }

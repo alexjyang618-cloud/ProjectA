@@ -1,7 +1,12 @@
 namespace Cue.Core.Session;
 
 /// <summary>A name for a list of requests in the owner's own words. "Focus time": open my thesis scene, volume 20.</summary>
-public sealed record Routine(string Name, IReadOnlyList<string> Steps, DateTime At);
+public sealed record Routine(string Name, IReadOnlyList<string> Steps, DateTime At)
+{
+    /// <summary>By its steps, and not by the list that holds them: <see cref="SmallFile"/> tells by it what was there before.</summary>
+    public bool Equals(Routine? other) => other is not null && Name == other.Name && At == other.At && (Steps ?? []).SequenceEqual(other.Steps ?? []);
+    public override int GetHashCode() => HashCode.Combine(Name, At);
+}
 
 /// <summary>
 /// The owner's routines, in routines.json. It only keeps them: what may be a name is decided by <see cref="RoutineRules"/>, and the
@@ -70,7 +75,15 @@ public sealed class RoutineBook
     {
         Volatile.Write(ref names, [.. now.Select(r => r.Name)]);
         Volatile.Write(ref all, now);
-        var written = SmallFile.Write(path, now);
+        var written = SmallFile.Write(path, now, out var whole);
+        if (whole is not null)
+        {
+            // The file could not be read at the start. What it holds besides counts too; of two with one name, the newer.
+            now = [.. whole.Select(Whole).OfType<Routine>().OrderBy(r => r.At).Reverse().DistinctBy(r => RoutineWords.Key(r.Name)).Take(Most).Reverse()];
+            Volatile.Write(ref names, [.. now.Select(r => r.Name)]);
+            Volatile.Write(ref all, now);
+            written = SmallFile.Write(path, now);
+        }
         Changed?.Invoke();
         return written ? null : "I could not write that to the disk, so it only counts until Cue is closed. Check that the disk is not full.";
     }

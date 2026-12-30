@@ -62,6 +62,26 @@ public sealed class NoteBookTests : IDisposable
     }
 
     [Fact]
+    public async Task Notes_that_wait_in_a_file_that_was_held_at_the_start_go_in_as_well()
+    {
+        var first = Book();
+        Assert.True(first.Keep("One")); Assert.True(first.Keep("Two"));
+        first.Dispose();
+        var waits = Path.Combine(folders.Roaming, "notes-waiting.json");
+        File.Delete(waits + ".bak");
+        var path = Path.Combine(Chosen(), "2026-12-25.md");
+        NoteBook book;
+        using (new FileStream(waits, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) book = Book();
+        await Add(book, "Three");
+        await Go(book.PourAsync().ContinueWith(_ => 0));
+        await Go(book.PourAsync().ContinueWith(_ => 0));
+        Assert.Equal(["- 14:05 One", "- 14:05 Three", "- 14:05 Two"], Text(path).Split('\n', StringSplitOptions.RemoveEmptyEntries).Order());
+        Assert.Equal(0, book.Waiting);
+        using var again = Book();
+        Assert.Equal(0, again.Waiting);
+    }
+
+    [Fact]
     public async Task A_new_file_has_the_template_and_keeps_it()
     {
         var vault = Chosen("""{"template":"Day"}""");
