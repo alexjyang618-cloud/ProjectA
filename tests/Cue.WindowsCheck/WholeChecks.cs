@@ -490,6 +490,63 @@ public static class WholeChecks
         return (before > 0 && paused == 0 && after > 0, $"the key brought up {before} thing(s) before, {paused} while paused, {after} afterwards");
     }
 
+    // ---- words that need no Claude, on a real page ------------------------------------------------------------------
+
+    /// <summary>Remembers what the numbers were told to show, and passes everything on.</summary>
+    private sealed class SeenNumbers(INumbers real) : INumbers
+    {
+        public IReadOnlyList<NumberMark> Marks { get; private set; } = [];
+        public int Shows, Hides;
+        public IReadOnlyList<Display> Displays => real.Displays;
+        public IReadOnlyList<Box> Over(ScreenState seen) => real.Over(seen);
+        public void Show(IReadOnlyList<NumberMark> marks, ScreenState seen) { Marks = marks; Interlocked.Increment(ref Shows); real.Show(marks, seen); }
+        public void Hide() { Interlocked.Increment(ref Hides); real.Hide(); }
+        public event Action? Lost { add => real.Lost += value; remove => real.Lost -= value; }
+    }
+
+    /// <summary>
+    /// A real page in Edge, the whole of Cue, and a Claude that must never be asked: "click Press me" and "check Send news" are done by their names,
+    /// "show numbers" puts a number on every control, the number of the box unticks it, the numbers come back, and "hide numbers" puts them away.
+    /// </summary>
+    [Limit(240)]
+    public static Task<(bool Ok, string Note)> NamesAndNumbersNeedNoClaude(string outDir) => ScreenInputChecks.WithEdge(outDir, async (hwnd, _) =>
+    {
+        await using var rig = await Rig.StartAsync((_, _) => ["say \"Claude was asked.\"", "done"]);
+        var numbers = new SeenNumbers(rig.Conductor.Numbers!);
+        rig.Conductor.Numbers = numbers;
+        var problems = new List<string>();
+        async Task<double> Say(string words) { var from = Now; if (!await Over(rig.Conductor.SubmitAsync(words), 15)) problems.Add($"\"{words}\" did not end"); return Ms(from, Now); }
+        async Task<bool?> Ticked() => (await ScreenInputChecks.Eyes.LookAsync(false, default)).Controls.FirstOrDefault(c => c.Role == "checkbox" && c.Label.StartsWith("Send news", StringComparison.Ordinal))?.On;
+
+        var click = await Say("click Press me");
+        if (!await Rig.UntilAsync(() => ScreenInputChecks.TitleOf(hwnd).Contains("clicked", StringComparison.Ordinal), 5)) problems.Add("the button was not pressed: " + ScreenInputChecks.TitleOf(hwnd));
+        var check = await Say("check Send news");
+        if (!await Rig.UntilAsync(() => Ticked().GetAwaiter().GetResult() == true, 5)) problems.Add("the box was not ticked");
+
+        var show = await Say("show numbers");
+        if (!await Rig.UntilAsync(() => numbers.Marks.Count > 0, 5)) problems.Add("no numbers came up");
+        await Task.Delay(600);
+        Shoot(outDir, "whole-numbers-up");
+        var box = numbers.Marks.FirstOrDefault(m => m.Control.Role == "checkbox" && m.Control.Label.StartsWith("Send news", StringComparison.Ordinal));
+        var shows = numbers.Shows;
+        var press = -1.0;
+        if (box is null) problems.Add($"the box has no number among {numbers.Marks.Count}");
+        else
+        {
+            press = await Say(box.N.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (!await Rig.UntilAsync(() => Ticked().GetAwaiter().GetResult() == false, 5)) problems.Add($"number {box.N} did not untick the box");
+            if (!await Rig.UntilAsync(() => numbers.Shows > shows, 6)) problems.Add("the numbers did not come back after the press");
+            await Task.Delay(600);
+            Shoot(outDir, "whole-numbers-back");
+        }
+        var hides = numbers.Hides;
+        await Say("hide numbers");
+        if (!await Rig.UntilAsync(() => numbers.Hides > hides, 3)) problems.Add("the numbers did not go away");
+        if (rig.Turns != 0) problems.Add($"Claude was asked {rig.Turns} times");
+        return (problems.Count == 0, $"{string.Join("; ", problems.DefaultIfEmpty("pressed, ticked, numbered, unticked by its number, numbered again and put away"))}; "
+            + $"\"click Press me\" {click:0} ms, \"check Send news\" {check:0} ms, \"show numbers\" {show:0} ms for {numbers.Marks.Count} numbers, the number {press:0} ms; {rig.Turns} turns{rig.Errors}");
+    });
+
     // ---- 8: a timer ------------------------------------------------------------------------------------------------
 
     /// <summary>"Set a timer for three seconds": set without Claude, and three seconds later a toast.</summary>

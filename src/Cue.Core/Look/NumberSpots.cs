@@ -65,7 +65,7 @@ public static class NumberSpots
 
     /// <summary>
     /// The places around a control, best first. A button or an icon has its number on its upper edge, at the left, and not hanging out over the corner:
-    /// there it would stand between two icons, and nobody could tell whose it is. What is read as a line, a field, a row or a link, has it at the left end,
+    /// there it would stand between two icons, and nobody could tell whose it is. A field has it inside, at its right end. What else is read as a line, a row or a link, has it at the left end,
     /// where neither the line above nor the label of the field is in its way. Then come the corners, and places further along the upper edge and the left one.
     /// </summary>
     private static IEnumerable<(double X, double Y)> Ways(Control what, double w, double h, double scale)
@@ -74,6 +74,10 @@ public static class NumberSpots
         // Of something tiny it takes no more than a quarter.
         double overX = Math.Min(Px(Over, scale), Math.Round(c.W / 4)), overY = Math.Min(Px(Over, scale), Math.Round(c.H / 4));
         double left = c.X - w + overX, above = c.Y - h + overY, right = c.Right - overX, below = c.Bottom - overY, middle = c.MidX - w / 2;
+        // The label of a field stands right before it, and a number at its left end covers the last letters of that: "Full na". Its own right
+        // end is where a field is empty most of the time, so the number stands inside, there. A low field is no line of words.
+        var field = (what.IsField || what.Role is "password") && c.H <= 64 * scale && c.W >= 3 * w;
+        if (field) yield return (c.Right - w - Px(4, scale), c.MidY - h / 2);
         // The words of a link begin right at its edge.
         if (c.H < Line * scale && c.W > c.H) yield return (c.X - w, c.MidY - h / 2);
         else if (IsLine(what, scale)) yield return (left, c.MidY - h / 2);

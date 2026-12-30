@@ -57,9 +57,20 @@ public class NumberSpotsTests
     [Fact]
     public void What_is_read_as_a_line_has_it_at_the_left_end()
     {
-        // The label of a field stands right above it, and the words of a link begin at its edge.
-        var marks = NumberSpots.Marks(Seen(C("field", "Name", 100, 100, 320, 34), C("link", "Read the terms", 100, 200, 90, 18), C("listitem", "Inbox", 100, 300, 180, 32)), One);
-        Assert.Equal([(106, 117), (100, 209), (106, 316)], marks.Select(m => (m.Badge.Right, m.Badge.MidY)));
+        // The words of a link begin at its edge, and a row can carry its number at its beginning.
+        var marks = NumberSpots.Marks(Seen(C("link", "Read the terms", 100, 200, 90, 18), C("listitem", "Inbox", 100, 300, 180, 32)), One);
+        Assert.Equal([(100, 209), (106, 316)], marks.Select(m => (m.Badge.Right, m.Badge.MidY)));
+    }
+
+    [Fact]
+    public void A_field_has_it_inside_at_its_right_end()
+    {
+        // Seen on a real page: at the left end the number covered the last letters of the label before the field, "Full na".
+        var marks = NumberSpots.Marks(Seen(C("field", "Name", 100, 100, 320, 34), C("password", "Secret", 100, 160, 320, 22)), One);
+        Assert.Equal([(416, 117), (416, 171)], marks.Select(m => (m.Badge.Right, m.Badge.MidY)));
+        // One that is too narrow for that keeps it at the left.
+        var narrow = NumberSpots.Marks(Seen(C("field", "Zip", 100, 100, 56, 24)), One);
+        Assert.True(narrow[0].Badge.Right <= 106);
     }
 
     [Fact]
