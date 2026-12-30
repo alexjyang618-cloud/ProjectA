@@ -63,7 +63,7 @@ internal sealed class Parakeet : IDisposable
     public static readonly string[] Files = ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"];
 
     private readonly OfflineRecognizer recognizer;
-    private readonly Lock busy = new();
+    private readonly ReaderWriterLockSlim busy = new();     // read: a decode; write: the end of the recogniser
     private readonly uint[] cores;                          // where it runs
     private HashSet<int>? others;                           // the threads of other models, until its own have been put there
     private bool disposed;
@@ -121,39 +121,42 @@ internal sealed class Parakeet : IDisposable
         return new OfflineRecognizer(c);
     });
 
-    /// <summary>16 kHz mono sound to words. One call at a time; cannot be stopped halfway.</summary>
+    /// <summary>16 kHz mono sound to words. Also for two calls at once; cannot be stopped halfway.</summary>
     public string Decode(float[] sound) => Decode(sound, null);
 
     /// <param name="hotwords">Names to listen for in this sound, with "/" between them. Greedy search takes no notice of them.</param>
     public string Decode(float[] sound, string? hotwords)
     {
-        lock (busy)
+        busy.EnterReadLock();
+        try
         {
             if (disposed) return "";
             // The thread that calls does a share of the work, so it goes where the others are, and back.
             FastCores.Here(cores);
-            try
-            {
-                using var stream = hotwords is null ? recognizer.CreateStream() : Hot.Stream(recognizer, hotwords);
-                stream.AcceptWaveform(Sound.Rate, sound);
-                recognizer.Decode(stream);
-                // Its threads have their names once they have run.
-                if (others is { } before) FastCores.Lift(before, cores);
-                others = null;
-                return stream.Result.Text ?? "";
-            }
-            finally { FastCores.Here([]); }
+            using var stream = hotwords is null ? recognizer.CreateStream() : Hot.Stream(recognizer, hotwords);
+            stream.AcceptWaveform(Sound.Rate, sound);
+            recognizer.Decode(stream);
+            // Its threads have their names once they have run.
+            if (Interlocked.Exchange(ref others, null) is { } before) FastCores.Lift(before, cores);
+            return stream.Result.Text ?? "";
+        }
+        finally
+        {
+            FastCores.Here([]);
+            busy.ExitReadLock();
         }
     }
 
     public void Dispose()
     {
-        lock (busy)
+        busy.EnterWriteLock();
+        try
         {
             if (disposed) return;
             disposed = true;
             recognizer.Dispose();
         }
+        finally { busy.ExitWriteLock(); }
     }
 
     /// <summary>A stream with hotwords. The library can make one, but its C# package leaves the call out.</summary>
