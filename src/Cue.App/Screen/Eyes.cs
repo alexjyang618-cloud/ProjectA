@@ -355,7 +355,7 @@ public sealed partial class Eyes : IEyes, IDisposable
         Task<List<Node>?>? ask = null;
         if (!slow.TryGetValue(front.Hwnd, out var until) || Environment.TickCount64 > until)
         {
-            ask = Worker.Run("Cue eyes ask", () => ui.Ask(root, false, web));
+            ask = Worker.Run("Cue eyes ask", () => ui.Ask(root, false, web, front.Hwnd));
             var back = Task.WhenAny(ask).Wait(AskMs);
             if (back && ask is { IsCompletedSuccessfully: true, Result: { } quick })
             {

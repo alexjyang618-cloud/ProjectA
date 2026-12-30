@@ -159,6 +159,15 @@ internal static partial class Choose
         return char.IsLetterOrDigit(rest[^1]) || rest.TrimEnd(' ', ',', ':', '-', '–', '\n', '\t', '\u00A0') is not { Length: > 0 } label ? n.Name : label;
     }
 
+    /// <summary>Its label may be the text inside of it (<see cref="Label"/>), or what it is depends on whether there is something inside.</summary>
+    public static bool NeedsInside(Node n) => n.Type switch
+    {
+        Kind.Document => true,
+        Kind.Edit or Kind.Window => false,
+        _ when Clean(n.Name, LabelMax) is { Length: > 0 } name => name.Count(c => c == '.') >= 2 && !name.Contains(' ') && LooksLikeType(name),
+        _ => Clean(n.Help, LabelMax).Length == 0,
+    };
+
     private static bool LooksLikeType(string name) => name.All(c => char.IsLetterOrDigit(c) || c is '.' or '_' or '+' or '`') && !char.IsDigit(name[0]);
 
     /// <summary>A last resort for a nameless control: the id its programmer gave it, when that is made of words ("PlayPauseButton").</summary>

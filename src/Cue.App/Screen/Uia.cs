@@ -1,4 +1,5 @@
 // Adapted from OsmoDive (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Cue.Core;
@@ -222,18 +223,39 @@ internal sealed class Uia
 
     /// <summary>The one question. Null when the app could not answer in time.</summary>
     /// <param name="web">The window is a browser, or built like one. See <see cref="WebControls"/>.</param>
-    public List<Node>? Ask(IUIAutomationElement root, bool popup, bool web)
+    /// <param name="window">Whose controls these are, when they may come without their children: that is a third faster.</param>
+    public List<Node>? Ask(IUIAutomationElement root, bool popup, bool web, nint window = 0)
     {
         try
         {
-            var found = root.FindAllBuildCache(TreeScope.TreeScope_Subtree, web ? webControls : controls, web ? alone : full);
+            var light = web || window != 0 && !nameless.ContainsKey(window);
+            var found = root.FindAllBuildCache(TreeScope.TreeScope_Subtree, web ? webControls : controls, light ? alone : full);
             var list = new List<Node>();
             for (int i = 0, n = Math.Min(found?.Length ?? 0, 4000); i < n; i++)
                 if (Try(() => found!.GetElement(i)) is { } el && ToNode(el, popup) is { } node) list.Add(node);
             if (web) HasPage(list);
+            else if (light && !WithInside(list))
+            {
+                if (nameless.Count > 200) nameless.Clear();
+                nameless[window] = true;
+                return Ask(root, popup, web, window);
+            }
             return list;
         }
         catch (Exception e) when (Known(e)) { Log.Error("uia ask", e); return null; }
+    }
+
+    /// <summary>Windows where many controls have no name of their own: there all of them bring their children, as asking for each one would take longer.</summary>
+    private readonly ConcurrentDictionary<nint, bool> nameless = new();
+    private const int FewNameless = 12;
+
+    /// <summary>The few controls whose children matter are asked once more, with them. False: they are not few.</summary>
+    private bool WithInside(List<Node> list)
+    {
+        var which = Enumerable.Range(0, list.Count).Where(i => Choose.NeedsInside(list[i])).ToList();
+        if (which.Count > FewNameless) return false;
+        foreach (var i in which) if (Again(list[i]) is { } known) list[i] = known;
+        return true;
     }
 
     private const int MostKids = 3000;
