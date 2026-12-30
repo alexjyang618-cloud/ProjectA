@@ -170,4 +170,15 @@ public class StepReaderTests
         Assert.Empty((await Read("check 9 boxes on this page")).Steps);
         Assert.Equal<Step>([new Step.Say("Check the page for the exact opening hours.")], (await Read("Check the page for the exact opening hours.")).Steps);
     }
+
+    /// <summary>A mail in quotes over several lines has empty lines in it. The first one is not its end.</summary>
+    [Fact]
+    public async Task AQuotedBlockGoesOnAfterAnEmptyLine()
+    {
+        var (steps, dropped) = await Read("write \"Dear Dana,", "", "I'm in.", "", "Sam\"", "click 5 \"Send\"", "done");
+        Assert.Equal<Step>([new Step.Write("Dear Dana,\n\nI'm in.\n\nSam"), new Step.Click(5, "Send"), new Step.Done()], steps);
+        Assert.Empty(dropped);
+        // The quote was only forgotten.
+        Assert.Equal<Step>([new Step.Write("One.\nTwo."), new Step.Key(["enter"]), new Step.Done()], (await Read("write \"One.\\nTwo.", "key enter", "done")).Steps);
+    }
 }

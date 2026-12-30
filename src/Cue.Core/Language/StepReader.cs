@@ -103,8 +103,10 @@ public sealed partial class StepReader : IStepReader
             var card = m.Groups[1].Value.Equals("card", StringComparison.OrdinalIgnoreCase);
             var rest = m.Groups[2].Value.Trim();
             if (rest.Length == 0) return new(card, null, false);
-            if (StepParser.ParseLine(line) is [Step.Card c]) return new(card, c.Markdown, true);
-            if (StepParser.ParseLine(line) is [Step.Write w]) return new(card, w.Text, true);
+            // write "Dear Dana, without its closing quote is only the beginning: an empty line after it does not end it.
+            var whole = !Unclosed().IsMatch(rest);
+            if (StepParser.ParseLine(line) is [Step.Card c]) return new(card, c.Markdown, whole);
+            if (StepParser.ParseLine(line) is [Step.Write w]) return new(card, w.Text, whole);
             // write "Dear Dana, ... with the closing quote on a later line, or no quotes at all.
             if (Quoted.IsDouble(rest[0])) return StepParser.ParseLine(line).Count > 0 ? null : new(card, rest[1..], false);
             // A capital and a sentence is prose: "Write the letter yourself."
@@ -153,6 +155,7 @@ public sealed partial class StepReader : IStepReader
     /// <summary>A step that takes text, with a quote that this line does not close.</summary>
     [GeneratedRegex(@"^\s*(?:type(?:\s+#?\d+)?|say|copy|note|ask|remember|curtain)\s*:?\s*""(?:[^""\\]|\\.)*$", RegexOptions.IgnoreCase)] private static partial Regex OpenQuote();
     [GeneratedRegex(@"(?:^|[^\\])""\s*\.?\s*$")] private static partial Regex ClosingQuote();
+    [GeneratedRegex(@"^""(?:[^""\\]|\\.)*$")] private static partial Regex Unclosed();
     [GeneratedRegex(@"^\s*end[\s_-]?(?:card|write)\s*[.""]?\s*$", RegexOptions.IgnoreCase)] private static partial Regex EndLine();
     [GeneratedRegex(@"^\s*```[\w-]*\s*$")] private static partial Regex Fence();
     [GeneratedRegex(@"^(?:(?:done|look|read|see|hard)|(?:say|ask|key|click|double|right|type|open|note|copy|remember|web|run|find|search)\s+(?:\w+\s+)?(?:"".*""|[a-z0-9+]+)|(?:pick|check|uncheck|show)\s+\d+(?:\s.*)?)$")] private static partial Regex SureStep();
