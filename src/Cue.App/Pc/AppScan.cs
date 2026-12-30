@@ -47,9 +47,16 @@ internal static class AppScan
                 var shown = exe.Length > 0 || target.Length == 0 || Path.GetExtension(target).ToLowerInvariant() is ".exe" or ".msc" or ".cpl" or ".bat" or ".cmd" or "";
                 found.Add(new(ShownName(file) ?? name, AppKind.Shortcut, file) { Exe = exe, Args = args, Shown = shown, Extra = file.Contains(@"\Windows Kits\", StringComparison.OrdinalIgnoreCase) });
             }
-            else if (file.EndsWith(".url", StringComparison.OrdinalIgnoreCase) && new FileInfo(file).Length < 64_000 && UrlShortcut.Parse(File.ReadAllText(file)) is { } url)
+            else if (file.EndsWith(".url", StringComparison.OrdinalIgnoreCase) && Page(file) is { } url)
                 found.Add(new(name, AppKind.Link, file) { Shown = !url.IsFile && url.Scheme is not ("http" or "https") });
         }
+    }
+
+    /// <summary>Null: it is none, or it cannot be read. One that is locked or belongs to somebody else must not cost the owner the rest of the menu.</summary>
+    private static Uri? Page(string file)
+    {
+        try { return new FileInfo(file).Length < 64_000 ? UrlShortcut.Parse(File.ReadAllText(file)) : null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
