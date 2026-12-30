@@ -17,8 +17,11 @@ internal sealed record BrainTimes
 {
     /// <summary>Unused for this long, the stronger models' processes end (150 MB each).</summary>
     public TimeSpan StrongIdle { get; init; } = TimeSpan.FromMinutes(20);
-    /// <summary>Unused for this long, the quick one ends too. Waiting costs 150 MB and no turns; Warm(), on the hotkey, starts it again.</summary>
-    public TimeSpan QuickIdle { get; init; } = TimeSpan.FromHours(2);
+    /// <summary>
+    /// Unused for this long, the quick one ends too. Waiting costs 150 MB and no turns. Warm(), on the hotkey, starts it again, but after a
+    /// long rest that has taken up to 4 s, and most requests are said in 2. So it stays for the whole day, and only a night ends it.
+    /// </summary>
+    public TimeSpan QuickIdle { get; init; } = TimeSpan.FromHours(12);
     public TimeSpan MaxAge { get; init; } = TimeSpan.FromMinutes(50);
     public int MaxRequests { get; init; } = 25;
     public int MaxContext { get; init; } = 30_000;

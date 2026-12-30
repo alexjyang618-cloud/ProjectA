@@ -677,6 +677,22 @@ public sealed class ClaudeBrainTests : IDisposable
         Assert.Equal("sonnet", world.Started.Last().Spec.Model);
     }
 
+    /// <summary>Loading has taken 4 s after a long rest, and the owner talks for 2. So an afternoon without Cue does not end the quick one.</summary>
+    [Fact]
+    public async Task The_first_request_of_the_afternoon_does_not_wait_for_a_program()
+    {
+        var b = Brain(new() { SmartDelay = TimeSpan.Zero });
+        await Once(b, "in the morning");
+        await Until(() => world.Started.Single().Clears == 1, "back in the pool");
+        b.PretendUnused(TimeSpan.FromHours(6));
+        world.LoadMs = 4_000;
+        b.Warm(Tier.Quick);
+        var clock = Stopwatch.StartNew();
+        await Once(b, "in the afternoon");
+        Assert.True(clock.ElapsedMilliseconds < 2_000, $"it took {clock.ElapsedMilliseconds} ms");
+        Assert.Equal(2, world.Started.First().Turns);
+    }
+
     [Fact]
     public async Task A_worn_process_is_swapped_in_the_background()
     {
@@ -751,7 +767,7 @@ public sealed class ClaudeBrainTests : IDisposable
         await Until(() => world.Alive == 2, "both loaded");
         await Until(() => { b.PretendUnused(TimeSpan.FromMinutes(21)); return world.Alive == 1; }, "smart went first");
         Assert.Equal("haiku", world.Started.Single(f => !f.HasExited).Spec.Model);
-        await Until(() => { b.PretendUnused(TimeSpan.FromMinutes(121)); return world.Alive == 0; }, "then quick");
+        await Until(() => { b.PretendUnused(TimeSpan.FromHours(12.1)); return world.Alive == 0; }, "then quick");
         Assert.Equal(2, world.Started.Count);
         b.Warm(Tier.Quick);
         await Until(() => world.Alive == 2, "back");
