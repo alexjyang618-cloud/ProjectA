@@ -84,6 +84,26 @@ public class SceneStoreTests
         Assert.Contains("one", File.ReadAllText(Path.Combine(t.Scenes, "Taxes.bak")));
     }
 
+    /// <summary>The version before was taken for good, although the file was only held for a moment, and the next save wrote it over the newer one.</summary>
+    [Fact]
+    public void AFileThatIsHeldForAMomentIsReadAgain()
+    {
+        using var t = new Temp();
+        var store = t.Empty();
+        store.Save(new Scene { Name = "Taxes", LeftOff = "one" });
+        store.Save(new Scene { Name = "Taxes", LeftOff = "two" });
+        FileStream Hold() => new(Path.Combine(t.Scenes, "Taxes.json"), FileMode.Open, FileAccess.Read, FileShare.None);
+
+        var next = t.Store();
+        using (Hold()) Assert.Equal("one", next.Get("Taxes")?.LeftOff);
+        Assert.Equal("two", next.Get("Taxes")?.LeftOff);
+
+        // Changed by another program that still holds it: what is known does not go back to the version before.
+        File.WriteAllText(Path.Combine(t.Scenes, "Taxes.json"), SceneJson.Write(new Scene { Name = "Taxes", LeftOff = "three" }));
+        using (Hold()) Assert.Equal("two", next.Get("Taxes")?.LeftOff);
+        Assert.Equal("three", next.Get("Taxes")?.LeftOff);
+    }
+
     [Fact]
     public void ANoteDoesNotPushOutTheBackup()
     {
