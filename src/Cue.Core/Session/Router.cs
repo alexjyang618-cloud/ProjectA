@@ -534,8 +534,15 @@ public sealed partial class Router
     [GeneratedRegex(@"\b(second|minute|hour)$")] private static partial Regex Compound();
     [GeneratedRegex(@"^remind me (to |that |about )?", RegexOptions.IgnoreCase)] private static partial Regex Reminding();
     [GeneratedRegex(@"^(in|at|on|by|tomorrow|today|tonight|this|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$", RegexOptions.IgnoreCase)] private static partial Regex Moment();
-/// <summary>Words that still say when, so the moment was not read in full.</summary>
-    [GeneratedRegex(@"\b(today|tomorrow|tonight|morning|afternoon|evening|weekend|(next|this|every|each|last) \w+|next|this|every|on|by|at|in|(at|by) (noon|midnight|\d{1,2}(:\d\d)?( ?[ap]\.?m\.?)?)|in \w+ (minutes?|hours?|days?|weeks?))$|^(every|each|next|later)\b", RegexOptions.IgnoreCase)] private static partial Regex Leftover();
+    /// <summary>Words that still say when, so the moment was not read in full.</summary>
+    [GeneratedRegex(@"\b(today|tomorrow|tonight|morning|afternoon|evening|weekend|(next|this|every|each|last) \w+|next|this|every|on|by|at|in|(at|by) (noon|midnight|\d{1,2}(:\d\d)?( ?[ap]\.?m\.?)?)|in (\w+ ){1,4}(minutes?|hours?|days?|weeks?|months?|years?))$|^(every|each|next|later)\b"
+        // A day that no rule reads: "on January 5th", "on the first", "on 1/5", "on Wednesday" when it is Wednesday.
+        + @"|\b(january|february|march|april|may|june|july|august|september|october|november|december)( (the )?(\d{1,2}(st|nd|rd|th)?|" + Nth + @"))?(,? \d{4})?$|\b(\d{1,2}(st|nd|rd|th)|on the (last|" + Nth + @")|\d{1,2}[/.-]\d{1,2}([/.-]\d{2,4})?)$"
+        // More than one time, and "the day after", of which the rest was taken for the moment.
+        + @"|\b(daily|nightly|weekly|monthly|yearly|hourly|weekdays?|weekends|weeknights?|(mon|tues|wednes|thurs|fri|satur|sun)days?|(every|each)( \w+){2,3}|and|or|but|after|before|from|until|till|from now)$"
+        // "An hour before my flight at six".
+        + @"|\b(minutes?|hours?|days?|weeks?|months?) (before|after|prior to|ahead of)\b", RegexOptions.IgnoreCase)] private static partial Regex Leftover();
+    private const string Nth = "(twenty |thirty )?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)|tenth|eleventh|twelfth|(thir|four|fif|six|seven|eigh|nine)teenth|twentieth|thirtieth";
     /// <summary>"Save this as ..." a file, a picture, or "as it is": nothing a scene would be called.</summary>
     [GeneratedRegex(@"^(a|an|it|is|we|you|he|she|they|before|usual|always|discussed|well|soon|my|this|that)\b|'s\b|\.\w{2,4}$|\b(pdf|document|file|draft|copy|template|jpe?g|png|image|picture|photo|screenshot|bookmark|favou?rites?|default|contact|resume|cv|note|word|excel|csv)\b", RegexOptions.IgnoreCase)] private static partial Regex NoName();
     /// <summary>A new document that was never saved.</summary>
