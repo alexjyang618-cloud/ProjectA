@@ -560,3 +560,19 @@ What a step needs of the owner, with them in another window:
 | One character in a packet, every 8 ms | "a ord" |
 | One character every 20 ms | "a word", and umlauts, Japanese and an emoji as well |
 
+## Marks that are said, and fumbles (2026-12-30)
+
+The real recogniser on seven of the ten synthetic Supertonic voices, about 60 sentences, half a second of silence in front as in a take. **A synthetic voice is not the owner's**: this shows the habits of the model and is no rate of errors.
+
+| Said | What the recogniser writes |
+|---|---|
+| "hello comma world", with and without a pause | the word nearly every time: "Hello, comma, world.", "Hello comma, world.", "Hello, comma world."; now and then "Kama" or "come" |
+| "... tonight question mark" | "tonight? Question mark.", "tonight question mark?" |
+| "exclamation mark", "exclamation point" | the words; once "exclamation, Mark" |
+| "at six period see you then" | "at six period. See you then.", or a full stop and no word, when there was a pause |
+| "colon", "semicolon", "open quote", "close paren", "hyphen", "dash" | the words, with commas where the pauses were |
+| "um", "uh", "erm", "hmm" | left out about half the time, else as "um", "uh", "erm", "Hm" |
+| "er" | "er"; at the beginning of a sentence "Or" or "Err" |
+| "we we", "was was", "he he", "you you" | twice, as said |
+
+`Fumbles` and `SpokenMarks` were then run over 23,214 sentences from this repository's documents, comments and tests. They changed only those that are examples of a spoken mark or a stutter.

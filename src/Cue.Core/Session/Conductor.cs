@@ -146,6 +146,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         if (safety is Language.Safety asks) asks.Known = () => Facts.All.Count;
         runner = new Runner(new Tools(eyes, hands, shell, brain, prompt, reader, safety, policy, scenes, clock, settings, router, Timers, Facts, Recent, time, Names) { Old = old }, this);
         dictation = new Dictation(hands, shell, time);
+        Recent.Cleared += dictation.Last.Clear;
 
         keys.TalkDown += OnTalkDown; keys.TalkUp += OnTalkUp; keys.TalkTapped += OnTapped; keys.TalkAborted += OnAborted;
         keys.TypeBox += OnTypeBox; keys.Escape += OnEscape; keys.TookOver += OnTookOver;

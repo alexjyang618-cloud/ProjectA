@@ -4,8 +4,8 @@ using Cue.Core.Voice;
 namespace Cue.Core.Session;
 
 /// <summary>
-/// The dictation key: a take like any other, but its words are written where the cursor is. No Claude, no screen read, no answer,
-/// nothing in the history, and no open microphone afterwards.
+/// The dictation key: a take like any other, but its words are written where the cursor is. No Claude (but for Conductor.Tidy.cs, when the
+/// owner has switched that on), no screen read, no answer, nothing in the history, and no open microphone afterwards.
 /// </summary>
 /// <remarks>
 /// Held, it ends when the key comes up. Tapped, it ends with silence or with the next press, and is written in both cases. Words that
@@ -78,6 +78,7 @@ public sealed partial class Conductor
         if (closed) return;
         if (active?.Question is not null || typing) { stage.Toast("Cue", typing ? Dictation.BoxFirst : Dictation.AnswerFirst); return; }
         StartListening(Dictation.Hint, dictates: true);
+        if (settings().DictateTidy) _ = Task.Run(() => brain.Warm(Tier.Quick));
     }
 
     /// <summary>The words of a dictation are there.</summary>
@@ -86,19 +87,45 @@ public sealed partial class Conductor
         listen = null;
         l.Cap?.Dispose(); l.Glance.Dispose();
         if (closed) return;
+        if (LastDictated.Asked(words) && (!LastDictated.Unsure(words) || writes > 0 || dictation.Last.Any))
+        {
+            Write(words, (asked, stop) => asked ? Task.FromResult<Dictated?>(new(false, Dictation.AnswerFirst) { Calm = true }) : dictation.TakeBackAsync(stop));
+            return;
+        }
         var text = DictatedText.From(words);
         if (text.Length == 0)
         {
             if (active is null && ears.Problem is { } why) Rest(new Show { Mode = Mode.Error, Line = why }); else Back(l.Touched);
             return;
         }
+        if (active?.Question is null && Tidies(text))
+        {
+            // It begins at once, also while the dictation before this one is still being written.
+            var tidy = TidyAsync(text, writing.Token);
+            Write(words, async (asked, stop) =>
+            {
+                var tidied = await tidy.ConfigureAwait(false);
+                if (stop.IsCancellationRequested) return null;
+                Tidied(words, stop);
+                return await dictation.WriteAsync(tidied, stop).ConfigureAwait(false);
+            }, TidyLine);
+            return;
+        }
+        Write(words, (asked, stop) => asked ? dictation.KeepAsync(text, Dictation.Asking, stop) : dictation.WriteAsync(text, stop));
+    }
+
+    /// <summary>Does this at the cursor, after everything that was dictated before.</summary>
+    /// <param name="act">Its first argument: Cue asks something, so the place belongs to the answer.</param>
+    /// <param name="line">What the owner waits for, when it is more than the writing.</param>
+    private void Write(string words, Func<bool, CancellationToken, Task<Dictated?>> act, string line = "")
+    {
         parked = null;
         var asked = active?.Question is not null;
         // Two cannot write in one place. The owner's own words go first, as they do when the owner types.
         Task? stopped = null;
         if (!asked && active is { } a && a.Run.Acting) { stopped = work; Close(a, "the owner dictated something in between, so it stopped there"); }
         if (active is { } goesOn) Render(Current(goesOn));
-        else Render(new Show { Mode = Mode.Thinking, Heard = words });
+        else Render(new Show { Mode = Mode.Thinking, Heard = words, Line = line });
 
         writes++;
         Keyboard(true);
@@ -112,7 +139,7 @@ public sealed partial class Conductor
                 // One after the other, in the order in which they were said.
                 await before.ConfigureAwait(false);
                 if (stopped is { IsCompleted: false }) await Task.WhenAny(stopped, Task.Delay(LettingGo, time, stop)).ConfigureAwait(false);
-                if (!stop.IsCancellationRequested) end = asked ? await dictation.KeepAsync(text, Dictation.Asking, stop).ConfigureAwait(false) : await dictation.WriteAsync(text, stop).ConfigureAwait(false);
+                if (!stop.IsCancellationRequested) end = await act(asked, stop).ConfigureAwait(false);
             }
             catch (Exception e) { Log.Error("dictate", e); }
             Log.Info("dictate", $"{(end is null ? "called off" : end.Ok ? "written" : "not written")} in {Stopwatch.GetElapsedTime(from).TotalMilliseconds:0} ms");
@@ -137,7 +164,7 @@ public sealed partial class Conductor
         // The next dictation is still being written, and says so itself.
         if (end.Ok && writes > 0) return;
         if (end.Text.Length > 0) Rest(new Show { Mode = Mode.Answer, Line = end.Line, Card = end.Text });
-        else Rest(new Show { Mode = end.Ok ? Mode.Answer : Mode.Error, Line = end.Ok && stopped ? Dictation.DoneAndStopped : end.Line });
+        else Rest(new Show { Mode = end.Ok || end.Calm ? Mode.Answer : Mode.Error, Line = end.Ok && stopped ? end.Line + Dictation.AndStopped : end.Line });
     }
 
     /// <summary>Esc: also what is still being written stops.</summary>

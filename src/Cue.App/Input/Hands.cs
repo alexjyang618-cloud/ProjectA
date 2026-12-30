@@ -67,6 +67,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
         Step.Type t => 12 + t.Text.Length / 60.0,
         Step.Write w => 12 + w.Text.Length / 60.0,
         Step.PutBack b => 14 + b.What.Old.Length / 60.0,
+        Step.TakeBack => 14,
         // Each of its waits is short, but a list that takes nothing goes through all of them.
         Step.Pick => 16,
         _ => 10,
@@ -78,6 +79,7 @@ public sealed partial class Hands(Eyes eyes) : IHands
         Step.Click c => Click(c, seen, ct),
         Step.Hover h => Hover(h, seen, ct),
         Step.PutBack b => PutBack(b, seen, ct),
+        Step.TakeBack b => TakeBack(b, seen, ct),
         Step.Type t => Type(t, seen, ct),
         Step.Pick p => Pick(p, seen, ct),
         Step.Check c => Check(c, seen, ct),
@@ -627,7 +629,8 @@ public sealed partial class Hands(Eyes eyes) : IHands
         // A last line break here is the end of the block, not an Enter that would send a message.
         Enter(step.Dictated ? text : text.TrimEnd('\n'), field, front, WritePasteFrom, ct, write: true, breaks: step.Dictated);
         var words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
-        return Noted(StepResult.Did(selected ? $"replaced the selected text with {words} word{(words == 1 ? "" : "s")}" : $"wrote {words} word{(words == 1 ? "" : "s")} at the cursor"), under, text);
+        var did = Noted(StepResult.Did(selected ? $"replaced the selected text with {words} word{(words == 1 ? "" : "s")}" : $"wrote {words} word{(words == 1 ? "" : "s")} at the cursor"), under, text);
+        return step.Dictated ? did with { Wrote = Left(text, field, front, under, selected) } : did;
     }
 
     /// <summary>Puts the cursor into a field: a click, like the owner would, and the direct way when that did not do it.</summary>

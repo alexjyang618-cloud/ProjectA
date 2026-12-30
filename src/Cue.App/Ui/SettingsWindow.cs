@@ -219,11 +219,14 @@ public sealed class SettingsWindow : Window
         var (takes, count) = Takes();
         var names = new MisheardBox(model);
         var (mine, know) = OnlyMine();
-        refresh = () => { if (recorder is null) Problem(); count(); names.Fill(); know(); };
+        var own = OwnWordsBox.Make(() => Now, Change, out var words);
+        refresh = () => { if (recorder is null) Problem(); count(); names.Fill(); know(); words(); };
         return Page("Talking", "Hold a talk key while you speak. Or tap it, speak, and stop.",
             Parts.Heading("Keys"),
             Parts.Tall("Talk keys", Parts.Note("Each of these works. A key you add here stops doing its usual job."), keys, hint, test),
-            Parts.Tall("Dictation keys", Parts.Note($"Hold one and speak: Cue types your words where the cursor is. {(Now.ThroughApi ? "It costs nothing" : "It uses nothing of your Claude plan")}. Say \"new line\" or \"new paragraph\" for a break."), dictate, dictateHint),
+            Parts.Tall("Dictation keys", Parts.Note($"Hold one and speak: Cue types your words where the cursor is. {(Now.ThroughApi ? "It costs nothing" : "It uses nothing of your Claude plan")} unless you switch on the next line. Say \"new line\" or \"new paragraph\" for a break."), dictate, dictateHint),
+            Parts.Row("Tidy what I dictate", Parts.Note("Claude takes out false starts and puts punctuation right before the words are typed. That uses a little of your plan, or costs a little with an API key, and takes about half a second longer."),
+                Switch(Now.DictateTidy, on => Change(s => s with { DictateTidy = on }))),
             Parts.Row("Key for typing instead", Parts.Note("Opens a box for a request in writing. Right after you spoke, it holds what Cue heard, so you can fix a word. The up arrow goes through your last requests."), type),
             Parts.Heading("Sound"),
             Parts.Tall("Microphone", null, meter),
@@ -241,7 +244,7 @@ public sealed class SettingsWindow : Window
             Parts.Row("Start before I finish", Parts.Note("Cue asks Claude as soon as you pause. If you go on talking, that answer is thrown away, which uses a little more of your plan."),
                 Switch(Now.HeadStart, on => Change(s => s with { HeadStart = on }))),
             Parts.Heading("Words"),
-            OwnWordsBox.Make(() => Now, Change),
+            own,
             names.Row);
     }
 

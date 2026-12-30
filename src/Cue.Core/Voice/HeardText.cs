@@ -11,9 +11,10 @@ public static partial class HeardText
         var s = Space().Replace(Bracketed().Replace(raw, " "), " ").Trim();
         if (s.Length == 0) return "";
         s = Millimeters().Replace(s, " ");
-        s = Fillers().Replace(s, m => m.Groups["end"].Value is "." or "?" or "!" && m.Index > 0 ? m.Groups["end"].Value + " " : " ");
+        s = Fumbles.Ease(s);
+        s = Fillers().Replace(s, m => Fumbles.Named(s, m.Index) ? m.Value : m.Groups["end"].Value is "." or "?" or "!" && m.Index > 0 ? m.Groups["end"].Value + " " : " ");
         s = SplitDay().Replace(s, "$1$2$3$4");
-        s = Stutter().Replace(s, m => MeantTwice(m, s) ? m.Value : m.Groups[1].Value);
+        s = Unstutter(s);
         s = PerCent().Replace(s, "percent");
         s = GluedSign().Replace(s, " $0");
         s = DottedTime().Replace(s, m => IsTime(m, s) ? m.Groups["h"].Value + ":" + m.Groups["m"].Value + (m.Groups["to"].Success ? m.Groups["to"].Value + m.Groups["h2"].Value + ":" + m.Groups["m2"].Value : "") : m.Value);
@@ -67,6 +68,9 @@ public static partial class HeardText
         if (Measured().IsMatch(before)) return false;
         return m.Groups["word"].Value.ToLowerInvariant() is "until" or "till" || Dated().IsMatch(before) || DayBehind().IsMatch(after);
     }
+
+    /// <summary>"The the report": a small word that was said twice, once.</summary>
+    internal static string Unstutter(string s) => Stutter().Replace(s, m => MeantTwice(m, s) ? m.Value : m.Groups[1].Value);
 
     /// <summary>"Turn it on on Friday", "log in in Chrome", "if you see it, it should be closed": said twice and meant twice.</summary>
     private static bool MeantTwice(Match m, string s)

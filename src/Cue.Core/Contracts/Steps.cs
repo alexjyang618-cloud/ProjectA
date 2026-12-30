@@ -138,6 +138,12 @@ public abstract record Step
     /// </summary>
     public sealed record PutBack(Replaced What) : Step { public override string ToString() => "PutBack"; }
 
+    /// <summary>
+    /// "Scratch that", said into the dictation key: the piece right before the cursor goes, if it is still what Cue wrote there. It comes from
+    /// the owner's words alone (Session/LastDictated.cs), and the step language has no word for it.
+    /// </summary>
+    public sealed record TakeBack(Written What) : Step { public override string ToString() => "TakeBack"; }
+
     /// <summary>The turn is over after this step, and Claude gets another turn that holds its result.</summary>
     public bool NeedsTurn => this is Look or Read or See or Wait or Find or Search or Calc or Run or Clipboard or Weather or Ask or Hard or Hover or Scene { Act: SceneAct.List } || this is System { What: var what } && Pc.SystemWord.Parse(what) is { Asks: true };
 }

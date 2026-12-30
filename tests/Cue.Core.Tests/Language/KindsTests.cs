@@ -259,6 +259,6 @@ public class KindsTests
     public void Every_step_is_sorted()
     {
         var known = Steps.Select(row => ((Step)row[0]).GetType()).ToHashSet();
-        Assert.Equal([typeof(Step.PutBack), typeof(Step.Remind)], typeof(Step).GetNestedTypes().Where(t => t.IsSubclassOf(typeof(Step)) && !known.Contains(t)).OrderBy(t => t.Name));
+        Assert.Equal([typeof(Step.PutBack), typeof(Step.Remind), typeof(Step.TakeBack)], typeof(Step).GetNestedTypes().Where(t => t.IsSubclassOf(typeof(Step)) && !known.Contains(t)).OrderBy(t => t.Name));
     }
 }

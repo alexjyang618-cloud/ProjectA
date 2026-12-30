@@ -28,7 +28,7 @@ This way is new. It was tested against a pretend server, **not yet against the r
 |---|---|
 | **Hold right Ctrl** (or the Copilot key, or Ctrl+Win), speak, let go | does what you said |
 | **Tap** the same key, then speak | stops listening by itself when you do |
-| **Hold Alt+Win**, speak, let go | types your words where the cursor is, without Claude |
+| **Hold Alt+Win**, speak, let go | types your words where the cursor is, without Claude unless you want it |
 | **Ctrl+Alt+Space** | type instead of talking, or put right what Cue has just heard |
 | **Esc**, or a click or a key in the window Cue works in | stops Cue at once |
 
@@ -53,6 +53,8 @@ Things to say:
 
 If Cue misheard a word, press **Ctrl+Alt+Space** right after you spoke: the box holds what it heard, so fix the word and press Enter. Up and Down go through your last requests. When the name of an app sounds wrong, Cue asks "Did you mean Dia?", and after your second yes it knows. Settings, Talking lists these names, and you can remove them.
 
+A name that you put right in that box is learned: change "tell Prea I am late" to "tell Priya I am late", and Cue writes Priya from now on and says so once. It learns only a word of three letters or more that is no ordinary English word, that sounds like what was heard, and that stands in otherwise the same request. It learns nothing from a line with a password or a key in it that Cue recognises. The word is then under **Your words** (Settings, Talking), where you can remove it or add others yourself.
+
 If you switch on **Keep listening after an answer** (Settings, Talking), Cue listens for about six seconds after it has answered, and a follow-up such as "and send it to Mia too" or "make it shorter" needs no key. The answer stays, the orb swells slowly, and "Still listening" stands under it. If you say nothing, the microphone closes without a word. It listens for a voice that begins in those seconds and is about as loud as yours was just before, so a television across the room or quiet music does not count. But it knows how loud you are, not who you are: somebody who sits beside you, or a loud video, can be taken for you. **Only my voice**, the switch below it, is for that: a follow-up then also has to sound like you. Cue downloads a small model (29 MB) and learns from the requests you hold the key for. Very short follow-ups are then refused more often. Cue still asks before anything risky. It does not listen after a plain command such as "volume 30", after a typed request, or after you stopped it. Esc closes it, and Windows shows its microphone sign as long as it is open.
 
 While you talk, Cue turns the sound of other programs down, and back up when you are done. With a Bluetooth headset it listens through the laptop's own microphone, which is ready at once; to use the headset's, choose it in Settings. If Cue often mishears you, press **Try them** beside "Find the best sound" (Settings, Talking) and read a few sentences aloud: Cue tells you which of the microphone's three sounds it understood best, and changes nothing until you press the button for it.
@@ -61,7 +63,9 @@ If Cue cuts off your last word because you let go of the key early, turn on **Fi
 
 ### Dictation
 
-Hold **Alt+Win** and speak, and your words are typed at the cursor. This costs nothing. Tap the key instead, and it ends when you stop talking or press it again. Say "new line" or "new paragraph" for a break. Where there is no text cursor, your words go on the clipboard and Cue says so. The key can be changed in Settings, Talking.
+Hold **Alt+Win** and speak, and your words are typed at the cursor. This costs nothing, unless you switch on tidying (below). Tap the key instead, and it ends when you stop talking or press it again. Say "new line" or "new paragraph" for a break. Cue puts in commas and full stops by itself; if you say them all the same ("comma", "question mark", "open quote ... close quote"), you get the sign, unless the word could be meant ("a comma", "the trial period"). "Dash" always stays a word. "Um", "er" and a word you said twice while thinking ("can we we meet") are left out. Say "scratch that" (or "delete that", "undo that", "take that back", "never mind") with the same key and nothing else, and what you dictated last goes away again; say it once more for the piece before. That works for five minutes, as long as the piece still stands right before the cursor as Cue wrote it, and not in a terminal or on a page that draws its own text, such as Google Docs. Where there is no text cursor, your words go on the clipboard and Cue says so. The key can be changed in Settings, Talking.
+
+**Tidy what I dictate** (Settings, Talking, off at first) sends a dictation of more than six words to Claude before it is typed. False starts go, "at five, no, six" becomes "at six", and the punctuation is put right. It uses a little of your plan and takes about half a second. If Claude needs more than two and a half seconds, or gives back something that is not surely your text, you get your words as Cue heard them. What you dictate is never followed as an order. A very long dictation, or one with a key or a password in it that Cue recognises, is not sent.
 
 ### Point and ask
 
@@ -137,7 +141,7 @@ Restarting, shutting down, signing out and hibernating need your own words and a
 
 So that you can add to a job without explaining it again, Cue keeps your last three jobs for an hour: your words, what it typed where, and what it answered. They are only in memory, never on the disk, and gone when Cue closes. Claude gets them with a request that seems to go on from one, and for ten minutes after a long job with any request. Card numbers, keys and passwords are left out. When you say "keep going" and something else was done since, Cue asks first whether you mean that job. "Forget what you did" clears them at once.
 
-What Cue learns is kept on this PC, in files of its own: the facts you told it, your timers and what they rang for, your routines, the names it misheard, and a note that could not be written yet. Claude sees the facts with your requests. Beside most of them lies the version before, as `.bak`, so that a damaged file is not the end of it; a fact you had forgotten is in there until the next change. **Only my voice** keeps numbers that describe your voice, no sound and no words, and switching it off deletes them. Your last twenty requests, for the typing box, are only in memory, and so are the text "put it back" needs and the sentences you read to find the best sound.
+What Cue learns is kept on this PC, in files of its own: the facts you told it, your timers and what they rang for, your routines, the names it misheard, the words you corrected (with your settings), and a note that could not be written yet. Claude sees the facts with your requests. Beside most of them lies the version before, as `.bak`, so that a damaged file is not the end of it; a fact you had forgotten is in there until the next change. **Only my voice** keeps numbers that describe your voice, no sound and no words, and switching it off deletes them. Your last twenty requests, for the typing box, are only in memory, and so are the text "put it back" needs, the last five pieces you dictated, for "scratch that", and the sentences you read to find the best sound.
 
 The log (Settings, This PC) holds what happened and how long it took. It never holds your words or what was on the screen. There is no telemetry.
 

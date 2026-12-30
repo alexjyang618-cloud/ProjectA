@@ -1194,7 +1194,7 @@ public class RunnerTests
             [Doing.Reading] = [new Step.Look(), new Step.Read(), new Step.See(), new Step.Clipboard()],
             [Doing.Searching] = [new Step.Find("a"), new Step.Search("a"), new Step.Web("a", "b"), new Step.Weather("a")],
             [Doing.Clicking] = [new Step.Click(1), new Step.Pick(1, "a"), new Step.Check(1), new Step.Point(1, 1, "a"), new Step.Drag(1, 2), new Step.Hover(1)],
-            [Doing.Typing] = [new Step.PutBack(new("a", "b")), new Step.Type(1, "a"), new Step.Write("a"), new Step.Key(["ctrl", "s"])],
+            [Doing.Typing] = [new Step.PutBack(new("a", "b")), new Step.TakeBack(new("a", null)), new Step.Type(1, "a"), new Step.Write("a"), new Step.Key(["ctrl", "s"])],
             [Doing.Command] = [new Step.Run("a")],
             [Doing.Scene] = [new Step.Scene(SceneAct.Open, "a"), new Step.Stage("a"), new Step.Put(Slot.Left, PutKind.App, "a"), new Step.Curtain("a")],
             [Doing.Slow] = [new Step.Wait(3)],
