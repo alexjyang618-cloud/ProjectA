@@ -1,7 +1,7 @@
 namespace Cue.Core.Look;
 
 /// <summary>
-/// Where the number of each control stands, in screen pixels: over its top left corner and mostly outside of it, so that what it labels can still be read.
+/// Where the number of each control stands, in screen pixels: at its upper left and mostly outside of it, so that what it labels can still be read.
 /// docs/DESIGN.md has the sizes.
 /// </summary>
 /// <remarks>
@@ -19,6 +19,8 @@ public static class NumberSpots
     private const double Gap = 1;
     /// <summary>Under this in both directions a control is small: it chooses first, and its middle stays free.</summary>
     private const double Small = 72;
+    /// <summary>What is lower than this is a line of words: a link, or a row in a tree.</summary>
+    private const double Line = 26;
 
     private static double Px(double units, double scale) => Math.Round(units * scale, MidpointRounding.AwayFromZero);
 
@@ -27,15 +29,15 @@ public static class NumberSpots
     /// <param name="wanted">The controls with their numbers, in reading order.</param>
     /// <param name="screens">The monitors. A number is as large as its monitor asks for, and does not hang over the edge of it.</param>
     /// <returns>A place for each control, or null for one that has to go without.</returns>
-    public static IReadOnlyList<Box?> Place(IReadOnlyList<(int N, Box Control)> wanted, IReadOnlyList<Display> screens)
+    public static IReadOnlyList<Box?> Place(IReadOnlyList<(int N, Control Control)> wanted, IReadOnlyList<Display> screens)
     {
         var spots = new Box?[wanted.Count];
-        var hearts = wanted.Select(w => Heart(w.Control, On(w.Control, screens).Scale)).ToArray();
+        var hearts = wanted.Select(w => Heart(w.Control.Box, On(w.Control.Box, screens).Scale)).ToArray();
         var taken = new List<Box>(wanted.Count);
-        foreach (var i in Enumerable.Range(0, wanted.Count).OrderBy(i => IsSmall(wanted[i].Control, On(wanted[i].Control, screens).Scale) ? 0 : 1))
+        foreach (var i in Enumerable.Range(0, wanted.Count).OrderBy(i => IsSmall(wanted[i].Control.Box, On(wanted[i].Control.Box, screens).Scale) ? 0 : 1))
         {
             var (n, control) = wanted[i];
-            var (screen, scale) = On(control, screens);
+            var (screen, scale) = On(control.Box, screens);
             var (w, h) = Size(n, scale);
             var best = double.MaxValue;
             var order = 0;
@@ -44,7 +46,7 @@ public static class NumberSpots
                 var at = new Box(Math.Clamp(Math.Round(x), screen.X, Math.Max(screen.X, screen.Right - w)), Math.Clamp(Math.Round(y), screen.Y, Math.Max(screen.Y, screen.Bottom - h)), w, h);
                 var cost = order++ * 0.02;
                 if (cost >= best) break;
-                if (!at.Hits(Wider(control, 1)) || taken.Any(t => t.Hits(Wider(at, Px(Gap, scale))))) continue;
+                if (!at.Hits(Wider(control.Box, 1)) || taken.Any(t => t.Hits(Wider(at, Px(Gap, scale))))) continue;
                 for (var k = 0; k < hearts.Length && cost < best; k++)
                     if (hearts[k] is { Empty: false } heart && at.Hits(heart)) cost += (k == i ? 1.2 : 1) * Shared(at, heart) / (heart.W * heart.H);
                 if (cost < best) (best, spots[i]) = (cost, at);
@@ -61,25 +63,45 @@ public static class NumberSpots
         return new(new(control.X - 1000, control.Y - 1000, control.W + 2000, control.H + 2000), screens.Count > 0 ? screens[0].Scale : 1);
     }
 
-    /// <summary>The places around a control, best first: its corners, the middle of its left side, then along its upper edge and down its left one.</summary>
-    private static IEnumerable<(double X, double Y)> Ways(Box c, double w, double h, double scale)
+    /// <summary>
+    /// The places around a control, best first. A button or an icon has its number on its upper edge, at the left, and not hanging out over the corner:
+    /// there it would stand between two icons, and nobody could tell whose it is. What is read as a line, a field, a row or a link, has it at the left end,
+    /// where neither the line above nor the label of the field is in its way. Then come the corners, and places further along the upper edge and the left one.
+    /// </summary>
+    private static IEnumerable<(double X, double Y)> Ways(Control what, double w, double h, double scale)
     {
-        var over = Px(Over, scale);
-        double left = c.X - w + over, above = c.Y - h + over, right = c.Right - over, below = c.Bottom - over;
+        var c = what.Box;
+        // Of something tiny it takes no more than a quarter.
+        double overX = Math.Min(Px(Over, scale), Math.Round(c.W / 4)), overY = Math.Min(Px(Over, scale), Math.Round(c.H / 4));
+        double left = c.X - w + overX, above = c.Y - h + overY, right = c.Right - overX, below = c.Bottom - overY, middle = c.MidX - w / 2;
+        // The words of a link begin right at its edge.
+        if (c.H < Line * scale && c.W > c.H) yield return (c.X - w, c.MidY - h / 2);
+        else if (IsLine(what, scale)) yield return (left, c.MidY - h / 2);
+        else if (Math.Min(c.W, c.H) >= High * scale)
+        {
+            var lean = Px(3, scale);
+            var at = w + lean < c.W ? c.X - lean : middle;
+            yield return (at, above);
+            yield return (at, below);
+            yield return (middle, above);
+            yield return (middle, below);
+        }
         yield return (left, above);
-        // In a list the one above is as near, so it keeps to its own line.
         yield return (left, c.MidY - h / 2);
         yield return (c.X, above);
         yield return (right, above);
         yield return (left, below);
         yield return (right, c.MidY - h / 2);
         yield return (right, below);
-        yield return (c.MidX - w / 2, above);
-        yield return (c.MidX - w / 2, below);
         var step = Px(4, scale);
         for (var x = c.X + step; x <= Math.Min(right, c.X + 6 * w); x += step) yield return (x, above);
         for (var y = c.Y; y <= Math.Min(below, c.Y + 6 * h); y += step) yield return (left, y);
+        yield return (middle, above);
+        yield return (middle, below);
     }
+
+    private static bool IsLine(Control c, double scale) =>
+        (c.IsField || c.Role is "password" or "popup" or "row" or "listitem" or "treeitem" or "menuitem") && c.Box.H <= 64 * scale && c.Box.W > 2.2 * c.Box.H;
 
     private static bool IsSmall(Box c, double scale) => c.W < Small * scale && c.H < Small * scale;
 
@@ -88,7 +110,7 @@ public static class NumberSpots
     {
         var tall = Math.Min(c.H, 20 * scale) * 0.7;
         if (IsSmall(c, scale)) return new(c.X + c.W * 0.22, c.MidY - tall / 2, c.W * 0.56, tall);
-        return new(c.X + 8 * scale, (c.H > 48 * scale ? c.Y + 14 * scale : c.MidY) - tall / 2, Math.Min(c.W - 16 * scale, 48 * scale), tall);
+        return new(c.X + 14 * scale, (c.H > 48 * scale ? c.Y + 14 * scale : c.MidY) - tall / 2, Math.Min(c.W - 22 * scale, 48 * scale), tall);
     }
 
     private static Box Wider(Box b, double by) => new(b.X - by, b.Y - by, b.W + 2 * by, b.H + 2 * by);
@@ -97,13 +119,14 @@ public static class NumberSpots
     /// <summary>All of it: the controls of a window that get a number, each with its number and its place.</summary>
     /// <param name="old">What stands there now, so that it keeps its numbers. Empty: numbered from 1.</param>
     /// <param name="then">The read that the old ones were made from.</param>
-    public static IReadOnlyList<NumberMark> Marks(ScreenState seen, IReadOnlyList<Display> screens, IReadOnlyList<NumberMark>? old = null, ScreenState? then = null)
+    /// <param name="over">What other windows hide.</param>
+    public static IReadOnlyList<NumberMark> Marks(ScreenState seen, IReadOnlyList<Display> screens, IReadOnlyList<NumberMark>? old = null, ScreenState? then = null, IReadOnlyList<Box>? over = null)
     {
-        var chosen = NumberChoice.Of(seen, b => On(b, screens).Scale);
+        var chosen = NumberChoice.Of(seen, b => On(b, screens).Scale, over);
         while (true)
         {
             var numbers = NumberChoice.Numbers(chosen, seen.Bounds, old ?? [], then?.Bounds ?? default);
-            var spots = Place([.. chosen.Select((c, i) => (numbers[i], c.Box))], screens);
+            var spots = Place([.. chosen.Select((c, i) => (numbers[i], c))], screens);
             // One that has no place must not leave a hole in the numbers. Each round is shorter than the one before.
             if (spots.All(s => s is not null)) return [.. chosen.Select((c, i) => new NumberMark(numbers[i], c, spots[i]!.Value))];
             chosen = [.. chosen.Where((_, i) => spots[i] is not null)];

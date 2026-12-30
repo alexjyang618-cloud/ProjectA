@@ -13,6 +13,8 @@ public class NumbersTests
         public readonly ConcurrentQueue<IReadOnlyList<NumberMark>> Shown = new();
         public int Hidden;
         public IReadOnlyList<Display> Displays { get; } = [new(new(0, 0, 1920, 1200), 1)];
+        public volatile IReadOnlyList<Box> Above = [];
+        public IReadOnlyList<Box> Over(ScreenState seen) => Above;
         public void Show(IReadOnlyList<NumberMark> marks, ScreenState seen) { Up = marks; Shown.Enqueue(marks); }
         public void Hide() { Up = null; Interlocked.Increment(ref Hidden); }
         public event Action? Lost;
@@ -49,6 +51,17 @@ public class NumbersTests
         Assert.True(rig.Keys.GuidingNow);
         // Nothing for Claude to hear of later.
         Assert.Empty(rig.Conductor.Recent.All);
+    }
+
+    [Fact]
+    public async Task What_another_window_hides_gets_none()
+    {
+        var (rig, up) = With();
+        using var _ = rig;
+        up.Above = [rig.Pc.Screen.Controls.First(c => c.Label == "Cancel").Box];
+        await Show(rig, up);
+        Assert.DoesNotContain("Cancel", up.Up!.Select(m => m.Control.Label));
+        Assert.Equal([1, 2, 3, 4], up.Up!.Select(m => m.N));
     }
 
     [Theory]

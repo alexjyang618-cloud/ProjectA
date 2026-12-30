@@ -42,6 +42,7 @@ Things to say:
 - "Reply to Sam that I'm in, but later." "Archive the newsletters." "What does she want from me?"
 - "Make this friendlier." with text selected. "Translate this into Spanish." "Put it back" brings back the text that Cue just replaced.
 - "Play some Miles Davis on YouTube." "How much is the cheapest one here?" "Fill in this form with my details."
+- "Show numbers", then "twelve": presses anything on the screen by its number, also what has no name. See below.
 - "Show me how to make the margins narrow." "Where is the mute button?" "Walk me through exporting this as a PDF." Then you click and Cue shows you where: see below.
 - "Do I need an umbrella tomorrow?" "How much space is left on my disk?" "Open the last thing I downloaded." "Select the first three files."
 - "Remember that my sister is Anna." "Remind me at five to call the bank." "Remind me every weekday at nine to stretch." "Make it a quarter past."
@@ -64,6 +65,12 @@ Hold **Alt+Win** and speak, and your words are typed at the cursor. This costs n
 ### Point and ask
 
 Rest the mouse on something and say "what is this?", "how much is this one?" or "delete this". Selected text comes first. After "what does this button do?" Cue asks the button for its tip and tells you. It presses nothing.
+
+### Numbers
+
+Say "show numbers", and everything in the window that can be pressed or typed into gets a small blue number, also the icons that have no name. Then say one: "twelve", "double click 12" or "right click 12". Cue presses it at once, without Claude, and the numbers come back on the page as it is then, so you can go on: "seven", "three".
+
+They go away when you say "hide numbers", press **Esc**, ask for anything else, click or type yourself, or say none for half a minute. A number on Delete, Send or Pay asks what Cue always asks there. If the page has changed since the numbers came up, Cue presses nothing and shows new ones. Password managers and programs that run as administrator get none.
 
 ### Being shown
 
@@ -143,7 +150,7 @@ Cue keeps no sound of you. One switch changes that, for finding out why it mishe
 
 ## Known limits
 
-- The newest parts were built and tested without a Windows PC at hand: dictation, reading aloud, quick notes, the switches, Dia's tabs, "Only my voice", and the blue line among them. Expect a rough edge there.
+- The newest parts were built and tested without a Windows PC at hand: dictation, reading aloud, quick notes, the switches, Dia's tabs, "Only my voice", the numbers, and the blue line among them. Expect a rough edge there.
 - Speech recognition is English only.
 - A job that only clicks through many things, with nothing typed or chosen, still stops after forty turns.
 - A list in a spreadsheet that is wider or longer than its window is read through the clipboard: what you had copied is replaced by the list, and the list stays selected in the sheet. An empty row in the list is noticed; an empty column, or several empty rows together, can still cut it short, so compare the number Cue says at the end with your list.

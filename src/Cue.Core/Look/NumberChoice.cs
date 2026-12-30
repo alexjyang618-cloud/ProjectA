@@ -18,7 +18,8 @@ public static class NumberChoice
     /// What can be pressed or typed into, in reading order: open menus first, then the window from top to bottom. Nameless ones too, because they
     /// are the ones that cannot be asked for in words.
     /// </summary>
-    public static IReadOnlyList<Control> Of(ScreenState seen, Func<Box, double> scale)
+    /// <param name="over">What other windows hide.</param>
+    public static IReadOnlyList<Control> Of(ScreenState seen, Func<Box, double> scale, IReadOnlyList<Box>? over = null)
     {
         var menu = Menu(seen.Controls);
         var kept = new List<Control>();
@@ -30,7 +31,9 @@ public static class NumberChoice
             var inside = seen.Bounds.Empty || Holds(seen.Bounds, c.Box.MidX, c.Box.MidY);
             if (!inside && c.Role != "menuitem" && c.Box.Hits(seen.Bounds)) continue;
             // An open menu lies over the page.
-            if (menu is { } over && c.Role != "menuitem" && Holds(over, c.Box.MidX, c.Box.MidY)) continue;
+            if (menu is { } open && c.Role != "menuitem" && Holds(open, c.Box.MidX, c.Box.MidY)) continue;
+            // So can another window. A menu is on top of that one, too.
+            if (over is not null && c.Role != "menuitem" && over.Any(o => Holds(o, c.Box.MidX, c.Box.MidY))) continue;
             var twin = kept.FindIndex(k => OneSpot(k, c) || c.Label.Length > 0 && Within(k.Box, c.Box) && Prompt.Same(k, k.Label, c, c.Label));
             if (twin < 0) kept.Add(c);
             else if (Better(c, kept[twin])) kept[twin] = c;

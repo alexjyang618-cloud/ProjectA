@@ -160,6 +160,29 @@ of the line above. When no later copy brought those rows and they were not enter
   it ignores what comes late. While something is shown it goes by the ring's place.
 - The line has not been tried on a Windows PC yet.
 
+## Numbers
+
+"Show numbers", "twelve": a click without Claude, for what has no name and for two buttons with the same one. Nothing is asked, so what is left is the end of the take, the look at the control and the click.
+
+- `NumberWords` knows the words. While numbers are up, a whole take that is a number ("twelve", "click number 12 please", "right click 12") is a press, before everything else it could mean. Anything more or less than that
+  is not: "volume 12", "twelve o'clock", "12 percent" and "open 12" mean what they always mean, and the numbers go. "To", "too", "for", "ate" and "won" count as 2, 4, 8 and 1 only when they are all that was said. The tests
+  are two lists: a new word needs a row in the first and must leave the second alone. With no numbers up "twelve" goes to Claude as before. No head start is given for any of these words (`Conductor.Ahead`).
+- `NumberChoice.Of` takes the controls of the read that Cue has anyway. It leaves out what is thinner than 8 units, what has its middle outside the window or under an open menu or another program's window, sliders (a click
+  would move them), and what is the same thing as its neighbour (`Prompt.Same`, or one place). At most 150: rows give way first, then links, the last ones before the first.
+- `NumberSpots` finds the places, without a Windows call. Each control tries its places in order, and a place costs what it covers of the middle of other controls. What has no free place gets no number.
+- `Conductor.Numbers.cs` holds them, between two requests and never during one, so no question and no click has them in its way. The window is read again every second, and the numbers of what is still there stay the same.
+  When it moves they go with it. When the wheel turns over it, or its size changes, they are away until it stands still. While the owner talks or types nothing is numbered anew: the number they say is the one they read.
+- A badge keeps its control and not the number of a read. At the press the control is looked for in the newest read of the same window: same role, same name, about the same place. When it is not there, nothing is pressed;
+  Cue says that the screen has changed and shows new numbers. The hands ask the element itself once more, as for every click.
+- The press is a click step on the normal path, so the pointer, the trail, the steps so far and `Safety` treat it as a click of Claude's: "Delete", "Send" and "Pay now" ask what they always ask, on every level. Only the question of the strictest
+  level about "anything else" is left out, as for "volume 30": the owner named the very thing.
+- They end with "hide numbers" and "stop", with Esc, with any other words, after 30 s without a number, when the owner clicks or types, and when another program comes to the front. A click of the owner's own is no reason to number
+  anew: the mouse is in their hand, and numbers would lie over what they do. What comes to the front within 5 s of a press was opened by it, and is followed.
+- Claude never hears of them. The window is left out of pictures and of `ScreenPrint` like the ring's, and tells `Camera.WithoutUs` where its badges are, because the window itself is as large as all of them together.
+- A password manager gets none: the name of what was pressed would go into the history, and so to Claude. Nor does a program that runs as administrator, which Cue could not press.
+- Not tried on a Windows PC yet: real programs (does every badge stand at its control, in Chrome, Word and Explorer), a second monitor with another scale, how soon they are back after a press, a window that is dragged, what the microphone makes of
+  short numbers, and the window of the numbers itself (clicks go through it, no flash of old numbers when it comes back).
+
 ## "This" is what the pointer rests on
 
 - `Pointing.Asked` knows such a request ("what is this?", "delete this") by its words, and only then one line before the REQUEST says it: `the owner points at 14 "Like"`. Words for all of a window ("this page", "close this", "sum this up") do not count. The tests are two lists: a new word needs a row in the first and must leave the second alone.

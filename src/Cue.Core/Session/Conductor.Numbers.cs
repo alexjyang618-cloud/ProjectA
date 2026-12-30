@@ -170,7 +170,7 @@ public sealed partial class Conductor
     {
         if (numbers is not { } on) return;
         var same = n.Marks.Count > 0 && seen.Handle == n.On.Handle && Aim.SamePage(n.On, seen);
-        var marks = NumberSpots.Marks(seen, on.Displays, same ? n.Marks : null, same ? n.On : null);
+        var marks = NumberSpots.Marks(seen, on.Displays, same ? n.Marks : null, same ? n.On : null, on.Over(seen));
         var (was, unseen) = (n.Marks.Count, n.Unseen);
         // The same picture is not drawn again.
         var draw = unseen || seen.Handle != n.On.Handle || seen.Bounds != n.On.Bounds || !marks.Select(m => (m.N, m.Badge)).SequenceEqual(n.Marks.Select(m => (m.N, m.Badge)));

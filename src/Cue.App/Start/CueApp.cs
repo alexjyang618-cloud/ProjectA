@@ -44,6 +44,7 @@ internal sealed class CueApp : IDisposable
     private readonly Stage stage;
     private readonly Ring ring;
     private readonly CuePointer pointer;
+    private readonly Numbers numbers;
     private readonly SceneStore scenes;
     private readonly SceneHost host;
     private readonly SceneDirector director;
@@ -95,7 +96,7 @@ internal sealed class CueApp : IDisposable
         director = new SceneDirector(scenes, host, new Backstage(this), clock, Now, BriefAsync);
         pointer = new CuePointer(ui, Now, () => stage.Where);
         conductor = new Conductor(keys, ears, eyes, new Hands(eyes) { Pointer = pointer }, shell, brain, prompt, new StepReader(), new Safety { Hours24 = () => clock.Hours24 }, new TierPolicy(Now, ledger),
-            director, mouth, stage, stage, clock, Now, folders) { Ring = ring = new Ring(ui, eyes, Now), Pointer = pointer, InCall = CallWatch.InCall };
+            director, mouth, stage, stage, clock, Now, folders) { Ring = ring = new Ring(ui, eyes, Now), Numbers = numbers = new Numbers(ui, Now, () => stage.Floor), Pointer = pointer, InCall = CallWatch.InCall };
         ring.Placed += stage.MakeRoom;
         conductor.Notes = new Cue.Core.Notes.NoteBook(Now, folder => home.Change(s => s with { NotesFolder = folder }), Cue.Core.Notes.NotePlaces.Default, folders, clock);
         // A note that could not be written when Cue was last open.
@@ -367,7 +368,7 @@ internal sealed class CueApp : IDisposable
         SystemEvents.PowerModeChanged -= OnPower;
         void Try(Action a) { try { a(); } catch (Exception e) { Log.Error("close", e); } }
         // What the owner notices first: keys, sound and windows.
-        Try(() => conductor.Notes?.Dispose()); Try(tray.Dispose); Try(conductor.Dispose); Try(keys.Dispose); Try(mouth.Dispose); Try(ring.Dispose); Try(pointer.Dispose); Try(stage.Dispose); Try(others.Dispose);
+        Try(() => conductor.Notes?.Dispose()); Try(tray.Dispose); Try(conductor.Dispose); Try(keys.Dispose); Try(mouth.Dispose); Try(ring.Dispose); Try(numbers.Dispose); Try(pointer.Dispose); Try(stage.Dispose); Try(others.Dispose);
         Try(Flush);
         // A driver or a hung program must not keep Cue from leaving.
         var rest = Task.Run(() => { Try(meter.Dispose); Try(ears.Dispose); Try(models.Dispose); Try(claude.Dispose); Try(api.Dispose); Try(director.Dispose); Try(host.Dispose); Try(shell.Dispose); Try(eyes.Dispose); });

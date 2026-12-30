@@ -25,11 +25,11 @@ public class NumberSpotsTests
     }
 
     [Fact]
-    public void One_button_has_it_over_its_corner()
+    public void One_button_has_it_on_its_upper_edge_at_the_left()
     {
         var mark = Assert.Single(NumberSpots.Marks(Seen(C("button", "Save", 100, 100, 80, 30)), One));
         Assert.Equal(1, mark.N);
-        Assert.Equal((106, 106), (mark.Badge.Right, mark.Badge.Bottom));
+        Assert.Equal((97, 106), (mark.Badge.X, mark.Badge.Bottom));
         Assert.Equal(20, mark.Badge.H);
     }
 
@@ -37,7 +37,36 @@ public class NumberSpotsTests
     public void At_150_percent_everything_is_half_as_large_again()
     {
         var mark = Assert.Single(NumberSpots.Marks(Seen(C("button", "Save", 100, 100, 120, 45)), Large));
-        Assert.Equal((109, 109, 30), (mark.Badge.Right, mark.Badge.Bottom, mark.Badge.H));
+        Assert.Equal((95, 109, 30), (mark.Badge.X, mark.Badge.Bottom, mark.Badge.H));
+    }
+
+    [Theory]
+    [InlineData(1, 32, 36, 40)]
+    [InlineData(1, 40, 41, 40)]
+    [InlineData(1.5, 32, 36, 2)]
+    public void An_icon_without_a_frame_is_nearer_to_its_own_number_than_any_other_is(double scale, double side, double step, double top)
+    {
+        var icons = Enumerable.Range(0, 20).Select(i => C("button", "", (100 + step * i) * scale, top * scale, side * scale, side * scale)).ToArray();
+        var marks = NumberSpots.Marks(Seen(new Box(0, 0, 1000 * scale, 800 * scale), icons), [new(new(0, 0, 1920 * scale, 1200 * scale), scale)]);
+        Assert.Equal(20, marks.Count);
+        foreach (var icon in icons) Assert.Equal(icon.Box, marks.MinBy(m => Math.Abs(m.Badge.MidX - icon.Box.MidX))!.Control.Box);
+        // All on one side of the row: a number above beside a number below looks like two rows.
+        Assert.Single(marks.Select(m => m.Badge.Y).Distinct());
+    }
+
+    [Fact]
+    public void What_is_read_as_a_line_has_it_at_the_left_end()
+    {
+        // The label of a field stands right above it, and the words of a link begin at its edge.
+        var marks = NumberSpots.Marks(Seen(C("field", "Name", 100, 100, 320, 34), C("link", "Read the terms", 100, 200, 90, 18), C("listitem", "Inbox", 100, 300, 180, 32)), One);
+        Assert.Equal([(106, 117), (100, 209), (106, 316)], marks.Select(m => (m.Badge.Right, m.Badge.MidY)));
+    }
+
+    [Fact]
+    public void What_another_window_hides_gets_none()
+    {
+        var marks = NumberSpots.Marks(Seen(C("menuitem", "Copy", 300, 200, 160, 24), C("button", "Hidden", 310, 300, 60, 30), C("button", "Seen", 120, 120, 60, 30)), One, over: [new(290, 190, 400, 300)]);
+        Assert.Equal(["Copy", "Seen"], marks.Select(m => m.Control.Label));
     }
 
     [Fact]

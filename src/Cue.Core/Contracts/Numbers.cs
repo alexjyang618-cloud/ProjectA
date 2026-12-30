@@ -16,6 +16,8 @@ public interface INumbers
 {
     /// <summary>The monitors as they are now.</summary>
     IReadOnlyList<Display> Displays { get; }
+    /// <summary>The parts of that window that windows of other programs lie over. What is under them cannot be seen, and a click there is not for it.</summary>
+    IReadOnlyList<Box> Over(ScreenState seen);
     /// <summary>These and no others. When the window behind them is moved they go with it until the next call.</summary>
     /// <param name="seen">The read they were made from.</param>
     void Show(IReadOnlyList<NumberMark> marks, ScreenState seen);
