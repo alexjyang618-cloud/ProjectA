@@ -1,4 +1,5 @@
 // Adapted from OsmoDive (MIT, Copyright (c) 2026 Shrey Vaughn). See NOTICES.md.
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Cue.Core;
@@ -13,10 +14,9 @@ namespace Cue.App.Screen;
 ///
 /// Reading asks one question for the whole window ("everything visible that is a control, with these properties"), which
 /// the app answers in its own process in one round trip. Asking node by node costs a round trip each. Very large windows
-/// can take too long over the one question, so there is a second way, <see cref="Walk"/>, that goes level by level and
-/// can stop at any point with what it has.
+/// can take too long over the one question, so there is a second way, <see cref="AskInParts"/>, that can stop at any point with what it has.
 /// </summary>
-internal sealed class Uia
+internal sealed partial class Uia
 {
     /// <summary>One call waits at most this long for the other app. Reads have their own, shorter limit around all their calls.</summary>
     public const int CallMs = 750, ConnectMs = 300;
@@ -25,7 +25,7 @@ internal sealed class Uia
 
     private readonly IUIAutomation2 uia;
     private readonly IUIAutomationCacheRequest full, alone, brief, piece, extent, entry, entryAlone, mark, across;
-    private readonly IUIAutomationCondition visible, shown, controls, webControls, texts, anything, scrolls, entries, spinners;
+    private readonly IUIAutomationCondition visible, visibleOrTitle, controls, webControls, both, texts, anything, documents, scrolls, entries, spinners;
     private readonly IUIAutomationTreeWalker walker, scrollers, dialogs;
     /// <summary>Null when Windows does not know the question: then nothing is said about columns.</summary>
     private readonly IUIAutomationTreeWalker? sideways;
@@ -84,12 +84,15 @@ internal sealed class Uia
             uia.CreatePropertyCondition(UIA_IsDialogPropertyId, true),
             uia.CreatePropertyCondition(UIA_HasKeyboardFocusPropertyId, true),
         ]));
-        shown = uia.CreateAndCondition(visible, uia.ControlViewCondition);
+        // The title bar of a window calls itself hidden, and its buttons do not.
+        visibleOrTitle = uia.CreateOrCondition(visible, uia.CreatePropertyCondition(UIA_ControlTypePropertyId, Kind.TitleBar));
         webControls = Try(() => uia.CreateAndCondition(visible, WebControls()), "uia web question") ?? controls;
         texts = uia.CreateAndCondition(visible, uia.CreateOrConditionFromArray(Types(Kind.Text, Kind.ListItem, Kind.DataItem, Kind.TreeItem, Kind.Edit, Kind.HeaderItem)));
+        both = uia.CreateOrCondition(controls, texts);
         anything = uia.CreateAndCondition(visible, uia.CreateOrConditionFromArray(Types(Kind.Text)));
         // Not only the visible ones: most of a long list is scrolled away.
         entries = uia.CreateOrConditionFromArray(Types(Kind.ListItem, Kind.MenuItem));
+        documents = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, Kind.Document);
         spinners = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, Kind.Spinner);
         scrolls = uia.CreateAndCondition(visible, uia.CreatePropertyCondition(UIA_ScrollVerticallyScrollablePropertyId, true));
     }
@@ -151,7 +154,8 @@ internal sealed class Uia
 
     // ---- elements --------------------------------------------------------------------------------------------------
 
-    public IUIAutomationElement? Root(nint hwnd) => Try(() => uia.ElementFromHandleBuildCache(hwnd, full), "uia root");
+    /// <summary>The window itself, without its children: with them it takes 18 ms and not 2, on every read.</summary>
+    public IUIAutomationElement? Root(nint hwnd) => Try(() => uia.ElementFromHandleBuildCache(hwnd, alone), "uia root");
 
     public Node? Focus()
     {
@@ -222,61 +226,53 @@ internal sealed class Uia
 
     /// <summary>The one question. Null when the app could not answer in time.</summary>
     /// <param name="web">The window is a browser, or built like one. See <see cref="WebControls"/>.</param>
-    public List<Node>? Ask(IUIAutomationElement root, bool popup, bool web)
+    /// <param name="window">Whose controls these are, when they may come without their children: that is a third faster.</param>
+    /// <param name="words">What is written in the window goes in here, from the same answer: to ask for it afterwards takes nearly as long again. Not for the web.</param>
+    public List<Node>? Ask(IUIAutomationElement root, bool popup, bool web, nint window = 0, List<(string Text, Box Box, object Element)>? words = null)
     {
         try
         {
-            var found = root.FindAllBuildCache(TreeScope.TreeScope_Subtree, web ? webControls : controls, web ? alone : full);
-            var list = new List<Node>();
-            for (int i = 0, n = Math.Min(found?.Length ?? 0, 4000); i < n; i++)
-                if (Try(() => found!.GetElement(i)) is { } el && ToNode(el, popup) is { } node) list.Add(node);
+            var list = Found(root, popup, web, window, words);
             if (web) HasPage(list);
             return list;
         }
         catch (Exception e) when (Known(e)) { Log.Error("uia ask", e); return null; }
     }
 
-    private const int MostKids = 3000;
-
-    // Parts of these are never controls of their own, so looking inside only costs time.
-    private static readonly HashSet<int> Leaves =
-    [
-        Kind.Text, Kind.Edit, Kind.Link, Kind.CheckBox, Kind.Radio, Kind.Button, Kind.Image, Kind.ScrollBar, Kind.Thumb, Kind.ProgressBar, Kind.Slider,
-        Kind.Separator, Kind.ToolTip, Kind.HeaderItem,
-    ];
-
-    /// <summary>
-    /// Level by level from the top, into <paramref name="into"/> as it goes. One round trip brings an element with its
-    /// children, so only elements that have children of their own cost one. Returns true when it saw everything.
-    /// </summary>
-    public bool Walk(IUIAutomationElement root, bool web, Box frame, List<Node> into, Func<bool> stop)
+    private List<Node> Found(IUIAutomationElement root, bool popup, bool web, nint window, List<(string Text, Box Box, object Element)>? words)
     {
-        var queue = new Queue<(IUIAutomationElement El, bool Top)>();
-        queue.Enqueue((root, true));
-        int seen = 0, failed = 0;
-        var cut = false;
-        while (queue.Count > 0)
+        var light = web || window != 0 && !nameless.ContainsKey(window);
+        var before = words?.Count ?? 0;
+        var found = root.FindAllBuildCache(TreeScope.TreeScope_Subtree, web ? webControls : words is null ? controls : both, light ? alone : full);
+        var list = new List<Node>();
+        for (int i = 0, n = Math.Min(found?.Length ?? 0, 4000); i < n; i++)
         {
-            if (stop() || seen > 3000 || failed > 2) return false;
-            var (el, top) = queue.Dequeue();
-            if (ToNode(el, false) is not { } node) continue;
-            seen++;
-            // Outside the window: skip it and everything in it. What is scrolled away was not even fetched.
-            if (!top && !node.Box.Empty && !node.Box.Hits(frame)) continue;
-            if (node.Box.W > 2 && node.Box.H > 2) lock (into) { node.Order = into.Count; into.Add(node); }
-            if (Leaves.Contains(node.Type) || node.Type == Kind.Document && !node.Page && node.Texts) continue;
-            IUIAutomationElementArray? kids = null;
-            try { kids = el.FindAllBuildCache(TreeScope.TreeScope_Children, shown, web ? alone : full); }
-            catch (Exception e) when (Known(e)) { if (TimedOut(e)) failed++; }
-            if (node.Page) node.HasKids = kids is { Length: > 0 };
-            // All of them, or it did not see everything: a list with four hundred of its rows looks complete.
-            if (kids is { Length: > MostKids }) cut = true;
-            for (int i = 0, n = Math.Min(kids?.Length ?? 0, MostKids); i < n; i++)
-                if (Try(() => kids!.GetElement(i)) is { } kid) queue.Enqueue((kid, false));
+            if (Try(() => found!.GetElement(i)) is not { } el || ToNode(el, popup) is not { } node) continue;
+            if (words is null) { list.Add(node); continue; }
+            if (Choose.Asked(node)) list.Add(node);
+            if (words.Count < MostPieces && !node.Password && Written(node.Type, node.Name, node.Value, node.Id) is { Length: > 0 } text) words.Add((text, node.Box, el));
         }
-        // A part that did not answer in time may have held anything, up to the whole window.
-        return !cut && failed == 0;
+        if (web || !light || WithInside(list)) return list;
+        if (nameless.Count > 200) nameless.Clear();
+        nameless[window] = true;
+        words?.RemoveRange(before, words.Count - before);
+        return Found(root, popup, web, window, words);
     }
+
+    /// <summary>Windows where many controls have no name of their own: there all of them bring their children, as asking for each one would take longer.</summary>
+    private readonly ConcurrentDictionary<nint, bool> nameless = new();
+    private const int FewNameless = 12;
+
+    /// <summary>The few controls whose children matter are asked once more, with them. False: they are not few.</summary>
+    private bool WithInside(List<Node> list)
+    {
+        var which = Enumerable.Range(0, list.Count).Where(i => Choose.NeedsInside(list[i])).ToList();
+        if (which.Count > FewNameless) return false;
+        foreach (var i in which) if (Again(list[i]) is { } known) list[i] = known;
+        return true;
+    }
+
+    private const int MostKids = 3000;
 
     /// <summary>The properties that came with the element. No call to the app.</summary>
     public static Node? ToNode(IUIAutomationElement el, bool popup)
@@ -398,12 +394,12 @@ internal sealed class Uia
     // ---- text ------------------------------------------------------------------------------------------------------
 
     /// <summary>The visible pieces of text under an element, in the order the app keeps them. <paramref name="page"/>: only plain text, as on web pages.</summary>
-    public List<(string Text, Box Box, object Element)> Pieces(object root, bool page, int most)
+    public List<(string Text, Box Box, object Element)> Pieces(object root, bool page, int most, TreeScope scope = TreeScope.TreeScope_Descendants)
     {
         var output = new List<(string, Box, object)>();
         try
         {
-            var found = ((IUIAutomationElement)root).FindAllBuildCache(TreeScope.TreeScope_Descendants, page ? anything : texts, piece);
+            var found = ((IUIAutomationElement)root).FindAllBuildCache(scope, page ? anything : texts, piece);
             for (int i = 0, n = Math.Min(found?.Length ?? 0, most); i < n; i++)
             {
                 if (Try(() => found!.GetElement(i)) is not { } el) continue;
@@ -411,12 +407,7 @@ internal sealed class Uia
                 {
                     if (el.CachedIsPassword != 0) continue;
                     var type = el.CachedControlType;
-                    var name = el.CachedName ?? "";
-                    var value = type is Kind.Edit or Kind.DataItem ? Get(el, UIA_ValueValuePropertyId) as string ?? "" : "";
-                    // The columns of a file list are fields that only show text. Other fields already stand in the control list.
-                    if (type == Kind.Edit) { if (!(el.CachedAutomationId ?? "").StartsWith("System.", StringComparison.Ordinal)) continue; name = value; }
-                    else if (type == Kind.DataItem && value.Length > 0 && value != name) name = $"{name}: {value}";
-                    else if (type == Kind.DataItem && (el.CachedAutomationId ?? "").Length is > 0 and < 8 && value.Length == 0 && name.Length < 8) continue;
+                    var name = Written(type, el.CachedName ?? "", type is Kind.Edit or Kind.DataItem ? Get(el, UIA_ValueValuePropertyId) as string ?? "" : "", el.CachedAutomationId ?? "");
                     var r = el.CachedBoundingRectangle;
                     if (name.Length > 0) output.Add((name, new Box(r.left, r.top, r.right - r.left, r.bottom - r.top), el));
                 }
@@ -426,6 +417,20 @@ internal sealed class Uia
         catch (Exception e) when (Known(e)) { Log.Error("uia text", e); }
         return output;
     }
+
+    /// <summary>No window has more pieces of text than this read.</summary>
+    public const int MostPieces = 1500;
+
+    /// <summary>What is written in one element, as a piece of text. "" when it is none, or stands in the list of controls already.</summary>
+    private static string Written(int type, string name, string value, string id) => type switch
+    {
+        // The columns of a file list are fields that only show text. Other fields already stand in the control list.
+        Kind.Edit => id.StartsWith("System.", StringComparison.Ordinal) ? value : "",
+        Kind.DataItem when value.Length > 0 && value != name => $"{name}: {value}",
+        Kind.DataItem => id.Length is > 0 and < 8 && value.Length == 0 && name.Length < 8 ? "" : name,
+        Kind.Text or Kind.ListItem or Kind.TreeItem or Kind.HeaderItem => name,
+        _ => "",
+    };
 
     /// <summary>The largest part of the window that scrolls up and down.</summary>
     public Node? Scrollable(nint hwnd, Box frame)

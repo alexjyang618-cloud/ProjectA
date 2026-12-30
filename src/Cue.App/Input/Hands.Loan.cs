@@ -26,18 +26,25 @@ public sealed partial class Hands
         private readonly Hands hands;
         private readonly AppWindow front;
         private readonly nint home;
+        private readonly bool taken;
 
         /// <summary>The window was behind another one, so it may stand elsewhere in the pile now, and what was covered is not any more.</summary>
-        public bool Taken => home != 0;
+        public bool Taken => taken;
 
         public Loan(Hands hands, AppWindow front, CancellationToken ct)
         {
             (this.hands, this.front) = (hands, front);
             if (!Behind(front)) return;
+            var before = GetForegroundWindow();
             for (var clock = Stopwatch.StartNew(); !Owner.Rests(); Pause(40, ct))
                 if (clock.ElapsedMilliseconds > SideBySide.PatienceMs)
                     throw new MissedException($"the owner is busy in another window and did not pause, and this step needs {front.App} in front. Nothing was done. Wait 3, then try it once more");
             home = GetForegroundWindow();
+            // Between two windows Windows reports none for a few milliseconds. The owner's is then the one that comes next, or else the one from before.
+            for (var n = 0; home == 0 && n < 4; n++) { Pause(10, ct); home = GetForegroundWindow(); }
+            if (home == 0) home = before;
+            // Whatever is given back at the end hangs on this, and not on whether their window is known.
+            taken = true;
             // From here on what they type there waits, so that none of it lands in this window.
             Owner.HoldKeys?.Invoke(home);
             Workplace.Returned(0);
@@ -52,7 +59,7 @@ public sealed partial class Hands
 
         public void Dispose()
         {
-            if (home == 0) return;
+            if (!taken) return;
             try
             {
                 // Keys that are still on their way would get lost with the front, and what they open should be up by then.
@@ -62,7 +69,7 @@ public sealed partial class Hands
                 Workplace.Returned(home);
                 if (now != home && (now == 0 || AppWindow.Own(now) || Its(now, front)) && IsWindow(home) && !Raise.To(home, CancellationToken.None))
                     Log.Info("hands", "the front did not go back to the owner's window");
-                if (GetForegroundWindow() == home) Sender.LastWord();
+                if (home != 0 && GetForegroundWindow() == home) Sender.LastWord();
                 hands.Sight.Uia.MayFocus = false;
             }
             finally { Owner.PassKeys?.Invoke(); }

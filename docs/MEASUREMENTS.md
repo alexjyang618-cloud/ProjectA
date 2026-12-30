@@ -600,3 +600,103 @@ The real recogniser on seven of the ten synthetic Supertonic voices, about 60 se
 | "we we", "was was", "he he", "you you" | twice, as said |
 
 `Fumbles` and `SpokenMarks` were then run over 23,214 sentences from this repository's documents, comments and tests. They changed only those that are examples of a spoken mark or a stutter.
+
+## Reading the screen faster (2026-12-30)
+
+The real `Eyes`, before and now, in turn, on the same windows: Explorer on `C:\Windows`, the calculator, a page of Settings, and pages in an Edge with a profile of its own. Only counts, times and a number for each list were kept. The PC was busy with other work, and not evenly, so only the two numbers of one line can be compared, not two lines. Median and worst in ms, 12 reads each:
+
+| Window | Read | Before | Now | Before, PC very busy | Now, PC very busy |
+|---|---|---|---|---|---|
+| Explorer, 69 controls | look | 445, 853 | 312, 417 | 638, 873 | 506, 751 |
+| | with text | 662, 864 | 337, 412 | 967, 1869 | 502, 747 |
+| Settings, 35 controls | look | 122, 302 | 99, 109 | 538, 694 | 272, 605 |
+| | with text | 200, 243 | 116, 329 | 678, 1110 | 258, 498 |
+| Calculator, 35 controls | look | 170, 459 | 142, 256 | 466, 1135 | 272, 886 |
+| | with text | 160, 237 | 127, 150 | 394, 593 | 278, 1312 |
+
+Explorer was read in parts each time. The other two get one question, and parts only when it was late.
+
+Pages, 15 reads each:
+
+| Page | Read | Before | Now | How it is read now |
+|---|---|---|---|---|
+| Wikipedia, "Germany" | look | 350, 789 | 350, 463 | in parts |
+| | with text | 1034, 1503 | 467, 851 | in parts |
+| Wikipedia, "Coffee" | look | 340, 458 | 306, 400 | in parts |
+| | with text | 775, 1005 | 408, 636 | in parts |
+| Wikipedia, "Aglet", 3 screens | look | 201, 376 | 157, 349 | one question |
+| | with text | 272, 385 | 217, 349 | one question, then the text |
+| A list of links (Hacker News) | look | 256, 377 | 294, 550 | one question |
+| | with text | 325, 556 | 317, 475 | one question, then the text |
+| A form | look | 225, 315 | 207, 265 | one question |
+| | with text | 211, 247 | 213, 363 | one question, then the text |
+
+A look at "Germany" was 264 before and 219 now in another 15. At Hacker News two other rounds gave 380 before and 353 now, and 337 and 316: it is asked the same question as before, and what differs is the PC. So short pages are not faster in a way that could be told from chance, and long ones are, above all with their text.
+
+What came back is more than before, not less:
+
+| | Before | Now |
+|---|---|---|
+| Explorer, 48 reads | 2, 7 or 16 controls in some, 63 in most | 69 in each |
+| Settings, 48 reads | 19 or 33 of 35 in some | 35 in each |
+| Calculator, 48 reads | none in one | 15 of 35 in one, with the PC very busy; 35 in the others |
+| "Germany", 30 looks | none, 7 or 112 (of 141) in three | whole in each |
+
+The text has the same letters in Explorer (1,236) and Settings (744), and 11,993 for 11,927 in "Germany". One list got shorter, and rightly: the old walk went through a page level by level, and so named 15 controls that lay hidden under a banner.
+
+Waiting until a window has settled takes as long as before, because most of it is the wait; only the slowest ones got quicker. 20 each:
+
+| | Before | Now |
+|---|---|---|
+| Explorer | 964, 1662 | 906, 1177 |
+| Settings | 643, 920 | 618, 783 |
+| "Germany" | 1048, 2688 | 1045, 1438 |
+
+### Where the time goes
+
+One question for all the controls, a walk level by level as before, and the question in parts. Medians in ms:
+
+| | One question | Walk | In parts |
+|---|---|---|---|
+| Wikipedia, "Germany" | 1168 | 246 | 190 |
+| Wikipedia, "Basel" | 1174 | 294 | 236 |
+| A page of MDN | 1230 | 268 | 197 |
+| Python, `os` | 908 | 204 | 157 |
+| Wikipedia, "Coffee" | 699 | 330 | 241 |
+| "Shoelaces", 13 screens | 407 | 446 | 300 |
+| "Aglet", 3 screens | 230 | 343 | 334 |
+| Hacker News | 253 | 368 | 290 |
+| A form | 76 | 108 | 101 |
+| Explorer | 383 | 569 | 355 |
+| Settings | 100 | 186 | 105 |
+| Calculator | 69 | 101 | 93 |
+
+A browser tests every element of the page for one question, also those far below. In parts it is only asked for what shows. How long a page is costs 3 to 8 ms to ask, and from about ten screens on the parts win. A question that takes more than 750 ms is given up by Windows, and then there is nothing at all: that was the empty read.
+
+### Kept
+
+In ms, each measured by itself when it was made:
+
+| | |
+|---|---|
+| The controls come without their children, which nobody looked at | Explorer 472 to 368, Settings 255 to 150, calculator 132 to 100 |
+| So does the window itself, which every read starts with | 18 to 2 |
+| The text of a window of Windows' own kind comes in the same answer | Settings 320 to 200, Explorer 920 to 470 |
+| Pages of ten screens and more are read in parts, with their text from the same parts | the text of one page 552 to 97 |
+| Explorer and its like as well, for a minute, after an answer that was late or took more than 300 ms | 445 to 312, and 638 to 506 with the PC very busy |
+| Windows' text recognition is loaded after the start and not with the first picture | that takes 80 to 165; the first picture 98 to 200, each one after it 25 to 30. About 3 MB |
+
+### Tried and dropped
+
+| | |
+|---|---|
+| Starting the second way after 200 ms and not 420 | slower: 456 and not 364 with one question that took 550. The app answers both from one thread. 12 of 15 reads then took the second way, with controls missing |
+| Waiting 550 or 700 ms for the one question | under load 3 of 10 looks had 0 to 9 controls |
+| A shorter minute: trying the one question again after some seconds | it ran into the next read, once with 2 controls of 69. In parts the minute costs next to nothing, so it stays |
+| Web pages in parts after 300 ms, as Explorer is | Hacker News 509 and not 352 |
+| Other tests first in the question | no difference. Of 252 ms, 156 are the app going through its own tree |
+
+### Not measured
+
+- Pages asleep. Edge did not fall asleep in 46 s without anybody at the keyboard. In the owner's log only Notion shows it: 730 to 760 ms and not 186, three reads. Nothing was changed for it.
+- The owner's own apps, before and now: Dia, Spotify, Claude, Notion, Excel. The log has only the time before: 133, 162, 97, 213 and 293 ms.
