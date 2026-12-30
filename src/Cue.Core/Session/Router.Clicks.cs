@@ -53,6 +53,8 @@ public sealed partial class Router
     {
         // A list that is not complete may have left out the other one of that name.
         if (now.Screen is not { Blocked: false, Partial: false } s) return null;
+        // As with the numbers: Cue keeps its hands off an app that keeps passwords. Claude is not shown it, and says so.
+        if (Language.Surface.Vault(s)) return null;
         var names = new List<(string Key, string[]? Roles)>();
         foreach (var said in new[] { text, low }.Select(x => x.Trim()).Distinct(StringComparer.OrdinalIgnoreCase))
         {
