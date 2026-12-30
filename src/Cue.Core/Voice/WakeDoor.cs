@@ -22,7 +22,9 @@ public interface IPhraseEar : IDisposable
 /// </summary>
 /// <remarks>
 /// <see cref="Hear"/> only copies: it runs on the microphone's thread. <see cref="Work"/> does what takes time and runs on a thread of its own. Where the
-/// phrase ends and which sound comes next is counted in samples, so a slow PC wakes later and loses nothing.
+/// phrase ends and which sound comes next is counted in samples, and each look of the big recogniser gets the same piece of the sound however late it comes,
+/// never "all there is by now". So a slow PC wakes later, at the same place, and loses nothing. When it is so late that the sound of the phrase is gone, it
+/// does not wake at all.
 /// </remarks>
 /// <param name="read">The big recogniser: the pieces of the words in a sound.</param>
 /// <param name="open">The phrase was heard. Gives the one who gets the sound from here on, or null when nobody wants it any more. On the microphone's thread.</param>
@@ -33,12 +35,12 @@ public sealed class WakeDoor(IPhraseModel model, Func<float[], IReadOnlyList<Hea
 {
     private static int Ms(double ms) => (int)(ms * Sound.Rate / 1000);
 
-    /// <summary>What is kept: the longest look back, and what comes in while a busy PC thinks about it.</summary>
-    internal const int KeptMs = 10_000;
+    /// <summary>What is kept: the longest look back, and what comes in while a slow PC thinks about it. Three looks of 2 s each and three questions about the voice fit.</summary>
+    internal const int KeptMs = 15_000;
     /// <summary>The small model gets the sound in pieces of this length.</summary>
     internal const int PieceMs = 100;
     /// <summary>When it is this far behind, it leaves out what it did not get to. Old sound is not worth a late answer.</summary>
-    internal const int BehindMs = 5000;
+    internal const int BehindMs = 8000;
     /// <summary>What the big recogniser reads: the phrase is about 0.8 s long, and the small model says so 0.3 to 0.6 s after it.</summary>
     internal const int LookMs = 1800;
     /// <summary>When the big recogniser says no, it is asked once more, with this much more sound.</summary>
@@ -126,12 +128,18 @@ public sealed class WakeDoor(IPhraseModel model, Func<float[], IReadOnlyList<Hea
         }
     }
 
+    /// <summary>The oldest sound that is still there. Under the gate.</summary>
+    private long Oldest => Math.Max(0, heard - kept.Length);
+
+    /// <summary>The sound from one place to another, or null when some of it is gone: the rest would be taken for something it is not.</summary>
+    private float[]? Whole(long a, long b) { lock (gate) return a < Oldest || b > heard ? null : Copy(a, b); }
+
     /// <summary>The sound from one place to another, as far as it is still there.</summary>
     private float[] Copy(long a, long b)
     {
         lock (gate)
         {
-            a = Math.Max(Math.Max(0, heard - kept.Length), a);
+            a = Math.Max(Oldest, a);
             b = Math.Max(a, Math.Min(b, heard));
             var sound = new float[b - a];
             var at = (int)(a % kept.Length);
@@ -150,7 +158,7 @@ public sealed class WakeDoor(IPhraseModel model, Func<float[], IReadOnlyList<Hea
         while (!over)
         {
             var now = Heard;
-            if (now - fed > Ms(BehindMs)) { Deafen(); unsure = null; fed = now - Ms(LeadMs); }
+            if (now - fed > Ms(BehindMs)) { Deafen(); unsure = null; fed = (now - Ms(LeadMs)) / Ms(PieceMs) * Ms(PieceMs); }
             if (now - fed < Ms(PieceMs)) return;
             var piece = Copy(fed, fed + Ms(PieceMs));
             fed += piece.Length;
@@ -159,7 +167,7 @@ public sealed class WakeDoor(IPhraseModel model, Func<float[], IReadOnlyList<Hea
             if (unsure is { } u && fed >= u.Again)
             {
                 unsure = null;
-                if (Take(Check(u.Hit) ?? u.Phrase ?? Twice(u.Hit))) return;
+                if (Take(Check(u.Hit, u.Again) ?? u.Phrase ?? Twice(u.Hit, u.Again))) return;
                 if (over) return;
                 Refused++;
             }
@@ -172,7 +180,7 @@ public sealed class WakeDoor(IPhraseModel model, Func<float[], IReadOnlyList<Hea
             }
             if (!ear.Hear(piece)) continue;
             Hits++;
-            var found = Check(fed);
+            var found = Check(fed, fed);
             if (found is { Settled: true, Doubt: false } && Take(found) || over) return;
             // It often speaks up before the name is quite over, and with a little more of it the big one knows better.
             if (found is not { Settled: true, Doubt: false }) unsure ??= (fed, fed + Ms(AgainMs), found is { Doubt: true } ? null : found);
@@ -184,9 +192,13 @@ public sealed class WakeDoor(IPhraseModel model, Func<float[], IReadOnlyList<Hea
     private bool Take(Found? found)
     {
         if (found is not { } f || calm?.Invoke() == false || !Owners(f)) return false;
-        var before = Copy(f.From - Ms(RunInMs), f.To);
-        (Loudness, phrase) = (Loudest(Copy(f.From, f.To)), before);
-        lock (gate) from = f.To;
+        lock (gate)
+        {
+            // Too late: the beginning is gone, and the next to go is the request.
+            if (Whole(Math.Max(0, f.From - Ms(RunInMs)), f.To) is not { } before) return false;
+            (Loudness, phrase) = (Loudest(Copy(f.From, f.To)), before);
+            from = f.To;
+        }
         return true;
     }
 
@@ -231,12 +243,11 @@ public sealed class WakeDoor(IPhraseModel model, Func<float[], IReadOnlyList<Hea
 
     private void Deafen() { ear?.Dispose(); ear = null; }
 
-    /// <summary>The second check: the phrase in the last moment, as far as the big recogniser knows it, or null when that was something else.</summary>
-    private Found? Check(long hit)
+    /// <summary>The second check: the phrase in the sound up to a place, as far as the big recogniser knows it, or null when that was something else.</summary>
+    private Found? Check(long hit, long end)
     {
-        var first = Math.Max(Math.Max(0, hit - Ms(LookMs)), Ms(EarlyMs));
-        // All there is by now: what comes after the name tells "Cue" from "cute".
-        var look = Copy(first, Heard);
+        var first = Math.Max(0, Math.Max(hit - Ms(LookMs), Ms(EarlyMs)));
+        if (Whole(first, end) is not { } look) return null;
         if (WakePhrase.Find(read(Between(look))) is not { } at) return null;
         int In(float seconds) => Math.Clamp((int)(seconds * Sound.Rate) - Ms(FrontMs), 0, look.Length);
         var (from, name, to) = (In(at.From - 0.1f), In(at.Name), In(at.To));
@@ -250,10 +261,10 @@ public sealed class WakeDoor(IPhraseModel model, Func<float[], IReadOnlyList<Hea
     /// The last word on a phrase that was said alone. The recogniser is made for sentences, and of these two short words it often makes nothing, or "Thank
     /// you". The same sound twice, one after the other, is more to go by.
     /// </summary>
-    private Found? Twice(long hit)
+    private Found? Twice(long hit, long end)
     {
-        var first = Math.Max(Math.Max(0, hit - Ms(LookMs)), Ms(EarlyMs));
-        var look = Copy(first, Heard);
+        var first = Math.Max(0, Math.Max(hit - Ms(LookMs), Ms(EarlyMs)));
+        if (Whole(first, end) is not { } look) return null;
         const int step = VoiceGate.Frame / 2;
         // A voice is what stands out of the room, and the room is not always silent.
         var levels = new float[look.Length / step];

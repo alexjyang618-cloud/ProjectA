@@ -82,6 +82,58 @@ public class ListenerTests
         Assert.Equal(before, p.Clips.Count);
     }
 
+    // ---- several seconds at once, as after "Hey Cue" on a slow computer ----
+
+    /// <summary>The end follows from the sound and the words, and not from whether the words were there in time.</summary>
+    [Theory]
+    [InlineData("what's the weather in Berlin", 4, "What's the weather in Berlin")]       // "in" wants more, so the pause is not the end
+    [InlineData("open Spotify please", 2, "Open Spotify")]                               // this one is, and what comes after it is not taken along
+    public async Task Whether_a_silence_ends_the_take_does_not_depend_on_how_fast_the_words_come(string said, int before, string heard)
+    {
+        var names = said.Split(' ');
+        float[] all = [.. Quiet(0.3), .. Words(before), .. Quiet(0.6), .. Words(names.Length - before), .. Quiet(2)];
+        foreach (var delay in new[] { 0, 50, 300 })
+            foreach (var atOnce in new[] { all.Length, 320 })
+            {
+                var p = new Pretend { DelayMs = delay };
+                using var l = new Listener(x => string.Join(' ', names.Take(p.Decode(x).Split(' ', StringSplitOptions.RemoveEmptyEntries).Length)), new EnergyGate(), 600, true);
+                var ended = 0;
+                l.Ended += _ => Interlocked.Increment(ref ended);
+                for (var i = 0; i < all.Length; i += atOnce) l.Hear(all.AsSpan(i, Math.Min(atOnce, all.Length - i)));
+                Assert.True(SpinWait.SpinUntil(() => { l.Hear(new float[160]); return Volatile.Read(ref ended) > 0; }, Speed.Enough));
+                l.Hear(all);        // before anybody has called FinishAsync
+                Assert.Equal(heard, await End(l));
+                Assert.Equal(1, ended);
+            }
+    }
+
+    [Fact]
+    public async Task A_key_that_ends_the_take_while_sound_waits_loses_nothing_of_it()
+    {
+        using var go = new ManualResetEventSlim();
+        var p = new Pretend();
+        using var l = new Listener(x => { go.Wait(Speed.Enough); return p.Decode(x); }, new EnergyGate(), 600, true);
+        l.Hear([.. Quiet(0.3), .. Words(2), .. Quiet(0.8), .. Words(2), .. Quiet(0.3)]);
+        var done = l.FinishAsync();
+        go.Set();
+        Assert.Equal("W w w w", await done.WaitAsync(Speed.Enough));
+    }
+
+    [Fact]
+    public async Task Sound_does_not_wait_for_ever_for_a_recogniser_that_hangs()
+    {
+        using var go = new ManualResetEventSlim();
+        using var l = new Listener(_ => { go.Wait(Speed.Enough); return "w"; }, new EnergyGate(), 600, true);
+        var ended = 0;
+        l.Ended += _ => ended++;
+        l.Hear([.. Quiet(0.3), .. Words(2), .. Quiet(9)]);
+        Assert.Equal(0, ended);
+        l.Hear(Quiet(3));
+        Assert.Equal(1, ended);
+        go.Set();
+        await End(l);
+    }
+
     // ---- a pause that may be the end ----
 
     [Fact]
