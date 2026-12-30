@@ -526,7 +526,7 @@ public sealed partial class Safety : ISafety
             foreach (var c in seen.Controls.Where(c => c.Role is "button" or "" or "menuitem" && RiskyWords.Fold(c.Label).StartsWith(letter)))
                 if (Press(RiskyWords.Of(c.Label, c.Role), c, c.Label, seen) is { Ruling: not Ruling.Allow } pressed) return pressed;
 
-        if ((main == "delete" || combo == "ctrl+d" && !Surface.Browser(seen)) && (Surface.Explorer(seen) || Surface.Mail(seen) || seen.Exe.StartsWith("photos", StringComparison.OrdinalIgnoreCase) || seen.Exe.StartsWith("microsoft.photos", StringComparison.OrdinalIgnoreCase)) && target is not { IsField: true })
+        if ((main == "delete" || combo == "ctrl+d" && !Surface.Browser(seen) || combo == "backspace" && Surface.Calendar(seen)) && (Surface.Explorer(seen) || Surface.Drive(seen) || Dialogs.Files(seen, target) || Surface.Mail(seen) || seen.Exe.StartsWith("photos", StringComparison.OrdinalIgnoreCase) || seen.Exe.StartsWith("microsoft.photos", StringComparison.OrdinalIgnoreCase)) && target is not { IsField: true })
         {
             asking = Risk.Delete;
             var chosen = Chosen(seen);

@@ -65,5 +65,7 @@ internal sealed class Gate
 
     public void Resume() => Interlocked.Exchange(ref closed, null)?.TrySetResult();
 
+    public bool Closed => Volatile.Read(ref closed) is not null;
+
     public Task WhenOpen(CancellationToken ct) => Volatile.Read(ref closed) is { } c ? c.Task.WaitAsync(ct) : Task.CompletedTask;
 }

@@ -809,4 +809,19 @@ public class HalfwayTests
         Assert.Equal("Claude did not answer in time. Try again.", rig.Stage.Now.Line);
         Assert.Single(rig.Prompt.Turns);
     }
+
+    /// <summary>What was done before the owner added something was done in this request. "Nothing was done yet" would have it entered twice.</summary>
+    [Fact]
+    public async Task Words_that_are_added_do_not_make_it_a_request_that_did_nothing()
+    {
+        using var rig = new Rig();
+        Hired(rig);
+        rig.Brain.Then(new Step.Type(2, "Patrick"), new TaskCompletionSource().Task).Then(new Step.Say("All five are in."), new Step.Done());
+        rig.Speak(Hire);
+        await rig.Until(() => rig.Pc.Did.Count == 1);
+        rig.Speak("and tell me when they are in");
+        await rig.Until(() => rig.Prompt.Turns.Count >= 2 && !rig.Conductor.Busy);
+        Assert.Equal(2, rig.Prompt.Turns.Count);
+        Assert.Equal("All five are in.", rig.Stage.Now.Line);
+    }
 }

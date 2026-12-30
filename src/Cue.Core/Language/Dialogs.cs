@@ -74,6 +74,8 @@ internal static partial class Dialogs
     /// <summary>The Open dialog of a browser, a mail or a chat program: the file chosen there goes to a page or a person.</summary>
     public static Control? Picker(ScreenState s) => s.Controls.Count(c => c.Role == "button" && PickButton().IsMatch(RiskyWords.Fold(c.Label))) > 0
         ? s.Controls.FirstOrDefault(c => c.Role is "field" or "popup" or "search" && FileName().IsMatch(RiskyWords.Fold(c.Label))) : null;
+    /// <summary>A file in the list of an Open or Save box: Delete puts the file itself into the bin.</summary>
+    public static bool Files(ScreenState s, Control? at) => at?.Role is "listitem" or "row" && s.Controls.Any(c => c.Role is "field" or "popup" && FileName().IsMatch(RiskyWords.Fold(c.Label)));
     public static bool Picks(string label) => PickButton().IsMatch(RiskyWords.Fold(label));
 
     // ---- Explorer ----

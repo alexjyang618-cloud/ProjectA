@@ -276,6 +276,7 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         since = before.since + "\n" + words;
         if (before.Maybe is { } left) MayGoOn(left, Request);
         GoAhead = before.GoAhead;
+        DidSomething = before.DidSomething;
         trail = before.trail;
         facts = before.facts; hints = before.hints;
         answers = before.answers;

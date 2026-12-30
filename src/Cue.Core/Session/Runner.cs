@@ -680,6 +680,14 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 step = new Step.Write(step is Step.Type type ? type.Text : ((Step.Write)step).Text);
             }
             var aim = await AimAsync(step).ConfigureAwait(false);
+            // A window takes up to four seconds to come up, and the owner began to talk meanwhile. What is on the screen afterwards is looked at anew.
+            while (run.Gate.Closed)
+            {
+                await run.Gate.WhenOpen(Token).ConfigureAwait(false);
+                Halt();
+                changed = true;
+                aim = await AimAsync(step).ConfigureAwait(false);
+            }
             // The next item in the same answer, and the form has not let go of the last one.
             if (aim.Step is not null && sentTurn == turns && run.Rounds.Overwrites(aim.Step, aim.On))
             {
