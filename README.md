@@ -51,7 +51,7 @@ If Cue cuts off your last word because you let go of the key early, turn on **Fi
 
 ### Dictation
 
-Hold **Alt+Win** and speak, and your words are typed at the cursor. This costs nothing. Tap the key instead, and it ends when you stop talking or press it again. Say "new line" or "new paragraph" for a break. Where there is no text cursor, your words go on the clipboard and Cue says so. The key can be changed in Settings, Talking.
+Hold **Alt+Win** and speak, and your words are typed at the cursor. This costs nothing. Tap the key instead, and it ends when you stop talking or press it again. Say "new line" or "new paragraph" for a break. Cue puts in commas and full stops by itself; if you say them all the same ("comma", "question mark", "open quote ... close quote"), you get the sign, unless the word could be meant ("a comma", "the trial period"). "Dash" always stays a word. "Um", "er" and a word you said twice while thinking ("can we we meet") are left out. Where there is no text cursor, your words go on the clipboard and Cue says so. The key can be changed in Settings, Talking.
 
 ### Point and ask
 

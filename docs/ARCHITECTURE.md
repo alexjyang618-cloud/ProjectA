@@ -304,6 +304,8 @@ Sound lives in memory for the length of a request. Only with `Settings.KeepTakes
 `Settings.DictateKeys`. A take like any other (`Conductor.Dictate.cs`), but no screen is read, no Claude process is loaded, and nothing goes into `RecentTalk`.
 
 - `DictatedText.From` makes the text and the line breaks. `DictatedText.Fit` fits it to the characters before the cursor; when they are not known, nothing changes.
+- `HeardText` has taken "um" and "the the" out of every take before. `Fumbles` takes out the rest for a dictation: "er" in small letters, and doubles from a list of small words ("we we", "was was"), unless they can be meant ("I told you you should", "it was, was it"). A word that is not on the list may be doubled.
+- `SpokenMarks` turns "comma" into a comma. The recogniser writes a spoken mark as a word nearly always, with or without commas of its own around it (made voices, seven of them: `docs/MEASUREMENTS.md`). A sign is written only where the word cannot be a noun: no "a" or "the" before it, no other mark beside it, and a quote only as a pair. "Period" needs a word before it that no period is named after, "colon" something that announces a list, and "dash" is left alone. Whoever adds a rule tries it on both lists in `CleanDictationTests`.
 - `Dictation` writes with `Step.Write { Dictated = true }`. What does not go in goes on the clipboard, except at a password field.
 - Dictating counts as typing: a request that has the PC stops, one that thinks goes on. Not while Cue asks something or its box is open.
 - Dictated words are thrown away only by Esc and the typing key. The talk key waits for them.

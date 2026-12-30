@@ -4,8 +4,9 @@ using System.Text.RegularExpressions;
 namespace Cue.Core.Voice;
 
 /// <summary>
-/// What is written for words that were dictated. The recogniser writes punctuation and capitals by itself, so there are only two
-/// spoken marks: "new line" and "new paragraph". Where they are part of a sentence ("a new line of shoes") they stay words.
+/// What is written for words that were dictated. The recogniser writes punctuation and capitals by itself. A line break has to be said:
+/// "new line", "new paragraph". Where that is part of a sentence ("a new line of shoes") it stays words. Signs that were said all the same
+/// are for <see cref="SpokenMarks"/>, and slips of the tongue for <see cref="Fumbles"/>.
 /// </summary>
 public static partial class DictatedText
 {
@@ -15,6 +16,7 @@ public static partial class DictatedText
     /// <summary>The text for what was heard, with \n for each line break. Empty when there is nothing to write.</summary>
     public static string From(string heard)
     {
+        heard = SpokenMarks.Write(Fumbles.Clean(heard));
         var all = new StringBuilder();
         var at = 0;
         foreach (Match m in Mark().Matches(heard))
