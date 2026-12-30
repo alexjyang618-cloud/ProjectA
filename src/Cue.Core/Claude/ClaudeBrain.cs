@@ -138,6 +138,13 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
         return new ClaudeTalk(this, tier, Task.Run(() => TakeAsync(tier)), Times.Limits(tier, false).Start);
     }
 
+    /// <summary>For a question that nobody waits for. It gets a process of its own, so that the warm one stays free for the owner.</summary>
+    public IBrainTalk BeginAside(Tier tier)
+    {
+        Touch();
+        return new ClaudeTalk(this, tier, Task.Run(() => TakeNewAsync(tier)), Times.Limits(tier, false).Start);
+    }
+
     public void Warm(Tier tier)
     {
         Touch();
@@ -229,6 +236,16 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
             Forget(found);
             // Each round uses up one process, and a new one is always clean, so this ends.
         }
+    }
+
+    private async Task<ClaudeProcess> TakeNewAsync(Lane lane)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        await RecoverAsync().ConfigureAwait(false);
+        var spec = Spec(lane);
+        lock (gate) lent[lane]++;
+        try { return await StartAsync(spec).ConfigureAwait(false); }
+        catch { Unlend(lane); throw; }
     }
 
     /// <summary>For a talk whose process failed before it said anything.</summary>

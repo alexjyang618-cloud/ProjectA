@@ -718,6 +718,30 @@ public sealed class ClaudeBrainTests : IDisposable
         Assert.Equal(2, world.Started.First().Turns);
     }
 
+    /// <summary>The note of a scene had the only warm process, and what the owner asked for right behind it waited for a new one to load.</summary>
+    [Fact]
+    public async Task What_is_written_aside_leaves_the_warm_process_to_the_owner()
+    {
+        var b = Brain();
+        await Once(b, "warm");
+        await Until(() => world.Started.Single().Clears == 1, "back in the pool");
+        world.LoadMs = 3_000;
+        world.Turns.Enqueue(f => f.Say("say \"ok\"\n"));
+        world.Turns.Enqueue(f => f.Say("You were at the budget."));
+        await using (var talk = b.BeginAside(Tier.Quick))
+        {
+            var note = Ask(talk, "a note");
+            await Until(() => world.Started.Count == 2, "it has a process of its own");
+            var clock = Stopwatch.StartNew();
+            Assert.Equal(["say \"ok\""], await Once(b, "what the owner asks"));
+            Assert.True(clock.ElapsedMilliseconds < 2_000, $"it took {clock.ElapsedMilliseconds} ms");
+            Assert.False(note.IsCompleted);
+            Assert.Equal(["You were at the budget."], await note);
+        }
+        await Until(() => world.Alive == 1, "one stays");
+        Assert.Equal(3, ledger.Today.Turns);
+    }
+
     [Fact]
     public async Task A_worn_process_is_swapped_in_the_background()
     {
