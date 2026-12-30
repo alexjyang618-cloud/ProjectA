@@ -91,7 +91,7 @@ public sealed partial class Router
         });
 
         // "change the timer to fifteen minutes", "make the pasta timer 8 minutes", "set my timer to an hour"
-        When("(?<v>change|make|set|switch|adjust|move|put) (?<t>(the |my |that |this )?([a-z0-9 \\-]+? )?timer)( to| into| at| be)? (?<a>[a-z0-9 .\\-]+?)( instead| long)?", (m, now) =>
+        When("(?<v>change|make|set|reset|switch|adjust|move|put) (?<t>(the |my |that |this )?([a-z0-9 \\-]+? )?timer)( to| into| at| be)? (?<a>[a-z0-9 .\\-]+?)( instead| long)?", (m, now) =>
         {
             if (Target(m.Groups["t"].Value) is not { Kind: "timer", All: false } pick || TimerWords.Amount(m.Groups["a"].Value) is not { More: false } a) return null;
             // "Set the timer to ten minutes" sets one when there is none.

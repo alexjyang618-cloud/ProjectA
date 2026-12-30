@@ -31,6 +31,8 @@ internal static partial class TimerWords
             pick = first;
             if (m.Groups["left"].Success) return Spoken.Length(m.Groups["left"].Value) is { } left ? pick with { Left = left } : null;
             if (!m.Groups["of"].Success) return m.Groups["p"].Value is "that " or "this " && pick == new TimerPick(kind, "", false) ? pick with { Which = TimerWhich.That } : pick;
+            // "Reset the timer to ten minutes" says what it should be, and not which one it is.
+            if (m.Groups["to"].Success && Amount(m.Groups["of"].Value) is not null) return null;
             if (Spoken.Length(m.Groups["of"].Value) is { } length) return pick with { Length = length };
             return Label(Article().Replace(m.Groups["of"].Value, ""), 6) is { Length: > 0 } label && pick.Label.Length == 0 ? pick with { Label = label } : null;
         }
@@ -109,7 +111,7 @@ internal static partial class TimerWords
     private static TimeSpan? Of(double? minutes) => minutes is { } n ? TimeSpan.FromMinutes(n) : null;
 
     private const RegexOptions Plain = RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant;
-    [GeneratedRegex(@"^(?<a>(all|both|every)( of)? )?(?<p>(the|my|that|this|those|these|our) )?(?<d>.+? )?(?<k>timer|alarm|reminder|countdown)(?<s>s)?( (with|that has|that's got|thats got|which has) (?<left>.+?)( left| remaining| to go)( on it)?| (for|called|named|about|to) (?<of>.+))?$", Plain)] private static partial Regex Named();
+    [GeneratedRegex(@"^(?<a>(all|both|every)( of)? )?(?<p>(the|my|that|this|those|these|our) )?(?<d>.+? )?(?<k>timer|alarm|reminder|countdown)(?<s>s)?( (with|that has|that's got|thats got|which has) (?<left>.+?)( left| remaining| to go)( on it)?| (for|called|named|about|(?<to>to)) (?<of>.+))?$", Plain)] private static partial Regex Named();
     [GeneratedRegex(@" ones?$", Plain)] private static partial Regex One();
     [GeneratedRegex(@"^(the )?(one |timer )?(with|that has) (?<left>.+?)( left| remaining| to go)( on it)?$", Plain)] private static partial Regex Remaining();
     [GeneratedRegex(@"^(the|my|a|an|that|this)\b ?", Plain)] private static partial Regex Article();
