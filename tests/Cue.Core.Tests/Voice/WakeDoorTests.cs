@@ -86,6 +86,13 @@ public class WakeDoorTests
             return this;
         }
 
+        /// <summary>Why the take ended. That is known when the words before the silence are; until then the microphone goes on.</summary>
+        public ListenEnd? End()
+        {
+            SpinWait.SpinUntil(() => { if (Ended is null) Door.Hear(new float[160]); return Ended is not null; }, Speed.Enough);
+            return Ended;
+        }
+
         public string Words() => Take!.FinishAsync().WaitAsync(Speed.Enough).GetAwaiter().GetResult();
         public void Dispose() { Take?.Dispose(); Door.Dispose(); }
     }
@@ -95,7 +102,7 @@ public class WakeDoorTests
     {
         using var rig = new Rig().Play(Room(2), Say("Hey Q open Spotify please"), Room(1.5));
         Assert.Equal(1, rig.Opened);
-        Assert.Equal(ListenEnd.Silence, rig.Ended);
+        Assert.Equal(ListenEnd.Silence, rig.End());
         Assert.Equal("Open Spotify please", rig.Words());
     }
 
@@ -104,7 +111,7 @@ public class WakeDoorTests
     public void A_pause_after_the_phrase_changes_nothing(int fifths)
     {
         using var rig = new Rig().Play(Room(2), Say("Hey Q"), Room(fifths / 5.0), Say("open Spotify"), Room(1.5));
-        Assert.Equal(ListenEnd.Silence, rig.Ended);
+        Assert.Equal(ListenEnd.Silence, rig.End());
         Assert.Equal("open spotify", rig.Words().ToLowerInvariant());
     }
 

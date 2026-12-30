@@ -51,6 +51,8 @@ public sealed class Listener : IDisposable
     private const int GapMs = 5000;
     /// <summary>The model invents "Yeah." and "Okay." for clips under half a second, so short ones get silence behind them.</summary>
     private const int ShortestMs = 1000;
+    /// <summary>Hands-free: whether a silence ends the take depends on the words before it. So long at most the sound after it waits for them, on a slow computer.</summary>
+    private const int HoldMs = 10_000;
 
     private readonly Func<float[], string> decode;
     private readonly IVoiceGate gate;
@@ -60,7 +62,10 @@ public sealed class Listener : IDisposable
     private readonly AutoResetEvent wake = new(false);
     private readonly TaskCompletionSource<string> final = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource heardAll = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly object hearing = new();        // one at a time in Hear and FinishAsync; taken before 'key'
     private readonly float[] frame = new float[Frame];
+    private readonly Queue<float[]> waiting = new();    // sound that came before it was known whether the take is over; see Waits
+    private bool heldLong;                              // it waited for HoldMs, and does not do so again
     private int inFrame;
     private float loudest = 0.02f;          // for the meter: quiet microphones still move the waveform
 
@@ -88,6 +93,7 @@ public sealed class Listener : IDisposable
     private string shown = "";
     private string settled = "";            // the words of the last pause that was told
     private bool finishing, over, cancelled, closed, handsFree, ended;
+    private bool asked;                     // FinishAsync was called: no silence ends the take any more
     private int patientFrom;                // hands-free: from here the owner has GiveUpMs to begin
     private int releasedAt;
     private bool midWord;                   // the key came up while the owner was sounding
@@ -152,20 +158,44 @@ public sealed class Listener : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public void Hear(ReadOnlySpan<float> samples)
     {
-        while (!samples.IsEmpty)
+        lock (hearing)
+            while (!samples.IsEmpty)
+            {
+                var take = Math.Min(samples.Length, Frame - inFrame);
+                samples[..take].CopyTo(frame.AsSpan(inFrame));
+                inFrame += take;
+                samples = samples[take..];
+                if (inFrame < Frame) return;
+                inFrame = 0;
+                CatchUp();
+                if (waiting.Count == 0 && !Waits()) HearFrame(frame);
+                else if (waiting.Count < Ms(MostMs) / Frame) waiting.Enqueue([.. frame]);
+                heldLong |= waiting.Count >= Ms(HoldMs) / Frame;
+            }
+    }
+
+    /// <summary>The sound that waited, as far as it is wanted now. One at a time.</summary>
+    private void CatchUp() { while (waiting.Count > 0 && !Waits()) HearFrame(waiting.Dequeue()); }
+
+    /// <summary>
+    /// The next sound may not belong to the take any more. Either a silence has ended it, and nobody has called <see cref="FinishAsync"/> yet; or the silence
+    /// is long enough, and the words before it, which can ask for more time, are not there yet. In both cases it waits. Else a slow computer, or one that
+    /// gets several seconds at once after "Hey Cue", would end the take at another place than a fast one.
+    /// </summary>
+    private bool Waits()
+    {
+        lock (key)
         {
-            var take = Math.Min(samples.Length, Frame - inFrame);
-            samples[..take].CopyTo(frame.AsSpan(inFrame));
-            inFrame += take;
-            samples = samples[take..];
-            if (inFrame < Frame) return;
-            inFrame = 0;
-            HearFrame();
+            if (!handsFree || finishing || cancelled || closed) return false;
+            if (ended) return true;
+            var quiet = heard + Frame - lastVoice;          // with the next sound
+            return !asked && spoke && quiet >= Ms(silenceMs) && quiet < Ms(silenceMs + ThinkMs) && !heldLong
+                && !(cuts.Count == 0 && (decodedTo >= lastVoice + Ms(EdgeMs) || lastVoice <= from));
         }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private void HearFrame()
+    private void HearFrame(float[] frame)
     {
         lock (key) if (closed || cancelled || over || heard >= Ms(MostMs)) return;
         var level = Sound.Rms(frame);
@@ -205,7 +235,7 @@ public sealed class Listener : IDisposable
             if (finishing) { if (Over()) Enough(); }
             else if (spoke && quiet == 0) CutLong();        // in silence it may be over, and what is there is decoded already
 
-            if (!finishing && !ended)
+            if (!finishing && !ended && !asked)
             {
                 if (heard >= Ms(MostMs)) end = ListenEnd.TooLong;
                 else if (handsFree && !spoke && heard - patientFrom >= Ms(GiveUpMs)) end = ListenEnd.NoSpeech;
@@ -225,6 +255,19 @@ public sealed class Listener : IDisposable
     /// </summary>
     public Task<string> FinishAsync()
     {
+        lock (hearing)
+        {
+            lock (key) asked = true;
+            CatchUp();              // what waited was said before this; after an end it still waits
+            Finish();
+            CatchUp();
+        }
+        wake.Set();
+        return final.Task;
+    }
+
+    private void Finish()
+    {
         lock (key)
         {
             if (!finishing)
@@ -236,8 +279,6 @@ public sealed class Listener : IDisposable
                 if (Over()) Enough();
             }
         }
-        wake.Set();
-        return final.Task;
     }
 
     /// <summary>After <see cref="FinishAsync"/>: waits for no more of the owner's voice. The key is down again, and the next take wants the microphone.</summary>
@@ -483,6 +524,8 @@ public sealed class Listener : IDisposable
 
     private void Close()
     {
+        lock (key) closed = true;
+        lock (hearing) waiting.Clear();
         lock (key)
         {
             closed = true;
