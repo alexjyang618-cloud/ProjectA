@@ -96,6 +96,19 @@ Say "note: call the bank about the card", "jot down ..." or "add milk to my note
 
 A routine is one name for several requests: "When I say focus time, open my thesis scene, set the volume to 20 and turn on do not disturb." Cue shows the steps and saves them after your yes. Then "focus time" does them one after another. "Which routines do I have?", "what does focus time do?" and "delete the routine focus time" work too, and Settings, Memory lists them. To change a step, say the whole routine again.
 
+### On a schedule
+
+Cue can do things by itself at a set time: "Every weekday at nine, run focus time." "Run wind down at ten tonight." "Every Monday at 9, open my planning scene." "In twenty minutes, pause the music." It says once what it will do and when, and sets it after your yes. If you say "at seven", it asks whether you mean the morning or the evening.
+
+At that time you hear a chime and see what is coming, "9:00 AM, Focus time". For four seconds Esc, "stop" or "not now" calls it off this once, "okay" starts it at once, and "later" or "in twenty minutes" puts it off. Then it goes as if you had just said the words.
+
+- It waits while you talk or type to Cue, while a request runs, in a call and while the screen is locked. If it cannot begin within five minutes of its time, it does not run at all; the same goes for a PC that was asleep. "What did I miss?" tells you which ones did not run and why.
+- Only your routines and plain commands can be set, such as "volume 20", "dark mode" or "open Spotify". For anything that needs Claude, such as "at five, reply to Sam", Cue offers a reminder instead. A routine may have steps that need Claude.
+- A schedule is never a yes. What Cue asks about, it asks at that time, and there only a click or a spoken yes counts, not Enter, because you may be typing somewhere else. If nobody answers within two minutes, it is not done and the routine ends.
+- It never restarts, shuts down, signs out, sleeps or locks the PC at a set time, with any permission: open work could be lost while nobody is there.
+- "What is scheduled?", "skip focus time tomorrow", "cancel the nine o'clock focus time". Settings, Memory lists them too. Deleting a routine also removes its times.
+- It can be every day, every weekday, once a week or once a month, and Cue has to be running.
+
 ### Switches
 
 - "Wi-Fi off." "Is Bluetooth on?" "Airplane mode." "Turn on night light." "Do not disturb." "How much battery is left?"
@@ -144,11 +157,11 @@ In a job with many items one yes holds for the same plain Submit button of that 
 
 **Ask every time** asks "Go ahead with ...?" before the first step that changes something, and then does the request to its end; what is risky in it still gets a question of its own. Looking, reading and answering need none, nor does a command that Cue carries out without Claude, such as "volume 40" or "open Spotify": there your words are the yes. A routine is asked about once and not at each step, and "keep going" goes on with the yes you gave.
 
-Restarting, shutting down, signing out and hibernating need your own words and a yes, and then wait ten seconds more: say "stop" or press Esc to call it off. "Forget everything" asks as well, and "undo that" brings the facts back for five minutes. A routine is never a yes: each of its steps asks what it would have asked if you had said it now. Without a question before deleting, the one before a restart goes too, but not the ten seconds, and your words then have to be plain: "restart" or "turn off the PC", not "turn it off".
+Restarting, shutting down, signing out and hibernating need your own words and a yes, and then wait ten seconds more: say "stop" or press Esc to call it off. "Forget everything" asks as well, and "undo that" brings the facts back for five minutes. A routine is never a yes: each of its steps asks what it would have asked if you had said it now, also when it runs on a schedule. Without a question before deleting, the one before a restart goes too, but not the ten seconds, and your words then have to be plain: "restart" or "turn off the PC", not "turn it off".
 
 So that you can add to a job without explaining it again, Cue keeps your last three jobs for an hour: your words, what it typed where, and what it answered. They are only in memory, never on the disk, and gone when Cue closes. Claude gets them with a request that seems to go on from one, and for ten minutes after a long job with any request. Card numbers, keys and passwords are left out. When you say "keep going" and something else was done since, Cue asks first whether you mean that job. "Forget what you did" clears them at once.
 
-What Cue learns is kept on this PC, in files of its own: the facts you told it, your timers and what they rang for, your routines, the names it misheard, the words you corrected (with your settings), and a note that could not be written yet. Claude sees the facts with your requests. Beside most of them lies the version before, as `.bak`, so that a damaged file is not the end of it; a fact you had forgotten is in there until the next change. **Only my voice** keeps numbers that describe your voice, no sound and no words, and switching it off deletes them. Your last twenty requests, for the typing box, are only in memory, and so are the text "put it back" needs, the last five pieces you dictated, for "scratch that", and the sentences you read to find the best sound.
+What Cue learns is kept on this PC, in files of its own: the facts you told it, your timers and what they rang for, your routines, what is scheduled, the names it misheard, the words you corrected (with your settings), and a note that could not be written yet. Claude sees the facts with your requests. Beside most of them lies the version before, as `.bak`, so that a damaged file is not the end of it; a fact you had forgotten is in there until the next change. **Only my voice** keeps numbers that describe your voice, no sound and no words, and switching it off deletes them. Your last twenty requests, for the typing box, are only in memory, and so are the text "put it back" needs, the last five pieces you dictated, for "scratch that", and the sentences you read to find the best sound.
 
 The log (Settings, This PC) holds what happened and how long it took. It never holds your words or what was on the screen. There is no telemetry.
 
@@ -165,7 +178,7 @@ Cue keeps no sound of you. One switch changes that, for finding out why it mishe
 - In an app that shows Cue no names, such as Photoshop or a game, the blue line goes by a picture: it can be a little off, it stands still when the content under it moves, and it needs pictures switched on.
 - Dia gives its tabs short names. When one fits two pages you visited lately, or none, that tab is left out of the scene. A tab Cue does not recognise may be opened twice.
 - Correcting a request that is already done does not undo it: a timer that was misheard keeps running until you cancel it.
-- "Shut down at eleven" does not work. Airplane mode, night light and do not disturb have no direct way in Windows, so Cue presses the switch in Windows' settings.
+- "Shut down at eleven" does not work, on purpose: nothing that ends your session runs on a schedule. Cue says so and offers a reminder. Airplane mode, night light and do not disturb have no direct way in Windows, so Cue presses the switch in Windows' settings.
 - Names in a drop-down are matched exactly: "Canada" does not choose "Canada (CA)". Cue then tells Claude what the list holds, which costs a turn.
 - Windows does not let Cue control programs that run as administrator.
 - Cue is not signed. On a PC with **Smart App Control** switched on, Windows refuses to start it, without a "Run anyway".

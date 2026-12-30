@@ -5,7 +5,7 @@ using Cue.Core.Scenes;
 
 namespace Cue.Core.Session;
 
-public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs, UndoForget, ForgetName, Note, ReadNotes, UndoNote, Routine, Timers, ReadAloud, Weather, Numbers }
+public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs, UndoForget, ForgetName, Note, ReadNotes, UndoNote, Routine, Timers, ReadAloud, Weather, Numbers, Schedule }
 
 /// <summary>Which timers a request means. Kind is "timer", "reminder" or "alarm"; Label is a word of its name, or empty.</summary>
 /// <param name="Length">"The ten minute timer".</param>
@@ -21,6 +21,8 @@ public sealed record Instant(IReadOnlyList<Step> Steps, InstantAct Act = Instant
     public Voice.ReadWish? Read { get; init; }
     /// <summary>For <see cref="InstantAct.Weather"/>.</summary>
     public Pc.WeatherWish Weather { get; init; }
+    /// <summary>For <see cref="InstantAct.Schedule"/>.</summary>
+    internal ScheduleAsk? Schedule { get; init; }
 }
 
 /// <summary>
@@ -111,6 +113,8 @@ public sealed partial class Router
         if (Noted(words) is { } note) { if (!ahead) lastScroll = null; return note; }
         // Before the rest: "when I say focus time, ..." is long, and is full of words that are commands.
         if (Routines is { } book && RoutineWords.Read(words, book) is { } routine) return new Instant([], InstantAct.Routine, Routine: routine);
+        // "At nine, volume 20" has a command in it, and none of the rules may read it as one for now.
+        if (Scheduled(words) is { } later) { if (!ahead) lastScroll = null; return later; }
         // "No, volume ten": what comes after it is the command.
         var text = Spoken.Clean(Correcting().Replace(Spoken.Clean(words), ""));
         if (text.Length is 0 or > 200) return null;
@@ -457,6 +461,7 @@ public sealed partial class Router
         **The PC**: "Volume 40", "Dark mode", "How full is my disk?", "Timer for ten minutes"
         **Scenes**: "Save this as deep work", "Open my thesis scene", "That's a wrap"
         **Routines**: "When I say focus time, open Spotify and set the volume to 20", then "Focus time"
+        **On a schedule**: "Every weekday at nine, run focus time", "What is scheduled?"
 
         Say **stop** at any time, or press Esc. If you touch the mouse or keyboard, I stop too.
         """;

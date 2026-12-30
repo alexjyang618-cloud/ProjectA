@@ -28,7 +28,7 @@ internal sealed partial class Runner
                     if (RoutineRules.Name(ask.To, t.Router, book, known.Name) is { } problem) return Say(problem);
                     return Say(book.Rename(known.Name, ask.To) ?? $"It is called {ask.To} now.");
                 default:
-                    if (await WithOwnerAsync($"Delete the routine {known.Name}?", RoutineWords.Listed(known.Steps), true).ConfigureAwait(false) != "yes") return new(EndKind.Declined, "Okay, I kept it.");
+                    if (await WithOwnerAsync($"Delete the routine {known.Name}?{AlsoScheduled(known.Name)}", RoutineWords.Listed(known.Steps), true).ConfigureAwait(false) != "yes") return new(EndKind.Declined, "Okay, I kept it.");
                     return Say(book.Remove(known.Name) ?? $"{known.Name} is deleted.");
             }
         }

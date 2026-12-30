@@ -229,7 +229,7 @@ Windows has one pointer, one keyboard and one window in front, and all three are
 - The box can lie over a question. The question waits, and "yes" in the box is no answer to it.
 - The arrows go through the last 20 requests, in memory only. Answers and lines with a password never get there, and "forget what you did" clears them.
 - Words that could mean several things have an order. "Stop" calls off a counting shutdown before anything else. While a timer rings it ends only the ring, and a reading goes on; once the timer's card is silent it ends both. "Undo that" and "make it fifteen" mean the newest thing, and "cancel that" after a note takes the note away. "Pause it" and "resume" right after talk about a timer mean the timer. Ten minutes after the pill of a paused reading has gone, "play" is music.
-- The lock screen and sleep end what runs, also a text that is being read. They do not answer what rings.
+- The lock screen and sleep end what runs, also a text that is being read. They do not answer what rings, and do not call off what is about to begin at a set time.
 
 ## Timers
 
@@ -247,6 +247,21 @@ A routine is a name and up to ten requests in the owner's own words (`RoutineBoo
 - `Conductor.Routines.cs` begins each step as a request of its own, so `Safety` starts anew each time. The next step waits while the owner talks or types, and until an answer was said. A step that fails, gets a no, pauses or ends with a question ends the routine.
 - For `Safety` a saved request names no button (`Run.OwnersWords`): "click yes", said weeks ago, answers nothing.
 - One step alone cannot be changed: the owner says the whole routine again.
+
+## On a schedule
+
+A schedule is a reminder that is done instead of rung: a `TimerItem` with `Runs`, in a second `Timers` with a file of its own (`Conductor.Schedules`, `schedules.json`). So days, months, summer time, sleep and a damaged file work as for timers, and "cancel all timers" does not touch it.
+
+- `ScheduleWords` finds the time at either end of the sentence, `ScheduleTimes` reads it with `Spoken.When`, and `Router.Schedules.cs` decides. It comes before the router's rules, or "at nine, volume 20" would be done now. Seven without morning or evening is asked about, as for an alarm.
+- Only a saved routine, or a command that needs neither Claude nor the window in front, can be set (`Router.Alone`). A request for Claude is told so and gets the offer of a reminder. A time at the end of a message ("tell Sam we meet at five") belongs to the message, so that goes to Claude as before.
+- `Runner.Schedules.cs` asks once before it sets anything. Without a yes nothing is kept.
+- `Conductor.Schedules.cs` does it. It begins within five minutes of its time (`Window`) or not at all. One rule covers a late wake, a locked screen, a call, a pause of Cue, and an owner or Cue who is busy. What stood in the way is looked at every three seconds. After a longer sleep only the last of several times counts.
+- First it is announced: one chime, a line, and four seconds (`Grace`). They stand still while the owner talks or types. A new request comes first, and then it is announced again. The lock screen and sleep (`Conductor.Away`) call nothing off; Esc, "stop" and the tray do, for this once.
+- What did not run is a `Rung` with a reason (`WhyNot`) among the missed rings, for "what did I miss?". It never rings and has no card.
+- Then it is an ordinary request or routine with `Run.Scheduled`. `Safety` judges each step when it runs, and the words name no button. Steps for Claude are allowed in a routine: the owner saved those very words. A plain command never goes to Claude, also when it cannot be done any more.
+- Whatever the permission, nothing that ends the session is done: checked when it is set, again before it begins, because a routine can have changed, and at every step (`Job.NotByItself`), because Claude may choose one.
+- A question that came up by itself (`IAsksAlone`, `Show.Alone`) is not answered by Enter: the owner may be typing in another app. After two minutes without an answer the run ends, and it counts as missed.
+- `LockWatch` asks Windows whether the screen is locked. When Windows does not say, what it said last counts. When nothing answers in time, it counts as locked.
 
 ## Quick notes
 
@@ -391,7 +406,7 @@ Sound lives in memory for the length of a request. Only with `Settings.KeepTakes
 | `src/Cue.Core/Language` | `Cue.Core.Language` | `StepParser`, `StepReader : IStepReader`, `KeyNames`, `Prompt : IPrompt`, `Safety : ISafety`, `PowerRules`, and what is taught only when the words ask for it: `ShowMe`, `Pointing`, `HandHints`, `SwitchWords` |
 | `src/Cue.Core/Claude` | `Cue.Core.Claude` | `ClaudeBrain : IBrain`, `ClaudeProcess`, `ClaudeLocator`, `SelfTest`, `VersionWatch`, `UsageLedger`, `TierPolicy : ITierPolicy` |
 | `src/Cue.Core/Api` | `Cue.Core.Api` | `BrainSwitch : IBrain` (which way), `ApiBrain : IBrain`, `ApiTalk`, `ApiTurn`, `ApiReader`, `ApiSearch`, `ApiConnection`, `ApiFailure`, `ApiModel`, `Prices`, `ApiKeyFile` |
-| `src/Cue.Core/Session` | `Cue.Core.Session` | `Conductor`, `Runner`, `Rounds`, `Router`, `Timers`, `TimerDesk`, `Rings`, `RoutineBook`, `FactBook`, `NameBook`, `RecentTalk`, `FollowUp`, `RequestLines`, `LearnedWords`, `Dictation`, `LastDictated`, `TidyWords`, `OldText`, `SmallFile`, `SideBySide`, `LentPointer` |
+| `src/Cue.Core/Session` | `Cue.Core.Session` | `Conductor`, `Runner`, `Rounds`, `Router`, `Timers`, `TimerDesk`, `Rings`, `RoutineBook`, `ScheduleWords`, `ScheduleTimes`, `FactBook`, `NameBook`, `RecentTalk`, `FollowUp`, `RequestLines`, `LearnedWords`, `Dictation`, `LastDictated`, `TidyWords`, `OldText`, `SmallFile`, `SideBySide`, `LentPointer` |
 | `src/Cue.Core/Notes` | `Cue.Core.Notes` | Quick notes: `NoteWords`, `Vaults`, `NoteFile`, `NoteBook` |
 | `src/Cue.Core/Pc` | `Cue.Core.Pc` | What `Shell`, `Hands` and the start decide without Windows: names of apps and sites, `SystemWord`, `SwitchPage`, `PasteWatch`, `CopyWatch`, `ClipboardKeep`, `Builds`, `StartupEntry` |
 | `src/Cue.Core/Sight` | `Cue.Core.Sight` | Text recognition without Windows: `Thin` (which window needs it), `Recognised` (which lines count, and is one still there). `PointerRest` and `PointerSpot`: what the owner points at. `ScreenPrint`: which of 640 parts of a window changed; what Cue draws over it is no change |
@@ -473,7 +488,7 @@ Right before a click or a drag Cue looks once more at what lies under the point 
   - Not noticed: a number that changes alone ("Step 1" and "Step 2" are the same title; the fields of the next step ask), what a page puts into a text field by itself, a new link, picture or list entry whose words are not in the page's text, and a page that looks the same and does something else.
   - It is only for buttons that hand in a data form: "Submit", "Submit and add another". Never for buying, paying, sending ("Send request" too), posting, deleting, installing, signing, signing out, sharing, allowing, calling or anything about security, and not when the title, a box, or what is chosen in the form names one of these. Never on the page of a bank or payment service, in account settings, a mail, a chat or a password app, beside a password or card field or a total, or where the page says that something costs money or cannot be undone. Never when the page's words could not be read or two buttons share the name. Never for Enter or another key, a place in a picture, or a command.
 - A spoken yes only counts when the owner began to talk after the question was there. An "okay" that began while a timer rang is never a yes to a risky question, and a yes to a question of Claude's is no yes to a "Yes" button on something risky.
-- What was saved earlier or only pointed at is no yes either: each step of a routine is judged as a new request, and the pointer resting on "Pay" allows nothing. Only the one question of "Everything else" is asked once for a routine, when it is run.
+- What was saved earlier or only pointed at is no yes either: each step of a routine is judged as a new request, and the pointer resting on "Pay" allows nothing. What runs on a schedule is judged the same way, and Enter is no yes to its questions. Only the one question of "Everything else" is asked once for a routine, when it is run.
 - Restarting, shutting down, signing out and hibernating need the owner's own words about it (`PowerRules`). A page that says "restart your PC" gets nothing, not even a question. Wi-Fi off and airplane mode on need the owner's words about them too. Where no question follows (deleting is not asked about), a word that could mean it is not enough: "turn off the music" leads to a question at the most, and without one the words have to be plain ("restart") or speak of the PC. The ten seconds to call it off always hold.
 - "Sell" asks everywhere. Trade, Swap, Convert and Exchange ask on a money site, or on a page that shows words such as "You pay" or "Slippage".
 - A Delete after rows were chosen with Shift, Ctrl+A or a typed letter says "what is selected" and counts them rightly. A hover on a risky menu entry followed by Enter asks.

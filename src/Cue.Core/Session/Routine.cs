@@ -32,6 +32,8 @@ public sealed class RoutineBook
 
     /// <summary>Raised after a change, for a settings window that lists them.</summary>
     public event Action? Changed;
+    /// <summary>A routine was deleted (null) or is called this now. Before <see cref="Changed"/>. Not raised for one that a file no longer has.</summary>
+    internal event Action<string, string?>? Moved;
 
     public IReadOnlyList<Routine> All => Volatile.Read(ref all);
     /// <summary>The same list until something changes.</summary>
@@ -61,6 +63,7 @@ public sealed class RoutineBook
             var (old, key) = (RoutineWords.Key(from), RoutineWords.Key(to));
             if (all.All(r => RoutineWords.Key(r.Name) != old)) return "That routine is gone.";
             if (key != old && all.Any(r => RoutineWords.Key(r.Name) == key)) return $"There is a routine called {to} already.";
+            Moved?.Invoke(from, to);
             return Keep([.. all.Select(r => RoutineWords.Key(r.Name) == old ? r with { Name = to } : r)]);
         }
     }
@@ -68,7 +71,11 @@ public sealed class RoutineBook
     public string? Remove(string name)
     {
         var key = RoutineWords.Key(name);
-        lock (gate) return Keep([.. all.Where(r => RoutineWords.Key(r.Name) != key)]);
+        lock (gate)
+        {
+            Moved?.Invoke(name, null);
+            return Keep([.. all.Where(r => RoutineWords.Key(r.Name) != key)]);
+        }
     }
 
     private string? Keep(Routine[] now)

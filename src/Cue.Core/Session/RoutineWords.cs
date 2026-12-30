@@ -129,6 +129,9 @@ internal static partial class RoutineWords
         return Spoken.Clean(part);
     }
 
+    /// <summary>It begins with a verb, so "I will ..." can stand before it.</summary>
+    internal static bool Begins(string s) => First(s) is { } verb && Orders.Contains(verb) && verb is not ("volume" or "brightness" or "dark" or "light" or "what" or "whats" or "how");
+
     private static string? First(string s) => Spoken.Tokens(s).FirstOrDefault();
 
     /// <summary>How requests begin that are plainly orders.</summary>

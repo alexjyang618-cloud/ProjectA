@@ -47,6 +47,7 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
         conductor.Facts.Changed += Tell;
         conductor.Names.Changed += Tell;
         conductor.Routines.Changed += Tell;
+        conductor.Schedules.Changed += Tell;
         if (ears.Takes is { } takes) takes.Changed += Tell;
         if (ears.Own is { } own) own.Changed += Tell;
         models.Progress += OnProgress;
@@ -123,6 +124,9 @@ internal sealed class OwnerModel : ISettingsModel, IWelcomeModel
 
     public Task<IReadOnlyList<RoutineRow>> RoutinesAsync() => Task.FromResult<IReadOnlyList<RoutineRow>>([.. conductor.Routines.All.Select(r => new RoutineRow(r.Name, string.Join('\n', r.Steps.Select((s, i) => $"{i + 1}. {s}"))))]);
     public Task<string?> DeleteRoutineAsync(string name) => Task.Run(() => conductor.Routines.Remove(name));
+
+    public Task<IReadOnlyList<ScheduleRow>> SchedulesAsync() => Task.FromResult<IReadOnlyList<ScheduleRow>>([.. conductor.Scheduled().Select(s => new ScheduleRow(s.Id, s.Name, s.When))]);
+    public Task RemoveScheduleAsync(int id) => Task.Run(() => conductor.Schedules.Cancel(id));
 
     public Task<string?> StartWithWindowsAsync(bool on) => Task.Run(() =>
     {

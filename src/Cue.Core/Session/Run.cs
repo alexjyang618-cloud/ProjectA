@@ -71,9 +71,13 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
 
     /// <summary>The owner's own words: the request and the answers to Cue's questions. The only text safety rules trust.</summary>
     public string OwnersWords => Named(answers.Count == 0 ? Request : Request + "\n" + string.Join('\n', answers.Select(a => a.Answer)));
-    private string Named(string words) => Routine.Length == 0 ? words : RoutineWords.NoYes(words);
+    private string Named(string words) => Routine.Length == 0 && !Scheduled ? words : RoutineWords.NoYes(words);
     /// <summary>"Focus time, 2 of 3" when this is a step of a routine: the words are the owner's, but they were said when it was made. Else empty.</summary>
     public string Routine { get; init; } = "";
+    /// <summary>Cue has begun it by itself, at the time the owner had set. The words are as old as those of a routine, and perhaps nobody is there.</summary>
+    public bool Scheduled { get; init; }
+    /// <summary>With <see cref="Scheduled"/>: a question of it was left without an answer.</summary>
+    public bool Abandoned { get; set; }
     /// <summary>
     /// The owner was asked about all of this request and said yes (<see cref="Kinds.Rest"/>). It stays with the request: when words are added,
     /// when it goes on after a stop, and through the steps of a routine.

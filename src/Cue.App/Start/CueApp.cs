@@ -96,7 +96,7 @@ internal sealed class CueApp : IDisposable
         director = new SceneDirector(scenes, host, new Backstage(this), clock, Now, BriefAsync);
         pointer = new CuePointer(ui, Now, () => stage.Where);
         conductor = new Conductor(keys, ears, eyes, new Hands(eyes) { Pointer = pointer }, shell, brain, prompt, new StepReader(), new Safety { Hours24 = () => clock.Hours24 }, new TierPolicy(Now, ledger),
-            director, mouth, stage, stage, clock, Now, folders) { Ring = ring = new Ring(ui, eyes, Now), Numbers = numbers = new Numbers(ui, Now, () => stage.Floor), Pointer = pointer, InCall = CallWatch.InCall };
+            director, mouth, stage, stage, clock, Now, folders) { Ring = ring = new Ring(ui, eyes, Now), Numbers = numbers = new Numbers(ui, Now, () => stage.Floor), Pointer = pointer, InCall = CallWatch.InCall, Locked = LockWatch.Locked };
         ring.Placed += stage.MakeRoom;
         conductor.ChangeSettings = home.Change;
         conductor.Notes = new Cue.Core.Notes.NoteBook(Now, folder => home.Change(s => s with { NotesFolder = folder }), Cue.Core.Notes.NotePlaces.Default, folders, clock);
@@ -258,7 +258,7 @@ internal sealed class CueApp : IDisposable
 
     internal void Pause(bool on)
     {
-        paused = on;
+        paused = conductor.Paused = on;
         if (on) conductor.Cancel();
         keys.Reload();
         Show();
@@ -311,11 +311,12 @@ internal sealed class CueApp : IDisposable
     private void OnSession(object sender, SessionSwitchEventArgs e)
     {
         // Nobody can see or stop what happens behind the lock screen.
-        if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteDisconnect) conductor.Cancel();
+        if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteDisconnect) { LockWatch.Told = true; conductor.Away(); }
+        else if (e.Reason is SessionSwitchReason.SessionUnlock or SessionSwitchReason.ConsoleConnect or SessionSwitchReason.RemoteConnect) LockWatch.Told = false;
     }
 
     /// <summary>The lid was closed. A request must not go on clicking when the PC wakes up, perhaps the next morning.</summary>
-    private void OnPower(object sender, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Suspend) conductor.Cancel(); else if (e.Mode == PowerModes.Resume) conductor.Woke(); }
+    private void OnPower(object sender, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Suspend) conductor.Away(); else if (e.Mode == PowerModes.Resume) conductor.Woke(); }
 
     private void Show()
     {

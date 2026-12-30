@@ -303,12 +303,12 @@ internal sealed class ConfirmAct : Act
         var question = Head(what.Length > 0 ? what : "Go ahead?");
         // Whoever hears the question instead of seeing it needs the exact thing too, and the keys.
         var spoken = detail.Length == 0 ? "" : " " + (detail.Length > 600 ? detail[..600] + "..." : detail);
-        AutomationProperties.SetName(question, $"{question.Text}{spoken} Enter means yes, Escape means no, and so does no answer.");
+        AutomationProperties.SetName(question, $"{question.Text}{spoken} {(show.Alone ? "" : "Enter means yes, ")}Escape means no, and so does no answer.");
         Loaded += (_, _) => Announce(question);
         Down(new Even { Child = question, Margin = new(2, 0, 2, 0) });
 
         var row = new DockPanel { Margin = new(0, 14, 0, 0) };
-        var yes = Choice("Yes", "Enter", true, () => answer(true));
+        var yes = Choice("Yes", show.Alone ? "" : "Enter", true, () => answer(true));
         var no = Choice("No", "Esc", false, () => answer(false));
         no.Margin = new(8, 0, 0, 0);
         note.VerticalAlignment = VerticalAlignment.Center;
@@ -347,13 +347,14 @@ internal sealed class ConfirmAct : Act
             Child = Words(key, 12, 16, FontWeights.Medium, main ? Now.OnMain : Now.Ink),
         };
         if (Now.HighContrast) cap.Background = null;
+        if (key.Length == 0) cap = new Border { Width = 6 };
         var b = new Button
         {
             Style = Theme.Style("Cue.Capsule"), Height = 36, Padding = new(16, 0, 10, 0), Focusable = false, Background = main ? Now.Main : Now.Hover,
             Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { Words(word, 14, 20, main ? FontWeights.SemiBold : FontWeights.Medium, main ? Now.OnMain : Now.Ink), cap } },
         };
         AutomationProperties.SetName(b, word);
-        AutomationProperties.SetAcceleratorKey(b, key);
+        if (key.Length > 0) AutomationProperties.SetAcceleratorKey(b, key);
         b.Click += (_, _) => click();
         return b;
     }

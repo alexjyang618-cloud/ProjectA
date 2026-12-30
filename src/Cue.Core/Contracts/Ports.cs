@@ -154,6 +154,13 @@ public interface IAsker
     Task<string?> AskAsync(string question, CancellationToken ct);
 }
 
+/// <summary>An asker that knows questions which come up by themselves, at a set time, while the owner may be typing in another app or away.</summary>
+public interface IAsksAlone
+{
+    /// <summary>As ConfirmAsync, but Enter is no yes, only a click is. Null: nobody answered within the limit.</summary>
+    Task<bool?> ConfirmAloneAsync(string what, string? detail, TimeSpan limit, CancellationToken ct);
+}
+
 public interface IClock
 {
     /// <summary>What the clock on the wall shows here.</summary>
