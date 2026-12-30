@@ -113,11 +113,15 @@ internal static partial class Quoted
     {
         var start = at;
         while (start > 0 && !char.IsWhiteSpace(s[start - 1])) start--;
-        return PathWord().IsMatch(s[start..Math.Min(s.Length, at + 2)]);
+        if (PathWord().IsMatch(s[start..Math.Min(s.Length, at + 2)])) return true;
+        // C:\Program Files\nodejs has a space in it. Only names written large are taken for folders then, and only when a small letter goes on:
+        // behind "in C:\Reports please" or before "Thanks" it is a line break.
+        return at + 2 < s.Length && char.IsAsciiLetterLower(s[at + 2]) && SpacedPath().IsMatch(s[..at]);
     }
 
     /// <summary>A full stop, comma or a remark in brackets after the closing quote says nothing.</summary>
     [GeneratedRegex(@"([""“”»＂])(?:\s*[.,;]|\s+(?:\([^""]*\)|(?:#|//|--|—)\s[^""]*))\s*$")] private static partial Regex TailAfterQuote();
     [GeneratedRegex(@"^(?:[A-Za-z]:\\(?!\\)|\\\\[^\\\s]+\\)[^\r\n]*$")] private static partial Regex WholePath();
-    [GeneratedRegex(@"^[""'(\[]*[A-Za-z]:\\(?:[^\\]|$)")] private static partial Regex PathWord();
+    [GeneratedRegex(@"^[""'(\[]*(?:[A-Za-z]:|~|%\w+%)\\(?:[^\\]|$)")] private static partial Regex PathWord();
+    [GeneratedRegex(@"(?:^|[\s""'(\[])(?:[A-Za-z]:|~|%\w+%)(?:\\(?:[^\s\\""<>|]+|[\p{Lu}\d(][^\s\\""<>|.]*(?: [\p{Lu}\d(-][^\s\\""<>|.]*)+))+$")] private static partial Regex SpacedPath();
 }
