@@ -26,7 +26,10 @@ internal sealed record BrainTimes
     public int MaxRequests { get; init; } = 25;
     public int MaxContext { get; init; } = 30_000;
     public TimeSpan Tick { get; init; } = TimeSpan.FromSeconds(30);
-    /// <summary>The smart process starts after the quick one, not beside it: the owner may be about to speak.</summary>
+    /// <summary>
+    /// The smart process starts after the quick one, not beside it. When Cue starts it is held back for this long, because the speech model
+    /// loads then and nobody can talk yet. Later it starts as soon as the quick one is loaded, and after this at the latest.
+    /// </summary>
     public TimeSpan SmartDelay { get; init; } = TimeSpan.FromSeconds(3);
     public TimeSpan Clean { get; init; } = TimeSpan.FromSeconds(2);
     /// <summary>Unused for this long, there is time for the self-test.</summary>
@@ -75,7 +78,7 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
     private volatile string? version;
     private (string Text, string Path, string Rules, string Search) files = ("", "", "", "");
     private int falls;
-    private bool canClear = true, asked, ticking, disposed;
+    private bool canClear = true, asked, warmed, ticking, disposed;
     private volatile bool watching;
 
     public ClaudeBrain(Func<Settings> settings, DataFolders folders, Func<string> systemPrompt, UsageLedger ledger)
@@ -138,6 +141,8 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
     public void Warm(Tier tier)
     {
         Touch();
+        bool first;
+        lock (gate) (first, warmed) = (!warmed, true);
         _ = Task.Run(() => Safely(async () =>
         {
             await RecoverAsync().ConfigureAwait(false);
@@ -145,7 +150,7 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
             var power = settings().Power;
             if (tier != Tier.Quick || power == "saver") return;
             // Only behind a quick one that loads. Where that is there already, a wait only makes "delete this" start on a cold process.
-            if (power != "best" && Loads(tier)) await Task.Delay(Times.SmartDelay).ConfigureAwait(false);
+            if (power != "best" && Loads(tier)) await (first ? Task.Delay(Times.SmartDelay) : LoadedAsync(tier, Times.SmartDelay)).ConfigureAwait(false);
             KeepWarm(Tier.Smart);
         }));
     }
@@ -327,6 +332,15 @@ public sealed class ClaudeBrain : IBrain, IBrainActivity, IWebSearch, IDisposabl
     }
 
     private bool Loads(Lane lane) { lock (gate) return coming.ContainsKey(lane); }
+
+    /// <summary>Waits until the process on its way is loaded. False: there is none, or not within this time.</summary>
+    private async Task<bool> LoadedAsync(Lane lane, TimeSpan most)
+    {
+        Task<ClaudeProcess>? start;
+        lock (gate) if (!coming.TryGetValue(lane, out start)) return pool[lane].Any(p => p.Alive);
+        try { return await (await start.WaitAsync(most).ConfigureAwait(false)).Ready.WaitAsync(most).ConfigureAwait(false) is null; }
+        catch (Exception e) when (e is TurnFailed or TimeoutException or ObjectDisposedException) { return false; }
+    }
 
     private void Trim(Lane lane) { lock (gate) TrimLocked(lane); }
 

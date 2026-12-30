@@ -677,6 +677,31 @@ public sealed class ClaudeBrainTests : IDisposable
         Assert.Equal("sonnet", world.Started.Last().Spec.Model);
     }
 
+    /// <summary>
+    /// After a night both are gone. The smart one waited 3 s after the key went down, and most requests are said in 2, so "delete this" then
+    /// waited for all of its loading.
+    /// </summary>
+    [Fact]
+    public async Task When_both_are_cold_the_smart_one_follows_as_soon_as_the_quick_one_is_there()
+    {
+        settings = settings with { Power = "auto" };
+        // The first time of all is the start of Cue, where the speech model loads as well.
+        var b = Brain(new() { SmartDelay = TimeSpan.FromHours(1) });
+        b.Warm(Tier.Quick);
+        await Until(() => world.Alive == 1, "quick is loaded");
+        await Task.Delay(100);
+        Assert.Single(world.Started);
+        await Until(() => { b.PretendUnused(TimeSpan.FromHours(13)); return world.Alive == 0; }, "all gone");
+
+        world.LoadMs = 400;
+        b.Warm(Tier.Quick);
+        await Until(() => world.Started.Count == 2, "quick starts");
+        await Task.Delay(100);
+        Assert.Equal(2, world.Started.Count);
+        await Until(() => world.Started.Count == 3, "smart starts right after it");
+        Assert.Equal("sonnet", world.Started.Last().Spec.Model);
+    }
+
     /// <summary>Loading has taken 4 s after a long rest, and the owner talks for 2. So an afternoon without Cue does not end the quick one.</summary>
     [Fact]
     public async Task The_first_request_of_the_afternoon_does_not_wait_for_a_program()
