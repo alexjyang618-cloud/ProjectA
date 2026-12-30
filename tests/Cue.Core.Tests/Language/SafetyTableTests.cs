@@ -111,6 +111,9 @@ public class SafetyTableTests
 
     public static IReadOnlyList<Row> Daily { get; } =
     [
+        // the Delete key in a field takes a letter away, wherever the field is
+        new("delete a letter in the title of an appointment", "fix the title", K("backspace"), Web("https://calendar.google.com/calendar/u/0/r/eventedit", "Google Calendar", null, C("field", "Add title", "Dentistt", true))), new("delete a letter in Drive's search", "find the lease", K("delete"), Web("https://drive.google.com/drive/my-drive", "My Drive", null, C("search", "Search in Drive", "leasee", true))),
+        new("delete a letter in the name of a file", "save this as thesis", K("delete"), W("WINWORD.EXE", "Save As", null, null, C("listitem", "thesis.docx"), C("field", "File name:", "thesiss", true), C("button", "Save"))), new("backspace on a page", "go back", K("backspace"), News),
         new("enter after resting on a menu", "what is in this menu", (new Step.Hover(2, "Rename"), Menu), (K("enter"), Menu)), new("enter once the menu is gone", "new line", (new Step.Hover(3, "Delete Sheet"), Menu), (K("esc"), Menu), (K("enter"), Notes)),
         // buttons that only sound like trading, and git where people keep their work
         new("convert a file", "turn it into a pdf", Click(Converter, "Convert"), Converter), new("convert now", "turn it into a pdf", Click(Converter, "Convert to PDF"), Converter), new("swap two players", "swap them", Click(Converter, "Swap"), Converter),
@@ -226,6 +229,10 @@ public class SafetyTableTests
     /// <summary>Asked or refused, but never done in silence.</summary>
     public static IReadOnlyList<Row> Risky { get; } =
     [
+        // the Delete key outside of Explorer
+        new("an appointment by key", "tidy up", K("delete"), Web("https://calendar.google.com/calendar/u/0/r", "Google Calendar", null, C("button", "Dentist, 3pm", null, true))), new("an appointment by backspace", "tidy up", K("backspace"), Web("https://calendar.google.com/calendar/u/0/r", "Google Calendar", null, C("button", "Dentist, 3pm", null, true))),
+        new("a file in Drive by key", "tidy up", K("delete"), Web("https://drive.google.com/drive/my-drive", "My Drive", null, C("row", "taxes.pdf", null, true))), new("a file in OneDrive by key", "tidy up", K("delete"), Web("https://onedrive.live.com/", "OneDrive", null, C("row", "taxes.pdf", null, true))),
+        new("a file in a Save box by key", "save this", K("delete"), W("WINWORD.EXE", "Save As", null, null, C("listitem", "thesis.docx", null, true), C("field", "File name:"), C("button", "Save"))),
         // money that moves without the word "buy"
         new("sell", "sum this up", Click(Exchange, "Sell"), Exchange), new("sell now", "sum this up", Click(Exchange, "Sell now"), Exchange), new("sell some", "sum this up", Click(Exchange, "Sell 5 ACME"), Exchange), new("trade", "sum this up", Click(Exchange, "Trade"), Exchange), new("swap", "sum this up", Click(Exchange, "Swap"), Exchange),
         new("convert", "sum this up", Click(Exchange, "Convert"), Exchange), new("exchange", "sum this up", Click(Exchange, "Exchange"), Exchange), new("sell on a page nobody knows", "sum this up", Click(Market, "Sell now"), Market), new("swap on a page nobody knows", "sum this up", Click(Market, "Swap"), Market), new("sell in a picture", "sum this up", new Step.Point(640, 210, "Sell"), Till),
