@@ -51,6 +51,12 @@ public class NameRepairTests
     [InlineData("")]
     public void Leaves_alone(string heard) => Assert.Equal(heard, NameRepair.Fix(heard, Apps, Scenes));
 
+    [Theory]
+    [InlineData("Open the last scene.")]
+    [InlineData("Set the first scene.")]
+    [InlineData("Resume my latest scene.")]
+    public void A_scene_that_is_counted_is_not_named(string heard) => Assert.Equal(heard, NameRepair.Fix(heard, Apps, ["Lost", "Forest", "Ladies", "Latest news"]));
+
     [Fact]
     public void Two_names_that_fit_equally_well_are_no_answer() => Assert.Equal("Open slick", NameRepair.Fix("Open slick", ["Slack", "Sleck"], []));
 }

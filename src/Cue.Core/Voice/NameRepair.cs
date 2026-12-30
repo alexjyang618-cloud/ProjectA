@@ -26,7 +26,7 @@ public static partial class NameRepair
         if (words.Length == 0) return words;
         own ??= [];
         words = OwnWords.Fix(words, own);
-        if (scenes.Count > 0) words = SceneName().Replace(words, m => Swap(m, [.. scenes.Select(s => (s, Spoken.Compact(s)))], 0.5));
+        if (scenes.Count > 0) words = SceneName().Replace(words, m => Counted().IsMatch(m.Groups["x"].Value) ? m.Value : Swap(m, [.. scenes.Select(s => (s, Spoken.Compact(s)))], 0.5));
         if (apps.Count == 0) return words;
         (string, string)[]? names = null;
         return AppName().Replace(words, m =>
@@ -104,6 +104,8 @@ public static partial class NameRepair
     [GeneratedRegex(@"\b(?:open|start|load|launch|set|resume|show|switch to|go to|bring up|bring back|save (?:this|it) as)(?: up)? (?:the |my |a )?(?<x>[\w'+#-]+(?: [\w'+#-]+){0,3}?)(?= scene\b)", RegexOptions.IgnoreCase)]
     private static partial Regex SceneName();
     [GeneratedRegex(@"^(?:a|an|the|my|your|this|that|these|those|it|them|some|all|every|everything|another|new)\b", RegexOptions.IgnoreCase)] private static partial Regex Never();
+    // "Open the last scene" is not about a scene called Lost.
+    [GeneratedRegex("^(?:first|last|latest|next)$", RegexOptions.IgnoreCase)] private static partial Regex Counted();
     [GeneratedRegex(@"^(?:Microsoft|Google|Adobe|Mozilla|Windows) |(?: v?\d[\d.]*)+$| \([^)]*\)$", RegexOptions.IgnoreCase)] private static partial Regex Extra();
     [GeneratedRegex("^(?:kn|gn|wr|ps|wh)")] private static partial Regex Silent();
     [GeneratedRegex("c(?=[eiy])")] private static partial Regex SoftC();
