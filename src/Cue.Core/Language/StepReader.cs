@@ -46,7 +46,7 @@ public sealed partial class StepReader : IStepReader
                 }
                 if (string.IsNullOrWhiteSpace(line) || Fence().IsMatch(line) || EndLine().IsMatch(line)) continue;
                 if (Block.Start(line) is { } start) { block = start; continue; }
-                if (OpenQuote().IsMatch(line)) { open = [line]; continue; }
+                if (OpenQuote().IsMatch(line) && !Folder().IsMatch(line)) { open = [line]; continue; }
                 var steps = StepParser.ParseLine(line);
                 if (steps.Count == 0) { prose.Add(line.Trim()); dropped?.Invoke(line); continue; }
                 // "I can't control lights from this PC." and then done: the sentence was the answer.
@@ -161,6 +161,8 @@ public sealed partial class StepReader : IStepReader
     [GeneratedRegex(@"^\s*(card|write)(?:\s*:\s*$|\s+(?=\S)|\s*$)(.*)$", RegexOptions.IgnoreCase)] private static partial Regex BlockStart();
     /// <summary>A step that takes text, with a quote that this line does not close.</summary>
     [GeneratedRegex(@"^\s*(?:type(?:\s+#?\d+)?|say|copy|note|ask|remember|curtain)\s*:?\s*""(?:[^""\\]|\\.)*$", RegexOptions.IgnoreCase)] private static partial Regex OpenQuote();
+    /// <summary>type 4 "C:\Reports\": the last backslash belongs to the folder, and the quote behind it ends the text.</summary>
+    [GeneratedRegex(@"^[^""]*""(?:[A-Za-z]:|~|%\w+%|\\\\[^\\""]+)\\[^""]*\\""\s*\.?\s*$")] private static partial Regex Folder();
     [GeneratedRegex(@"(?:^|[^\\])""\s*\.?\s*$")] private static partial Regex ClosingQuote();
     [GeneratedRegex(@"^""(?:[^""\\]|\\.)*$")] private static partial Regex Unclosed();
     [GeneratedRegex(@"^\s*end[\s_-]?(?:card|write)\s*[.""]?\s*$", RegexOptions.IgnoreCase)] private static partial Regex EndLine();

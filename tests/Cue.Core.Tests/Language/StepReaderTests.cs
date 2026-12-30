@@ -194,4 +194,16 @@ public class StepReaderTests
         Assert.Equal<Step>([new Step.Card("Short."), new Step.Open("Spotify"), new Step.Done()], (await Read(["card \"Short.\"", .. gap, "open \"Spotify\"", "done"])).Steps);
         Assert.Equal<Step>([new Step.Write("Short.")], (await Read(["write \"Short.\"", .. gap])).Steps);
     }
+
+    /// <summary>The backslash at the end of a folder does not keep the quote open, or the next step is typed as text.</summary>
+    [Theory]
+    [InlineData(@"C:\Users\sam\Reports\")] [InlineData(@"~\Documents\")] [InlineData(@"\\nas\photos\")] [InlineData(@"%USERPROFILE%\Documents\")]
+    public async Task AFolderEndsItsQuote(string folder)
+    {
+        var (steps, dropped) = await Read($"type 4 \"{folder}\"", "go \"example.com\"", "done");
+        Assert.Equal<Step>([new Step.Type(4, folder), new Step.Go("example.com"), new Step.Done()], steps);
+        Assert.Empty(dropped);
+        // A quoted word at the end of a line that goes on is still that.
+        Assert.Equal<Step>([new Step.Say("She said \"hi\"\nand left.")], (await Read("say \"She said \\\"hi\\\"", "and left.\"")).Steps);
+    }
 }
