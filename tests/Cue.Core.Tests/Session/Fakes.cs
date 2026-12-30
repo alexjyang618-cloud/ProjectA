@@ -41,7 +41,7 @@ internal sealed class FakeRing : IRing
     public void See(bool on) { Now = on ? Marks.Last().Place : null; Sight?.Invoke(on); }
 }
 
-internal sealed class FakeEars : IEars, IOpenEars, IKeyEars, IEarlyEars
+internal sealed partial class FakeEars : IEars, IOpenEars, IKeyEars, IEarlyEars
 {
     public bool Ready { get; set; } = true;
     public string? Problem { get; set; }

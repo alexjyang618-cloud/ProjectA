@@ -220,7 +220,8 @@ public sealed class SettingsWindow : Window
         var names = new MisheardBox(model);
         var (mine, know) = OnlyMine();
         var own = OwnWordsBox.Make(() => Now, Change, out var words);
-        refresh = () => { if (recorder is null) Problem(); count(); names.Fill(); know(); words(); };
+        var (wake, look) = Waking(know);
+        refresh = () => { if (recorder is null) Problem(); count(); names.Fill(); know(); words(); look(); };
         return Page("Talking", "Hold a talk key while you speak. Or tap it, speak, and stop.",
             Parts.Heading("Keys"),
             Parts.Tall("Talk keys", Parts.Note("Each of these works. A key you add here stops doing its usual job."), keys, hint, test),
@@ -236,6 +237,7 @@ public sealed class SettingsWindow : Window
             Parts.Heading("Listening"),
             Parts.Tall("After a tap, send when it is quiet for", Parts.Note("Longer if Cue cuts you off, shorter if it waits too long."),
                 Parts.Slider("Quiet before sending", 0.4, 3, 0.1, Now.SilenceMs / 1000.0, v => v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " seconds", v => Change(s => s with { SilenceMs = (int)Math.Round(v * 1000) }))),
+            wake,
             Parts.Row("Keep listening after an answer", Parts.Note("For about six seconds a follow-up needs no key. Windows shows its microphone sign meanwhile, and Cue may take words from the room for a request."),
                 Switch(Now.OpenMic, on => { Change(s => s with { OpenMic = on }); know(); })),
             mine,
@@ -298,7 +300,7 @@ public sealed class SettingsWindow : Window
         return (row, Count);
     }
 
-    /// <summary>The switch under "Keep listening after an answer", there while that is on, and how far Cue is with it.</summary>
+    /// <summary>The switch under "Keep listening after an answer", there while that or the wake word is on, and how far Cue is with it.</summary>
     private (Border Row, Action Know) OnlyMine()
     {
         var state = Parts.Note("");
@@ -307,20 +309,43 @@ public sealed class SettingsWindow : Window
         Border row = null!;
         void Know()
         {
-            row.Visibility = Now.OpenMic ? Visibility.Visible : Visibility.Collapsed;
+            row.Visibility = Now.OpenMic || Now.WakeWord ? Visibility.Visible : Visibility.Collapsed;
             var words = Now.OnlyMyVoice ? model.OwnVoice : "";
             state.Visibility = words.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             if (state.Text == words) return;
             state.Text = words;
             if (words.Length > 0) Parts.Announce(state);
         }
-        row = Parts.Row("Only my voice", Parts.Note($"After an answer, a voice also has to sound like yours. For that Cue downloads a small model ({Core.Voice.ModelFiles.Speaker.SizeText}) and learns from the requests you hold the talk key for. It keeps numbers that describe your voice, no sound and no words, on this PC and nowhere else. Switching this off, or the switch above, deletes them."),
+        row = Parts.Row("Only my voice", Parts.Note($"After an answer, and for the wake word, a voice also has to sound like yours. For that Cue downloads a small model ({Core.Voice.ModelFiles.Speaker.SizeText}) and learns from the requests you hold the talk key for. It keeps numbers that describe your voice, no sound and no words, on this PC and nowhere else. Switching this off, or both switches above, deletes them."),
             Switch(Now.OnlyMyVoice, on => { Change(s => s with { OnlyMyVoice = on }); Know(); }));
         var beside = row.Child;
         row.Child = null;
         row.Child = new StackPanel { Children = { beside, state } };
         Know();
         return (row, Know);
+    }
+
+    /// <summary>The switch for "Hey Cue", and under it what still keeps that from working.</summary>
+    private (Border Row, Action Look) Waking(Action changed)
+    {
+        var state = Parts.Note("");
+        AutomationProperties.SetLiveSetting(state, AutomationLiveSetting.Polite);
+        state.Margin = new(0, 10, 0, 0);
+        void Look()
+        {
+            var words = Now.WakeWord ? model.WakeWord : "";
+            state.Visibility = words.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (state.Text == words) return;
+            state.Text = words;
+            if (words.Length > 0) Parts.Announce(state);
+        }
+        var row = Parts.Row("Wake word", Parts.Note($"Say “Hey Cue” and then what you want, with no key. The microphone stays on for that, so Windows shows its microphone sign all the time, and it uses a little of the battery. The sound is checked on this PC and is not kept. Anybody in the room can say it. For this Cue downloads a small model ({Core.Voice.ModelFiles.Wake.SizeText}). Switching it off deletes that."),
+            Switch(Now.WakeWord, on => { Change(s => s with { WakeWord = on }); Look(); changed(); }));
+        var beside = row.Child;
+        row.Child = null;
+        row.Child = new StackPanel { Children = { beside, state } };
+        Look();
+        return (row, Look);
     }
 
     private CheckBox Switch(bool on, Action<bool> changed) => Parts.Switch(on, () => !Calm, changed);

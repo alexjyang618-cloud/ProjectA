@@ -156,6 +156,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         if (ears is IOpenEars open) open.Voiced += OnVoiced;
         if (ears is IKeyEars key) key.Broke += OnBroke;
         if (ears is IEarlyEars early) early.Settled += OnSettled;
+        WakeUp();
         Timers.Rang += OnRang; Timers.Rings.Changed += OnRings; Timers.Rings.Chime += OnChime; keys.Escape += OnRingEscape;
         if (voice is ISpeaks speaks) speaks.Speaking += OnSpeaking;
         Schedules.Rang += OnDue; Routines.Moved += OnRoutineMoved;
@@ -259,6 +260,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         if (ears is IOpenEars open) open.Voiced -= OnVoiced;
         if (ears is IKeyEars key) key.Broke -= OnBroke;
         if (ears is IEarlyEars early) early.Settled -= OnSettled;
+        WakeDown();
         Timers.Rang -= OnRang; Timers.Rings.Changed -= OnRings; Timers.Rings.Chime -= OnChime; keys.Escape -= OnRingEscape;
         if (voice is ISpeaks speaks) speaks.Speaking -= OnSpeaking;
         Schedules.Rang -= OnDue; Routines.Moved -= OnRoutineMoved;

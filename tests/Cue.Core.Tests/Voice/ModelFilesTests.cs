@@ -4,7 +4,7 @@ namespace Cue.Core.Tests.Voice;
 
 public class ModelFilesTests
 {
-    public static TheoryData<ModelKind> Kinds => [ModelKind.Hearing, ModelKind.Voice, ModelKind.Speaker];
+    public static TheoryData<ModelKind> Kinds => [ModelKind.Hearing, ModelKind.Voice, ModelKind.Speaker, ModelKind.Wake];
 
     [Theory]
     [MemberData(nameof(Kinds))]

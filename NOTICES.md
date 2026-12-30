@@ -9,5 +9,6 @@ Cue is a personal project. These projects are used or adapted in it.
 - **Parakeet TDT 0.6B v2** by NVIDIA (CC-BY-4.0): the speech model, downloaded on first use.
 - **Silero VAD** (MIT): notices when someone speaks; downloaded with the speech model.
 - **WeSpeaker CAM++** trained on VoxCeleb, by the WeSpeaker authors (CC-BY-4.0): tells one voice from another; downloaded only when "Only my voice" is switched on.
+- **sherpa-onnx keyword spotting model** `kws-zipformer-zh-en-3M-2025-12-20` by the k2-fsa / sherpa-onnx authors (Apache-2.0): listens for "Hey Cue"; downloaded only when "Wake word" is switched on.
 - **Supertonic** (MIT licence in the download): the natural voice, downloaded on first use.
 - **SCOWL** (http://wordlist.aspell.net), Copyright 2000-2016 by Kevin Atkinson, from the npm package `wordlist-english` 1.2.1: its common words (levels 10 to 35), small letters only, are `src/Cue.Core/Voice/ordinary.txt`; its licence is in `ordinary.LICENSE.txt` beside it.

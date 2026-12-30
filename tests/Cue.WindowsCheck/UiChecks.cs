@@ -2142,6 +2142,19 @@ public static class UiChecks
                 await Task.Delay(100);
                 Window(File("1-key-down"), window, 1);
                 model.Press(false);
+                // The wake word: off is on every other picture of this page.
+                foreach (var (name, state) in new[] { ("getting", "Cue is getting what it needs for this (5 MB). Until then use the talk key."), ("on", ""),
+                    ("headset", Cue.App.Voice.Ears.Headset), ("failed", "Cue could not get what it needs for this. Check the internet connection. Cue tries again by itself. Until then use the talk key.") })
+                {
+                    model.Change(c => c with { WakeWord = true, OnlyMyVoice = name == "on" });
+                    model.WakeWord = state;
+                    window.Go(1); window.Go(0);
+                    await Task.Delay(150);
+                    Long(File("1-wake-" + name), window, 1);
+                }
+                model.Change(c => c with { WakeWord = false, OnlyMyVoice = false });
+                window.Go(1); window.Go(0);
+                await Task.Delay(150);
                 foreach (var (button, name) in new[] { ("Add a key", "1-new-talk-key"), ("Change", "1-new-typing-key") })
                 {
                     Click(window, button);
@@ -2794,6 +2807,8 @@ public static class UiChecks
         public event Action<bool>? TalkKey;
         public void Press(bool down) => TalkKey?.Invoke(down);
         public string? KeyProblem => null;
+        public string WakeWord { get; set; } = "";
+        public string OwnVoice => "Cue knows your voice.";
         public bool KeysPaused { get; set; }
         public PretendCheckMicrophone Sounds { get; set; } = new() { Best = "speech" };
         public Task<(Cue.Core.Voice.SoundCheck? Check, string? Problem)> SoundCheckAsync() => Task.FromResult<(Cue.Core.Voice.SoundCheck?, string?)>((Sounds.Check(Settings.MicMode), null));

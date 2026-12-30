@@ -29,7 +29,7 @@ public sealed class SettingsFileTests : IDisposable
     {
         var all = new Settings
         {
-            TalkKeys = ["f13", "ctrl+alt+m"], TypeKey = "ctrl+alt+t", Microphone = "{0.0.1}", SilenceMs = 1500, MicMode = "raw", KeepTakes = true, Words = ["Anki", "Zoë"], OpenMic = true, Speak = "tapped",
+            TalkKeys = ["f13", "ctrl+alt+m"], TypeKey = "ctrl+alt+t", Microphone = "{0.0.1}", SilenceMs = 1500, MicMode = "raw", KeepTakes = true, Words = ["Anki", "Zoë"], OpenMic = true, WakeWord = true, Speak = "tapped",
             Voice = "natural-3", VoiceSpeed = 1.4, Sounds = false, QuietOthers = false, AskSending = false, AskAnything = true, Pictures = false, WebSearch = false, Brain = "api", Power = "best", QuickModel = "a", SmartModel = "b", DeepModel = "c",
             DailySoftLimit = 0, HomePlace = "Boston", OwnerName = "Sam", StartWithWindows = true, ReducedMotion = true, Onboarded = true, SpeechWanted = true,
         };

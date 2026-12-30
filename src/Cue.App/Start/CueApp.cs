@@ -88,7 +88,8 @@ internal sealed class CueApp : IDisposable
         others = new OtherSound(folders.Local, () => home.Now.QuietOthers);
         scenes = new SceneStore(folders);
         ears = new Ears(Now, models, others, pretend?.Mic) { Apps = () => shell.Apps, Scenes = () => scenes.Names, Takes = new TakeStore(Path.Combine(folders.Local, "takes"), () => home.Now.KeepTakes, Version),
-            Own = new OwnVoice(Path.Combine(folders.Local, "voice.bin"), () => home.Now is { OpenMic: true, OnlyMyVoice: true }, new SpeakerSource(models)) };
+            Own = new OwnVoice(Path.Combine(folders.Local, "voice.bin"), () => OwnVoice.Wanted(home.Now), new SpeakerSource(models)),
+            Phrase = new WakeWord(() => home.Now.WakeWord, new WakeSource(models)), Resting = () => paused || waiting, Calling = CallWatch.InCall };
         _ = ears.Own.Settle();
         _ = Task.Run(ears.Takes.Tidy);
         mouth = new Mouth(Now, models, others);
@@ -141,6 +142,8 @@ internal sealed class CueApp : IDisposable
         Input.Paster.Lost += words => stage.Toast("Clipboard", words);
         SystemEvents.SessionSwitch += OnSession;
         SystemEvents.PowerModeChanged += OnPower;
+        ears.StartWaking();
+        conductor.WakeWordChanged();
 
         Show();
         claude.WatchVersions();
@@ -237,7 +240,7 @@ internal sealed class CueApp : IDisposable
     public void Recording(bool on) { recording = on; keys.Reload(); }
 
     /// <summary>The welcome window reached its last page, or was closed: the talk key works from now on.</summary>
-    public void Ready() { waiting = false; keys.Reload(); Show(); }
+    public void Ready() { waiting = false; keys.Reload(); ears.Settle(); Show(); }
 
     /// <summary>The welcome window was closed before its end. Without a word it would look as if Cue were gone.</summary>
     public void Later()
@@ -261,6 +264,7 @@ internal sealed class CueApp : IDisposable
         paused = conductor.Paused = on;
         if (on) conductor.Cancel();
         keys.Reload();
+        ears.Settle();
         Show();
     }
 
@@ -274,7 +278,8 @@ internal sealed class CueApp : IDisposable
         if (before.Microphone != after.Microphone || before.MicMode != after.MicMode) ears.Reload();
         if (before.KeepTakes && !after.KeepTakes && ears.Takes is { } takes) _ = Task.Run(takes.Clear);
         if (before.NotesFolder != after.NotesFolder) _ = conductor.Notes?.PourAsync();
-        if ((before.OpenMic, before.OnlyMyVoice) != (after.OpenMic, after.OnlyMyVoice)) _ = ears.Own?.Settle();
+        if (OwnVoice.Wanted(before) != OwnVoice.Wanted(after)) _ = ears.Own?.Settle();
+        if (before.WakeWord != after.WakeWord) { _ = ears.Phrase?.Settle(); conductor.WakeWordChanged(); }
         if (before.Voice != after.Voice)
         {
             mouth.Reload();
@@ -322,7 +327,7 @@ internal sealed class CueApp : IDisposable
     {
         if (closed) return;
         var s = home.Now;
-        tray.Update(new TrayState(scenes.Names, UsageToday(), paused, Problem(), KeyWords.Either(s.TalkKeys), KeyWords.Say(s.TypeKey), waiting, director.Current));
+        tray.Update(new TrayState(scenes.Names, UsageToday(), paused, Problem(), KeyWords.Either(s.TalkKeys), KeyWords.Say(s.TypeKey), waiting, director.Current, ears.Waiting));
         model?.Tell();
     }
 

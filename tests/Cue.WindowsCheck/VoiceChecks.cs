@@ -573,6 +573,98 @@ public static class VoiceChecks
         public MicFacts Facts => new("headset", true);
     }
 
+    /// <summary>A microphone in a quiet room that plays what the check gives it, in real time. Unlike a request's, it is open before anybody talks.</summary>
+    private sealed class RoomMic : IMic
+    {
+        private readonly Lock gate = new();
+        private Action<ReadOnlySpan<float>>? hear;
+        private float[] says = [];
+        private int at;
+        private volatile bool over;
+        /// <summary>How often it was opened, and the longest that somebody kept its thread waiting.</summary>
+        public int Opened;
+        public double LongestMs;
+        public bool Open { get { lock (gate) return hear is not null; } }
+        public MicFacts Facts { get; set; } = new("a room", false);
+        public string? Problem => null;
+        public event Action? Changed { add { } remove { } }
+
+        public RoomMic() => new Thread(Run) { IsBackground = true, Name = "a room", Priority = ThreadPriority.Highest }.Start();
+        public void Start(Action<ReadOnlySpan<float>> h, Action<string> failed) { lock (gate) { hear = h; Opened++; } }
+        public void Stop() { lock (gate) hear = null; }
+        public void Refresh() { }
+        public void Dispose() => over = true;
+        public void Say(float[] sound) { lock (gate) (says, at) = (sound, 0); }
+
+        private void Run()
+        {
+            var random = new Random(1);
+            var block = new float[Sound.Rate / 100];
+            var clock = Stopwatch.StartNew();
+            for (long sent = 0; !over; sent++)
+            {
+                while (clock.ElapsedMilliseconds < sent * 10) Thread.Sleep(1);
+                Action<ReadOnlySpan<float>>? h;
+                lock (gate)
+                {
+                    h = hear;
+                    for (var i = 0; i < block.Length; i++) block[i] = (at < says.Length ? says[at++] : 0) + (random.NextSingle() - 0.5f) * 0.001f;
+                }
+                var from = Stopwatch.GetTimestamp();
+                h?.Invoke(block);
+                LongestMs = Math.Max(LongestMs, Stopwatch.GetElapsedTime(from).TotalMilliseconds);
+            }
+        }
+    }
+
+    /// <summary>"Hey Cue" with the real models and a pretended room: the request is what comes after it, on the microphone that was open already. In a call, and through a headset, nothing listens.</summary>
+    public static async Task<(bool Ok, string Note)> TheWakeWordBeginsATake(string outDir)
+    {
+        if (!await Models.Value.InstallAsync(ModelKind.Hearing) || !await Models.Value.InstallAsync(ModelKind.Voice)) return (false, "the models are not there");
+        using var voice = new NaturalVoice(Models.Value.VoiceFolder, 4);
+        float[] Say(string text) => Resampler.All(voice.Make(text, 3, 1.4f), voice.Rate);
+        var (request, other) = (Say("Hey Cue, what time is it?"), Say("They queued for hours at the bakery."));
+        var settings = new Settings { WakeWord = true, SilenceMs = 600 };
+        var call = false;
+        var mic = new RoomMic();
+        using var ears = new Ears(() => settings, Models.Value, null, mic) { Phrase = new WakeWord(() => settings.WakeWord, new WakeSource(Models.Value)), Calling = () => Volatile.Read(ref call) };
+        ears.StartWaking();
+        async Task<bool> Until(Func<bool> done, double seconds) { for (var c = Stopwatch.StartNew(); c.Elapsed.TotalSeconds < seconds; await Task.Delay(20)) if (done()) return true; return done(); }
+        if (!await Until(() => ears.Phrase!.Model is not null && !ears.Starting, 90)) return (false, $"not ready: [{ears.WakeStatus}]");
+
+        var before = mic.Open;
+        ears.Arm(true);
+        var waits = await Until(() => mic.Open, 8);
+        var woke = 0;
+        var finished = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ears.Woke += () => Interlocked.Increment(ref woke);
+        ears.Finished += s => finished.TrySetResult(s);
+        await Task.Delay(1000);
+        mic.Say(other);
+        await Task.Delay(other.Length * 1000 / Sound.Rate + 1500);
+        var quiet = Volatile.Read(ref woke) == 0 && !ears.Listening;
+        mic.Say(request);
+        var words = await Task.WhenAny(finished.Task, Task.Delay(12_000)) == finished.Task ? await finished.Task : "(nothing)";
+        var once = mic.Opened == 1;
+        var off = await Until(() => !mic.Open, 2);
+
+        // A call begins while it waits: the microphone goes off. After it, on again.
+        Volatile.Write(ref call, true);
+        ears.Arm(true);
+        await Task.Delay(1500);
+        var inCall = mic.Open;
+        Volatile.Write(ref call, false);
+        var again = await Until(() => mic.Open, 8);
+        mic.Facts = new("a headset", true);
+        var headset = await Until(() => !mic.Open, 8) && ears.WakeStatus == Ears.Headset;
+        settings = settings with { WakeWord = false };
+        await ears.Phrase!.Settle().WaitAsync(TimeSpan.FromSeconds(30));
+        var gone = !Directory.Exists(Models.Value.FolderOf(ModelKind.Wake));
+
+        var ok = !before && waits && quiet && woke == 1 && words.Contains("time", StringComparison.OrdinalIgnoreCase) && !words.Contains("hey", StringComparison.OrdinalIgnoreCase) && once && off && !inCall && again && headset && gone && mic.LongestMs < 100;
+        return (ok, $"open before it was armed: {before}, waits: {waits}, silent for another sentence: {quiet}, woke {woke} times, heard [{words}], one opening for both: {once}, off afterwards: {off}, open in a call: {inCall}, again after it: {again}, not through a headset: {headset}, the model is gone when it is off: {gone}, the microphone's thread waited {mic.LongestMs:0.0} ms at most");
+    }
+
     /// <summary>What the owner hears of a microphone that gives nothing: at once when it fails with the key held, and after a short take with a headset that sleeps.</summary>
     public static async Task<(bool Ok, string Note)> EarsSayWhatIsWrongWithTheMicrophone(string outDir)
     {
