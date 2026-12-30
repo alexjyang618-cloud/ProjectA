@@ -40,6 +40,12 @@ internal sealed partial class LastDictated(TimeProvider time)
     /// <summary>Something was dictated in the last minutes.</summary>
     internal bool Any { get { lock (gate) return last is { } at && time.GetElapsedTime(at) < Kept; } }
 
+    /// <summary>With the talk key, where nobody just has dictated in mind. "Delete that" may be a file there, and "never mind" is for Cue.</summary>
+    internal static bool Undone(string words) => Asked(words) && !Unsure(words) && !words.Contains("delete", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Something was dictated so lately.</summary>
+    internal bool Within(TimeSpan age) { lock (gate) return last is { } at && time.GetElapsedTime(at) < age; }
+
     /// <summary>The newest piece that is still there to be taken back.</summary>
     internal Written? Newest { get { Fade(); lock (gate) return pieces.Count > 0 ? pieces[^1].What : null; } }
 

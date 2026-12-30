@@ -78,6 +78,35 @@ public class ScratchThatTests
         Assert.Equal(0, d.Tries);
     }
 
+    /// <summary>"Undo that" means the newest thing. With the talk key it was taken for the request before the dictation.</summary>
+    [Theory]
+    [InlineData("Undo that.")]
+    [InlineData("Take that back.")]
+    [InlineData("Scratch that.")]
+    public async Task With_the_talk_key_it_is_the_dictation_too_when_that_came_last(string words)
+    {
+        using var d = new Desk();
+        await d.Rig.Ask("set a timer for 10 minutes");
+        await d.Dictate("Hello there.");
+        d.Rig.Speak(words);
+        await d.Rig.Until(() => !d.Rig.Conductor.Listening && !d.Rig.Conductor.Busy && d.Line == Dictation.Taken, "the piece to go", 1);
+        Assert.Equal("", d.Field);
+        Assert.Single(d.Rig.Conductor.Timers.All);
+        Assert.Empty(d.Rig.Brain.Begun);
+    }
+
+    [Fact]
+    public async Task With_the_talk_key_a_request_after_the_dictation_is_the_newer_one()
+    {
+        using var d = new Desk();
+        await d.Dictate("Hello there.");
+        await d.Rig.Ask("set a timer for 10 minutes");
+        d.Rig.Speak("undo that");
+        await d.Rig.Until(() => d.Rig.Conductor.Timers.All.Count == 0, "the timer to go", 1);
+        Assert.Equal("Hello there.", d.Field);
+        Assert.Equal(0, d.Tries);
+    }
+
     [Fact]
     public async Task Each_one_more_takes_the_piece_before()
     {

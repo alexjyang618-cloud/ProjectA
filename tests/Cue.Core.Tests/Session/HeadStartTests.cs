@@ -302,6 +302,50 @@ public class HeadStartTests(ITestOutputHelper output)
         Assert.Empty(rig.Brain.Begun);
     }
 
+    /// <summary>They steer what is read, answer what rings, or take back what was just set. No request ever comes of them, so Claude would be paid for nothing.</summary>
+    [Theory]
+    [InlineData("reading", "Skip.")]
+    [InlineData("reading", "Go back.")]
+    [InlineData("reading", "Faster.")]
+    [InlineData("reading", "What was that?")]
+    [InlineData("ringing", "Snooze.")]
+    [InlineData("ringing", "Five more minutes.")]
+    [InlineData("ringing", "Turn it off.")]
+    [InlineData("timer", "Cancel that.")]
+    [InlineData("timer", "Take that back.")]
+    public async Task Words_for_what_is_read_what_rings_or_what_was_just_set_begin_nothing(string beside, string words)
+    {
+        const string text = "Alpha one is the first sentence here. Alpha two is the second sentence here.\nBeta one is the first sentence here. Beta two is the second sentence here.";
+        using var rig = new Rig(r => { if (beside == "reading") r.Pc.Screen = Screens.Editor() with { Text = text, OwnText = text.Length }; });
+        if (beside == "reading")
+        {
+            await rig.Ask("read this to me");
+            await rig.Until(() => rig.Stage.Readings.Count == 1, "the voice");
+            rig.Stage.Sound(true);
+            rig.Stage.Readings.Last().Began(0);
+            await rig.Conductor.SettledAsync();
+        }
+        else if (beside == "ringing")
+        {
+            rig.Conductor.Timers.Add(default, "Pasta", false, TimeSpan.FromMinutes(10), after: TimeSpan.FromMinutes(10));
+            rig.Time.Advance(TimeSpan.FromMinutes(10.001));
+            await rig.Until(() => rig.Stage.Ring is not null, stepMs: 0);
+        }
+        else await rig.Ask("set a timer for 10 minutes");
+        var looks = rig.Pc.Looks;
+        Tap(rig);
+        await rig.Until(() => rig.Pc.Looks > looks, stepMs: 0);
+        rig.Ears.Settle(words);
+        await Rig.Calm();
+        Assert.Empty(rig.Brain.Begun);
+        rig.Ears.Finish(words);
+        await rig.Until(() => !rig.Conductor.Listening && !rig.Conductor.Busy, "the end", 1);
+        await Rig.Calm();
+        Assert.Empty(rig.Brain.Begun);
+        if (beside == "timer") Assert.Empty(rig.Conductor.Timers.All);
+        if (beside == "ringing") Assert.Null(rig.Stage.Ring);
+    }
+
     [Fact]
     public async Task The_name_of_a_routine_begins_nothing()
     {

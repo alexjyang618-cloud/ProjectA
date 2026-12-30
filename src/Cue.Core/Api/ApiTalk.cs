@@ -11,12 +11,16 @@ namespace Cue.Core.Api;
 /// What is kept after a turn: a whole answer exactly as it came, thinking included. Of one that was cut short, the lines that were given
 /// out, because they may have been carried out. Of one without a line, nothing, not even the question. So the next turn is always sound.
 /// </summary>
-internal sealed class ApiTalk(ApiBrain brain, Tier tier, Task<string> prompt) : IBrainTalk, IBrainActivity
+internal sealed class ApiTalk(ApiBrain brain, Tier tier, Task<string> prompt) : IBrainTalk, IBrainActivity, IEarlyTalk
 {
     /// <summary>Only ever added to: the API checks that what was thought still stands in the conversation it came from.</summary>
     private readonly List<MessageParam> past = [];
     private bool counted;
     private volatile bool disposed;
+    private readonly Lock billing = new();
+    private bool ahead;
+    /// <summary>The bills that came while nobody knew whether this is a request.</summary>
+    private List<TurnUsage> unsure = [];
 
     public Tier Tier => tier;
     public TurnUsage? LastUsage { get; private set; }
@@ -124,16 +128,38 @@ internal sealed class ApiTalk(ApiBrain brain, Tier tier, Task<string> prompt) : 
         brain.Busy(what);
     }
 
+    public bool Ahead
+    {
+        get { lock (billing) return ahead; }
+        set { lock (billing) ahead = value; if (!value) Settle(); }
+    }
+
     private void Bill(TurnUsage usage)
     {
         LastUsage = usage;
-        brain.Bill(tier, usage, !counted);
-        counted = true;
+        bool asked;
+        lock (billing)
+        {
+            if (ahead && !disposed) { unsure.Add(usage); return; }
+            // A head start that was dropped was no request, but it is on the owner's bill.
+            asked = !counted && !ahead;
+            counted = true;
+        }
+        brain.Bill(tier, usage, asked);
+    }
+
+    /// <summary>It is known now what those turns were for.</summary>
+    private void Settle()
+    {
+        List<TurnUsage> had;
+        lock (billing) (had, unsure) = (unsure, []);
+        foreach (var usage in had) Bill(usage);
     }
 
     public ValueTask DisposeAsync()
     {
-        disposed = true;
+        lock (billing) disposed = true;
+        Settle();
         return ValueTask.CompletedTask;
     }
 }

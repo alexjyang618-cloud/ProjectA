@@ -75,6 +75,8 @@ public sealed partial class Conductor
     private void NumbersAgain(Run run, RunEnd end)
     {
         if (closed || numbers is null || end.Kind is not (EndKind.Done or EndKind.Declined or EndKind.Failed)) return;
+        // The dictation key takes them away, and they do not come back over what is written now.
+        if (listen is { Dictates: true } || writes > 0) return;
         var n = Begun(run.Screen);
         n.Pressed = time.GetTimestamp();
         ReadNumbers(n);

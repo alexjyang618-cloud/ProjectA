@@ -22,6 +22,10 @@ public sealed partial class Conductor
     private CancellationTokenSource writing = new();
     private Task written = Task.CompletedTask;
     private int writes;
+    /// <summary>The number of the newest request when something was dictated last, or -1: one was still at work.</summary>
+    private int wroteAfter = -1;
+    /// <summary>As long as "undo" means the text that a request has replaced (<see cref="OldText"/>).</summary>
+    private static readonly TimeSpan JustDictated = TimeSpan.FromSeconds(60);
 
     private void OnDictateDown() => box.Post(() =>
     {
@@ -114,6 +118,9 @@ public sealed partial class Conductor
         Write(words, (asked, stop) => asked ? dictation.KeepAsync(text, Dictation.Asking, stop) : dictation.WriteAsync(text, stop));
     }
 
+    /// <summary>"Undo that" with the talk key means the newest thing, and that is what was dictated a moment ago: no request came after it.</summary>
+    private bool TakesBack(string words) => active is null && going is null && wroteAfter == count && LastDictated.Undone(words) && dictation.Last.Within(JustDictated);
+
     /// <summary>Does this at the cursor, after everything that was dictated before.</summary>
     /// <param name="act">Its first argument: Cue asks something, so the place belongs to the answer.</param>
     /// <param name="line">What the owner waits for, when it is more than the writing.</param>
@@ -122,8 +129,9 @@ public sealed partial class Conductor
         parked = null;
         var asked = active?.Question is not null;
         // Two cannot write in one place. The owner's own words go first, as they do when the owner types.
-        Task? stopped = null;
-        if (!asked && active is { } a && a.Run.Acting) { stopped = work; Close(a, "the owner dictated something in between, so it stopped there"); }
+        Task? stopped = null, pressed = null;
+        if (!asked && active is { Run.Press: not null }) pressed = work;
+        else if (!asked && active is { } a && a.Run.Acting) { stopped = work; Close(a, "the owner dictated something in between, so it stopped there"); }
         if (active is { } goesOn) Render(Current(goesOn));
         else Render(new Show { Mode = Mode.Thinking, Heard = words, Line = line });
 
@@ -138,7 +146,7 @@ public sealed partial class Conductor
             {
                 // One after the other, in the order in which they were said.
                 await before.ConfigureAwait(false);
-                if (stopped is { IsCompleted: false }) await Task.WhenAny(stopped, Task.Delay(LettingGo, time, stop)).ConfigureAwait(false);
+                if ((stopped ?? pressed) is { IsCompleted: false } first) await Task.WhenAny(first, Task.Delay(LettingGo, time, stop)).ConfigureAwait(false);
                 if (!stop.IsCancellationRequested) end = await act(asked, stop).ConfigureAwait(false);
             }
             catch (Exception e) { Log.Error("dictate", e); }
@@ -152,6 +160,7 @@ public sealed partial class Conductor
     private void Wrote(Dictated? end, bool stopped)
     {
         if (--writes == 0) Keyboard(false);
+        wroteAfter = active is null && going is null ? count : -1;
         // Called off: whoever did that has cleared the stage.
         if (end is null || closed) return;
         if (active is { } a && listen is null)

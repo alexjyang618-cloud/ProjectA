@@ -54,6 +54,23 @@ public class InstantSafetyTests
         if (label is "Delete" && level is Level.Careful or Level.EveryTime && label is "Delete" || label is "Send" or "Pay now" or "Place order" && level != Level.Full) Assert.NotEqual("", ours.Questions);
     }
 
+    /// <summary>Cue keeps its hands off an app that keeps passwords: its numbers do not go there, Claude is not shown it, and a name opens nothing there either.</summary>
+    [Theory]
+    [InlineData("bitwarden.exe", null, Level.Full)]
+    [InlineData("bitwarden.exe", null, Level.Careful)]
+    [InlineData("chrome.exe", "chrome://password-manager/passwords", Level.Full)]
+    public async Task Nothing_is_clicked_by_name_in_an_app_that_keeps_passwords(string exe, string? url, Level level)
+    {
+        using var rig = new Rig(real: true);
+        rig.Settings = new Settings { Asks = level.Asks()!.Value };
+        rig.Pc.Screen = Screens.Of("Passwords", exe, 9, "Passwords", ("listitem", "Netflix"), ("button", "Copy password")) with { Url = url };
+        rig.Brain.Always = _ => [new Step.Say("That app keeps passwords, so it is yours to click."), new Step.Done()];
+        await rig.Ask("click copy password");
+        Assert.Empty(rig.Pc.Steps);
+        Assert.Empty(rig.Stage.Questions);
+        Assert.Single(rig.Prompt.Turns);
+    }
+
     public static TheoryData<string, string, Level> Presses()
     {
         var all = new TheoryData<string, string, Level>();
