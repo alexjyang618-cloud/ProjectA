@@ -22,6 +22,10 @@ public sealed partial class Conductor
     private CancellationTokenSource writing = new();
     private Task written = Task.CompletedTask;
     private int writes;
+    /// <summary>The number of the newest request when something was dictated last, or -1: one was still at work.</summary>
+    private int wroteAfter = -1;
+    /// <summary>As long as "undo" means the text that a request has replaced (<see cref="OldText"/>).</summary>
+    private static readonly TimeSpan JustDictated = TimeSpan.FromSeconds(60);
 
     private void OnDictateDown() => box.Post(() =>
     {
@@ -114,6 +118,9 @@ public sealed partial class Conductor
         Write(words, (asked, stop) => asked ? dictation.KeepAsync(text, Dictation.Asking, stop) : dictation.WriteAsync(text, stop));
     }
 
+    /// <summary>"Undo that" with the talk key means the newest thing, and that is what was dictated a moment ago: no request came after it.</summary>
+    private bool TakesBack(string words) => active is null && going is null && wroteAfter == count && LastDictated.Undone(words) && dictation.Last.Within(JustDictated);
+
     /// <summary>Does this at the cursor, after everything that was dictated before.</summary>
     /// <param name="act">Its first argument: Cue asks something, so the place belongs to the answer.</param>
     /// <param name="line">What the owner waits for, when it is more than the writing.</param>
@@ -152,6 +159,7 @@ public sealed partial class Conductor
     private void Wrote(Dictated? end, bool stopped)
     {
         if (--writes == 0) Keyboard(false);
+        wroteAfter = active is null && going is null ? count : -1;
         // Called off: whoever did that has cleared the stage.
         if (end is null || closed) return;
         if (active is { } a && listen is null)

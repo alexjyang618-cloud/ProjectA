@@ -603,6 +603,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         // It fell silent while the owner said "okay" to it. That is no yes to what else is asked.
         if (spoken is { Rang: true } && Router.IsNod(words) && (active?.Question is not null || Recent.JustAsked)) { glance?.Dispose(); Back(false); return null; }
         if (ByNumber(words, handsFree, glance, spoken is not null, out var pressed)) return pressed;
+        if (TakesBack(words)) { glance?.Dispose(); Write(words, (_, stop) => dictation.TakeBackAsync(stop)); return null; }
         if (active is null && going is null && runner.Undo(words) is { } undo) words = undo;
         parked = null;
         if (active is { } a)
