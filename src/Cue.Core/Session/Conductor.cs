@@ -431,7 +431,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
             if (active is null) Rest(new Show { Mode = Mode.Error, Line = why }); else stage.Toast("Cue", why);
             return;
         }
-        active?.Run.Gate.Pause();
+        // A number that was said right before chooses the field that is dictated into, so its press does not wait for the words.
+        if (!dictates || active?.Run.Press is null) active?.Run.Gate.Pause();
         // Right Ctrl may only have been a part of Ctrl+C: then the answer that was being read comes back.
         if (active is null) parked = resting;
         var l = listen = new Listen(false, new Glance(eyes, time)) { Asked = active?.Question, About = about ?? "", Dictates = dictates, Rang = Timers.Rings.Loud };

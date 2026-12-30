@@ -498,6 +498,38 @@ public class NumbersTests
         Assert.Single(up.Shown);
     }
 
+    /// <summary>"Two" is a field, and the owner dictates into it at once: the press comes first, or the words go where the cursor was before.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task What_is_dictated_right_after_a_number_is_written_after_the_press(bool slow)
+    {
+        var (rig, up) = With();
+        using var _ = rig;
+        await Show(rig, up);
+        rig.Ears.Slow = new();
+        rig.Keys.Down(); rig.Keys.Up();
+        // The dictation key is down before the word is known.
+        rig.Keys.DownToDictate();
+        await rig.Until(() => rig.Ears.Calls.Count(c => c == "stop") == 2, "the end of the take", 0);
+        if (slow) rig.Pc.Hold = new();
+        var said = rig.Ears.Slow;
+        rig.Ears.Slow = null;
+        said.SetResult("two");
+        await rig.Until(() => rig.Conductor.Listening && rig.Stage.Now.Line == Dictation.Hint, "the dictation", 1);
+        await Rig.Calm();
+        rig.Ears.Words = "See you at six.";
+        rig.Keys.UpFromDictate();
+        if (slow) { await Rig.Calm(); rig.Pc.Hold!.SetResult(); }
+        await rig.Until(() => rig.Pc.Steps.Count == 2, "both", 1);
+        Assert.Equal(new Step.Click(2, "Name"), rig.Pc.Steps[0]);
+        Assert.Equal("See you at six.", Assert.IsType<Step.Write>(rig.Pc.Steps[1]).Text);
+        await rig.Until(() => !rig.Conductor.Busy, "the end", 1);
+        await Rig.Calm();
+        Assert.Null(up.Up);
+        Assert.DoesNotContain(rig.Stage.Shows, s => s.Line.Contains(Dictation.AndStopped));
+    }
+
     [Fact]
     public async Task Esc_during_a_press_brings_none_back()
     {

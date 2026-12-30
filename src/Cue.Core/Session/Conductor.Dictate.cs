@@ -129,8 +129,9 @@ public sealed partial class Conductor
         parked = null;
         var asked = active?.Question is not null;
         // Two cannot write in one place. The owner's own words go first, as they do when the owner types.
-        Task? stopped = null;
-        if (!asked && active is { } a && a.Run.Acting) { stopped = work; Close(a, "the owner dictated something in between, so it stopped there"); }
+        Task? stopped = null, pressed = null;
+        if (!asked && active is { Run.Press: not null }) pressed = work;
+        else if (!asked && active is { } a && a.Run.Acting) { stopped = work; Close(a, "the owner dictated something in between, so it stopped there"); }
         if (active is { } goesOn) Render(Current(goesOn));
         else Render(new Show { Mode = Mode.Thinking, Heard = words, Line = line });
 
@@ -145,7 +146,7 @@ public sealed partial class Conductor
             {
                 // One after the other, in the order in which they were said.
                 await before.ConfigureAwait(false);
-                if (stopped is { IsCompleted: false }) await Task.WhenAny(stopped, Task.Delay(LettingGo, time, stop)).ConfigureAwait(false);
+                if ((stopped ?? pressed) is { IsCompleted: false } first) await Task.WhenAny(first, Task.Delay(LettingGo, time, stop)).ConfigureAwait(false);
                 if (!stop.IsCancellationRequested) end = await act(asked, stop).ConfigureAwait(false);
             }
             catch (Exception e) { Log.Error("dictate", e); }
