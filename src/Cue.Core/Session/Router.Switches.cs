@@ -26,6 +26,8 @@ public sealed partial class Router
             When($"(turn|switch|put) on {name}( again)?|(turn|switch|put) {name} (back )?on( again)?|(enable|activate) {name}|{name} on" + (bare.Length > 0 ? "|" + bare : ""), Sys(kind, true));
             When($"(turn|switch) off {name}( again)?|(turn|switch) {name} (back )?off( again)?|(disable|deactivate) {name}|{name} off" + (kind == SystemKind.Airplane ? $"|(leave|exit) {name}" : ""), Sys(kind, false));
             When($"is {name} (still |turned |switched )?(on|off|enabled|disabled|active)|(do i have|have i got) {name} (turned |switched )?(on|off)" + (kind == SystemKind.Airplane ? $"|am i in {name}" : ""), Sys(kind));
+            // Asked in a roundabout way. "Is it possible to turn it off" and "why is it off" are other questions.
+            When($"(is it possible|could it be|is it possibly) (that )?{name} is (still |turned |switched |currently )?(on|off)|is {name} (currently )?(on or off|off or on)|((check|tell me|see|find out|do you know) )(if|whether) {name} is (still |turned |switched |currently )?(on|off)( or (on|off|not))?", Sys(kind));
         }
 
         When("(which|what) (are my |are the |are )?(sound |audio )?outputs?( devices?)?( are there| do i have| have i got| are available| can i (use|choose|pick)| is (on|active|in use|selected))?|(list|show)( me)? (the |my |all )*(sound |audio )?output(s| devices)"

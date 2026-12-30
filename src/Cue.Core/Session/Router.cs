@@ -131,7 +131,7 @@ public sealed partial class Router
     private void Rules()
     {
         TimerTalks(); Clicks(); Sound(); Switches(); Tabs(); Scrolling(); Editing(); Scenes(); Windows(); Machine(); Clocks(); Talk(); Places();
-        Reading(); Keys();
+        Reading(); Keys(); Phrases();
     }
 
     // Letters used below: (?<n>...) is a number in words or digits.
@@ -537,7 +537,7 @@ public sealed partial class Router
     [GeneratedRegex(@"^remind me (about|that|i|i'm|i've|my|the|we|we're|there|there's|it's|it) ")] private static partial Regex Telling();
     [GeneratedRegex(@"^(in|at|on|by|tomorrow|today|tonight|this|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$", RegexOptions.IgnoreCase)] private static partial Regex Moment();
     /// <summary>Words that still say when, so the moment was not read in full.</summary>
-    [GeneratedRegex(@"\b(today|tomorrow|tonight|morning|afternoon|evening|weekend|(next|this|every|each|last) \w+|next|this|every|on|by|at|in|(at|by) (noon|midnight|\d{1,2}(:\d\d)?( ?[ap]\.?m\.?)?)|in (\w+ ){1,4}(minutes?|hours?|days?|weeks?|months?|years?))$|^(every|each|next|later)\b"
+    [GeneratedRegex(@"\b(today|tomorrow|tonight|morning|afternoon|evening|weekend|(tomorrow|(mon|tues|wednes|thurs|fri|satur|sun)day) night|(next|this|every|each|last) \w+|next|this|every|on|by|at|in|(at|by) (noon|midnight|\d{1,2}(:\d\d)?( ?[ap]\.?m\.?)?)|in (\w+ ){1,4}(minutes?|hours?|days?|weeks?|months?|years?))$|^(every|each|next|later)\b"
         // A day that no rule reads: "on January 5th", "on the first", "on 1/5", "on Wednesday" when it is Wednesday.
         + @"|\b(january|february|march|april|may|june|july|august|september|october|november|december)( (the )?(\d{1,2}(st|nd|rd|th)?|" + Nth + @"))?(,? \d{4})?$|\b(\d{1,2}(st|nd|rd|th)|on the (last|" + Nth + @")|\d{1,2}[/.-]\d{1,2}([/.-]\d{2,4})?)$"
         // More than one time, and "the day after", of which the rest was taken for the moment.
