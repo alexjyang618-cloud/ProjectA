@@ -217,4 +217,15 @@ public class StepReaderTests
         Assert.Equal<Step>([new Step.Say("It is called\n\"Budget\"."), new Step.Done()], (await Read("say \"It is called", "\"Budget\".\"", "done")).Steps);
         Assert.Equal<Step>([new Step.Copy("The shelf is\n30\" by 15\" wide"), new Step.Done()], (await Read("copy \"The shelf is", "30\" by 15\" wide\"", "done")).Steps);
     }
+
+    /// <summary>Every step that Claude is taught ends a text whose quote or whose "end write" was forgotten, or it is typed.</summary>
+    [Theory]
+    [InlineData("scroll down 9")] [InlineData("scroll down page")] [InlineData("wait 3")] [InlineData("focus 2")] [InlineData("go \"example.com\"")] [InlineData("point 640 210 \"Send\"")]
+    [InlineData("click 5 \"b.pdf\" shift")] [InlineData("snap 2 left")] [InlineData("media pause")] [InlineData("calc \"1 + 2\"")] [InlineData("hover 5 \"Send\"")]
+    public async Task NoStepIsTypedAfterAForgottenEnd(string line)
+    {
+        var step = StepParser.Parse(line)!;
+        Assert.Equal<Step>([new Step.Type(4, "hello"), step, new Step.Done()], (await Read("type 4 \"hello", line, "done")).Steps);
+        Assert.Equal<Step>([new Step.Write("Hello there."), step, new Step.Done()], (await Read("write", "Hello there.", line, "done")).Steps);
+    }
 }

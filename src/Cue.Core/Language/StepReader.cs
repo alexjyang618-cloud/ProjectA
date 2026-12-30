@@ -174,7 +174,7 @@ public sealed partial class StepReader : IStepReader
     [GeneratedRegex(@"^""(?:[^""\\]|\\.)*$")] private static partial Regex Unclosed();
     [GeneratedRegex(@"^\s*end[\s_-]?(?:card|write)\s*[.""]?\s*$", RegexOptions.IgnoreCase)] private static partial Regex EndLine();
     [GeneratedRegex(@"^\s*```[\w-]*\s*$")] private static partial Regex Fence();
-    [GeneratedRegex(@"^(?:(?:done|look|read|see|hard)|(?:say|ask|key|click|double|right|type|open|note|copy|remember|web|run|find|search)\s+(?:\w+\s+)?(?:"".*""|[a-z0-9+]+)|(?:pick|check|uncheck|show)\s+\d+(?:\s.*)?)$")] private static partial Regex SureStep();
+    [GeneratedRegex(@"^(?:(?:done|look|read|see|hard)|(?:say|ask|key|click|double|right|type|open|note|copy|remember|web|run|find|search)\s+(?:\w+\s+)?(?:"".*""|[a-z0-9+]+)|(?:click|pick|check|uncheck|show|hover)\s+\d+(?:\s.*)?|scroll (?:up|down|top|bottom)(?: \d+| page)?|(?:wait|focus|close|minimize) \d+|(?:go|find|search|calc|cancel|curtain)\s+"".*""|point \d+ \d+ "".*""|(?:snap \d+|media|volume|system) [a-z0-9]+)$")] private static partial Regex SureStep();
     /// <summary>A lower-case verb followed by a number or a quote: a step with a mistake in it, not a sentence.</summary>
     [GeneratedRegex(@"^(?:click|double|right|type|pick|check|uncheck|key|press|scroll|drag|point|show|wait|focus|close|snap|minimize|web|go|volume|media|brightness|system|run|timer|remind|scene|put|place|open|find|search)\s+(?:[""“\d(]|\S+$)")] private static partial Regex BrokenStep();
     /// <summary>The writer says what they are about to do.</summary>
