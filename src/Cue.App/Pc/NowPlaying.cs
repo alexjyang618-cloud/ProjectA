@@ -43,7 +43,9 @@ internal static class NowPlaying
 
         var before = what is MediaKey.Next or MediaKey.Previous ? await TitleAsync(s, ct) : null;
         var asked = what switch { MediaKey.Play => s.TryPlayAsync(), MediaKey.Pause => s.TryPauseAsync(), MediaKey.Next => s.TrySkipNextAsync(), _ => s.TrySkipPreviousAsync() };
-        if (!await asked.AsTask(ct).WaitAsync(TimeSpan.FromSeconds(1.5), ct)) return null;
+        try { if (!await asked.AsTask(ct).WaitAsync(TimeSpan.FromSeconds(1.5), ct)) return null; }
+        // It may still do it. The key on top would skip twice, or start again what has just been paused.
+        catch (TimeoutException) { return StepResult.Did($"asked the app to {what switch { MediaKey.Play => "play", MediaKey.Pause => "pause", MediaKey.Next => "skip to the next track", _ => "go back a track" }}; it has not answered yet"); }
 
         // The new title comes a moment after the skip. "Previous" often starts the same song again, so the wait is short.
         for (int i = 0; before is not null && i < 14; i++)
