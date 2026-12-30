@@ -89,7 +89,7 @@ internal sealed partial class Runner
             Judge(told.SelectMany(e => (string[])[e.Request, e.Outcome]));
             Tell(told.Select(e => e.Request), line: true, owners: true);
             Tell(told.Select(e => e.Outcome), line: true);
-            if (run.Works.Count > 0) Log.Info("run", $"memory: {run.Works.Count} earlier jobs");
+            if (run.Works.Count > 0) Written($"memory: {run.Works.Count} earlier jobs");
         }
 
         /// <summary>Jobs that stopped, and so far nothing says that this order goes into the same form.</summary>

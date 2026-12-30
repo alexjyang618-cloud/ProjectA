@@ -97,6 +97,42 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
     /// <summary>A question of Cue's was open for minutes and nobody came. That is no "no".</summary>
     public bool Unanswered { get; set; }
 
+    // ---- a head start ----
+
+    private readonly object early = new();
+    private List<Action>? waiting;
+
+    /// <summary>
+    /// The owner has paused and may still go on talking, so nobody knows yet whether this is their request. It may read the screen and ask
+    /// Claude. Whatever could be seen, heard or felt waits at <see cref="Gate"/>. See Conductor.Ahead.cs.
+    /// </summary>
+    public bool Ahead => Volatile.Read(ref waiting) is not null;
+    /// <summary>So long before the owner's last word was certain it had begun, in milliseconds.</summary>
+    public double By { get; private set; }
+
+    /// <summary>Before it runs: from here on it is a head start.</summary>
+    public void BeginAhead() { waiting = []; Gate.Pause(); }
+
+    /// <summary>During a head start: does this once it is confirmed, and never otherwise. False: it is none, so whoever asks does it now.</summary>
+    public bool Later(Action act)
+    {
+        lock (early)
+        {
+            waiting?.Add(act);
+            return waiting is not null;
+        }
+    }
+
+    /// <summary>These were the owner's last words, so from here on it is a request like any other. The gate is the conductor's to open.</summary>
+    public void Confirm(double by)
+    {
+        List<Action> acts;
+        lock (early) (acts, waiting, By) = (waiting ?? [], null, by);
+        foreach (var act in acts)
+            try { act(); }
+            catch (Exception e) { Log.Error("run", e); }
+    }
+
     // ---- what a later request may want to know ----
 
     /// <summary>Claude was asked, so this was a job and not a plain command.</summary>

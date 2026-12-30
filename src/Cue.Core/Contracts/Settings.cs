@@ -46,6 +46,9 @@ public sealed record Settings
     /// <summary>The key came up in the middle of a word: listen until that word is over, 0.6 s at most.</summary>
     public bool RunOn { get; init; }
 
+    /// <summary>Claude is asked as soon as the owner pauses. When they go on talking, that answer is thrown away.</summary>
+    public bool HeadStart { get; init; } = true;
+
     /// <summary>Spoken answers: "always", "tapped" (only after hands-free) or "never".</summary>
     [OneOf("always", "tapped", "never")]
     public string Speak { get; init; } = "always";

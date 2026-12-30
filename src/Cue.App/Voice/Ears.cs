@@ -12,8 +12,8 @@ namespace Cue.App.Voice;
 /// The recogniser loads in the background (about 2 seconds). A request that starts before it is ready is recorded and
 /// understood as soon as it is.
 /// </summary>
-/// <remarks>Partial, Level, Finished, Voiced, Broke and Changed come on worker threads.</remarks>
-public sealed class Ears : IEars, IOpenEars, IKeyEars, IDisposable
+/// <remarks>Partial, Settled, Level, Finished, Voiced, Broke and Changed come on worker threads.</remarks>
+public sealed class Ears : IEars, IOpenEars, IKeyEars, IEarlyEars, IDisposable
 {
     private const string NotInstalled = "Speech is not set up yet. Right-click the Cue icon by the clock to finish that, or type instead.";
     private const string Loading = "Speech recognition is starting. Try again in a few seconds.";
@@ -61,6 +61,7 @@ public sealed class Ears : IEars, IOpenEars, IKeyEars, IDisposable
     public event Action<string>? Partial;
     public event Action<double>? Level;
     public event Action<string>? Finished;
+    public event Action<string>? Settled;
     public event Action? Voiced;
     public event Action? Broke;
     /// <summary><see cref="Ready"/> or <see cref="Problem"/> changed.</summary>
@@ -239,6 +240,8 @@ public sealed class Ears : IEars, IOpenEars, IKeyEars, IDisposable
             Sample = !handsFree && s is { OpenMic: true, OnlyMyVoice: true } && Own is not null ? new() : null };
         if (take.Tape is { } tape) { listener.Partial += tape.Showed; listener.Ended += tape.Ended; }
         listener.Partial += words => { if (IsCurrent(take)) Partial?.Invoke(words); };
+        // An open microphone gives the listener nothing before the owner is let in, so nothing settles before that either.
+        listener.Settled += words => { if (IsCurrent(take) && Settled is { } tell) tell(Repaired(words)); };
         listener.Level += level => { if (IsCurrent(take)) Level?.Invoke(level); };
         listener.Ended += why => { if (listener.HandsFree || why == ListenEnd.TooLong) _ = Task.Run(() => EndByItself(take, why)); };
         return take;
@@ -363,11 +366,16 @@ public sealed class Ears : IEars, IOpenEars, IKeyEars, IDisposable
         if (takeProblem is not null) Tell();
         // Whoever holds the key is the owner. A tap may have been one word, and after it anybody could be talking.
         if (words.Length > 0 && !take.Open && !take.Listener.HandsFree) _ = Own?.Learn(take.Sample?.Said(take.Listener.Voiced));
-        var given = words;
-        try { given = NameRepair.Fix(words, Apps(), Scenes(), settings().Words); }
-        catch (Exception e) { Log.Error("ears", e); }
+        var given = Repaired(words);
         Linger(take, words, given);
         return given;
+    }
+
+    /// <summary>The words as they are given. Those of a pause and those of the end go through here, so that both are the same.</summary>
+    private string Repaired(string words)
+    {
+        try { return NameRepair.Fix(words, Apps(), Scenes(), settings().Words); }
+        catch (Exception e) { Log.Error("ears", e); return words; }
     }
 
     /// <summary>

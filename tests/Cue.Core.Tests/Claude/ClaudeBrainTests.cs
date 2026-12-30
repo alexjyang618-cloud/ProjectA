@@ -243,6 +243,77 @@ public sealed class ClaudeBrainTests : IDisposable
         Assert.Equal(BrainState.Ready, b.Health.State);
     }
 
+    // ---- A head start (Conductor.Ahead.cs) ----
+
+    [Fact]
+    public async Task A_head_start_counts_as_a_request_only_when_it_becomes_one()
+    {
+        var b = Brain();
+        List<TurnUsage> used = [];
+        b.Used += u => { lock (used) used.Add(u); };
+        await using (var kept = b.Begin(Tier.Quick))
+        {
+            ((IEarlyTalk)kept).Ahead = true;
+            await Ask(kept, "kept");
+            Assert.Equal((0, 0), (ledger.Today.Requests, ledger.Today.Turns));
+            ((IEarlyTalk)kept).Ahead = false;
+            Assert.Equal((1, 1), (ledger.Today.Requests, ledger.Today.Turns));
+            await Ask(kept, "its second turn");
+        }
+        Assert.Equal((1, 2), (ledger.Today.Requests, ledger.Today.Turns));
+        await using (var dropped = b.Begin(Tier.Quick))
+        {
+            ((IEarlyTalk)dropped).Ahead = true;
+            await Ask(dropped, "dropped");
+        }
+        // It was no request, but it was paid for.
+        Assert.Equal((1, 3), (ledger.Today.Requests, ledger.Today.Turns));
+        await Until(() => { lock (used) return used.Count == 3; }, "all three were told");
+    }
+
+    /// <summary>The owner goes on talking while Claude writes, and says the rest at once: the real request must not load a program.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_request_after_a_dropped_head_start_gets_the_warm_process(bool written)
+    {
+        var b = Brain();
+        await Once(b, "warm");
+        await Until(() => world.Started.Single().Clears == 1, "cleared");
+        var before = ledger.Today;
+        var asked = (before.Requests, before.Turns);
+        var time = new Session.VirtualTime();
+        var (keys, ears, pc, stage, prompts) = (new Session.FakeKeys(), new Session.FakeEars(), new Session.FakePc(), new Session.FakeStage(), new Session.FakePrompt());
+        using var conductor = new Cue.Core.Session.Conductor(keys, ears, pc, pc, pc, b, prompts, new Session.FakeReader(), new Session.FakeSafety(), new Session.FakePolicy(), new Session.FakeScenes(),
+            stage, stage, stage, time, () => settings, folders, time);
+        var old = Session.Lines.For(new Step.Click(1, "Save"));
+        // Either the answer is all there, or Claude is still writing it.
+        world.Turns.Enqueue(f => written ? f.Say(old + "\n") : f.Say(string.Concat(Enumerable.Repeat(old + "\n", 5000)), pieceMs: 5));
+        world.Turns.Enqueue(f => f.Say(Session.Lines.For(new Step.Click(3, "Cancel")) + "\n" + Session.Lines.For(new Step.Done()) + "\n"));
+        keys.Down(); keys.Tap();
+        await Until(() => pc.Looks > 0, "a look");
+        ears.Settle("Save this file.");
+        await Until(() => world.Started.Single().Turns == 2, "the head start");
+        if (written) await Until(() => ledger.Today.Turns >= asked.Turns, "the answer", 1000);
+        await Task.Delay(50);
+        // From here on a new program takes three seconds.
+        world.LoadMs = 3_000;
+        ears.Hear("save this file and cancel");
+        ears.Finish("Save this file and cancel.");
+        var clock = Stopwatch.StartNew();
+        while (pc.Steps.Count == 0 && clock.ElapsedMilliseconds < 10_000) { await Task.Delay(1); time.Advance(TimeSpan.FromMilliseconds(1)); }
+        Assert.True(clock.ElapsedMilliseconds < 2_000, $"it took {clock.ElapsedMilliseconds} ms");
+        await Until(() => !conductor.Busy, "the end");
+        Assert.Equal([new Step.Click(3, "Cancel")], pc.Steps);
+        var warm = world.Started.First();
+        Assert.Equal(3, warm.Turns);
+        Assert.Equal(written ? 0 : 1, warm.Interrupts);
+        await Until(() => warm.Clears == 3, "cleared after each");
+        Assert.Single(world.Started);
+        await Until(() => ledger.Today.Requests == asked.Requests + 1, "the one bill of a request");
+        Assert.Equal(asked.Requests + 1, ledger.Today.Requests);
+    }
+
     [Fact]
     public async Task After_a_cancel_the_same_talk_can_go_on()
     {

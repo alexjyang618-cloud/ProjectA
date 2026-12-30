@@ -96,6 +96,9 @@ public sealed partial class Conductor : IRunHost, IDisposable
         public readonly HashSet<Tier> Warmed = [];
         /// <summary>A process that can search is on its way.</summary>
         public bool Searcher;
+        /// <summary>How many head starts this take had, and the newest of them (Conductor.Ahead.cs).</summary>
+        public int Starts;
+        public Run? Tried;
     }
 
     private sealed class Question(string what, string detail, bool yesNo)
@@ -106,12 +109,13 @@ public sealed partial class Conductor : IRunHost, IDisposable
         public TaskCompletionSource<string?> Answer { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    private sealed class Active(Run run)
+    /// <param name="stop">A head start has one already.</param>
+    private sealed class Active(Run run, CancellationTokenSource? stop = null)
     {
         public Run Run { get; } = run;
         /// <summary>When it began.</summary>
         public DateTime At;
-        public CancellationTokenSource Stop { get; } = new();
+        public CancellationTokenSource Stop { get; } = stop ?? new();
         public Question? Question;
         /// <summary>The owner is being shown where to click, and has the PC.</summary>
         public volatile Guide? Guide;
@@ -149,6 +153,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         ears.Partial += OnPartial; ears.Level += OnLevel; ears.Finished += OnFinished;
         if (ears is IOpenEars open) open.Voiced += OnVoiced;
         if (ears is IKeyEars key) key.Broke += OnBroke;
+        if (ears is IEarlyEars early) early.Settled += OnSettled;
         Timers.Rang += OnRang; Timers.Rings.Changed += OnRings; Timers.Rings.Chime += OnChime; keys.Escape += OnRingEscape;
         if (voice is ISpeaks speaks) speaks.Speaking += OnSpeaking;
         // Late timers ring once the windows are up.
@@ -216,6 +221,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     public void Typing(bool on) => box.Post(() =>
     {
         typing = on;
+        if (on) DropAhead();
         if (on) active?.Run.Gate.Pause(); else if (listen is null) active?.Run.Gate.Resume();
         if (!on) NextStep();
     });
@@ -248,6 +254,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         ears.Partial -= OnPartial; ears.Level -= OnLevel; ears.Finished -= OnFinished;
         if (ears is IOpenEars open) open.Voiced -= OnVoiced;
         if (ears is IKeyEars key) key.Broke -= OnBroke;
+        if (ears is IEarlyEars early) early.Settled -= OnSettled;
         Timers.Rang -= OnRang; Timers.Rings.Changed -= OnRings; Timers.Rings.Chime -= OnChime; keys.Escape -= OnRingEscape;
         if (voice is ISpeaks speaks) speaks.Speaking -= OnSpeaking;
         box.Post(() =>
@@ -465,6 +472,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         if (listen is not { } l) return;
         listen = null;
+        DropAhead();
         l.Cap?.Dispose(); l.Glance.Dispose();
         mic.Run(ears.Cancel);
     }
@@ -487,6 +495,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     private void OnPartial(string words) => box.Post(() =>
     {
         if (listen is not { } l || words == l.Heard) return;
+        GoesOn(words);
         if (l.HandsFree && l.Heard.Length == 0 && words.Length > 0) Cap(l, LongestTap);
         l.Heard = words;
         ShowListening(l);
@@ -543,6 +552,8 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         if (listen != l) return;
         Take(l, words);
+        // Not what was begun in the pause, or no request at all.
+        DropAhead();
         // The key is down again: what the owner says now is added. A tap adds nothing.
         if (!l.Next || listen is not null) return;
         if (l.NextDictates) StartDictating(); else StartListening();
@@ -685,33 +696,47 @@ public sealed partial class Conductor : IRunHost, IDisposable
 
     private Active Begin(string words, bool handsFree, Glance? glance, Run? unfinished = null, string added = "", Work? left = null, string more = "", string routine = "", bool goAhead = false)
     {
-        var speak = settings().Speak;
-        var run = new Run(++count, words, speak == "always" || (speak == "tapped" && handsFree), handsFree) { Era = unfinished?.Era ?? Recent.Era, Routine = routine, GoAhead = goAhead };
+        if (unfinished is null && left is null && more.Length + routine.Length == 0 && !goAhead && Adopt(words, handsFree, glance) is { } begun) return begun;
+        DropAhead();
+        var run = new Run(++count, words, Speaks(handsFree), handsFree) { Era = unfinished?.Era ?? Recent.Era, Routine = routine, GoAhead = goAhead };
         run.Way = unfinished is null ? Language.ShowMe.Of(words, Recent.Way) : Language.ShowMe.Of(added, unfinished.Left, goesOn: true);
         if (unfinished is not null) run.Continue(unfinished, added);
         if (left is not null) run.MayGoOn(left, more);
         var a = active = new Active(run) { At = clock.Now, Long = routine.Length > 0 && unfinished is null };
-        Pointer?.Begin();
-        staging = null;
         if (glance is null) { glance = new Glance(eyes, time); glance.Start(again: false); }
-        Render(run.Show());
-        if (Began is { } began) _ = Task.Run(() => began(words));
+        Shown(a, words);
         var last = work;
-        work = Task.Run(() => WorkAsync(a, glance, last));
+        work = Task.Run(() => WorkAsync(a, glance, DoAsync(run, glance, last, a.Stop.Token)));
         return a;
     }
 
-    private async Task WorkAsync(Active a, Glance glance, Task before)
+    /// <summary>These answers are spoken.</summary>
+    private bool Speaks(bool handsFree) => settings().Speak is var speak && (speak == "always" || (speak == "tapped" && handsFree));
+
+    /// <summary>The stage and Cue's pointer are the new request's.</summary>
+    private void Shown(Active a, string words)
     {
-        RunEnd end;
+        Pointer?.Begin();
+        staging = null;
+        Render(a.Run.Show());
+        if (Began is { } began) _ = Task.Run(() => began(words));
+    }
+
+    private async Task<RunEnd> DoAsync(Run run, Glance glance, Task before, CancellationToken stop)
+    {
         try
         {
             // The request before this one was told to stop. It gets a moment to let go of the mouse and keyboard.
-            if (!before.IsCompleted) await Task.WhenAny(before, Task.Delay(TimeSpan.FromSeconds(1.5), time, a.Stop.Token)).ConfigureAwait(false);
-            end = await runner.RunAsync(a.Run, glance, a.Stop.Token).ConfigureAwait(false);
+            if (!before.IsCompleted) await Task.WhenAny(before, Task.Delay(TimeSpan.FromSeconds(1.5), time, stop)).ConfigureAwait(false);
+            return await runner.RunAsync(run, glance, stop).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (a.Stop.IsCancellationRequested) { end = new(EndKind.Stopped, ""); }
-        catch (Exception e) { Log.Error("run", e); end = RunEnd.Fail(Runner.TookWrong); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return new(EndKind.Stopped, ""); }
+        catch (Exception e) { Log.Error("run", e); return RunEnd.Fail(Runner.TookWrong); }
+    }
+
+    private async Task WorkAsync(Active a, Glance glance, Task<RunEnd> doing)
+    {
+        var end = await doing.ConfigureAwait(false);
         glance.Dispose();
         box.Post(() => Ended(a, end));
         // For whoever waits, a routine is one request: it is finished with its last step.

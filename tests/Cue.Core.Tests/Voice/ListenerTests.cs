@@ -82,6 +82,59 @@ public class ListenerTests
         Assert.Equal(before, p.Clips.Count);
     }
 
+    // ---- a pause that may be the end ----
+
+    [Fact]
+    public async Task A_pause_tells_the_words_that_the_take_would_end_with_and_only_once()
+    {
+        var p = new Pretend();
+        using var l = new Listener(p.Decode, new EnergyGate());
+        var pauses = new ConcurrentQueue<string>();
+        l.Settled += pauses.Enqueue;
+        Play(l, Quiet(0.3), Words(3), Quiet(0.4));
+        Assert.True(SpinWait.SpinUntil(() => !pauses.IsEmpty, Speed.Enough));
+        Play(l, Quiet(1.5));
+        await Task.Delay(100);
+        var said = Assert.Single(pauses);
+        Assert.Equal(said, await End(l));
+        Assert.Single(pauses);
+    }
+
+    [Fact]
+    public async Task Each_pause_with_more_words_is_told_and_nothing_while_the_owner_talks()
+    {
+        var p = new Pretend();
+        using var l = new Listener(p.Decode, new EnergyGate());
+        var pauses = new ConcurrentQueue<string>();
+        l.Settled += pauses.Enqueue;
+        // The gaps of Words are pauses already, once the gate has taken its two frames to begin again. Fluent talk has shorter ones.
+        float[] fluent = [.. Enumerable.Range(0, 12).SelectMany(_ => Words(1)[..(Rate / 4)])];
+        Play(l, Quiet(0.3), fluent);
+        await Task.Delay(100);
+        Assert.Empty(pauses);
+        Play(l, Quiet(0.4));
+        Assert.True(SpinWait.SpinUntil(() => pauses.Count == 1, Speed.Enough));
+        Play(l, Words(2), Quiet(0.4));
+        Assert.True(SpinWait.SpinUntil(() => pauses.Count == 2, Speed.Enough));
+        Assert.Equal(12, pauses.First().Split(' ').Length);
+        Assert.Equal(pauses.Last(), await End(l));
+        Assert.Equal(14, pauses.Last().Split(' ').Length);
+    }
+
+    [Fact]
+    public async Task No_pause_is_told_for_silence_or_once_the_take_is_ending()
+    {
+        var p = new Pretend();
+        using var l = new Listener(p.Decode, new EnergyGate());
+        var pauses = new ConcurrentQueue<string>();
+        l.Settled += pauses.Enqueue;
+        Play(l, Quiet(1));
+        Play(l, Words(3));
+        Assert.Equal("W w w", await End(l));
+        await Task.Delay(50);
+        Assert.Empty(pauses);
+    }
+
     [Fact]
     public async Task The_last_word_may_come_after_the_key()
     {

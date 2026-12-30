@@ -102,10 +102,11 @@ public sealed partial class Router
     // ---- matching ----
 
     /// <param name="screen">What is in front, or null when it is not known yet. Commands that depend on it then give null.</param>
-    public Instant? Match(string words, ScreenState? screen)
+    /// <param name="ahead">Nobody knows yet whether these words are a request, so "more" still means what it meant before them.</param>
+    public Instant? Match(string words, ScreenState? screen, bool ahead = false)
     {
         // Before everything else: a note may say anything, and be long.
-        if (Noted(words) is { } note) { lastScroll = null; return note; }
+        if (Noted(words) is { } note) { if (!ahead) lastScroll = null; return note; }
         // Before the rest: "when I say focus time, ..." is long, and is full of words that are commands.
         if (Routines is { } book && RoutineWords.Read(words, book) is { } routine) return new Instant([], InstantAct.Routine, Routine: routine);
         // "No, volume ten": what comes after it is the command.
@@ -117,10 +118,10 @@ public sealed partial class Router
             var m = when.Match(now.Low);
             if (!m.Success) continue;
             if (then(m, now) is not { } found) continue;
-            if (found is Step.Scroll { ToEnd: false } s) lastScroll = (clock.Now, s.Notches); else lastScroll = null;
+            if (!ahead) lastScroll = found is Step.Scroll { ToEnd: false } s ? (clock.Now, s.Notches) : null;
             return found switch { Step step => new Instant([step]), Instant i => i, _ => null };
         }
-        lastScroll = null;
+        if (!ahead) lastScroll = null;
         return null;
     }
 

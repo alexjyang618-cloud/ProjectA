@@ -4,7 +4,7 @@ using System.Text;
 namespace Cue.Core.Claude;
 
 /// <summary>One request's conversation, on a process borrowed from the brain. One turn at a time.</summary>
-internal sealed class ClaudeTalk(ClaudeBrain brain, Lane lane, Task<ClaudeProcess> process, TimeSpan startLimit) : IBrainTalk, IBrainActivity
+internal sealed class ClaudeTalk(ClaudeBrain brain, Lane lane, Task<ClaudeProcess> process, TimeSpan startLimit) : IBrainTalk, IBrainActivity, IEarlyTalk
 {
     private readonly List<(string Text, string Answer)> past = [];
     private Task<ClaudeProcess> process = process;
@@ -13,6 +13,10 @@ internal sealed class ClaudeTalk(ClaudeBrain brain, Lane lane, Task<ClaudeProces
     private LiveTurn? last;
     private bool counted;
     private int disposed;
+    private readonly Lock billing = new();
+    private bool ahead;
+    /// <summary>The bills that came while nobody knew whether this is a request.</summary>
+    private List<TurnUsage> unsure = [];
 
     public Tier Tier => lane.Tier;
     public TurnUsage? LastUsage { get; private set; }
@@ -100,18 +104,38 @@ internal sealed class ClaudeTalk(ClaudeBrain brain, Lane lane, Task<ClaudeProces
         brain.Busy(what);
     }
 
+    public bool Ahead
+    {
+        get { lock (billing) return ahead; }
+        set { lock (billing) ahead = value; if (!value) Settle(); }
+    }
+
     private void Bill(TurnUsage usage)
     {
         LastUsage = usage;
-        // A search is a part of the request that asked for it.
-        brain.Bill(Tier, usage, !counted && !lane.Web);
-        counted = true;
+        bool asked;
+        lock (billing)
+        {
+            if (ahead && Volatile.Read(ref disposed) == 0) { unsure.Add(usage); return; }
+            // A search is a part of the request that asked for it. A head start that was given back was none, but it was paid for.
+            asked = !counted && !lane.Web && !ahead;
+            counted = true;
+        }
+        brain.Bill(Tier, usage, asked);
+    }
+
+    /// <summary>It is known now what those turns were for.</summary>
+    private void Settle()
+    {
+        List<TurnUsage> had;
+        lock (billing) (had, unsure) = (unsure, []);
+        foreach (var usage in had) Bill(usage);
     }
 
     /// <summary>Gives the process back. Never waits.</summary>
     public ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref disposed, 1) == 0) brain.Return(lane, process, last);
+        if (Interlocked.Exchange(ref disposed, 1) == 0) { Settle(); brain.Return(lane, process, last); }
         return ValueTask.CompletedTask;
     }
 }
