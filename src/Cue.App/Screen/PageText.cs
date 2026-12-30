@@ -41,7 +41,8 @@ internal static class PageText
         catch (Exception e) when (Uia.Known(e)) { return null; }
     }
 
-    public static string Read(Uia uia, IUIAutomationElement? root, IReadOnlyList<IUIAutomationElement> popups, IReadOnlyList<Node> nodes, Node? page, Node? focus, Box frame, Func<bool> stop, out Reach? reach)
+    /// <param name="written">Everything that is written in the window, when it came with the controls.</param>
+    public static string Read(Uia uia, IUIAutomationElement? root, IReadOnlyList<IUIAutomationElement> popups, IReadOnlyList<Node> nodes, Node? page, Node? focus, Box frame, Func<bool> stop, out Reach? reach, IReadOnlyList<(string Text, Box Box, object Element)>? written = null)
     {
         reach = null;
         var sb = new StringBuilder();
@@ -67,7 +68,7 @@ internal static class PageText
         if (reach is not null) reach = reach with { End = Math.Min(sb.Length, Most) };
         // Then everything else that is written in the window.
         if (sb.Length < Most - 500 && root is not null && !stop())
-            Add(sb, Choose.Join(uia.Pieces(root, false, 1200).Select(p => (p.Text, p.Box)), Math.Min(Most - sb.Length, own.Count > 0 && sb.Length > 200 ? 1500 : Most)));
+            Add(sb, Choose.Join((written?.Take(1200) ?? uia.Pieces(root, false, 1200)).Select(p => (p.Text, p.Box)), Math.Min(Most - sb.Length, own.Count > 0 && sb.Length > 200 ? 1500 : Most)));
         return Choose.Cut(sb.ToString(), Most);
     }
 

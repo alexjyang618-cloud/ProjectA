@@ -39,6 +39,8 @@ public sealed partial class Eyes : IEyes, IDisposable
     /// slower: begun after 200 ms it took Explorer from 364 to 456 ms, and with 420 ms every fourth read had not all controls.
     /// </summary>
     private const int OwnAskMs = 550;
+    /// <summary>And when the answer brings the text as well.</summary>
+    private const int OwnTextMs = 700;
 
     private readonly Watch watch = new();
     private readonly Helper helper = new("Cue eyes extent");
@@ -98,6 +100,8 @@ public sealed partial class Eyes : IEyes, IDisposable
         public volatile Under? Under;
         public volatile IReadOnlyList<Box> Vaults = [];
         public readonly List<Node> Nodes = [];
+        /// <summary>What is written in the window, when the read is for text and it came with the controls.</summary>
+        public IReadOnlyList<(string Text, Box Box, object Element)>? Written;
         public Box Frame;
         public double Scale = 1;
         public string Way = "none";
@@ -301,8 +305,8 @@ public sealed partial class Eyes : IEyes, IDisposable
         d.Web = web;
         // Never all of the time: the text comes after.
         var most = withText ? limitMs - 700 : limitMs;
-        var whole = Controls(d, ui, front, root, web, popups, most);
-        whole &= WakePage(d, ui, front, views, () => Controls(d, ui, front, root, web, popups, most), most);
+        var whole = Controls(d, ui, front, root, web, popups, most, withText);
+        whole &= WakePage(d, ui, front, views, () => Controls(d, ui, front, root, web, popups, most, withText), most);
         d.Partial = !whole;
         // It opened with the keyboard in it.
         if (d.Vaults.Count > 0) { d.Focus = null; d.Selection = null; }
@@ -329,7 +333,7 @@ public sealed partial class Eyes : IEyes, IDisposable
             d.Selection = Paster.Copy(front, (int)Math.Min(600, limitMs - 400 - d.Clock.ElapsedMilliseconds)) is { } copied && Choose.Tidy(copied, PageText.SelectionMost) is { Length: > 0 } tidy ? tidy : null;
         if (withText && !AppNames.IsSecret(front.Exe) && !Stop())
         {
-            var words = PageText.Read(ui, root, popups, nodes, page, d.Focus, d.Frame, Stop, out var reach);
+            var words = PageText.Read(ui, root, popups, nodes, page, d.Focus, d.Frame, Stop, out var reach, d.Written);
             // A drawn page has hardly any words, so they never are all of it.
             d.Reach = drawn ? null : reach;
             d.Text = (drawn && d.Selection is null ? PageText.OnlyDrawn : "") + words;
@@ -348,7 +352,7 @@ public sealed partial class Eyes : IEyes, IDisposable
     }
 
     /// <summary>Fills in the controls. False when it could not see all of the window.</summary>
-    private bool Controls(Draft d, Uia ui, AppWindow front, IUIAutomationElement root, bool web, List<IUIAutomationElement> popups, int limitMs)
+    private bool Controls(Draft d, Uia ui, AppWindow front, IUIAutomationElement root, bool web, List<IUIAutomationElement> popups, int limitMs, bool withText)
     {
         var over = new List<Node>();
         foreach (var popup in popups.ToList())
@@ -362,13 +366,16 @@ public sealed partial class Eyes : IEyes, IDisposable
         d.Replace(Ordered([]));
 
         Task<List<Node>?>? ask = null;
+        List<(string, Box, object)>? words = withText && !web && !AppNames.IsSecret(front.Exe) ? [] : null;
+        d.Written = null;
         if (pace.Asks(front.Hwnd, Environment.TickCount64))
         {
-            ask = Worker.Run("Cue eyes ask", () => ui.Ask(root, false, web, front.Hwnd));
-            var back = Task.WhenAny(ask).Wait(Patience(web));
+            ask = Worker.Run("Cue eyes ask", () => ui.Ask(root, false, web, front.Hwnd, words));
+            var back = Task.WhenAny(ask).Wait(Patience(web, words is not null));
             if (back && ask is { IsCompletedSuccessfully: true, Result: { } quick })
             {
                 d.Way = "asked";
+                d.Written = words;
                 d.Replace(Ordered(quick));
                 return true;
             }
@@ -381,7 +388,7 @@ public sealed partial class Eyes : IEyes, IDisposable
         var walked = new List<Node>();
         var clock = Stopwatch.StartNew();
         var whole = ui.Walk(root, web, d.Frame, walked, () => d.Stop || Answered() || d.Clock.ElapsedMilliseconds > limitMs - 120 || Share());
-        if (Answered() && ask!.Result!.Count >= walked.Count / 2) { d.Way = "asked late"; d.Replace(Ordered(ask.Result)); return true; }
+        if (Answered() && ask!.Result!.Count >= walked.Count / 2) { d.Way = "asked late"; d.Written = words; d.Replace(Ordered(ask.Result)); return true; }
         d.Replace(Ordered(walked));
         return whole;
 
@@ -394,7 +401,7 @@ public sealed partial class Eyes : IEyes, IDisposable
     }
 
     /// <summary>So long the read waits for the one answer before it begins to walk.</summary>
-    private static int Patience(bool web) => web ? AskMs : OwnAskMs;
+    private static int Patience(bool web, bool withWords) => web ? AskMs : withWords ? OwnTextMs : OwnAskMs;
 
     private int trying;
 
@@ -409,7 +416,7 @@ public sealed partial class Eyes : IEyes, IDisposable
                 var clock = Stopwatch.StartNew();
                 var found = uia.Value.Root(hwnd) is { } root ? uia.Value.Ask(root, false, web, hwnd) : null;
                 // Not only just in time, or the next one is late again.
-                var quick = found is not null && clock.ElapsedMilliseconds < 0.8 * Patience(web);
+                var quick = found is not null && clock.ElapsedMilliseconds < 0.8 * Patience(web, false);
                 if (quick) pace.Quick(hwnd, Environment.TickCount64); else pace.Slow(hwnd, Environment.TickCount64);
                 Log.Info("eyes", $"asked a slow window again: {(quick ? "quick" : "still slow")}, {clock.ElapsedMilliseconds} ms");
                 Sweep(found?.Count ?? 0);

@@ -159,6 +159,15 @@ internal static partial class Choose
         return char.IsLetterOrDigit(rest[^1]) || rest.TrimEnd(' ', ',', ':', '-', '–', '\n', '\t', '\u00A0') is not { Length: > 0 } label ? n.Name : label;
     }
 
+    /// <summary>Whether the question for controls alone would have brought this one: the same tests as in <see cref="Uia"/>.</summary>
+    public static bool Asked(Node n) => n.Dialog || n.Focused || n.Type switch
+    {
+        Kind.Button or Kind.Link or Kind.Edit or Kind.ListItem or Kind.MenuItem or Kind.CheckBox or Kind.TabItem or Kind.ComboBox or Kind.Radio or Kind.DataItem
+            or Kind.TreeItem or Kind.Document or Kind.SplitButton or Kind.Slider or Kind.Menu or Kind.Spinner => true,
+        Kind.Group or Kind.Text or Kind.Custom or Kind.Pane or Kind.Image or Kind.HeaderItem => n.Invokes || n.Toggles || n.Focusable && n.Values && !n.ReadOnly,
+        _ => false,
+    };
+
     /// <summary>Its label may be the text inside of it (<see cref="Label"/>), or what it is depends on whether there is something inside.</summary>
     public static bool NeedsInside(Node n) => n.Type switch
     {

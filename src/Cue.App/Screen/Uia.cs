@@ -26,7 +26,7 @@ internal sealed class Uia
 
     private readonly IUIAutomation2 uia;
     private readonly IUIAutomationCacheRequest full, alone, brief, piece, extent, entry, entryAlone, mark, across;
-    private readonly IUIAutomationCondition visible, shown, controls, webControls, texts, anything, scrolls, entries, spinners;
+    private readonly IUIAutomationCondition visible, shown, controls, webControls, both, texts, anything, scrolls, entries, spinners;
     private readonly IUIAutomationTreeWalker walker, scrollers, dialogs;
     /// <summary>Null when Windows does not know the question: then nothing is said about columns.</summary>
     private readonly IUIAutomationTreeWalker? sideways;
@@ -88,6 +88,7 @@ internal sealed class Uia
         shown = uia.CreateAndCondition(visible, uia.ControlViewCondition);
         webControls = Try(() => uia.CreateAndCondition(visible, WebControls()), "uia web question") ?? controls;
         texts = uia.CreateAndCondition(visible, uia.CreateOrConditionFromArray(Types(Kind.Text, Kind.ListItem, Kind.DataItem, Kind.TreeItem, Kind.Edit, Kind.HeaderItem)));
+        both = uia.CreateOrCondition(controls, texts);
         anything = uia.CreateAndCondition(visible, uia.CreateOrConditionFromArray(Types(Kind.Text)));
         // Not only the visible ones: most of a long list is scrolled away.
         entries = uia.CreateOrConditionFromArray(Types(Kind.ListItem, Kind.MenuItem));
@@ -224,21 +225,28 @@ internal sealed class Uia
     /// <summary>The one question. Null when the app could not answer in time.</summary>
     /// <param name="web">The window is a browser, or built like one. See <see cref="WebControls"/>.</param>
     /// <param name="window">Whose controls these are, when they may come without their children: that is a third faster.</param>
-    public List<Node>? Ask(IUIAutomationElement root, bool popup, bool web, nint window = 0)
+    /// <param name="words">What is written in the window goes in here, from the same answer: to ask for it afterwards takes nearly as long again. Not for the web.</param>
+    public List<Node>? Ask(IUIAutomationElement root, bool popup, bool web, nint window = 0, List<(string Text, Box Box, object Element)>? words = null)
     {
         try
         {
             var light = web || window != 0 && !nameless.ContainsKey(window);
-            var found = root.FindAllBuildCache(TreeScope.TreeScope_Subtree, web ? webControls : controls, light ? alone : full);
+            var found = root.FindAllBuildCache(TreeScope.TreeScope_Subtree, web ? webControls : words is null ? controls : both, light ? alone : full);
             var list = new List<Node>();
             for (int i = 0, n = Math.Min(found?.Length ?? 0, 4000); i < n; i++)
-                if (Try(() => found!.GetElement(i)) is { } el && ToNode(el, popup) is { } node) list.Add(node);
+            {
+                if (Try(() => found!.GetElement(i)) is not { } el || ToNode(el, popup) is not { } node) continue;
+                if (words is null) { list.Add(node); continue; }
+                if (Choose.Asked(node)) list.Add(node);
+                if (words.Count < MostPieces && !node.Password && Written(node.Type, node.Name, node.Value, node.Id) is { Length: > 0 } text) words.Add((text, node.Box, el));
+            }
             if (web) HasPage(list);
             else if (light && !WithInside(list))
             {
                 if (nameless.Count > 200) nameless.Clear();
                 nameless[window] = true;
-                return Ask(root, popup, web, window);
+                words?.Clear();
+                return Ask(root, popup, web, window, words);
             }
             return list;
         }
@@ -433,12 +441,7 @@ internal sealed class Uia
                 {
                     if (el.CachedIsPassword != 0) continue;
                     var type = el.CachedControlType;
-                    var name = el.CachedName ?? "";
-                    var value = type is Kind.Edit or Kind.DataItem ? Get(el, UIA_ValueValuePropertyId) as string ?? "" : "";
-                    // The columns of a file list are fields that only show text. Other fields already stand in the control list.
-                    if (type == Kind.Edit) { if (!(el.CachedAutomationId ?? "").StartsWith("System.", StringComparison.Ordinal)) continue; name = value; }
-                    else if (type == Kind.DataItem && value.Length > 0 && value != name) name = $"{name}: {value}";
-                    else if (type == Kind.DataItem && (el.CachedAutomationId ?? "").Length is > 0 and < 8 && value.Length == 0 && name.Length < 8) continue;
+                    var name = Written(type, el.CachedName ?? "", type is Kind.Edit or Kind.DataItem ? Get(el, UIA_ValueValuePropertyId) as string ?? "" : "", el.CachedAutomationId ?? "");
                     var r = el.CachedBoundingRectangle;
                     if (name.Length > 0) output.Add((name, new Box(r.left, r.top, r.right - r.left, r.bottom - r.top), el));
                 }
@@ -448,6 +451,20 @@ internal sealed class Uia
         catch (Exception e) when (Known(e)) { Log.Error("uia text", e); }
         return output;
     }
+
+    /// <summary>No window has more pieces of text than this read.</summary>
+    public const int MostPieces = 1500;
+
+    /// <summary>What is written in one element, as a piece of text. "" when it is none, or stands in the list of controls already.</summary>
+    private static string Written(int type, string name, string value, string id) => type switch
+    {
+        // The columns of a file list are fields that only show text. Other fields already stand in the control list.
+        Kind.Edit => id.StartsWith("System.", StringComparison.Ordinal) ? value : "",
+        Kind.DataItem when value.Length > 0 && value != name => $"{name}: {value}",
+        Kind.DataItem => id.Length is > 0 and < 8 && value.Length == 0 && name.Length < 8 ? "" : name,
+        Kind.Text or Kind.ListItem or Kind.TreeItem or Kind.HeaderItem => name,
+        _ => "",
+    };
 
     /// <summary>The largest part of the window that scrolls up and down.</summary>
     public Node? Scrollable(nint hwnd, Box frame)
