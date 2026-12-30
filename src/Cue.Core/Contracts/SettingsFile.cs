@@ -185,7 +185,7 @@ internal static partial class SettingsFile
     private static string Label(string field) => field switch
     {
         nameof(Settings.TalkKeys) => "the talk keys", nameof(Settings.TypeKey) => "the key for typing", nameof(Settings.SilenceMs) => "quiet before sending", nameof(Settings.MicMode) => "sound of the microphone",
-        nameof(Settings.DictateTidy) => "tidying what you dictate", nameof(Settings.KeepTakes) => "keeping requests with their sound", nameof(Settings.Words) => "your own words", nameof(Settings.OpenMic) => "listening after an answer", nameof(Settings.Speak) => "speak answers",
+        nameof(Settings.DictateTidy) => "tidying what you dictate", nameof(Settings.KeepTakes) => "keeping requests with their sound", nameof(Settings.Words) => "your own words", nameof(Settings.OpenMic) => "listening after an answer", nameof(Settings.HeadStart) => "starting before you finish", nameof(Settings.Speak) => "speak answers",
         nameof(Settings.VoiceSpeed) => "speed of the voice", nameof(Settings.QuietOthers) => "turning other programs down", nameof(Settings.Pictures) => "pictures of the screen",
         nameof(Settings.AskFirst) => "asking first", nameof(Settings.AskPayments) => "asking before payments", nameof(Settings.AskSending) => "asking before sending", nameof(Settings.AskDeleting) => "asking before deleting", nameof(Settings.AskInstalling) => "asking before installing and running", nameof(Settings.AskSecurity) => "asking before security and accounts",
         nameof(Settings.AskAnything) => "asking before everything else (on now)",

@@ -109,6 +109,7 @@ public sealed class SettingsFileTests : IDisposable
     [InlineData("pictures", "\"false\"", false, null)]
     [InlineData("askFirst", "0", true, "asking first")]
     [InlineData("keepTakes", "\"yes\"", false, "keeping requests with their sound")]
+    [InlineData("headStart", "\"yes\"", true, "starting before you finish")]
     // Free text, and nothing chosen.
     [InlineData("ownerName", "5", "", "your name")]
     [InlineData("homePlace", "null", "", null)]
