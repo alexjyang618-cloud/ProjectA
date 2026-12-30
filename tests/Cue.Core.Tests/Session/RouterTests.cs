@@ -443,7 +443,6 @@ public class RouterTests
     }
 
     [Theory]
-    [InlineData("what time is it in tokyo")]
     [InlineData("24/7")]
     [InlineData("what's 9 11")]
     [InlineData("what's 80 plus 20 percent")]

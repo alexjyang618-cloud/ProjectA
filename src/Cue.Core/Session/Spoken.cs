@@ -66,7 +66,15 @@ internal static partial class Spoken
         {
             at++;
             // "2 million", "3 hundred"
-            while (at < w.Length && Scale(w[at]) is { } big) { digits *= big; at++; }
+            var whole = !w[at - 1].Contains('.');
+            while (at < w.Length && Scale(w[at]) is { } big) { digits *= big; at++; whole = false; }
+            // "2 point 5", as it is written now and then for 2.5.
+            if (whole && at + 1 < w.Length && w[at] == "point" && (Digit(w[at + 1]) is not null || w[at + 1].All(char.IsAsciiDigit)))
+            {
+                at++;
+                if (Digit(w[at]) is null) digits += decimal.Parse("0." + w[at++], CultureInfo.InvariantCulture);
+                else for (var place = 0.1m; at < w.Length && Digit(w[at]) is { } d; at++, place /= 10) digits += d * place;
+            }
             return digits;
         }
         var i = at;
@@ -138,6 +146,7 @@ internal static partial class Spoken
             if (found && w[i] == "and") i++;
             decimal amount;
             if (i < w.Length && w[i] == "half" && i + 2 < w.Length && w[i + 1] is "a" or "an" && Unit(w[i + 2]) is not null) { amount = 0.5m; i += 2; }
+            else if (Share(w, ref i) is { } share) amount = share;
             else if (i + 1 < w.Length && w[i] is "a" or "an" or "one" && Unit(w[i + 1]) is not null) { amount = 1; i++; }
             else if (i + 3 < w.Length && w[i] == "a" && w[i + 1] == "quarter" && w[i + 2] == "of" ) { i = start; break; }
             else if (Number(w, ref i) is { } n)
@@ -154,6 +163,23 @@ internal static partial class Spoken
         if (!found || seconds <= 0 || seconds > 366 * 86400.0) return null;
         at = i;
         return TimeSpan.FromSeconds(Math.Round(seconds));
+    }
+
+    /// <summary>"A half hour", "a quarter of an hour", "three quarters of an hour", "a couple of minutes". Moves to the unit. A couple of days can be three.</summary>
+    private static decimal? Share(string[] w, ref int at)
+    {
+        var i = at;
+        if (i < w.Length && w[i] == "a") i++;
+        if (i + 1 >= w.Length) return null;
+        bool Short(int n) => n < w.Length && Unit(w[n]) is <= 3600;
+        decimal? amount = w[i] switch { "half" => 0.5m, "quarter" => 0.25m, "couple" => 2, "three" or "3" when w[i + 1] is "quarters" => 0.75m, _ => null };
+        if (amount is null) return null;
+        i += amount == 0.75m ? 2 : 1;
+        if (amount == 2) { if (i < w.Length && w[i] == "of") i++; }
+        else if (amount != 0.5m && i + 1 < w.Length && w[i] == "of" && w[i + 1] is "an" or "a") i += 2;
+        if (!Short(i)) return null;
+        at = i;
+        return amount;
     }
 
     private static double? Unit(string w) => w switch
@@ -198,6 +224,8 @@ internal static partial class Spoken
         var hour = t.Hour;
         var sure = t.Sure;
         // "Tonight at twelve" is no noon, and "tonight at one" is no afternoon. Which day that is, the words leave open.
+        // Only "tonight at midnight" says it: the day that begins then.
+        if (part is "evening" or "night" && hour == 0) return w.Contains("tonight") && w.Contains("midnight") && day == now.Date ? now.Date.AddDays(1) : null;
         if (part is "evening" or "night" && (hour == 12 || !sure && hour < 5)) return null;
         if (!sure && part is not null)
         {
@@ -256,6 +284,14 @@ internal static partial class Spoken
         {
             hour = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture); minute = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
             if (hour > 23 || minute > 59) return null;
+            i++;
+        }
+        else if (i + 1 < w.Length && w[i + 1] is "am" or "pm" && w[i].Length is 3 or 4 && w[i].All(char.IsAsciiDigit))
+        {
+            // "530 pm"
+            var both = int.Parse(w[i], CultureInfo.InvariantCulture);
+            (hour, minute) = (both / 100, both % 100);
+            if (hour is < 1 or > 12 || minute > 59) return null;
             i++;
         }
         else if (Minutes(w, ref i) is { } off)

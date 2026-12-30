@@ -84,6 +84,15 @@ internal static class Sums
             at = i;
             return first * n / 100;
         }
+        // "20 percent off 50", with "off of" too.
+        if (w[i] == "percent" && i + 1 < w.Length && w[i + 1] == "off")
+        {
+            i += 2;
+            if (i < w.Length && w[i] == "of") i++;
+            if (first > 100 || Spoken.Number(w, ref i) is not { } n || i != w.Length) return null;
+            at = i;
+            return n - first * n / 100;
+        }
         if (w[i] is "squared" or "cubed" && i + 1 == w.Length) { at = i + 1; return w[i] == "squared" ? first * first : first * first * first; }
         return null;
     }

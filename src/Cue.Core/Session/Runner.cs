@@ -47,7 +47,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
     /// <param name="began">When the running request began. Null: none runs just now.</param>
     public Func<IRunHost, CancellationToken, Task<RunEnd?>>? Beside(string words, DateTime? began = null)
     {
-        if (tools.Router.Match(words, null) is not { Act: not InstantAct.ReadAloud } instant || instant.Act == InstantAct.Routine || instant.Steps.Any(s => s is not (Step.Volume or Step.Media or Step.Brightness or Step.Timer or Step.Remind or Step.Say or Step.System { What: Pc.SystemWord.CallOffShutdown }))) return null;
+        if (tools.Router.Match(words, null) is not { Act: not (InstantAct.ReadAloud or InstantAct.Weather) } instant || instant.Act == InstantAct.Routine || instant.Steps.Any(s => s is not (Step.Volume or Step.Media or Step.Brightness or Step.Timer or Step.Remind or Step.Say or Step.System { What: Pc.SystemWord.CallOffShutdown }))) return null;
         if (began is { } since && tools.Router.Loose(instant, words, since)) return null;
         return async (quiet, ct) =>
         {
@@ -209,12 +209,19 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 case InstantAct.TimersLeft when instant.Timers is { } which: return Say(t.Timers.Desk.LeftOf(which));
                 // "How much time is left?" with no timer running may be about the film, the battery or the meeting.
                 case InstantAct.TimersLeft when t.Timers.All.Count == 0 && !AboutTimers().IsMatch(run.Request): return null;
+                case InstantAct.Weather: return await WeatherAsync(instant.Weather).ConfigureAwait(false);
                 case InstantAct.ReadAloud: return await ReadAloudAsync(instant.Read!).ConfigureAwait(false);
                 case InstantAct.TimersLeft: return Say(t.Timers.All.Count == 0 ? "No timer is running." : t.Timers.Desk.Left(t.Timers.All));
             }
             // Only steps in the front window need to know the screen. The rest does not wait for it.
-            var touches = instant.Steps.Any(s => s is Step.PutBack or Step.Key or Step.Scroll or Step.Focus or Step.Close or Step.Snap or Step.Minimize || s is Step.System { What: var ends } && Pc.SystemWord.Parse(ends) is { Ends: true });
+            var touches = instant.Steps.Any(s => s is Step.PutBack or Step.Click or Step.Check or Step.Key or Step.Scroll or Step.Focus or Step.Close or Step.Snap or Step.Minimize || s is Step.System { What: var ends } && Pc.SystemWord.Parse(ends) is { Ends: true });
             planned = now = run.Screen = touches && !asked ? await glance.TakeAsync(Token).ConfigureAwait(false) : latest ?? ScreenState.None;
+            if (instant.Steps is [Step.Click or Step.Check] && !ReferenceEquals(latest, now))
+            {
+                // A control is found by its name, and on this newer screen the name may be gone or stand twice. So the words are read again.
+                if (t.Router.Match(run.Request, now) is not { Steps: [Step.Click or Step.Check] } again) return null;
+                (instant, latest) = (again, now);
+            }
             instantly = true;
             if (touches) Stay(now.Handle);
             foreach (var step in instant.Steps)
