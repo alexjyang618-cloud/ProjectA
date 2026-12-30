@@ -182,6 +182,9 @@ public class SpokenTextTests
     [InlineData("x-5", "x minus five.")]
     [InlineData("12 ft 3 in the box", "twelve feet three in the box.")]
     [InlineData("He is 6' tall", "He is six feet tall.")]
+    [InlineData("Since 9/11 they are open 24/7", "Since nine eleven they are open around the clock.")]
+    [InlineData("The meeting is on 9/11/2026", "The meeting is on September eleventh, twenty twenty-six.")]
+    [InlineData("Due 24/7/2026", "Due July twenty-fourth, twenty twenty-six.")]
     [InlineData("$5 M & more", "five dollars M and more.")]
     public void Reads_what_a_sign_means_there(string written, string spoken) => Assert.Equal(spoken, SpokenText.For(written));
 
