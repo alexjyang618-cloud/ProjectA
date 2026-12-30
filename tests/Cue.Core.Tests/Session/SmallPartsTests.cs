@@ -63,6 +63,14 @@ public class SmallPartsTests
     [InlineData("soon")]
     public void Unsure_moments(string text) => Assert.Null(Spoken.When(text, new DateTime(2026, 12, 23, 14, 0, 0)));
 
+    [Theory]
+    [InlineData("tonight at 12")]
+    [InlineData("at 12:30 tonight")]
+    [InlineData("tonight at one")]
+    [InlineData("at 12 pm tonight")]
+    [InlineData("at twelve in the evening")]
+    public void The_middle_of_the_night_is_no_noon(string text) => Assert.Null(Spoken.When(text, new DateTime(2026, 12, 23, 9, 0, 0)));
+
     [Fact]
     public void Lengths_and_moments_are_said_plainly()
     {

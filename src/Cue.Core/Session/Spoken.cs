@@ -194,11 +194,12 @@ internal static partial class Spoken
         if (clock is not { } t) return null;
         var hour = t.Hour;
         var sure = t.Sure;
+        // "Tonight at twelve" is no noon, and "tonight at one" is no afternoon. Which day that is, the words leave open.
+        if (part is "evening" or "night" && (hour == 12 || !sure && hour < 5)) return null;
         if (!sure && part is not null)
         {
             if (hour > 12) return null;
-            hour = part switch { "morning" => hour % 12, "night" when hour is >= 1 and <= 4 or 12 => hour % 12, _ => hour % 12 + 12 };
-            if (part == "night" && hour < 5) return null;
+            hour = part == "morning" ? hour % 12 : hour % 12 + 12;
             sure = true;
         }
         var date = (day ?? now).Date;
