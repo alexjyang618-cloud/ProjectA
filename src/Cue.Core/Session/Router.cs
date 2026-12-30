@@ -5,7 +5,7 @@ using Cue.Core.Scenes;
 
 namespace Cue.Core.Session;
 
-public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs, UndoForget, ForgetName, Note, ReadNotes, UndoNote, Routine, Timers, ReadAloud }
+public enum InstantAct { None, CancelTimers, TimersLeft, ForgetJobs, UndoForget, ForgetName, Note, ReadNotes, UndoNote, Routine, Timers, ReadAloud, Numbers }
 
 /// <summary>Which timers a request means. Kind is "timer", "reminder" or "alarm"; Label is a word of its name, or empty.</summary>
 /// <param name="Length">"The ten minute timer".</param>
@@ -131,6 +131,7 @@ public sealed partial class Router
 
     private void Rules()
     {
+        Numbering();
         TimerTalks(); Sound(); Switches(); Tabs(); Scrolling(); Editing(); Scenes(); Windows(); Machine(); Clocks(); Talk(); Places();
         Reading();
     }
@@ -448,6 +449,7 @@ public sealed partial class Router
 
     internal const string Help = """
         **On screen**: "Reply that I will be there at six", "Click save", "Fill in my address", "Sum up this page", "Read this to me"
+        **Any button, also one without a name**: "Show numbers", then "Twelve"
         **Apps and windows**: "Open Spotify", "Put this on the left", "Close everything except Word"
         **Find and ask**: "Find the tax PDF from March", "What does this error mean?", "Will it rain tomorrow?"
         **The PC**: "Volume 40", "Dark mode", "How full is my disk?", "Timer for ten minutes"

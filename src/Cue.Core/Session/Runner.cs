@@ -129,6 +129,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             t.Safety.Begin();
             try
             {
+                if (run.Press is { } press) return end = await PressAsync(press).ConfigureAwait(false);
                 if (run.Maybe is not null && await GoOnAsync().ConfigureAwait(false) is { } no) return end = no;
                 Carry();
                 var (instant, latest) = run.Ahead ? await PlainAheadAsync().ConfigureAwait(false) : await PlainAsync(false).ConfigureAwait(false);
@@ -210,6 +211,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 // "How much time is left?" with no timer running may be about the film, the battery or the meeting.
                 case InstantAct.TimersLeft when t.Timers.All.Count == 0 && !AboutTimers().IsMatch(run.Request): return null;
                 case InstantAct.ReadAloud: return await ReadAloudAsync(instant.Read!).ConfigureAwait(false);
+                case InstantAct.Numbers: return await NumbersAsync().ConfigureAwait(false);
                 case InstantAct.TimersLeft: return Say(t.Timers.All.Count == 0 ? "No timer is running." : t.Timers.Desk.Left(t.Timers.All));
             }
             // Only steps in the front window need to know the screen. The rest does not wait for it.

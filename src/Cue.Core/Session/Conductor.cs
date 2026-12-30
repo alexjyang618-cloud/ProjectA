@@ -262,6 +262,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
             closed = true;
             StopWriting();
             EndReading();
+            EndNumbers("Cue was closed");
             if (listen is not null) DropListening();
             if (active is { } a) Close(a, "Cue was closed");
             EndRoutine();
@@ -384,6 +385,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         if (listen is not null) DropListening();
         StopWriting();
+        EndNumbers("Esc");
         parked = null; reply = false;
         Hush();
         // Also what a locked screen and sleep call.
@@ -419,6 +421,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         if (closed) return;
         if (listen is not null) DropListening();
+        if (dictates) EndNumbers("the owner dictates");
         parked = null; reply = false;
         Hush();
         if (!ears.Ready)
@@ -597,6 +600,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         if (ToRing(words)) { glance?.Dispose(); return null; }
         // It fell silent while the owner said "okay" to it. That is no yes to what else is asked.
         if (spoken is { Rang: true } && Router.IsNod(words) && (active?.Question is not null || Recent.JustAsked)) { glance?.Dispose(); Back(false); return null; }
+        if (ByNumber(words, handsFree, glance, spoken is not null, out var pressed)) return pressed;
         if (active is null && going is null && runner.Undo(words) is { } undo) words = undo;
         parked = null;
         if (active is { } a)
@@ -694,12 +698,13 @@ public sealed partial class Conductor : IRunHost, IDisposable
 
     // ---- requests --------------------------------------------------------------------------------------------------
 
-    private Active Begin(string words, bool handsFree, Glance? glance, Run? unfinished = null, string added = "", Work? left = null, string more = "", string routine = "", bool goAhead = false)
+    private Active Begin(string words, bool handsFree, Glance? glance, Run? unfinished = null, string added = "", Work? left = null, string more = "", string routine = "", bool goAhead = false, NumberPress? press = null)
     {
-        if (unfinished is null && left is null && more.Length + routine.Length == 0 && !goAhead && Adopt(words, handsFree, glance) is { } begun) return begun;
+        EndNumbers(press is null ? "a new request" : "one was said");
+        if (unfinished is null && left is null && more.Length + routine.Length == 0 && !goAhead && press is null && Adopt(words, handsFree, glance) is { } begun) return begun;
         DropAhead();
-        var run = new Run(++count, words, Speaks(handsFree), handsFree) { Era = unfinished?.Era ?? Recent.Era, Routine = routine, GoAhead = goAhead };
-        run.Way = unfinished is null ? Language.ShowMe.Of(words, Recent.Way) : Language.ShowMe.Of(added, unfinished.Left, goesOn: true);
+        var run = new Run(++count, words, Speaks(handsFree), handsFree) { Era = unfinished?.Era ?? Recent.Era, Routine = routine, GoAhead = goAhead, Press = press };
+        run.Way = press is not null ? Way.None : unfinished is null ? Language.ShowMe.Of(words, Recent.Way) : Language.ShowMe.Of(added, unfinished.Left, goesOn: true);
         if (unfinished is not null) run.Continue(unfinished, added);
         if (left is not null) run.MayGoOn(left, more);
         var a = active = new Active(run) { At = clock.Now, Long = routine.Length > 0 && unfinished is null };
@@ -754,6 +759,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
             EndKind.Declined => (Ending.Declined, "the owner said no"), EndKind.Stopped => (Ending.Stopped, "stopped"), _ => (Ending.Done, ""),
         };
         Record(a.Run, ending, why);
+        if (a.Run.Press is not null) NumbersAgain(a.Run, end);
         if (going is { } g && g.Now == a) { StepOver(g, a, end); return; }
         if (end.Kind == EndKind.Quiet) { if (listen is null) { newest = null; Hide(); } return; }
         var failed = end.Kind == EndKind.Failed;
@@ -911,6 +917,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
     {
         hide?.Dispose(); hide = null; resting = null;
         visible = show.Mode != Mode.Hidden;
+        onStage = show;
         stage.Render(show);
     }
 
@@ -936,7 +943,7 @@ public sealed partial class Conductor : IRunHost, IDisposable
         mine = hide = time.CreateTimer(_ => box.Post(() => { if (hide is not null && hide == mine) Hide(); }), null, stay, Timeout.InfiniteTimeSpan);
     }
 
-    private void Hide() { if (GoesOnReading()) return; if (visible) Render(new Show { Mode = Mode.Hidden }); }
+    private void Hide() { if (GoesOnReading() || GoesOnNumbers()) return; if (visible) Render(new Show { Mode = Mode.Hidden }); }
 
     /// <summary>Whatever silences Cue also means that the owner does something else now: the microphone does not open after that.</summary>
     private void Hush() { reading?.Hold(); follow = null; saying = false; ringLine = ""; mouth.Run(voice.Stop); }
