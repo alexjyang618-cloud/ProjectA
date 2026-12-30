@@ -25,6 +25,8 @@ public static partial class DictatedText
             all.Append(m.Groups["p"].Success ? "\n\n" : "\n");
             // The full stop or comma that the recogniser put after the mark belongs to the mark.
             at = heard.Length - right.TrimStart(Marks).Length;
+            // The sign or the point of a number is not the mark's: "new line, -3 degrees".
+            if (at < heard.Length && char.IsAsciiDigit(heard[at]) && heard[at - 1] is '-' or '.' && heard[at - 2] == ' ') at--;
         }
         Add(all, heard[at..].TrimEnd(), ends: false);
         var text = all.ToString();
