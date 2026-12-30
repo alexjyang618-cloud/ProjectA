@@ -18,6 +18,8 @@ public sealed record Settings
     public string TypeKey { get; init; } = "ctrl+alt+space";
     /// <summary>Dictation keys, named as the talk keys are: hold one, speak, and the words are written at the cursor. Claude is not asked. Empty: none.</summary>
     public IReadOnlyList<string> DictateKeys { get; init; } = ["alt+win"];
+    /// <summary>One quick turn of Claude takes false starts out of a dictation and puts its punctuation right before it is written. Off: Claude never sees dictated words.</summary>
+    public bool DictateTidy { get; init; }
     public string? Microphone { get; init; }
     /// <summary>After a tap: this much silence ends the request.</summary>
     [Within(200, 10_000)]

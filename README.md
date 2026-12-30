@@ -22,7 +22,7 @@ To update, open the `CueSetup.exe` of the [new release](../../releases): the run
 |---|---|
 | **Hold right Ctrl** (or the Copilot key, or Ctrl+Win), speak, let go | does what you said |
 | **Tap** the same key, then speak | stops listening by itself when you do |
-| **Hold Alt+Win**, speak, let go | types your words where the cursor is, without Claude |
+| **Hold Alt+Win**, speak, let go | types your words where the cursor is, without Claude unless you want it |
 | **Ctrl+Alt+Space** | type instead of talking, or put right what Cue has just heard |
 | **Esc**, or a click or a key in the window Cue works in | stops Cue at once |
 
@@ -51,7 +51,9 @@ If Cue cuts off your last word because you let go of the key early, turn on **Fi
 
 ### Dictation
 
-Hold **Alt+Win** and speak, and your words are typed at the cursor. This costs nothing. Tap the key instead, and it ends when you stop talking or press it again. Say "new line" or "new paragraph" for a break. Cue puts in commas and full stops by itself; if you say them all the same ("comma", "question mark", "open quote ... close quote"), you get the sign, unless the word could be meant ("a comma", "the trial period"). "Dash" always stays a word. "Um", "er" and a word you said twice while thinking ("can we we meet") are left out. Say "scratch that" (or "delete that", "undo that", "take that back", "never mind") with the same key and nothing else, and what you dictated last goes away again; say it once more for the piece before. That works for five minutes, as long as the piece still stands right before the cursor as Cue wrote it, and not in a terminal or on a page that draws its own text, such as Google Docs. Where there is no text cursor, your words go on the clipboard and Cue says so. The key can be changed in Settings, Talking.
+Hold **Alt+Win** and speak, and your words are typed at the cursor. This costs nothing, unless you switch on tidying (below). Tap the key instead, and it ends when you stop talking or press it again. Say "new line" or "new paragraph" for a break. Cue puts in commas and full stops by itself; if you say them all the same ("comma", "question mark", "open quote ... close quote"), you get the sign, unless the word could be meant ("a comma", "the trial period"). "Dash" always stays a word. "Um", "er" and a word you said twice while thinking ("can we we meet") are left out. Say "scratch that" (or "delete that", "undo that", "take that back", "never mind") with the same key and nothing else, and what you dictated last goes away again; say it once more for the piece before. That works for five minutes, as long as the piece still stands right before the cursor as Cue wrote it, and not in a terminal or on a page that draws its own text, such as Google Docs. Where there is no text cursor, your words go on the clipboard and Cue says so. The key can be changed in Settings, Talking.
+
+**Tidy what I dictate** (Settings, Talking, off at first) sends a dictation of more than six words to Claude before it is typed. False starts go, "at five, no, six" becomes "at six", and the punctuation is put right. It uses a little of your plan and takes about half a second. If Claude needs more than two and a half seconds, or gives back something that is not surely your text, you get your words as Cue heard them. What you dictate is never followed as an order. A very long dictation, or one with a key or a password in it that Cue recognises, is not sent.
 
 ### Point and ask
 
