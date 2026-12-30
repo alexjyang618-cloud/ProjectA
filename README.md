@@ -35,6 +35,8 @@ Things to say:
 - "Make this friendlier." with text selected. "Translate this into Spanish." "Put it back" brings back the text that Cue just replaced.
 - "Play some Miles Davis on YouTube." "How much is the cheapest one here?" "Fill in this form with my details."
 - "Show me how to make the margins narrow." "Where is the mute button?" "Walk me through exporting this as a PDF." Then you click and Cue shows you where: see below.
+- Done at once, without Claude: "Click Save." "Open the File menu." "Check Remember me." "Press control C." "Print this." "New folder." "Open Spotify and Notion." A button is clicked by its name when exactly one has that name, and a risky one asks first as always.
+- Answered at once: "What time is it in Tokyo?" "What's 72 Fahrenheit in Celsius?" "How many days until Christmas?" "Will it rain tomorrow?"
 - "Do I need an umbrella tomorrow?" "How much space is left on my disk?" "Open the last thing I downloaded." "Select the first three files."
 - "Remember that my sister is Anna." "Remind me at five to call the bank." "Remind me every weekday at nine to stretch." "Make it a quarter past."
 - "Set a timer for ten minutes for the pasta." "Add two minutes to the pasta timer." "Pause the timer." "What did I miss?" A timer rings until you say "stop", "okay" or "snooze for ten", press Esc or click, and falls silent after ten minutes.
@@ -102,7 +104,7 @@ The tabs of Dia come back too, as far as their names can be matched to pages you
 
 ## What it costs
 
-Plain commands ("volume 30", "open Spotify", "open my thesis scene") are recognised on the PC and cost nothing. Everything else is one or two short questions to Claude, which count toward your plan like any other use of Claude Code. In 465 test requests on a pretend desktop, one came to less than $0.0005 at API prices, so a hundred a day are less than five cents' worth of a plan's limits. Longer or harder work moves to a stronger model, which costs about 13 times as much. A list that goes into a form starts there: the quick model saved a wrong box in about one such job of three. Thirty people came to about 13 cents at API prices. A web search costs about a cent. Settings shows what was used each day, and **Saver** never leaves the quick model.
+Plain commands ("volume 30", "open Spotify", "click Save", "how many feet in a mile", "open my thesis scene") are recognised on the PC and cost nothing. Everything else is one or two short questions to Claude, which count toward your plan like any other use of Claude Code. In 465 test requests on a pretend desktop, one came to less than $0.0005 at API prices, so a hundred a day are less than five cents' worth of a plan's limits. Longer or harder work moves to a stronger model, which costs about 13 times as much. A list that goes into a form starts there: the quick model saved a wrong box in about one such job of three. Thirty people came to about 13 cents at API prices. A web search costs about a cent. Settings shows what was used each day, and **Saver** never leaves the quick model.
 
 ## What it will not do without you
 
