@@ -385,6 +385,23 @@ public sealed class ClaudeBrainTests : IDisposable
         Assert.Equal(["say \"ok\""], await Once(b, "z"));
     }
 
+    /// <summary>The fresh process was judged by the turn of the one before and thrown away, so the next request waited for a third.</summary>
+    [Fact]
+    public async Task Cancelled_while_the_second_try_loads_leaves_its_process_to_the_next_request()
+    {
+        var b = Brain(new() { Limits = (_, _) => Fast });
+        world.Turns.Enqueue(f => { world.LoadMs = 700; return f.Hang(); });
+        using var stop = new CancellationTokenSource();
+        var talk = b.Begin(Tier.Quick);
+        var asked = Ask(talk, "x", stop.Token);
+        await Until(() => world.Started.Count == 2, "the second try began");
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asked);
+        await talk.DisposeAsync();
+        Assert.Equal(["say \"ok\""], await Once(b, "y"));
+        Assert.Equal(2, world.Started.Count);
+    }
+
     [Fact]
     public async Task An_answer_without_end_is_stopped()
     {
