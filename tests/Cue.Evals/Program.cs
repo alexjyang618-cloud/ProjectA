@@ -15,6 +15,7 @@ internal static class Program
         Cue.Evals: does Cue do the right thing, how fast, and at what price?
 
           --filter <text>     only scenarios whose name or kind matches (a regular expression)
+          --api               asks Claude through the API instead of Claude Code, with the key in ANTHROPIC_API_KEY (billed to that account)
           --tier <t>          start every request on quick, smart or deep (default: the policy decides)
           --parallel <n>      scenarios at the same time (default 4)
           --repeat <n>        attempts per scenario (default 1)
@@ -53,10 +54,13 @@ internal static class Program
         FakeDesktop.StrayPointer = Flag("--stray-pointer");
         if (!scripted && Plug.Real is null) { Console.Error.WriteLine("The real parts are not plugged in yet: set Plug.Real in tests/Cue.Evals/Plug.cs, or use --scripted or --selftest."); return 2; }
 
+        var api = Flag("--api") && !scripted;
+        if (api && Plug.Key is null) { Console.Error.WriteLine($"--api needs a key: set {Plug.KeyVariable}. Its account pays for every request."); return 2; }
+
         // Pictures are off, because this desktop has none. Everything else is as the owner gets it.
         var asks = Value("--asks") is not { } said ? Levels.Careful : Enum.TryParse<Level>(said, true, out var level) && level.Asks() is { } set ? set
             : Enum.TryParse<Kinds>(said, true, out var kinds) ? kinds : throw new ArgumentException($"There is no level {said}: use full, payandsend, careful, everytime, or kinds such as pay,delete.");
-        var settings = new Settings { Pictures = false, HomePlace = "Boston", OwnerName = "Alex Kim", Asks = asks };
+        var settings = new Settings { Pictures = false, HomePlace = "Boston", OwnerName = "Alex Kim", Asks = asks, Brain = api ? "api" : "claude-code" };
 
         var folder = Path.Combine(Path.GetTempPath(), "cue-evals", Guid.NewGuid().ToString("N"));
         var real = scripted ? null : Plug.Real!(settings, new FakeDesktop(DateTime.Now).Apps, new DataFolders(folder, folder));
@@ -79,7 +83,7 @@ internal static class Program
         Report.Table(chosen, attempts, clock.Elapsed);
         if (Value("--json") is { } file)
         {
-            var json = JsonSerializer.Serialize(new { at = DateTime.Now, tier = tier?.ToString() ?? "auto", summary = Report.Summary(attempts), attempts }, new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+            var json = JsonSerializer.Serialize(new { at = DateTime.Now, tier = tier?.ToString() ?? "auto", through = settings.Brain, summary = Report.Summary(attempts), attempts }, new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
             if (file == "-") Console.WriteLine(json); else await File.WriteAllTextAsync(file, json);
         }
         var least = double.TryParse(Value("--min-pass"), CultureInfo.InvariantCulture, out var p) ? p : 0;

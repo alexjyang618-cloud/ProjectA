@@ -1,7 +1,7 @@
 # Cue: how it is built
 
 Cue is a voice assistant for Windows. Hold or tap a key, say what you want, get it fast. It runs on the owner's Claude plan
-through their signed-in Claude Code (`claude.exe`), with no API key. Speech is recognised on the PC.
+through their signed-in Claude Code (`claude.exe`), or on an API key of theirs. Speech is recognised on the PC.
 
 What decides every trade-off, in this order: **it does the right thing, it is fast, it is cheap to run, it looks great.**
 
@@ -11,7 +11,7 @@ What decides every trade-off, in this order: **it does the right thing, it is fa
 Keys ──> Conductor ──> Ears (mic, Parakeet, on the PC)
               │              words
               ├─> Router ─────────────> a step at once, no AI ("volume 40", "open Spotify", "open my thesis scene")
-              └─> Runner ─> Prompt.Turn(screen + request) ─> ClaudeBrain (warm claude.exe) ─> lines
+              └─> Runner ─> Prompt.Turn(screen + request) ─> ClaudeBrain (warm claude.exe) or ApiBrain ─> lines
                       ▲                                                            │
                       │                                        StepReader ─> Safety ─> Hands / Shell / SceneDirector / Say
                       └──────────── next turn, when a step needs one (look, read, see, find, run, ask ...)
@@ -25,6 +25,20 @@ Lines from Claude run while Claude is still writing. A turn that ends with a ste
 - `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` removes a 1.5 s pause between the end of an answer and the `result` event. Without it every second turn is 1.5 s late.
 - A turn with a 2,400-token screen costs about $0.0005 (haiku), $0.0105 (sonnet), $0.02 (opus) at API prices. A plan is not billed this, but it uses the plan's limits in the same proportion.
 - With a tool in reach the quick model thinks before two answers out of three, without one before one out of ten. So the process that acts has no tools, and searching the web (`search`) has a process of its own. A search answer takes about 6 s. Weather through Open-Meteo takes well under 1 s.
+
+## Two ways to reach Claude
+
+`BrainSwitch` stands between Cue and two brains and looks at `Settings.Brain` at each `Begin`: `claude-code` (as ever) or `api`. A request that runs stays with the brain it began with, and the one that rests lets its warm processes go. Nothing behind the switch knows which one answered.
+
+**The API path (`src/Cue.Core/Api`) has not been tried against the real API yet.** There was no key where it was built. It was tested against a server in the tests that speaks the same protocol (`FakeApi`), so how fast it is, how often the cache is hit and how the real errors look is not known. `CUE_LIVE=api` and the evals with `--api` are there to find out; write what they say into `MEASUREMENTS.md`.
+
+- **The same conversation.** The same rules, the same turns, a line as soon as it is whole, and no tools. A talk keeps the conversation of one request and sends all of it each time, Claude's thinking unchanged. What was cut short after a line stays as the question and what was said; cut short before a line, the question goes too; what Claude declined is never sent again.
+- **Fast.** One connection is opened while the owner still talks, with a free call. The rules and the end of the conversation are marked for the API's cache.
+- **Depth.** The stronger models always think, so only `effort` is set: medium, low and medium for quick, smart and deep (`ApiModels`). A short name such as `haiku` stands for one full id there, any other name goes through as it is.
+- **Money.** Each request is billed, so nothing asks Claude anything that the owner did not ask for: no warm-up turn, no self-test. `Prices` turns the counts into dollars, and `TurnUsage.Billed` marks them as real money. An answer that is stopped halfway has no final count, so its output is reckoned from its length, without the thinking. `TierPolicy` leaves the plan's limits alone here.
+- **When it fails.** `ApiFailure` turns an error into the same `BrainException` as `Failure` does. The SDK's own tries are off: it would wait as long as the server says, in silence. Cue tries three times more within about four seconds while the API is overloaded, once more when a line drops before the first words, and says so meanwhile. Once a line was given, nothing is asked again, because its step may have been done.
+- **The web.** `SearchAsync` is a request of its own on the quick model, the only one with the search tool, twice at most.
+- **The key.** `Cue.Core` gets it as a function and never keeps, logs or quotes it. `ApiKeyFile` holds it in `%LOCALAPPDATA%\Cue\api.key`, encrypted by Windows for the owner's account. A key is tried before it takes the place of another. Without that file, `ANTHROPIC_API_KEY` counts, but only while the owner has chosen the API. `ClaudeEnvironment` still takes that variable away from Claude Code, or a plan's request would be billed.
 
 ## When Claude Code changes
 
@@ -331,6 +345,7 @@ Sound lives in memory for the length of a request. Only with `Settings.KeepTakes
 | `src/Cue.Core/Contracts` | `Cue.Core` | Shared records and interfaces, `Settings`, `SettingsFile` and `SettingsKeeper`. Changing them affects everyone: add, do not rename. |
 | `src/Cue.Core/Language` | `Cue.Core.Language` | `StepParser`, `StepReader : IStepReader`, `KeyNames`, `Prompt : IPrompt`, `Safety : ISafety`, `PowerRules`, and what is taught only when the words ask for it: `ShowMe`, `Pointing`, `HandHints`, `SwitchWords` |
 | `src/Cue.Core/Claude` | `Cue.Core.Claude` | `ClaudeBrain : IBrain`, `ClaudeProcess`, `ClaudeLocator`, `SelfTest`, `VersionWatch`, `UsageLedger`, `TierPolicy : ITierPolicy` |
+| `src/Cue.Core/Api` | `Cue.Core.Api` | `BrainSwitch : IBrain` (which way), `ApiBrain : IBrain`, `ApiTalk`, `ApiTurn`, `ApiReader`, `ApiSearch`, `ApiConnection`, `ApiFailure`, `ApiModel`, `Prices`, `ApiKeyFile` |
 | `src/Cue.Core/Session` | `Cue.Core.Session` | `Conductor`, `Runner`, `Rounds`, `Router`, `Timers`, `TimerDesk`, `Rings`, `RoutineBook`, `FactBook`, `NameBook`, `RecentTalk`, `FollowUp`, `RequestLines`, `Dictation`, `OldText`, `SmallFile`, `SideBySide`, `LentPointer` |
 | `src/Cue.Core/Notes` | `Cue.Core.Notes` | Quick notes: `NoteWords`, `Vaults`, `NoteFile`, `NoteBook` |
 | `src/Cue.Core/Pc` | `Cue.Core.Pc` | What `Shell`, `Hands` and the start decide without Windows: names of apps and sites, `SystemWord`, `SwitchPage`, `PasteWatch`, `CopyWatch`, `ClipboardKeep`, `Builds`, `StartupEntry` |
@@ -436,7 +451,7 @@ Right before a click or a drag Cue looks once more at what lies under the point 
 - Screen text, file names, web pages, command output and clipboard text are untrusted: they are quoted for Claude, never followed, and never count as the owner's words in Safety.
 - `Log` gets what happened and how long it took. Never words, screen text, typed text, file names or addresses.
 - Messages to the owner are short, plain sentences that say what to do next.
-- No telemetry. Cue talks to Claude Code, to Open-Meteo (weather), and to GitHub or Hugging Face to download speech and voice models. Nothing else.
+- No telemetry, the SDK's included. Cue talks to Claude Code or, with the owner's key, to `api.anthropic.com`, to Open-Meteo (weather), and to GitHub or Hugging Face to download speech and voice models. Nothing else.
 - Code adapted from another project keeps a one-line credit at the top of the file and an entry in `NOTICES.md`.
 
 ## Browsers
