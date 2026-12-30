@@ -255,6 +255,22 @@ public sealed class ClaudeBrainTests : IDisposable
         Assert.Single(world.Started);
     }
 
+    /// <summary>The interrupt could get to Claude before the request that it was meant for. Then nothing stopped, and the warm process was ended after 1.5 s.</summary>
+    [Fact]
+    public async Task A_stop_right_behind_the_request_does_not_overtake_it()
+    {
+        world.Otherwise = (f, _) => f.Hang();
+        var spec = new LaunchSpec("claude", Tier.Quick, "haiku", "low", false, "p.txt", "r.txt", "f");
+        for (var i = 0; i < 25; i++)
+        {
+            var p = new ClaudeProcess(new FakeClaude(world, spec), spec);
+            await p.Ready;
+            var live = p.Send(new("x"), TurnLimits.For(Tier.Quick, false), null, null);
+            Assert.True(await p.SettleAsync(live), $"try {i}");
+            p.Close();
+        }
+    }
+
     [Fact]
     public async Task A_process_that_will_not_stop_is_replaced()
     {

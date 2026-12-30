@@ -116,8 +116,11 @@ internal sealed class ClaudeProcess
             if (Alive && current is null) current = live;
             else { live.Break(Failure.Stopped); return; }
         }
-        _ = Task.Run(async () => { if (!await WriteAsync(message).ConfigureAwait(false)) Kill(Failure.Stopped); });
+        _ = DeliverAsync(message);
     }
+
+    /// <summary>In line for the input before this returns: an interrupt that is asked for right behind it must not get there first.</summary>
+    private async Task DeliverAsync(byte[] message) { if (!await WriteAsync(message).ConfigureAwait(false)) Kill(Failure.Stopped); }
 
     /// <summary>A text that starts with a slash would be taken as a command of Claude Code.</summary>
     internal static string Guard(string text) => text.AsSpan().TrimStart().StartsWith("/") ? "Text: " + text : text;
@@ -162,7 +165,7 @@ internal sealed class ClaudeProcess
         string id;
         lock (gate) asked[id = $"cue-{++asks}"] = answer;
         if (!Alive) return Task.CompletedTask;
-        _ = Task.Run(() => WriteAsync(Encoding.UTF8.GetBytes($$$"""{"type":"control_request","request_id":"{{{id}}}","request":{"subtype":"{{{what}}}"}}""")));
+        _ = WriteAsync(Encoding.UTF8.GetBytes($$$"""{"type":"control_request","request_id":"{{{id}}}","request":{"subtype":"{{{what}}}"}}"""));
         return answer.Task;
     }
 
