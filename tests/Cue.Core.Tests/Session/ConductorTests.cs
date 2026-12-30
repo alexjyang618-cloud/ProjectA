@@ -1093,6 +1093,19 @@ public class ConductorTests
         await rig.Until(() => rig.Brain.Warmed.Contains(Tier.Smart), stepMs: 0);
     }
 
+    /// <summary>The model was guessed from the fourth word on, and "delete this one" has three.</summary>
+    [Theory]
+    [InlineData("delete", Tier.Smart)]
+    [InlineData("use opus", Tier.Deep)]
+    public async Task A_short_request_warms_its_model_as_soon_as_its_words_say_so(string heard, Tier tier)
+    {
+        using var rig = new Rig();
+        rig.Policy.First = r => Cue.Core.Claude.TierPolicy.Judge(r, ScreenState.None);
+        rig.Keys.Down();
+        rig.Ears.Hear(heard);
+        await rig.Until(() => rig.Brain.Warmed.Contains(tier), stepMs: 0);
+    }
+
     // ---- races ----
 
     /// <summary>

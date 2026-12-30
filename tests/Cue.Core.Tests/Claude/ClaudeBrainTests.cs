@@ -357,6 +357,39 @@ public sealed class ClaudeBrainTests : IDisposable
         await Until(() => world.Alive == 1, "the stuck one ended");
     }
 
+    /// <summary>The one that will not stop is ended after 1.5 s. The next request waited for that, and then for a new one to load.</summary>
+    [Fact]
+    public async Task Another_one_loads_while_the_last_one_will_not_stop()
+    {
+        world.IgnoresInterrupt = true;
+        var b = Brain();
+        await Once(b, "warm");
+        world.LoadMs = 300;
+        world.Turns.Enqueue(async f => { await f.Start(); await f.Text("say \"stuck\"\n"); });
+        using var stop = new CancellationTokenSource();
+        await using (var talk = b.Begin(Tier.Quick))
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => { await foreach (var _ in talk.SendAsync(new("x"), stop.Token)) await stop.CancelAsync(); });
+        var stuck = world.Started.Single();
+        Assert.Equal(["say \"ok\""], await Once(b, "next"));
+        // Nobody waited until it was ended, so it is still there.
+        Assert.False(stuck.HasExited);
+        Assert.Equal(1, world.Started.Last().Turns);
+        await Until(() => world.Alive == 1 && stuck.HasExited, "the stuck one ended");
+        Assert.Equal(2, world.Started.Count);
+    }
+
+    /// <summary>It was only slow. The request went on without it, and nothing is lost or left over.</summary>
+    [Fact]
+    public async Task One_that_gets_done_late_after_all_is_no_trouble()
+    {
+        var b = Brain(new() { Stuck = TimeSpan.Zero });
+        for (var i = 0; i < 20; i++) Assert.Equal(["say \"ok\""], await Once(b, $"request {i}"));
+        await Until(() => world.Alive == 1, "one stays");
+        Assert.Equal(20, world.Started.Sum(f => f.Turns));
+        Assert.Equal(["say \"ok\""], await Once(b, "one more"));
+        Assert.Equal(BrainState.Ready, b.Health.State);
+    }
+
     [Fact]
     public async Task Reading_only_the_start_of_an_answer_stops_the_rest()
     {
@@ -677,6 +710,71 @@ public sealed class ClaudeBrainTests : IDisposable
         Assert.Equal("sonnet", world.Started.Last().Spec.Model);
     }
 
+    /// <summary>
+    /// After a night both are gone. The smart one waited 3 s after the key went down, and most requests are said in 2, so "delete this" then
+    /// waited for all of its loading.
+    /// </summary>
+    [Fact]
+    public async Task When_both_are_cold_the_smart_one_follows_as_soon_as_the_quick_one_is_there()
+    {
+        settings = settings with { Power = "auto" };
+        // The first time of all is the start of Cue, where the speech model loads as well.
+        var b = Brain(new() { SmartDelay = TimeSpan.FromHours(1) });
+        b.Warm(Tier.Quick);
+        await Until(() => world.Alive == 1, "quick is loaded");
+        await Task.Delay(100);
+        Assert.Single(world.Started);
+        await Until(() => { b.PretendUnused(TimeSpan.FromHours(13)); return world.Alive == 0; }, "all gone");
+
+        world.LoadMs = 400;
+        b.Warm(Tier.Quick);
+        await Until(() => world.Started.Count == 2, "quick starts");
+        await Task.Delay(100);
+        Assert.Equal(2, world.Started.Count);
+        await Until(() => world.Started.Count == 3, "smart starts right after it");
+        Assert.Equal("sonnet", world.Started.Last().Spec.Model);
+    }
+
+    /// <summary>Loading has taken 4 s after a long rest, and the owner talks for 2. So an afternoon without Cue does not end the quick one.</summary>
+    [Fact]
+    public async Task The_first_request_of_the_afternoon_does_not_wait_for_a_program()
+    {
+        var b = Brain(new() { SmartDelay = TimeSpan.Zero });
+        await Once(b, "in the morning");
+        await Until(() => world.Started.Single().Clears == 1, "back in the pool");
+        b.PretendUnused(TimeSpan.FromHours(6));
+        world.LoadMs = 4_000;
+        b.Warm(Tier.Quick);
+        var clock = Stopwatch.StartNew();
+        await Once(b, "in the afternoon");
+        Assert.True(clock.ElapsedMilliseconds < 2_000, $"it took {clock.ElapsedMilliseconds} ms");
+        Assert.Equal(2, world.Started.First().Turns);
+    }
+
+    /// <summary>The note of a scene had the only warm process, and what the owner asked for right behind it waited for a new one to load.</summary>
+    [Fact]
+    public async Task What_is_written_aside_leaves_the_warm_process_to_the_owner()
+    {
+        var b = Brain();
+        await Once(b, "warm");
+        await Until(() => world.Started.Single().Clears == 1, "back in the pool");
+        world.LoadMs = 3_000;
+        world.Turns.Enqueue(f => f.Say("say \"ok\"\n"));
+        world.Turns.Enqueue(f => f.Say("You were at the budget."));
+        await using (var talk = b.BeginAside(Tier.Quick))
+        {
+            var note = Ask(talk, "a note");
+            await Until(() => world.Started.Count == 2, "it has a process of its own");
+            var clock = Stopwatch.StartNew();
+            Assert.Equal(["say \"ok\""], await Once(b, "what the owner asks"));
+            Assert.True(clock.ElapsedMilliseconds < 2_000, $"it took {clock.ElapsedMilliseconds} ms");
+            Assert.False(note.IsCompleted);
+            Assert.Equal(["You were at the budget."], await note);
+        }
+        await Until(() => world.Alive == 1, "one stays");
+        Assert.Equal(3, ledger.Today.Turns);
+    }
+
     [Fact]
     public async Task A_worn_process_is_swapped_in_the_background()
     {
@@ -751,7 +849,7 @@ public sealed class ClaudeBrainTests : IDisposable
         await Until(() => world.Alive == 2, "both loaded");
         await Until(() => { b.PretendUnused(TimeSpan.FromMinutes(21)); return world.Alive == 1; }, "smart went first");
         Assert.Equal("haiku", world.Started.Single(f => !f.HasExited).Spec.Model);
-        await Until(() => { b.PretendUnused(TimeSpan.FromMinutes(121)); return world.Alive == 0; }, "then quick");
+        await Until(() => { b.PretendUnused(TimeSpan.FromHours(12.1)); return world.Alive == 0; }, "then quick");
         Assert.Equal(2, world.Started.Count);
         b.Warm(Tier.Quick);
         await Until(() => world.Alive == 2, "back");

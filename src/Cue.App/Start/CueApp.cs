@@ -349,7 +349,8 @@ internal sealed class CueApp : IDisposable
     /// <summary>Asks the quick model for the "where you left off" note of a scene.</summary>
     private async Task<string> BriefAsync(SceneBrief brief, CancellationToken ct)
     {
-        await using var talk = brain.Begin(Tier.Quick);
+        // Nobody waits for it, but the owner may well ask for something right behind the scene.
+        await using var talk = home.Now.ThroughApi ? brain.Begin(Tier.Quick) : claude.BeginAside(Tier.Quick);
         var note = new StringBuilder();
         await foreach (var line in talk.SendAsync(new BrainTurn(brief.ToPrompt()), ct)) note.AppendLine(line);
         return note.ToString();

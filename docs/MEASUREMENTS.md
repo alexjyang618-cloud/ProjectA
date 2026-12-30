@@ -31,12 +31,31 @@ Middle time to the first word over all of them: 0.4 s on both. When quick thinks
 
 | Measured | So |
 |---|---|
-| Loading takes 0.1 to 0.5 s here (Windows: to be measured). An `initialize` message is answered when it is done, without asking Claude anything. | Ready is known exactly, for free. |
+| Loading takes 0.1 to 0.5 s here. On the owner's laptop, from its log: mostly 0.2 to 1 s, and up to 4 s after a long rest. An `initialize` message is answered when it is done, without asking Claude anything. | Ready is known exactly, for free. |
 | First word without a warm-up turn 0.7 to 1.0 s, with one 0.4 to 1.2 s: the same within the noise, because thinking decides it. A warm-up turn costs $0.0002 (quick) or $0.003 (smart). The system prompt's cache is shared between processes and lasts an hour. | No warm-up turns, ever. |
 | `/clear` empties the conversation of a running process in 7 ms, for free. Otherwise every request would pay to read all earlier screens again and could mix them up. | Each request starts clean on the same process. |
 | `interrupt` stops a turn in about 5 ms and the process stays good. The caller is free after about 1 ms. | Cancel means interrupt, then `/clear`. The process is ended only when it does not react within 1.5 s. |
-| A waiting process: 150 MB, 0.3 to 0.5 % of one core. | One quick and one smart wait. Smart ends after 20 unused minutes, quick after 2 hours. The hotkey brings them back. |
+| A waiting process: 150 MB, 0.3 to 0.5 % of one core. | One quick and one smart wait. Smart ends after 20 unused minutes, quick after 12 hours. The hotkey brings them back, first the quick one, and the smart one as soon as that is loaded. |
 | Claude Code adds a note about the folder and platform to every request, about 270 tokens. | Switched off. |
+
+### Who still waits for a process (2026-12-30)
+
+The time from the owner's last word until an answer comes, **with a pretend Claude (`FakeClaude`) that answers at once**, so only the waiting for
+its process is in it. How long the real one takes to load is from the log; the rest has not been measured with it.
+
+| | Loading takes | before | now |
+|---|---|---|---|
+| Cue unused for 3 hours, the owner talks for 2 s | 1 or 2 s | 0 s | 0 s |
+| | 4 s | 2.0 s | 0 s |
+| unused for a night, "delete this" in 1 s | 0.3 s | 0.3 s | 0 s |
+| | 0.6 s | 0.6 s | 0.2 s |
+| a request while the note of a scene is written | 0.75 s | 0.75 s | 0 s |
+| | 2.5 s | 2.5 s | 0 s |
+| the process of the last request does not stop | 0.3 s | 1.9 s | 0.65 s |
+| | 1.5 s | 3.0 s | 1.7 s |
+
+After a night the quick one is still loaded anew, so a load of 4 s leaves an owner who talks for 2 s waiting for the other 2. In eight days of the
+log no process ever failed to stop. From "begin" to the process's input a warm request takes 2 ms.
 
 ## Tools make the quick model think
 
@@ -428,6 +447,11 @@ So the quick tier has effort medium, and a request that deletes starts on the st
 280 scenarios once each: 277 right, against 273 before. Where both runs stayed on the quick model, the first step came 0.03 s later in the middle of
 the pairs; 13 everyday requests, three times each, had it 0.14 s later and were done 0.4 s later. The price for all was the same, $1.65 against $1.63. What
 is still wrong in both: "what does this button do?" is hovered over before it is answered, and "what time is it in" another place.
+
+Since 2026-12-30 more words start on the stronger model: what clears or drops a table or a calendar, a sum of money, one form, "all except", and answers
+that have to be found in several mails. Fewer do whose words only sound like it: "open the trash", "how do I delete a page", "remove the bold",
+"reply to all", "open the organize tab". These were judged by reading, against lists in `UsageAndTierTests`, and not measured with the real Claude yet.
+"Delete the last word", "remove the filter" (a rule in some mail programs) and "discard changes" stay on the stronger one.
 
 ## Routines, timers and the ring (2026-12-25)
 

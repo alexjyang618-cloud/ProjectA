@@ -502,9 +502,10 @@ public sealed partial class Conductor : IRunHost, IDisposable
         ShowListening(l);
         if (l.Dictates) return;
         if (!l.Searcher && brain is IWebSearch web && LooksUp().IsMatch(words)) { l.Searcher = true; _ = Task.Run(web.WarmSearch); }
-        // An involved request can start its stronger model while the owner still talks.
+        // An involved request can start its stronger model while the owner still talks, and "delete" says so in its first word. A wrong guess
+        // only loads a process for nothing.
         var way = Language.ShowMe.Of(words, Recent.Way) != Way.None;
-        if (l.Guess.IsCompleted && (way || words.Count(c => c == ' ') >= 3))
+        if (l.Guess.IsCompleted && words.Length > 0)
             l.Guess = Task.Run(() =>
             {
                 try { Warm(l, policy.Start(words, l.Glance.Latest ?? ScreenState.None, way)); }

@@ -299,7 +299,7 @@ public class HeadStartTests(ITestOutputHelper output)
         rig.Ears.Settle(words);
         await Rig.Calm();
         Assert.Empty(rig.Prompt.Turns);
-        Assert.Empty(rig.Policy.Started);
+        Assert.Empty(rig.Brain.Begun);
     }
 
     [Fact]
@@ -480,7 +480,7 @@ public class HeadStartTests(ITestOutputHelper output)
         rig.Ears.Settle(Words);
         await Rig.Calm();
         Assert.Empty(rig.Prompt.Turns);
-        Assert.Empty(rig.Policy.Started);
+        Assert.Empty(rig.Brain.Begun);
         rig.Ears.Finish(Words);
         await Ended(rig);
         Assert.Equal([Save], rig.Pc.Steps);
