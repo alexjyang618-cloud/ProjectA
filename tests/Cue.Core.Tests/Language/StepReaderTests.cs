@@ -181,4 +181,17 @@ public class StepReaderTests
         // The quote was only forgotten.
         Assert.Equal<Step>([new Step.Write("One.\nTwo."), new Step.Key(["enter"]), new Step.Done()], (await Read("write \"One.\\nTwo.", "key enter", "done")).Steps);
     }
+
+    /// <summary>What stands under the title of a card is read, and never carried out.</summary>
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public async Task AListUnderATitleIsTheCard(bool blank)
+    {
+        string[] gap = blank ? [""] : [];
+        var (steps, dropped) = await Read(["card \"How to print\"", .. gap, "1. Open Settings", "2. Click Print", "end card", "done"]);
+        Assert.Equal<Step>([new Step.Card("How to print\n" + (blank ? "\n" : "") + "1. Open Settings\n2. Click Print"), new Step.Done()], steps);
+        Assert.Empty(dropped);
+        Assert.Equal<Step>([new Step.Card("Short."), new Step.Open("Spotify"), new Step.Done()], (await Read(["card \"Short.\"", .. gap, "open \"Spotify\"", "done"])).Steps);
+        Assert.Equal<Step>([new Step.Write("Short.")], (await Read(["write \"Short.\"", .. gap])).Steps);
+    }
 }

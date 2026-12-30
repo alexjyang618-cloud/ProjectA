@@ -28,6 +28,7 @@ public sealed partial class StepReader : IStepReader
                 {
                     if (block.Ends(line)) { if (block.Finish() is { } step) { any = true; yield return step; } block = null; continue; }
                     // card "Title" or write "text" on one line is complete unless more text follows it.
+                    if (block.OneLine && string.IsNullOrWhiteSpace(line)) { block.Rest(); continue; }
                     if (!block.OneLine || !Complete(line)) { block.Add(line); continue; }
                     any = true;
                     yield return block.Finish()!;
@@ -70,7 +71,8 @@ public sealed partial class StepReader : IStepReader
         return StepParser.ParseLine(string.Join("\\n", lines));
     }
 
-    private static bool Complete(string line) => string.IsNullOrWhiteSpace(line) || StepParser.ParseLine(line).Count > 0;
+    /// <summary>A step stands behind the block. "1. Open Settings" under a title is its text: steps are written small, and without a mark in front.</summary>
+    private static bool Complete(string line) => line.TrimStart() is [>= 'a' and <= 'z', ..] && StepParser.ParseLine(line).Count > 0;
 
     internal static IEnumerable<Step> FromProse(IReadOnlyList<string> prose)
     {
@@ -93,6 +95,7 @@ public sealed partial class StepReader : IStepReader
     {
         private readonly List<string> _lines = first is null ? [] : [first];
         private int _length = first?.Length ?? 0;
+        private int _blank;
         /// <summary>It began as a complete one-line block; more text may still follow.</summary>
         public bool OneLine { get; private set; } = oneLine;
 
@@ -115,9 +118,13 @@ public sealed partial class StepReader : IStepReader
 
         public bool Ends(string line) => EndLine().IsMatch(line);
 
+        /// <summary>An empty line behind a block that may be complete. It belongs to it only when more text comes.</summary>
+        public void Rest() => _blank++;
+
         public void Add(string line)
         {
             OneLine = false;
+            for (; _blank > 0; _blank--) _lines.Add("");
             if (_length > MostBlock) return;
             _length += line.Length + 1;
             _lines.Add(line);
