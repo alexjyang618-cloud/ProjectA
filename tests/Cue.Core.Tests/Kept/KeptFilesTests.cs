@@ -124,6 +124,65 @@ public sealed class KeptFilesTests : IDisposable
         Assert.Equal(["Pasta", "Call Mia", "Water"], again.All.Select(t => t.Label));
     }
 
+    [Fact]
+    public void Timers_in_a_file_that_was_held_outlive_the_second_change_too()
+    {
+        using (var first = new Timers(folders, time, time)) { first.Add(time.Now.AddHours(1), "Pasta", false); first.Add(time.Now.AddHours(2), "Call Mia", true); }
+        Timers late;
+        using (Hold(timers)) late = new Timers(folders, time, time);           // the .bak has only the first
+        late.Add(time.Now.AddHours(3), "Water", true);
+        late.Add(time.Now.AddHours(4), "Tea", true);
+        Assert.Equal(["Pasta", "Call Mia", "Water", "Tea"], late.All.Select(t => t.Label));
+        Assert.Equal(4, late.All.Select(t => t.Id).Distinct().Count());
+        late.Dispose();
+        using var again = new Timers(folders, time, time);
+        Assert.Equal(["Pasta", "Call Mia", "Water", "Tea"], again.All.Select(t => t.Label));
+    }
+
+    [Fact]
+    public void A_reminder_in_a_file_that_was_held_rings_without_another_change()
+    {
+        using (var first = new Timers(folders, time, time)) first.Add(time.Now.AddMinutes(10), "Call Mia", true);
+        Timers late;
+        using (Hold(timers)) late = new Timers(folders, time, time);
+        using (late)
+        {
+            var rang = new List<string>();
+            late.Rang += (t, _) => rang.Add(t.Label);
+            late.Start(TimeSpan.Zero);
+            for (var n = 0; n < 50; n++) time.Advance(TimeSpan.FromSeconds(15));
+            Assert.Equal(["Call Mia"], rang);
+        }
+    }
+
+    [Fact]
+    public void Routines_in_a_file_that_was_held_are_kept_and_what_was_deleted_stays_deleted()
+    {
+        var first = new RoutineBook(folders, time);
+        first.Save("One", ["mute"]); first.Save("Two", ["mute"]); first.Save("Three", ["mute"]);     // the .bak has the first two
+        RoutineBook late;
+        using (Hold(Path.Combine(folders.Roaming, "routines.json"))) late = new RoutineBook(folders, time);
+        Assert.Null(late.Remove("One"));
+        Assert.Null(late.Save("Two", ["volume 20"]));
+        Assert.Null(late.Save("Four", ["mute"]));
+        var again = new RoutineBook(folders, time);
+        Assert.Equal(["Four", "Three", "Two"], again.All.Select(r => r.Name).Order());
+        Assert.Equal(["volume 20"], again.Get("Two")!.Steps);
+    }
+
+    [Fact]
+    public void Names_in_a_file_that_was_held_are_kept()
+    {
+        var first = new NameBook(folders, time);
+        first.Yes("via", "Dia"); first.Yes("clawed", "Claude");
+        NameBook late;
+        using (Hold(Path.Combine(folders.Roaming, "names.json"))) late = new NameBook(folders, time);
+        late.Yes("spot if i", "Spotify"); late.Yes("via", "Dia");
+        var again = new NameBook(folders, time);
+        Assert.Equal(["clawed", "spot if i", "via"], again.All.Select(p => p.Heard).Order());
+        Assert.Equal(2, again.Of("via")!.Times);
+    }
+
     // ---- forgetting ----
 
     [Theory]

@@ -52,7 +52,7 @@ public sealed class NoteBook : IDisposable
         (this.settings, this.choose, this.places, this.clock, this.time) = (settings, choose, places, clock, time ?? TimeProvider.System);
         path = Path.Combine(folders.Roaming, "notes-waiting.json");
         waiting = SmallFile.Read<WaitingNote>(path).Where(n => !string.IsNullOrWhiteSpace(n.Text) && !string.IsNullOrEmpty(n.Id)).ToList();
-        saved = waiting.Count > 0;
+        saved = waiting.Count > 0 || SmallFile.Unread(path);
         told = settings().NotesFolder;
     }
 
@@ -211,7 +211,9 @@ public sealed class NoteBook : IDisposable
         lock (gate)
         {
             if (waiting.Count == 0 && !saved) return true;
-            var done = SmallFile.Write(path, waiting);
+            var done = SmallFile.Write(path, waiting, out var whole);
+            // The file could not be read at the start: what waits in it goes in later, too.
+            if (whole is not null) { waiting.AddRange(whole.Except(waiting).Where(n => !string.IsNullOrWhiteSpace(n.Text) && !string.IsNullOrEmpty(n.Id)).ToList()); waiting.Sort((a, b) => a.At.CompareTo(b.At)); }
             if (done) saved = waiting.Count > 0;
             return done;
         }

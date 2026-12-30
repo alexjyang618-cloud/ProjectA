@@ -118,7 +118,14 @@ public sealed class Timers : IDisposable
     private void Keep(IEnumerable<TimerItem> items)
     {
         all = [.. Sorted(items)];
-        SmallFile.Write(path, [.. all.Select(Write)]);
+        Kept[] mine = [.. all.Select(Write)];
+        if (SmallFile.Write(path, mine, out var whole) && whole is not null)
+        {
+            // The file could not be read at the start. What it holds besides counts too, with numbers that nothing here has yet.
+            TimerItem[] more = [.. whole.Except(mine).Select(Read).OfType<TimerItem>().Select(t => t with { Id = ++ids })];
+            all = [.. Sorted(all.Concat(more))];
+            SmallFile.Write(path, [.. all.Select(Write)]);
+        }
         Arm();
     }
 
@@ -154,7 +161,8 @@ public sealed class Timers : IDisposable
     private void Arm()
     {
         if (!started || closed) return;
-        if (all.Length == 0 || all[0].Paused) { alarm.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan); return; }
+        // A file that could not be read is tried again.
+        if (all.Length == 0 || all[0].Paused) { alarm.Change(SmallFile.Unread(path) ? Look : Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan); return; }
         var wait = LeftOf(all[0]);
         alarm.Change(wait < TimeSpan.Zero ? TimeSpan.Zero : wait > Look ? Look : wait + TimeSpan.FromMilliseconds(5), Timeout.InfiniteTimeSpan);
     }
@@ -169,9 +177,12 @@ public sealed class Timers : IDisposable
             lock (gate)
             {
                 if (closed) return;
+                // A reminder in a file that could not be read at the start would never ring.
+                var late = SmallFile.Unread(path);
+                if (late) Keep(all);
                 // In another time zone the same moment has another time on the clock, and nine o'clock is another moment.
                 TimerItem[] here = [.. Sorted(all.Select(t => t is { Due: { } at, Paused: false } && clock.Local(at) is var wall && wall != t.At ? t with { At = wall } : t))];
-                moved = !here.SequenceEqual(all);
+                moved = late || !here.SequenceEqual(all);
                 due = [.. here.Where(t => !t.Paused && Moment(t) <= utc)];
                 if (due.Length > 0 || moved)
                 {
