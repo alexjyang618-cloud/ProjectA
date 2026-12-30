@@ -251,6 +251,9 @@ internal static class RiskyWords
             || m.Phrase == "sign" && words.Length > 1 && words[1] is "in" or "up" or "on" or "language" or "with" or "out"
             || m.Phrase is "block" or "kick" or "ban" && words.Length > 1 && words[1] is not ("user" or "sender" or "contact" or "caller" or "number" or "account" or "this" or "from")
             || m.Phrase is "trash" && words.Length == 1 && role is "link" or "treeitem" or "listitem"
+            // Pictures that lie on each other, the numbers of a list, the cells of a table, a video from its beginning.
+            || m.Phrase == "send" && (all == "send to back" || words.Length == 2 && words[1] is "backward" or "backwards") || m.Phrase == "restart" && words.Length > 1 && words[1] is "numbering" or "each" or "video"
+            || m.Phrase == "merge" && words.Length == 2 && words[1] is "horizontally" or "vertically"
             || all == "send to";
     }
 
