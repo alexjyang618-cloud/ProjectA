@@ -64,10 +64,16 @@ internal sealed class Parakeet : IDisposable
 
     private readonly OfflineRecognizer recognizer;
     private readonly Lock busy = new();
+    private readonly uint[] cores;                          // where it runs
+    private HashSet<int>? others;                           // the threads of other models, until its own have been put there
     private bool disposed;
 
-    /// <summary>Four threads: more hardly help this model, and the rest of the PC stays quick while the owner talks.</summary>
-    public static int Threads(int processors) => Math.Clamp(processors / 2, 2, 4);
+    /// <summary>
+    /// Eight threads on a chip that has fast cores to spare for them: 0.74 of the time that four take there on a busy PC, 0.90 on a quiet one
+    /// (measured, 6 fast and 10 slow cores).
+    /// Elsewhere four, as before: more was not measured there, and the rest of the PC stays quick while the owner talks.
+    /// </summary>
+    public static int Threads(int processors) => FastCores.For(8).Length > 0 ? 8 : Math.Clamp(processors / 2, 2, 4);
 
     /// <param name="hotScore">Not null for a beam search, which is slower but can be given hotwords, each token of which then counts for
     /// this much more. Only the replay asks for it.</param>
@@ -87,6 +93,7 @@ internal sealed class Parakeet : IDisposable
         c.ModelConfig.ModelType = "nemo_transducer";
         c.ModelConfig.NumThreads = threads;
         c.ModelConfig.Debug = 0;
+        (cores, others) = (FastCores.For(threads), FastCores.Threads());
         // Hotwords work here with modified_beam_search, but each decode then takes 1.5 times as long: see docs/MEASUREMENTS.md.
         c.DecodingMethod = "greedy_search";
         if (hotScore is not { } score)
@@ -123,10 +130,19 @@ internal sealed class Parakeet : IDisposable
         lock (busy)
         {
             if (disposed) return "";
-            using var stream = hotwords is null ? recognizer.CreateStream() : Hot.Stream(recognizer, hotwords);
-            stream.AcceptWaveform(Sound.Rate, sound);
-            recognizer.Decode(stream);
-            return stream.Result.Text ?? "";
+            // The thread that calls does a share of the work, so it goes where the others are, and back.
+            FastCores.Here(cores);
+            try
+            {
+                using var stream = hotwords is null ? recognizer.CreateStream() : Hot.Stream(recognizer, hotwords);
+                stream.AcceptWaveform(Sound.Rate, sound);
+                recognizer.Decode(stream);
+                // Its threads have their names once they have run.
+                if (others is { } before) FastCores.Lift(before, cores);
+                others = null;
+                return stream.Result.Text ?? "";
+            }
+            finally { FastCores.Here([]); }
         }
     }
 
