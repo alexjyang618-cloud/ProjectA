@@ -42,7 +42,8 @@ internal static class PageText
     }
 
     /// <param name="written">Everything that is written in the window, when it came with the controls.</param>
-    public static string Read(Uia uia, IUIAutomationElement? root, IReadOnlyList<IUIAutomationElement> popups, IReadOnlyList<Node> nodes, Node? page, Node? focus, Box frame, Func<bool> stop, out Reach? reach, IReadOnlyList<(string Text, Box Box, object Element)>? written = null)
+    /// <param name="parts">The parts of the page that show, when it was read in parts.</param>
+    public static string Read(Uia uia, IUIAutomationElement? root, IReadOnlyList<IUIAutomationElement> popups, IReadOnlyList<Node> nodes, Node? page, Node? focus, Box frame, Func<bool> stop, out Reach? reach, IReadOnlyList<(string Text, Box Box, object Element)>? written = null, IReadOnlyList<object>? parts = null)
     {
         reach = null;
         var sb = new StringBuilder();
@@ -51,7 +52,7 @@ internal static class PageText
             if (stop()) break;
             Add(sb, Choose.Join(uia.Pieces(popup, false, 300).Select(p => (p.Text, p.Box)), 3000));
         }
-        if (page is not null && !stop() && Page(uia, page, Most - sb.Length, stop) is { Text.Length: >= 40 } found) { reach = found.Reach; return Add(sb, found.Text); }
+        if (page is not null && !stop() && Page(uia, page, parts, Most - sb.Length, stop) is { Text.Length: >= 40 } found) { reach = found.Reach; return Add(sb, found.Text); }
 
         // An editor, a document, a terminal: the part that knows its own text.
         var own = nodes.Where(n => n is { Texts: true, Password: false, Page: false } && n.Type is Kind.Document or Kind.Edit or Kind.Text or Kind.Custom or Kind.Pane
@@ -79,9 +80,9 @@ internal static class PageText
     }
 
     /// <summary>A web page: its visible pieces of text, then the text after the last of them, then the text before the first.</summary>
-    private static (string Text, Reach? Reach) Page(Uia uia, Node page, int most, Func<bool> stop)
+    private static (string Text, Reach? Reach) Page(Uia uia, Node page, IReadOnlyList<object>? parts, int most, Func<bool> stop)
     {
-        var pieces = uia.Pieces(page.Element!, true, 1500);
+        var pieces = parts is null ? uia.Pieces(page.Element!, true, 1500) : uia.Pieces(parts, 1500);
         var text = Choose.Join(pieces.Select(p => (p.Text, p.Box)), most);
         if (pieces.Count == 0 || stop() || Uia.Pattern<IUIAutomationTextPattern>(page.Element, UIA_PatternIds.UIA_TextPatternId) is not { } pattern) return (text, null);
         // The last visible piece in the page's own order may be a cookie banner at the very end. The article before it goes on.

@@ -39,7 +39,7 @@ public sealed partial class Eyes
             try
             {
                 var clock = Stopwatch.StartNew();
-                told.AddRange(ui.Pieces(page?.Element ?? root, page is not null, 1500).Select(p => new Told(p.Box, p.Text.Length, true)));
+                told.AddRange((page is not null && d.Parts is { } parts ? ui.Pieces(parts, 1500) : ui.Pieces(page?.Element ?? root, page is not null, 1500)).Select(p => new Told(p.Box, p.Text.Length, true)));
                 // A terminal or a viewer knows its own text, and says it when it is asked to read.
                 told.AddRange(nodes.Where(n => n is { Texts: true, Password: false, Page: false, Editable: false } && Choose.Overlap(n.Box, frame) > 0.12 * Choose.Area(frame)).Take(3).Select(n => new Told(n.Box, PageText.InField(n).Length, true)));
                 if (pageDrawn ? !Thin.Maybe(frame, d.Scale, told) : !Thin.Is(frame, d.Scale, told)) return Recognised.Kept.Nothing;

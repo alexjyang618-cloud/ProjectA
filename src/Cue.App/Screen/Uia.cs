@@ -15,9 +15,9 @@ namespace Cue.App.Screen;
 /// Reading asks one question for the whole window ("everything visible that is a control, with these properties"), which
 /// the app answers in its own process in one round trip. Asking node by node costs a round trip each. Very large windows
 /// can take too long over the one question, so there is a second way, <see cref="Walk"/>, that goes level by level and
-/// can stop at any point with what it has.
+/// can stop at any point with what it has. For web pages there is a third, <see cref="AskInParts"/>.
 /// </summary>
-internal sealed class Uia
+internal sealed partial class Uia
 {
     /// <summary>One call waits at most this long for the other app. Reads have their own, shorter limit around all their calls.</summary>
     public const int CallMs = 750, ConnectMs = 300;
@@ -26,7 +26,7 @@ internal sealed class Uia
 
     private readonly IUIAutomation2 uia;
     private readonly IUIAutomationCacheRequest full, alone, brief, piece, extent, entry, entryAlone, mark, across;
-    private readonly IUIAutomationCondition visible, shown, controls, webControls, both, texts, anything, scrolls, entries, spinners;
+    private readonly IUIAutomationCondition visible, shown, controls, webControls, both, texts, anything, documents, scrolls, entries, spinners;
     private readonly IUIAutomationTreeWalker walker, scrollers, dialogs;
     /// <summary>Null when Windows does not know the question: then nothing is said about columns.</summary>
     private readonly IUIAutomationTreeWalker? sideways;
@@ -92,6 +92,7 @@ internal sealed class Uia
         anything = uia.CreateAndCondition(visible, uia.CreateOrConditionFromArray(Types(Kind.Text)));
         // Not only the visible ones: most of a long list is scrolled away.
         entries = uia.CreateOrConditionFromArray(Types(Kind.ListItem, Kind.MenuItem));
+        documents = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, Kind.Document);
         spinners = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, Kind.Spinner);
         scrolls = uia.CreateAndCondition(visible, uia.CreatePropertyCondition(UIA_ScrollVerticallyScrollablePropertyId, true));
     }
@@ -279,7 +280,7 @@ internal sealed class Uia
     /// Level by level from the top, into <paramref name="into"/> as it goes. One round trip brings an element with its
     /// children, so only elements that have children of their own cost one. Returns true when it saw everything.
     /// </summary>
-    public bool Walk(IUIAutomationElement root, bool web, Box frame, List<Node> into, Func<bool> stop)
+    public bool Walk(IUIAutomationElement root, Box frame, List<Node> into, Func<bool> stop)
     {
         var queue = new Queue<(IUIAutomationElement El, bool Top)>();
         queue.Enqueue((root, true));
@@ -296,7 +297,7 @@ internal sealed class Uia
             if (node.Box.W > 2 && node.Box.H > 2) lock (into) { node.Order = into.Count; into.Add(node); }
             if (Leaves.Contains(node.Type) || node.Type == Kind.Document && !node.Page && node.Texts) continue;
             IUIAutomationElementArray? kids = null;
-            try { kids = el.FindAllBuildCache(TreeScope.TreeScope_Children, shown, web ? alone : full); }
+            try { kids = el.FindAllBuildCache(TreeScope.TreeScope_Children, shown, full); }
             catch (Exception e) when (Known(e)) { if (TimedOut(e)) failed++; }
             if (node.Page) node.HasKids = kids is { Length: > 0 };
             // All of them, or it did not see everything: a list with four hundred of its rows looks complete.
@@ -428,12 +429,12 @@ internal sealed class Uia
     // ---- text ------------------------------------------------------------------------------------------------------
 
     /// <summary>The visible pieces of text under an element, in the order the app keeps them. <paramref name="page"/>: only plain text, as on web pages.</summary>
-    public List<(string Text, Box Box, object Element)> Pieces(object root, bool page, int most)
+    public List<(string Text, Box Box, object Element)> Pieces(object root, bool page, int most, TreeScope scope = TreeScope.TreeScope_Descendants)
     {
         var output = new List<(string, Box, object)>();
         try
         {
-            var found = ((IUIAutomationElement)root).FindAllBuildCache(TreeScope.TreeScope_Descendants, page ? anything : texts, piece);
+            var found = ((IUIAutomationElement)root).FindAllBuildCache(scope, page ? anything : texts, piece);
             for (int i = 0, n = Math.Min(found?.Length ?? 0, most); i < n; i++)
             {
                 if (Try(() => found!.GetElement(i)) is not { } el) continue;
