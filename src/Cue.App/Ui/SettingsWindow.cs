@@ -219,7 +219,8 @@ public sealed class SettingsWindow : Window
         var (takes, count) = Takes();
         var names = new MisheardBox(model);
         var (mine, know) = OnlyMine();
-        refresh = () => { if (recorder is null) Problem(); count(); names.Fill(); know(); };
+        var own = OwnWordsBox.Make(() => Now, Change, out var words);
+        refresh = () => { if (recorder is null) Problem(); count(); names.Fill(); know(); words(); };
         return Page("Talking", "Hold a talk key while you speak. Or tap it, speak, and stop.",
             Parts.Heading("Keys"),
             Parts.Tall("Talk keys", Parts.Note("Each of these works. A key you add here stops doing its usual job."), keys, hint, test),
@@ -241,7 +242,7 @@ public sealed class SettingsWindow : Window
             Parts.Row("Finish my word when I let go early", Parts.Note("Cue listens up to half a second longer when the key comes up in the middle of a word. A television in the room can then add a word."),
                 Switch(Now.RunOn, on => Change(s => s with { RunOn = on }))),
             Parts.Heading("Words"),
-            OwnWordsBox.Make(() => Now, Change),
+            own,
             names.Row);
     }
 

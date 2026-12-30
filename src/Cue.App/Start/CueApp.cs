@@ -87,6 +87,7 @@ internal sealed class CueApp : IDisposable
         conductor = new Conductor(keys, ears, eyes, new Hands(eyes) { Pointer = pointer }, shell, brain, prompt, new StepReader(), new Safety { Hours24 = () => clock.Hours24 }, new TierPolicy(Now, ledger),
             director, mouth, stage, stage, clock, Now, folders) { Ring = ring = new Ring(ui, eyes, Now), Pointer = pointer, InCall = CallWatch.InCall };
         ring.Placed += stage.MakeRoom;
+        conductor.ChangeSettings = home.Change;
         conductor.Notes = new Cue.Core.Notes.NoteBook(Now, folder => home.Change(s => s with { NotesFolder = folder }), Cue.Core.Notes.NotePlaces.Default, folders, clock);
         // A note that could not be written when Cue was last open.
         _ = conductor.Notes.PourAsync();

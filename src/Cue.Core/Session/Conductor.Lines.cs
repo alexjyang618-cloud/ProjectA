@@ -10,6 +10,8 @@ public sealed partial class Conductor
     private Active? Submitted(string words, Glance? glance)
     {
         var line = Lines.Sent(words);
+        // After the request has begun: that must not wait for it.
+        if (line is { Fixes: true, Offered: { } heard }) box.Post(() => Learn(heard.Words, words));
         if (closed || line.Offered is not { } was || active is not { } a || !words.Any(char.IsLetterOrDigit)) return Heard(words, handsFree: false, glance, touched: false);
         // The box lay over the question. A yes is only one to what can be seen, so the question comes back.
         if (a.Question is { YesNo: true } q && AnswerTo(q, words) == "yes") { glance?.Dispose(); Back(false); return null; }
