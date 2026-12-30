@@ -297,6 +297,8 @@ internal sealed partial class Uia
             if (!top && !node.Box.Empty && !node.Box.Hits(frame)) continue;
             if (node.Box.W > 2 && node.Box.H > 2) lock (into) { node.Order = into.Count; into.Add(node); }
             if (Leaves.Contains(node.Type) || node.Type == Kind.Document && !node.Page && node.Texts) continue;
+            // It came with its children, and says so when there are none.
+            if (!top && !Kids(el).Any()) continue;
             IUIAutomationElementArray? kids = null;
             try { kids = el.FindAllBuildCache(TreeScope.TreeScope_Children, shown, full); }
             catch (Exception e) when (Known(e)) { if (TimedOut(e)) failed++; }
