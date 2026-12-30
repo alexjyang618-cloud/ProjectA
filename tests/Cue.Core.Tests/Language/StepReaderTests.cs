@@ -206,4 +206,15 @@ public class StepReaderTests
         // A quoted word at the end of a line that goes on is still that.
         Assert.Equal<Step>([new Step.Say("She said \"hi\"\nand left.")], (await Read("say \"She said \\\"hi\\\"", "and left.\"")).Steps);
     }
+
+    /// <summary>A mail with a quoted word at the end of a line goes in whole. Half of it was typed, and then sent.</summary>
+    [Fact]
+    public async Task AQuotedWordAtTheEndOfALineDoesNotEndTheText()
+    {
+        var (steps, dropped) = await Read("type 7 \"Hi Leo,", "the file is called \"Budget\"", "and it is done.", "Sam\"", "key enter", "done");
+        Assert.Equal<Step>([new Step.Type(7, "Hi Leo,\nthe file is called \"Budget\"\nand it is done.\nSam"), new Step.Key(["enter"]), new Step.Done()], steps);
+        Assert.Empty(dropped);
+        Assert.Equal<Step>([new Step.Say("It is called\n\"Budget\"."), new Step.Done()], (await Read("say \"It is called", "\"Budget\".\"", "done")).Steps);
+        Assert.Equal<Step>([new Step.Copy("The shelf is\n30\" by 15\" wide"), new Step.Done()], (await Read("copy \"The shelf is", "30\" by 15\" wide\"", "done")).Steps);
+    }
 }

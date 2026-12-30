@@ -37,7 +37,7 @@ public sealed partial class StepReader : IStepReader
                 if (open is not null)
                 {
                     // type 7 "Dear Dana,  ...  Alex" with real line breaks is one step. A line that is surely a step means the quote was forgotten.
-                    var closes = ClosingQuote().IsMatch(line) && !SureStep().IsMatch(line.Trim());
+                    var closes = ClosingQuote().IsMatch(line) && !SureStep().IsMatch(line.Trim()) && !EndsInAPair(line);
                     if (!closes && !(SureStep().IsMatch(line.Trim()) && StepParser.ParseLine(line).Count > 0) && open.Count < 400) { open.Add(line); continue; }
                     if (closes) open.Add(line);
                     foreach (var step in Joined(open)) { any = true; yield return step; }
@@ -63,6 +63,13 @@ public sealed partial class StepReader : IStepReader
             foreach (var step in block.FinishOpen()) { any = true; yield return step; }
         }
         if (!any) foreach (var step in FromProse(prose)) yield return step;
+    }
+
+    /// <summary>The file is called "Budget": the last quote belongs to a word of the text, and the text goes on.</summary>
+    private static bool EndsInAPair(string line)
+    {
+        List<int> quotes = [.. Enumerable.Range(0, line.Length).Where(i => line[i] == '"' && (i == 0 || line[i - 1] != '\\'))];
+        return quotes.Count % 2 == 0 && quotes is [.., var from, var to] && to > from + 1 && (from == 0 || line[from - 1] is ' ' or '\t' or '(') && !char.IsWhiteSpace(line[from + 1]);
     }
 
     private static IReadOnlyList<Step> Joined(List<string> lines)
