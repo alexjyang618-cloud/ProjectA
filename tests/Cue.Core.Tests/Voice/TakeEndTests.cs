@@ -25,7 +25,8 @@ public class TakeEndTests
     private static float[] Mix(float[] a, float[] b) => [.. a.Zip(b, (x, y) => x + y)];
 
     private static Listener New(IVoiceGate? gate = null, bool handsFree = false, Cutting? cutting = null) => new(_ => "words", gate ?? new EnergyGate(), 900, handsFree, cutting ?? Cutting.RunsOn);
-    private static void Play(Listener l, float[] x) { for (var i = 0; i < x.Length; i += 160) l.Hear(x.AsSpan(i, Math.Min(160, x.Length - i))); }
+    /// <summary>After a tap, sound behind a silence waits for the words before it. On a slow machine those come after the last sound was fed.</summary>
+    private static void Play(Listener l, float[] x) { for (var i = 0; i < x.Length; i += 160) l.Hear(x.AsSpan(i, Math.Min(160, x.Length - i))); l.CaughtUp(); }
 
     /// <summary>The key comes up after the first sound. How much of the second the take still hears, in ms.</summary>
     private static async Task<int> After(Listener l, float[] before, float[] then)

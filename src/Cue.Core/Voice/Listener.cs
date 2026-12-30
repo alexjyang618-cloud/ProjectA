@@ -109,9 +109,9 @@ public sealed class Listener : IDisposable
     /// decoding thread, after <see cref="Partial"/>.
     /// </summary>
     public event Action<string>? Settled;
-    /// <summary>0 to 1, once per 32 ms of sound. On the thread that calls <see cref="Hear"/>.</summary>
+    /// <summary>0 to 1, once per 32 ms of sound. On the thread that calls <see cref="Hear"/>, or on the decoding thread for sound that waited for words.</summary>
     public event Action<double>? Level;
-    /// <summary>The take is over by itself: call <see cref="FinishAsync"/> for the words. On the thread that calls <see cref="Hear"/>, or the decoding thread for Failed.</summary>
+    /// <summary>The take is over by itself: call <see cref="FinishAsync"/> for the words. On the thread that calls <see cref="Hear"/>, or on the decoding thread: for Failed, and for sound that waited for words.</summary>
     public event Action<ListenEnd>? Ended;
 
     /// <param name="decode">Turns 16 kHz mono sound into words. Called on two threads at a time at most: one for the live words, one for the rest.</param>
@@ -173,6 +173,15 @@ public sealed class Listener : IDisposable
                 heldLong |= waiting.Count >= Ms(HoldMs) / Frame;
             }
     }
+
+    /// <summary>
+    /// Words have come in, so the sound that waited for them is heard now, and not with the next sound from the microphone: that may be a
+    /// while, or never when the microphone is gone. On the decoding thread, which holds no lock here.
+    /// </summary>
+    private void Drain() { lock (hearing) CatchUp(); }
+
+    /// <summary>For tests that feed a recording and look at once: no sound waits for words any more, or the time is over.</summary>
+    internal bool CaughtUp(int ms = 5000) => SpinWait.SpinUntil(() => { lock (hearing) return waiting.Count == 0; }, ms);
 
     /// <summary>The sound that waited, as far as it is wanted now. One at a time.</summary>
     private void CatchUp() { while (waiting.Count > 0 && !Waits()) HearFrame(waiting.Dequeue()); }
@@ -322,7 +331,7 @@ public sealed class Listener : IDisposable
                     (job, clip, to) = live is null ? Next() : (Job.None, [], 0);
                     if (job == Job.Live) { liveRuns = true; Beside(clip, from, to); }
                 }
-                if (live is not null) { Landed(live); continue; }
+                if (live is not null) { Landed(live); Drain(); continue; }
                 switch (job)
                 {
                     case Job.Live: continue;
@@ -332,13 +341,15 @@ public sealed class Listener : IDisposable
                 }
                 var clock = Stopwatch.StartNew();
                 var text = decode(clip);
+                var cut = job == Job.Cut;
                 lock (key)
                 {
                     if (cancelled) return;
                     decodeMs = clock.Elapsed.TotalMilliseconds;
-                    if (job == Job.Cut) { Cut(to, text); continue; }
+                    if (cut) Cut(to, text);
                 }
-                Heard(text, to);
+                if (!cut) Heard(text, to);
+                Drain();
             }
         }
         catch (Exception e)

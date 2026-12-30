@@ -48,6 +48,8 @@ public class ListenerTests
     {
         foreach (var x in sounds)
             for (var i = 0; i < x.Length; i += 320) { l.Hear(x.AsSpan(i, Math.Min(320, x.Length - i))); if (i % 3200 == 0) Thread.Sleep(2); }
+        // After a tap, sound behind a silence waits for the words before it, and on a slow machine those come after the last sound.
+        l.CaughtUp();
     }
 
     private static async Task<string> End(Listener l)
