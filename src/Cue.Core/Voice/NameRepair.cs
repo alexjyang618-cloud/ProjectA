@@ -98,7 +98,8 @@ public static partial class NameRepair
 
     private const string Begin = @"(?:^|[,.;] |\b(?:and|then|please|you|just) )";
 
-    [GeneratedRegex(Begin + @"(?:open|launch|start|run|switch to|go to|close|quit|exit|minimi[sz]e|maximi[sz]e)(?: up)? (?<x>[\w'+#-]+(?: [\w'+#-]+){0,3}?)(?=$|[.,;?!]| (?:and|then|on|to|in|for|with|please|now|again)\b)", RegexOptions.IgnoreCase)]
+    // A point inside a word belongs to an address or a file: "cloud.google.com" is not Claude's.
+    [GeneratedRegex(Begin + @"(?:open|launch|start|run|switch to|go to|close|quit|exit|minimi[sz]e|maximi[sz]e)(?: up)? (?<x>[\w'+#-]+(?: [\w'+#-]+){0,3}?)(?=$|[,;?!]|\.(?!\w)| (?:and|then|on|to|in|for|with|please|now|again)\b)", RegexOptions.IgnoreCase)]
     private static partial Regex AppName();
     [GeneratedRegex(@"\b(?:open|start|load|launch|set|resume|show|switch to|go to|bring up|bring back|save (?:this|it) as)(?: up)? (?:the |my |a )?(?<x>[\w'+#-]+(?: [\w'+#-]+){0,3}?)(?= scene\b)", RegexOptions.IgnoreCase)]
     private static partial Regex SceneName();

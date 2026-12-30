@@ -24,6 +24,7 @@ public class NameRepairTests
     [InlineData("Close plender, and play some music", "Close Blender, and play some music")]
     [InlineData("Close liberoffis writer and play some music", "Close LibreOffice Writer and play some music")]
     [InlineData("Can you open cloud?", "Can you open Claude?")]
+    [InlineData("Open cloud. Then play some music.", "Open Claude. Then play some music.")]
     [InlineData("Open my theses scene.", "Open my Thesis scene.")]
     [InlineData("Start the icon scene", "Start the Econ scene")]
     public void Puts_right(string heard, string meant) => Assert.Equal(meant, NameRepair.Fix(heard, Apps, Scenes));
@@ -40,6 +41,8 @@ public class NameRepairTests
     [InlineData("Open the cloud settings.")]
     [InlineData("What does cloud mean?")]
     [InlineData("Search for pie charm recipes")]
+    [InlineData("Go to cloud.google.com.")]         // an address
+    [InlineData("Open cloud.txt")]                  // a file
     [InlineData("Start a timer for ten minutes.")]
     [InlineData("Close this tab.")]
     [InlineData("Go to the top.")]
