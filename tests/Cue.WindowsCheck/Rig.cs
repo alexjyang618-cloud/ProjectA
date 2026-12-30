@@ -42,6 +42,7 @@ internal sealed class Rig : IAsyncDisposable
     private int turns;
     /// <summary>Set when Claude is the real one: how its processes are started. Nothing in this file answers for it then.</summary>
     private Func<LaunchSpec, IChild>? real;
+    private Func<Settings, Settings>? first;
 
     private Rig(Func<int, string, string[]> answers)
     {
@@ -51,9 +52,10 @@ internal sealed class Rig : IAsyncDisposable
 
     /// <param name="answers">Claude: the lines for turn 1, 2, ... of this Cue, which also gets what it was told.</param>
     /// <param name="hears">With speech recognition, which the voice checks have downloaded.</param>
-    public static async Task<Rig> StartAsync(Func<int, string, string[]> answers, bool hears = false)
+    /// <param name="first">The owner's settings before the start, when they are not the ones a new Cue has.</param>
+    public static async Task<Rig> StartAsync(Func<int, string, string[]> answers, bool hears = false, Func<Settings, Settings>? first = null)
     {
-        var rig = new Rig(answers);
+        var rig = new Rig(answers) { first = first };
         try { await rig.StartAsync(hears); return rig; }
         catch { await rig.DisposeAsync(); throw; }
     }
@@ -71,7 +73,7 @@ internal sealed class Rig : IAsyncDisposable
     {
         var folders = new DataFolders(Path.Combine(folder, "roaming"), Path.Combine(folder, "local"));
         if (hears) folders = folders with { Models = Path.GetDirectoryName(VoiceChecks.Models.Value.HearingFolder)! };
-        new Settings { Onboarded = true }.Save(folders.Roaming);
+        (first?.Invoke(new Settings { Onboarded = true }) ?? new Settings { Onboarded = true }).Save(folders.Roaming);
         Cue.App.Ui.Stage.HideFromCapture = false;
         log = new LogFile(folders.Logs);
         var own = Log.Sink;
@@ -210,6 +212,25 @@ internal sealed class Rig : IAsyncDisposable
         for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < seconds; Thread.Sleep(1)) if (Stage.Visible) return Stopwatch.GetTimestamp();
         return 0L;
     }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+    /// <summary>
+    /// A small window of this check's own, in front. On a PC that somebody uses, the fence lets the pretended owner's keys go only to such a one.
+    /// Close it with the action that comes back.
+    /// </summary>
+    public static async Task<Action> OwnWindowAsync(string title)
+    {
+        System.Windows.Window? window = null;
+        var hwnd = await Ui.Value.InvokeAsync(() =>
+        {
+            window = new System.Windows.Window { Title = title, Width = 520, Height = 240, Left = 80, Top = 160, Content = new System.Windows.Controls.TextBlock { Text = title, Margin = new(24), FontSize = 16 } };
+            window.Show();
+            window.Activate();
+            return new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        }).Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Fence.Opened(hwnd);
+        await UntilAsync(() => Cue.App.Screen.ScreenNative.GetForegroundWindow() == hwnd, 3);
+        return () => Ui.Value.BeginInvoke(() => window?.Close());
+    }
 
     public static async Task<bool> UntilAsync(Func<bool> what, double seconds)
     {

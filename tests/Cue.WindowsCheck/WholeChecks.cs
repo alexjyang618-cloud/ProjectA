@@ -75,6 +75,43 @@ public static class WholeChecks
             $"heard [{words}] {Ms(silent, heard):0} ms after the last word, of which {new Settings().SilenceMs} ms make sure that it was the last; {rig.Turns} turns; said: {string.Join(" / ", rig.Said)}{rig.Errors}");
     }
 
+    /// <summary>
+    /// A tap, a sentence that needs Claude, silence. With a head start Claude is asked in the pause, so its answer is there when the take ends;
+    /// without one it is asked only then. Both are measured here, with the real ears and a Claude that thinks for half a second. The silence that
+    /// ends a take is two seconds here, so that a slow PC has decoded the pause by then as well.
+    /// </summary>
+    [Limit(660)]
+    public static async Task<(bool Ok, string Note)> AHeadStartBeginsInThePause(string outDir)
+    {
+        if (await NoSpeech()) return (false, "the speech model is not there");
+        const string said = "Mondays have the best coffee.";
+        var close = await Rig.OwnWindowAsync("Cue check: a head start");
+        try
+        {
+            var after = new Dictionary<bool, List<double>> { [true] = [], [false] = [] };
+            var notes = new List<string>();
+            var ok = true;
+            foreach (var ahead in (bool[])[true, false, true, false])
+            {
+                await using var rig = await Rig.StartAsync((_, _) => [$"say \"{said}\"", "done"], hears: true, first: s => s with { HeadStart = ahead, SilenceMs = 2000, Speak = "never", Sounds = false });
+                var tapped = Now;
+                var silent = await rig.TapAndSayAsync("Tell me something nice about Mondays.");
+                var answered = await Rig.UntilAsync(() => rig.Said.Contains(said), 20);
+                var at = rig.Seen<Show>(tapped).FirstOrDefault(s => s.What is { Mode: Mode.Answer } && s.What.Line == said).At;
+                var (words, heard) = rig.Began(tapped).FirstOrDefault();
+                await Rig.UntilAsync(() => !rig.Conductor.Busy, 5);
+                ok &= answered && rig.Turns == 1 && words is not null && words.Contains("Monday", StringComparison.OrdinalIgnoreCase);
+                if (answered) after[ahead].Add(Ms(heard, at));
+                notes.Add($"{(ahead ? "ahead" : "plain")}: heard [{words}], the take ended {Ms(silent, heard):0} ms after the last word and the answer stood {Ms(heard, at):0} ms after that, {rig.Turns} turns{rig.Errors}");
+            }
+            // Claude thinks for 500 ms. With a head start that is over when the take ends; without one it begins there.
+            var (with, without) = (after[true].DefaultIfEmpty(-1).Max(), after[false].DefaultIfEmpty(-1).Min());
+            return (ok && after[true].Count == 2 && after[false].Count == 2 && with < 250 && without > 400,
+                $"the answer stands {with:0} ms after the take with a head start and {without:0} ms without (Claude thinks 500); " + string.Join(" | ", notes));
+        }
+        finally { close(); }
+    }
+
     [Limit(660)]
     public static Task<(bool Ok, string Note)> ASpokenYesLetsACommandRunOnce(string outDir) => Risky(outDir, "Yes.", true);
 
