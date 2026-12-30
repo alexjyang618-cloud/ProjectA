@@ -378,7 +378,7 @@ public sealed partial class Router
         When("how (much time|much longer|long|many minutes) (is |are )?(left|remaining|to go)( on (the |my )?timers?)?|(what|which) (timers?|reminders?|alarms?) (do i have|are (running|set|on|there)|did i set)|(list|show)( me)? (my |the |all my )?(timers?|reminders?|alarms?)|how('s| is) (the |my )timer( doing| looking)?|(check |what's )(the |my )(timer|timers|reminders)", (_, _) => new Instant([], InstantAct.TimersLeft));
 
         MoreTimerRules();
-        When("remind me (to |that |about )?(?<w>.+)", (_, now) => Reminder(Reminding().Replace(now.Text, ""), now.Low.StartsWith("remind me about ", StringComparison.Ordinal)));
+        When("remind me (to |that |about )?(?<w>.+)", (_, now) => Reminder(Reminding().Replace(now.Text, ""), Telling().IsMatch(now.Low)));
         // "An alarm for seven" may be meant for the morning or the evening, and a wrong one is only noticed when it is too late.
         When("(set |make )?(an |a |the |my )?alarm (for |at )?(?<w>.+)|wake me( up)? (?<w>.+)", (m, _) =>
             Certain().IsMatch(m.Groups["w"].Value) && At(m.Groups["w"].Value) is { } at ? new Step.Remind(at, "Alarm") { In = In(m.Groups["w"].Value) } : null);
@@ -403,7 +403,8 @@ public sealed partial class Router
     /// The moment may come first ("at five pm to call mom") or last ("call mom at five pm"). A long tail that reads as a moment
     /// wins over a short one: "tomorrow at five pm", not "at five pm".
     /// </summary>
-    private Step? Reminder(string text, bool about)
+    /// <param name="told">What follows is a thing or a statement, "about the meeting" or "that the meeting is", and no order.</param>
+    private Step? Reminder(string text, bool told)
     {
         var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         for (var n = Math.Min(8, words.Length - 1); n >= 1; n--)
@@ -412,8 +413,8 @@ public sealed partial class Router
             var rest = words[n..];
             if (rest.Length > 1 && rest[0].ToLowerInvariant() is "to" or "that" or "about" && At(head) is { } at) return Remind(at, string.Join(' ', rest[1..]), In(head));
         }
-        // "Remind me about the meeting at four": the meeting is at four. When to say so is another question.
-        if (about) return null;
+        // "Remind me about the meeting at four", "that the meeting is at four": the meeting is at four. When to say so is another question.
+        if (told) return null;
         for (var n = 1; n < words.Length; n++)
             if (words.Length - n <= 8 && Moment().IsMatch(words[n]) && At(string.Join(' ', words[n..])) is { } at) return Remind(at, string.Join(' ', words[..n]), In(string.Join(' ', words[n..])));
         return null;
@@ -533,6 +534,7 @@ public sealed partial class Router
     [GeneratedRegex(@"^(the |my )+| (app|application|program|window)$")] private static partial Regex Article();
     [GeneratedRegex(@"\b(second|minute|hour)$")] private static partial Regex Compound();
     [GeneratedRegex(@"^remind me (to |that |about )?", RegexOptions.IgnoreCase)] private static partial Regex Reminding();
+    [GeneratedRegex(@"^remind me (about|that|i|i'm|i've|my|the|we|we're|there|there's|it's|it) ")] private static partial Regex Telling();
     [GeneratedRegex(@"^(in|at|on|by|tomorrow|today|tonight|this|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$", RegexOptions.IgnoreCase)] private static partial Regex Moment();
     /// <summary>Words that still say when, so the moment was not read in full.</summary>
     [GeneratedRegex(@"\b(today|tomorrow|tonight|morning|afternoon|evening|weekend|(next|this|every|each|last) \w+|next|this|every|on|by|at|in|(at|by) (noon|midnight|\d{1,2}(:\d\d)?( ?[ap]\.?m\.?)?)|in (\w+ ){1,4}(minutes?|hours?|days?|weeks?|months?|years?))$|^(every|each|next|later)\b"
