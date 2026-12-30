@@ -756,3 +756,73 @@ What it costs:
 | From the end of the phrase until Cue shows that it listens | about 0.4 to 1 s, added up from the parts. The sound of that time is kept, so nobody has to wait for it |
 
 The battery was not measured. The microphone itself, which is on all day, is not in these numbers.
+
+## A head start, and the whole of one day's work (2026-12-30)
+
+On the owner's laptop (Core Ultra 7 155H, 16 GB, Windows 11, one screen of 1920 x 1200 at 150 %), while other work loaded it heavily. Claude Code 2.1.358.
+
+**The head start.** All of Cue with its real ears, a pretended microphone that speaks "Tell me something nice about Mondays." after a tap, and a pretended Claude that thinks for
+500 ms (`WholeChecks.AHeadStartBeginsInThePause`), twice each way, in turn:
+
+| | The answer stands, after the take has ended |
+|---|---|
+| With a head start, the take ends after 2 s of silence | 0 and 11 ms |
+| Without | 506 and 519 ms |
+| With a head start, the take ends after the usual 0.9 s | 198 and 484 ms |
+| Without | 507 and 515 ms |
+
+- With the usual silence the head start had 250 to 310 ms and not 500, because the decode of the pause took 450 to 620 ms on the loaded PC: the words of a pause are known that
+  much after the last one, and Claude is asked only then. So what the head start gains is the silence after a tap less the decode of the pause, and every millisecond off that
+  decode is one off every request. The first of the four was slower still: its first read of the screen took 277 ms.
+- With a key that is held, the gain is the time between the decoded pause and the key coming up. It was not measured with a person.
+- How often a head start is adopted, and how often two are thrown away in one take, will show in the owner's log ("ahead by", "head start dropped").
+
+**The evals** (real Claude on the pretend desktop, 280 scenarios once each, `--parallel 6`, on the same loaded PC):
+
+| | Passed | First step, middle | 9 of 10 within | Turns | For all |
+|---|---|---|---|---|---|
+| `main` before this day | 277 | 858 ms | 2087 ms | 2.6 | $1.78 |
+| With the fixes, the head start and the second brain | 276 | 930 ms | 2009 ms | 2.7 | $1.61 |
+| With everything | 277 | 763 ms | 1875 ms | 2.6 | $1.62 |
+
+The differences are chance: the two that failed only in the second row passed 6 of 6 afterwards on both builds. Wrong in every row: the time "there" in "what's the capital of
+Australia and what time is it there" (the router answers "what time is it in Canberra" by itself now, but not a question in two parts), and "what does this button do?", which is
+hovered over first. The evals type their requests, so they say nothing about the head start.
+
+**Real Claude, real Edge** (`LiveChecks.FiveInEdge`): five people from a list into a form, 5 of 5 right, the request took 32.6 s in 5 turns and 69 steps. Each look at the page
+between two saves took 230 to 290 ms.
+
+**Words that need no Claude, on a real page** (`WholeChecks.NamesAndNumbersNeedNoClaude`): "click Press me" 0.8 to 1.1 s the first time (the first read of a page) and "check Send
+news" 0.2 to 0.6 s after it; "show numbers" 0.1 to 0.2 s for 27 numbers; the number of the box 0.2 to 0.3 s until the box is unticked; no turn of Claude. In the first picture of
+the real page the numbers of the fields covered the last letters of the labels before them, so a field has its number inside now, at its right end.
+
+**Not run on this laptop:** the checks that open Notepad. Windows 11's Notepad comes back with the owner's own unsaved tabs, and the fence refused to type into them, as it should.
+`ScreenInputChecks.PagesOfACrowdedPage` fails here on `main` as well, 2 of 2: the window of the check is taller than this screen.
+
+## Other speech models (2026-12-30)
+
+Is another recogniser more accurate or faster than Parakeet TDT 0.6b v2 (int8), on this laptop, through sherpa-onnx? 1,060 clips: LibriSpeech test-clean and test-other, the
+same with noise 10 dB below the voice, 80 command sentences in two synthetic voices with a noisy copy, the owner's three takes with words and their seventeen without. Wrong words
+in percent; times with four threads, in turn with v2, on a PC at 1 to 100 % load.
+
+| Model | Clean | Other | With noise | Commands | Words out of 17 silent takes | Time against v2 |
+|---|---|---|---|---|---|---|
+| **Parakeet v2 int8 (in use)** | 1.97 | 4.83 | 5.37 | 6.79 | 0 | 1 |
+| Cohere Transcribe 2.0 Nano int8 | 2.02 | 5.50 | 4.99 | 6.37 | 0 | about 0.7 |
+| Parakeet Unified, not streaming (368 clips) | 2.71 | 3.61 | 5.86 | 6.06 | 0 | |
+| Parakeet Ultra (368) | 2.57 | 3.31 | 6.37 | 6.36 | 3 ("Oh") | |
+| Parakeet v3 (368) | 3.14 | 3.91 | 6.22 | 6.67 | 0 | |
+| Nemotron streaming, 560 ms (163) | 5.08 against 3.48 for v2 on the same clips | | | | | 0.34 after the pause, at three times the processor |
+| Moonshine v2 base (368) | 7.85 | 18.80 | 18.01 | 7.88 | 0 | 0.36 |
+
+- **v2 stays.** Clip by clip on real speech, Cohere is a tie (363 wrong words against 364), Unified and Ultra are no better within chance, v3 is worse, and the one true streaming
+  model is clearly worse (1.6 points) and not instant: it needs 140 to 290 ms after the pause of a 3 s take, and a stream that was finished cannot go on when the owner does.
+- **Two models**, a small one for the live words and the head start and v2 for the final ones, would throw away one head start in four or five: the small one gives v2's words in
+  75 % of real utterances (Nemotron) or 51 % (Moonshine).
+- **Cohere Nano** is worth another look once sherpa-onnx's package can load it (2.0.4 gives empty text): the same accuracy at about 0.7 of the time, for 0.4 GB more memory.
+- **How long v2 takes here**, with the 0.82 s of silence that the listener puts around a clip, middle and best of 35 runs: 2 s of speech 494 and 286 ms, 3 s 660 and 399 ms,
+  5 s 968 and 546 ms, 8 s 1265 and 874 ms. One run of 3 s took 3.2 s: the PC was that busy.
+- **Hotwords** still need a beam search. With sherpa-onnx 2.0.4 that search invented words in 7 of 17 silent takes and wrote "Open Spotify. Open Spotify. Open Open Spotify." once.
+- **Not measured:** the graphics chip and the NPU (sherpa-onnx's builds for Windows know only the processor and CUDA), Whisper turbo, Canary, v2 in 16 or 32 bits. A better int8 of
+  v2, with its convolutions left in 32 bits as v3 and Ultra have them, is the best lead that nobody has tried: the project reports 5.41 to 4.49 % for v3 from that alone.
+- A synthetic voice drops and slurs words itself, and three takes say little about the owner's voice. The harness and every transcript were kept outside the repository.
