@@ -52,6 +52,9 @@ public class OpenAndWebTests
     [InlineData("an incognito window", true, true)]
     [InlineData("private window", true, true)]
     [InlineData("in private window", true, true)]
+    [InlineData("a new incognito window", true, true)]
+    [InlineData("new private tab", true, true)]
+    [InlineData("a private browsing window", true, true)]
     [InlineData("chrome", false, false)]
     [InlineData("file browser", false, false)]
     [InlineData("private notes", false, false)]
@@ -62,6 +65,20 @@ public class OpenAndWebTests
         var name = OpenTarget.Parse(said).What;
         Assert.Equal(browser, OpenTarget.IsBrowser(name, out var isPrivate));
         Assert.Equal(hidden, isPrivate);
+    }
+
+    [Theory]
+    [InlineData("a private browser window")]
+    [InlineData("new incognito browser window")]
+    [InlineData("an incognito browser")]
+    [InlineData("a new incognito window")]
+    public void Any_browser_does_for_a_private_window(string said)
+    {
+        var t = OpenTarget.Parse(said);
+        Assert.True(t.NewWindow && t.Private && OpenTarget.IsBrowser(t.What, out _), t.What);
+        // Either would open otherwise.
+        var apps = AppCatalog.Build([new("Sticky Notes (new)", AppKind.Shortcut, @"C:\m\s.lnk"), new("Safe Exam Browser", AppKind.Shortcut, @"C:\m\b.lnk")]);
+        Assert.True(apps.Find(t.What).Score < NameMatch.Sure);
     }
 
     [Fact]
