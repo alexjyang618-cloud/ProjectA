@@ -60,6 +60,9 @@ public sealed record NameRow(string Id, string Heard, string Meant, bool Sure);
 /// <summary>A routine: its name, and its steps with their numbers, one on each line.</summary>
 public sealed record RoutineRow(string Name, string Steps);
 
+/// <summary>What Cue does by itself: the routine or the command, and when, in plain words.</summary>
+public sealed record ScheduleRow(int Id, string Name, string When);
+
 public interface ISettingsModel : IMicrophoneModel, IClaudeModel
 {
     /// <summary>The settings in force.</summary>
@@ -117,6 +120,10 @@ public interface ISettingsModel : IMicrophoneModel, IClaudeModel
 
     Task<IReadOnlyList<RoutineRow>> RoutinesAsync();
     Task<string?> DeleteRoutineAsync(string name);
+
+    /// <summary>What Cue does by itself, the next one first.</summary>
+    Task<IReadOnlyList<ScheduleRow>> SchedulesAsync() => Task.FromResult<IReadOnlyList<ScheduleRow>>([]);
+    Task RemoveScheduleAsync(int id) => Task.CompletedTask;
 
     /// <summary>Turns starting with Windows on or off in Windows itself, and in the settings. Null when it worked, else why not.</summary>
     Task<string?> StartWithWindowsAsync(bool on);

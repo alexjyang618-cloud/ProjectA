@@ -52,7 +52,7 @@ public sealed partial class Stage
             Ring();
             Reveal(fresh);
             keys?.Dispose();
-            keys = new(yes => q.End(yes ? Yes : null));
+            keys = new(yes => q.End(yes ? Yes : null), enter: !q.Show.Alone);
         }
         else
         {

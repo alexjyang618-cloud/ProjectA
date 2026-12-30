@@ -47,7 +47,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
     /// <param name="began">When the running request began. Null: none runs just now.</param>
     public Func<IRunHost, CancellationToken, Task<RunEnd?>>? Beside(string words, DateTime? began = null)
     {
-        if (tools.Router.Match(words, null) is not { Act: not (InstantAct.ReadAloud or InstantAct.Weather) } instant || instant.Act == InstantAct.Routine || instant.Steps.Any(s => s is not (Step.Volume or Step.Media or Step.Brightness or Step.Timer or Step.Remind or Step.Say or Step.System { What: Pc.SystemWord.CallOffShutdown }))) return null;
+        if (tools.Router.Match(words, null) is not { Act: not (InstantAct.ReadAloud or InstantAct.Weather) } instant || instant.Act is InstantAct.Routine or InstantAct.Schedule || instant.Steps.Any(s => s is not (Step.Volume or Step.Media or Step.Brightness or Step.Timer or Step.Remind or Step.Say or Step.System { What: Pc.SystemWord.CallOffShutdown }))) return null;
         if (began is { } since && tools.Router.Loose(instant, words, since)) return null;
         return async (quiet, ct) =>
         {
@@ -133,12 +133,14 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 if (run.Maybe is not null && await GoOnAsync().ConfigureAwait(false) is { } no) return end = no;
                 Carry();
                 var (instant, latest) = run.Ahead ? await PlainAheadAsync().ConfigureAwait(false) : await PlainAsync(false).ConfigureAwait(false);
+                if (Alone && (instant is null || !Still(instant))) return end = NothingToDo();
                 if (instant is null && run.From is null && await MisheardAsync(latest).ConfigureAwait(false) is { } put)
                 {
                     if (put.End is { } left) return end = left;
                     (instant, latest) = (put.Instant, put.Screen);
                 }
                 if (instant is not null && await InstantAsync(instant, latest).ConfigureAwait(false) is { } quick) return end = quick;
+                if (Alone) return end = lastMiss.Length > 0 ? RunEnd.Fail(lastMiss) : NothingToDo();
                 lane = "claude"; instantly = false; run.Claude = true;
                 // "And open my calendar", while the owner is in another window by now: the job goes on where it was.
                 Stay(run.GoesOnIn);
@@ -205,6 +207,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
                 case InstantAct.ForgetName when instant.Pair is { } pair: t.Names?.Remove(pair); return Say($"Okay. When I hear “{pair.Heard}”, I no longer take it for {pair.Meant}.");
                 case InstantAct.Note or InstantAct.ReadNotes or InstantAct.UndoNote: return await NotesAsync(instant.Act).ConfigureAwait(false);
                 case InstantAct.Routine: return await RoutineAsync(instant.Routine!).ConfigureAwait(false);
+                case InstantAct.Schedule: return await ScheduleAsync(instant.Schedule!).ConfigureAwait(false);
                 case InstantAct.CancelTimers: return Say(t.Timers.Desk.Cancel(instant.Timers ?? new TimerPick("timer", "", false)));
                 case InstantAct.Timers: return instant.Ask is { } ask && t.Timers.Desk.Do(ask) is { } told ? Say(told) : null;
                 case InstantAct.TimersLeft when instant.Timers is { } which: return Say(t.Timers.Desk.LeftOf(which));
@@ -733,7 +736,7 @@ internal sealed partial class Runner(Tools tools, IRunHost host)
             if (IsThatForm(aimed, on)) return Flow.Again;
             if (t.Safety.NeedsText(aimed, on)) on = await WithTextAsync(on).ConfigureAwait(false);
 
-            var verdict = Judged(aimed, on);
+            var verdict = NotByItself(aimed, on) ?? Judged(aimed, on);
             // The rules do not know the scenes. A name that is taken may be a slip of the tongue, and the old windows would be gone.
             if (verdict.Ruling == Ruling.Allow && aimed is Step.Scene { Act: SceneAct.Save } save && t.Scenes?.Replaces(save.Name) is { } taken)
                 verdict = Verdict.Ask(Kinds.Delete, $"Replace the scene “{Words.Cut(taken, 60)}”?", "It gets the windows that are open now.");

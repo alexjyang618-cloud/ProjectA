@@ -12,7 +12,7 @@ namespace Cue.App.Ui;
 /// The overlay: the orb and the text under it. Shows what the conductor renders, asks the owner, and takes typed requests. Every
 /// public member may be called from any thread and returns at once. The windows are made here, at start, and only shown later.
 /// </summary>
-public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
+public sealed partial class Stage : IStage, IRingStage, IAsker, IAsksAlone, IDisposable
 {
     /// <summary>Leaves Cue's own windows out of screenshots and recordings, so Claude never reads its own words. Tests and demo recordings switch it off.</summary>
     public static bool HideFromCapture { get; set; } = true;
@@ -267,6 +267,10 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
 
     public async Task<bool> ConfirmAsync(string what, string? detail, CancellationToken ct) =>
         await AskOnStage(new() { Mode = Mode.Asking, Line = what, Detail = detail ?? "", YesNo = true }, AskLimit, ct).ConfigureAwait(false) == Yes;
+
+    /// <summary>It came up by itself, at a set time. So only a click or a spoken word is a yes, and no answer is told from a no.</summary>
+    public async Task<bool?> ConfirmAloneAsync(string what, string? detail, TimeSpan limit, CancellationToken ct) =>
+        await AskOnStage(new() { Mode = Mode.Asking, Line = what, Detail = detail ?? "", YesNo = true, Alone = true }, limit, ct, Nobody).ConfigureAwait(false) switch { Yes => true, Nobody => null, _ => false };
 
     public Task<string?> AskAsync(string question, CancellationToken ct) => AskOnStage(new() { Mode = Mode.Asking, Line = question }, TypeLimit, ct);
 
@@ -544,7 +548,7 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
         if (question is { } q)
         {
             if (!q.Spoken && !over) q.Left -= dt;         // whoever is saying the answer has time
-            if (q.Left <= 0) q.End(null);
+            if (q.Left <= 0) q.End(q.Late);
         }
         else if (typing is null && total > 0)
         {
@@ -603,13 +607,15 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
 
     // ---- questions ----
 
-    private const string Yes = "yes";
+    private const string Yes = "yes", Nobody = "nobody";
 
-    private sealed class Question(Show show, double limit)
+    /// <param name="late">The answer when nobody gives one in time.</param>
+    private sealed class Question(Show show, double limit, string? late)
     {
         private readonly TaskCompletionSource<string?> done = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Show Show { get; } = show;
         public double Limit { get; } = limit;
+        public string? Late { get; } = late;
         public double Left { get; set; } = limit;
         /// <summary>The owner is answering by voice right now.</summary>
         public bool Spoken { get; set; }
@@ -618,18 +624,18 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
     }
 
     /// <summary>One question at a time; a second one waits for the first. Null when dismissed, stopped or out of time.</summary>
-    private async Task<string?> AskOnStage(Show show, TimeSpan limit, CancellationToken ct)
+    private async Task<string?> AskOnStage(Show show, TimeSpan limit, CancellationToken ct, string? nobody = null)
     {
         try { await oneQuestion.WaitAsync(ct).ConfigureAwait(false); }
         catch (OperationCanceledException) { return null; }
-        var q = new Question(show, limit.TotalSeconds);
+        var q = new Question(show, limit.TotalSeconds, nobody);
         try
         {
             using var stop = ct.Register(() => q.End(null));
             Post("ask", () => Open(q));
             // The stage keeps the time. This second limit only matters when the UI thread itself is stuck.
             var late = Task.Delay(limit + TimeSpan.FromSeconds(limit > AskLimit ? 600 : 5), CancellationToken.None);
-            if (await Task.WhenAny(q.Answer, late).ConfigureAwait(false) != q.Answer) q.End(null);
+            if (await Task.WhenAny(q.Answer, late).ConfigureAwait(false) != q.Answer) q.End(q.Late);
             return await q.Answer.ConfigureAwait(false);
         }
         finally
@@ -662,7 +668,7 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
             Ring();
             Reveal(fresh);
             keys?.Dispose();
-            keys = new(yes => q.End(yes ? Yes : null));
+            keys = new(yes => q.End(yes ? Yes : null), enter: !q.Show.Alone);
         }
         else
         {

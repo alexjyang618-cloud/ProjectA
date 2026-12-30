@@ -250,6 +250,7 @@ internal sealed partial class Runner
         {
             if (!run.Unanswered) return null;
             run.Unanswered = false;
+            if (run is { Scheduled: true, Routine.Length: 0 }) return new(EndKind.Paused, "Nobody answered, so I did not do it.");
             return new(EndKind.Paused, "Nobody answered, so I stopped there. Say “keep going” and I ask again.");
         }
 
