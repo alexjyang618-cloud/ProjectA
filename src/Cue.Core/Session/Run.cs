@@ -302,6 +302,9 @@ internal sealed class Run(int id, string request, bool aloud, bool handsFree = f
         return rows.Count < 4 || page.Controls.Any(c => c.Role == "popup") ? "" : string.Join('\n', rows.Select(c => c.Value is { Length: > 0 } value && value != c.Label ? $"{c.Label}: {value}" : c.Label));
     }
 
+    /// <summary>The owner said one of the numbers on the screen, and this request is that press. Set before it begins.</summary>
+    public NumberPress? Press { get; init; }
+
     /// <summary>All is done that Claude had to do; only its last word is missing.</summary>
     public bool Settled { get; set; }
 
@@ -378,6 +381,8 @@ internal interface IRunHost
     /// <summary>Puts up the ring and waits with it for the owner. It goes when this is disposed of. Null: it cannot be shown here, or the request is over.</summary>
     /// <param name="sight">The ring can be seen, or not any more.</param>
     Guide? Guide(Run run, Mark mark, Action<bool> sight) => null;
+    /// <summary>Puts a number on everything in this window that can be pressed, once the request is over. False: numbers cannot be shown here.</summary>
+    bool Numbers(Run run, ScreenState on) => false;
     /// <summary>Begins to read this aloud once the request is over. False: there is no voice for it here.</summary>
     bool ReadAloud(Run run, Voice.ReadingText text) => false;
     /// <summary>Shows a question and waits for a click, typed words or the owner's voice. "yes" or "no" when yesNo; null: dismissed.</summary>

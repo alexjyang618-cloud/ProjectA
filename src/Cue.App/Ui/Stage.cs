@@ -254,6 +254,8 @@ public sealed partial class Stage : IStage, IRingStage, IAsker, IDisposable
     /// <summary>For the checks.</summary>
     internal StageView View => window.View;
     internal nint Handle => window.Handle;
+    /// <summary>The lowest of its windows: the one with the glass, or itself. On the UI thread.</summary>
+    internal nint Floor => window.Lens?.Handle ?? window.Handle;
     /// <summary>The monitor that the orb hangs on, or hung on last. On the UI thread.</summary>
     internal Area? Where => window.Where;
     internal bool Asking => question is not null;

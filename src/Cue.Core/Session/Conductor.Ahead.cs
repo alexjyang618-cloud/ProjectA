@@ -47,6 +47,8 @@ public sealed partial class Conductor
         // "What's the weather in" is a breath in the middle of a sentence. It would use up one of the two tries for nothing.
         if (Voice.HeardText.Unfinished(words)) return;
         if (Router.IsStop(words) || Router.IsNod(words) || FollowUp.GoOn(words, out _) || RoutineWords.Find(words, Routines, w => router.Match(w, null, ahead: true) is not null) is not null) return;
+        // "Twelve", while there is a twelve on the screen, needs nobody's help.
+        if (numbered is not null && NumberWords.Known(words)) return;
         // A turn of the stronger model costs thirteen times as much, so one of them is thrown away at the most.
         if (l.Starts >= MostStarts || l.Tried?.Tier > Tier.Quick) return;
 
