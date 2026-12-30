@@ -228,4 +228,16 @@ public class StepReaderTests
         Assert.Equal<Step>([new Step.Type(4, "hello"), step, new Step.Done()], (await Read("type 4 \"hello", line, "done")).Steps);
         Assert.Equal<Step>([new Step.Write("Hello there."), step, new Step.Done()], (await Read("write", "Hello there.", line, "done")).Steps);
     }
+
+    /// <summary>An answer that explains how, against the rules: it is said, and its first line opens nothing.</summary>
+    [Fact]
+    public async Task AnExplanationInAListIsNotCarriedOut()
+    {
+        Assert.Equal<Step>([new Step.Say("To print it: 1. Open Settings 2. Choose the printer")], (await Read("To print it:", "1. Open Settings", "2. Choose the printer")).Steps);
+        // Steps with a mark in front are steps.
+        Assert.Equal<Step>([new Step.Open("Spotify"), new Step.Click(4, "Play"), new Step.Done()], (await Read("Here you go:", "1. Open \"Spotify\"", "2. Click 4 \"Play\"", "3. done")).Steps);
+        Assert.Equal<Step>([new Step.Open("Spotify"), new Step.Done()], (await Read("Here you go:", "1. Open Spotify", "2. done")).Steps);
+        Assert.Equal<Step>([new Step.Open("Spotify")], (await Read("Here you go:", "1. Open Spotify")).Steps);
+        Assert.Equal<Step>([new Step.Open("Spotify"), new Step.Done()], (await Read("- open Spotify", "- done")).Steps);
+    }
 }

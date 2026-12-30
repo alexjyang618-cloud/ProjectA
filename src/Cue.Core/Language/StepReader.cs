@@ -19,6 +19,7 @@ public sealed partial class StepReader : IStepReader
         List<string>? open = null; // a step whose quote goes on over several lines
         var prose = new List<string>();
         var any = false;
+        string? told = null; // an entry of a list behind a sentence
 
         await foreach (var chunk in lines.WithCancellation(ct).ConfigureAwait(false))
         {
@@ -45,9 +46,18 @@ public sealed partial class StepReader : IStepReader
                     if (closes) continue;
                 }
                 if (string.IsNullOrWhiteSpace(line) || Fence().IsMatch(line) || EndLine().IsMatch(line)) continue;
+                if (told is not null)
+                {
+                    // "To print it:", "1. Open Settings", "2. Choose the printer": that is told to the owner, and Cue does not do half of it.
+                    if (Block.Start(line) is not null || OpenQuote().IsMatch(line) || StepParser.ParseLine(line).Count > 0) foreach (var step in StepParser.ParseLine(told)) { any = true; yield return step; }
+                    else { prose.Add(told.Trim()); dropped?.Invoke(told); }
+                    told = null;
+                }
                 if (Block.Start(line) is { } start) { block = start; continue; }
                 if (OpenQuote().IsMatch(line) && !Folder().IsMatch(line)) { open = [line]; continue; }
                 var steps = StepParser.ParseLine(line);
+                // Only the line after it says whether this is a step or a part of an answer.
+                if (!any && prose.Count > 0 && steps.Count > 0 && Told().IsMatch(line)) { told = line; continue; }
                 if (steps.Count == 0) { prose.Add(line.Trim()); dropped?.Invoke(line); continue; }
                 // "I can't control lights from this PC." and then done: the sentence was the answer.
                 if (!any && steps[0] is Step.Done) foreach (var step in FromProse(prose)) yield return step;
@@ -56,6 +66,7 @@ public sealed partial class StepReader : IStepReader
         }
         ct.ThrowIfCancellationRequested();
 
+        if (told is not null) foreach (var step in StepParser.ParseLine(told)) { any = true; yield return step; }
         if (open is not null) foreach (var step in Joined(open)) { any = true; yield return step; }
         if (block is not null)
         {
@@ -172,6 +183,8 @@ public sealed partial class StepReader : IStepReader
     [GeneratedRegex(@"^[^""]*""(?:[A-Za-z]:|~|%\w+%|\\\\[^\\""]+)\\[^""]*\\""\s*\.?\s*$")] private static partial Regex Folder();
     [GeneratedRegex(@"(?:^|[^\\])""\s*\.?\s*$")] private static partial Regex ClosingQuote();
     [GeneratedRegex(@"^""(?:[^""\\]|\\.)*$")] private static partial Regex Unclosed();
+    /// <summary>An entry of a list, written large and without quotes or a number.</summary>
+    [GeneratedRegex(@"^\s*(?:[-*•]|\d{1,2}[.)])\s+\p{Lu}\p{Ll}+\s+[^""“\d\s]")] private static partial Regex Told();
     [GeneratedRegex(@"^\s*end[\s_-]?(?:card|write)\s*[.""]?\s*$", RegexOptions.IgnoreCase)] private static partial Regex EndLine();
     [GeneratedRegex(@"^\s*```[\w-]*\s*$")] private static partial Regex Fence();
     [GeneratedRegex(@"^(?:(?:done|look|read|see|hard)|(?:say|ask|key|click|double|right|type|open|note|copy|remember|web|run|find|search)\s+(?:\w+\s+)?(?:"".*""|[a-z0-9+]+)|(?:click|pick|check|uncheck|show|hover)\s+\d+(?:\s.*)?|scroll (?:up|down|top|bottom)(?: \d+| page)?|(?:wait|focus|close|minimize) \d+|(?:go|find|search|calc|cancel|curtain)\s+"".*""|point \d+ \d+ "".*""|(?:snap \d+|media|volume|system) [a-z0-9]+)$")] private static partial Regex SureStep();
